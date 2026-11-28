@@ -92,6 +92,30 @@ TEST_CASE("a bad route, owner or name is refused, and the PHYs do not move", "[k
     usb_done();
 }
 
+TEST_CASE("a boot that finds OTG on the USB-C puts it back on the dock, and holds nothing", "[khal_usb]")
+{
+    /* An app moved it, and the reset that ended the app left LP_SYSTEM as it was. */
+    usb_fresh();
+    khal_usb_port_on_cable_ExpectAndReturn(true);
+    khal_usb_port_select_Expect(false);
+
+    khal_usb_boot();
+    TEST_ASSERT_NULL(kbsp_owner_name(KBSP_RES_USB_OTG));
+
+    usb_done();
+}
+
+TEST_CASE("a boot that finds OTG on the dock leaves the PHYs alone", "[khal_usb]")
+{
+    usb_fresh();
+    khal_usb_port_on_cable_ExpectAndReturn(false);
+
+    khal_usb_boot();
+    TEST_ASSERT_NULL(kbsp_owner_name(KBSP_RES_USB_OTG));
+
+    usb_done();
+}
+
 TEST_CASE("the route now is what the chip says", "[khal_usb]")
 {
     usb_fresh();

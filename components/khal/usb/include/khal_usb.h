@@ -58,6 +58,18 @@ kode_status_t khal_usb_route(khal_usb_route_t route, const void *owner, const ch
  */
 khal_usb_route_t khal_usb_route_now(void);
 
+/**
+ * @brief At boot: put OTG-FS back on the dock if the image before this reset
+ *        left it on the USB-C.
+ *
+ * The PHY selection lives in LP_SYSTEM, which esp_restart() does not reset,
+ * and ESP-IDF never writes it: an app that moved OTG-FS to the USB-C and was
+ * left through kode_exit() would leave kodeOS with its console on the dock's
+ * pads and the USB-C dead to a computer. kode_init() calls this first. On the
+ * dock already, nothing is written; nothing stays held either way.
+ */
+void khal_usb_boot(void);
+
 #ifdef __cplusplus
 }
 #endif

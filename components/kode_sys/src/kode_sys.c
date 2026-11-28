@@ -14,6 +14,7 @@
 #include "khal_identity.h"
 #include "khal_sync.h"
 #include "khal_time.h"
+#include "khal_usb.h"
 #include "khal_keep.h"
 #include "khal_system.h"
 #include "sdkconfig.h"
@@ -204,6 +205,10 @@ void kode_sys_rows_walk(const kode_sys_row_t *rows, size_t n)
 static void kode_bringup(void)
 {
     kode_log_init();
+
+    /* Before anything speaks USB: the USB-C back to the USB-Serial/JTAG if the
+     * app before this reset left it on the OTG controller. */
+    khal_usb_boot();
 
 #if CONFIG_KODE_LOWPOWER
     /* Before anything else is started or touched: a board that was woken

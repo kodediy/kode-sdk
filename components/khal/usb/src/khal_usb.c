@@ -51,3 +51,15 @@ khal_usb_route_t khal_usb_route_now(void)
 {
     return khal_usb_port_on_cable() ? KHAL_USB_OTG_ON_CABLE : KHAL_USB_OTG_ON_DOCK;
 }
+
+void khal_usb_boot(void)
+{
+    /* The owner of the claim khal_usb_route() takes and gives back at once. */
+    static const char s_boot_owner = 0;
+
+    if ( KHAL_USB_OTG_ON_CABLE == khal_usb_route_now() )
+    {
+        KLOG_N(TAG, "the image before this reset left USB OTG on the USB-C; putting it back on the dock");
+        (void)khal_usb_route(KHAL_USB_OTG_ON_DOCK, &s_boot_owner, "boot");
+    }
+}
