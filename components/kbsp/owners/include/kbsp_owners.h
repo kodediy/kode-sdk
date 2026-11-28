@@ -39,6 +39,7 @@ typedef enum {
     KBSP_RES_HAPTIC,      /**< AW86233 @0x5A on the antenna PCB              */
     KBSP_RES_RFID,        /**< The 125 kHz front end and its ADC             */
     KBSP_RES_EXP,         /**< The expansion header J3, all positions        */
+    KBSP_RES_USB_OTG,     /**< The P4's USB OTG-FS and which PHY it is on    */
     KBSP_RES_MAX
 } kbsp_res_t;
 

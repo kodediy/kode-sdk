@@ -27,6 +27,8 @@ idf_component_register(
         "sync/src/khal_sync_esp.c"
         "system/src/khal_system_esp.c"
         "temp/src/khal_temp_esp.c"
+        "usb/src/khal_usb.c"
+        "usb/src/khal_usb_esp.c"
         "time/src/khal_time_esp.c"
         "time/src/khal_time_zone.c"
         "utf8/src/khal_utf8.c"
@@ -49,6 +51,7 @@ idf_component_register(
         "system/include"
         "temp/include"
         "time/include"
+        "usb/include"
         "utf8/include"
         "worker/include"
         "zlib/include"
@@ -62,6 +65,7 @@ idf_component_register(
         esp_driver_tsens
         esp_driver_uart
         esp_driver_usb_serial_jtag
+        esp_hal_usb
         esp_hw_support
         esp_mm
         esp_pm
