@@ -14,6 +14,7 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/khal/crc32/src/khal_crc32_esp.c"
     "${SDK_DIR}/components/khal/zlib/src/khal_zlib_esp.c"
     "${SDK_DIR}/components/khal/exp/src/khal_exp.c"
+    "${SDK_DIR}/components/khal/usb/src/khal_usb.c"
     "${SDK_DIR}/components/khal/console/src/khal_console_app.c"
     "${SDK_DIR}/components/khal/identity/src/khal_identity_esp.c"
     "${SDK_DIR}/components/khal/keep/src/khal_keep_fit.c"
@@ -369,7 +370,7 @@ idf_component_register(
                  # bootloader_support does not build for the host, but
                  # kdrv_apps.c needs esp_image_format.h to compile.
                  "$ENV{IDF_PATH}/components/bootloader_support/include"
-    REQUIRES unity esp_timer mbedtls kdrv_slot kdrv_net kdrv_kfw kdrv_display kdrv_jpeg kdrv_ppa kdrv_ir kdrv_st25r3916 kdrv_es8311 kdrv_exp_bus kdrv_station_i2c esp_app_format esp_rom khal_i2c khal_gpio khal_exp_port khal_pwm khal_clk khal_power qpc esp_partition
+    REQUIRES unity esp_timer mbedtls kdrv_slot kdrv_net kdrv_kfw kdrv_display kdrv_jpeg kdrv_ppa kdrv_ir kdrv_st25r3916 kdrv_es8311 kdrv_exp_bus kdrv_station_i2c esp_app_format esp_rom khal_i2c khal_gpio khal_exp_port khal_usb_port khal_pwm khal_clk khal_power qpc esp_partition
              esp_wifi esp_netif esp_event
     WHOLE_ARCHIVE)
 

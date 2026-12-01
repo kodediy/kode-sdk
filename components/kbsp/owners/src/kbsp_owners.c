@@ -49,6 +49,7 @@ static const char *const RES_NAMES[KBSP_RES_MAX] = {
     [KBSP_RES_HAPTIC]       = "haptic (AW86233)",
     [KBSP_RES_RFID]         = "rfid-lf",
     [KBSP_RES_EXP]          = "expansion header (J3)",
+    [KBSP_RES_USB_OTG]      = "USB OTG (USB-C or dock)",
 };
 
 bool kbsp_claim(kbsp_res_t res, const void *owner, const char *name)
