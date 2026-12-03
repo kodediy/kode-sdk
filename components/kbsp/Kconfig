@@ -11,3 +11,34 @@ menu "kbsp: the board's controllers"
             If unsure, say N.
 
 endmenu
+
+menu "kbsp: the app's data folder"
+    depends on KODEOS_BOOT_ROLE_APP
+
+    choice KBSP_APP_FILES_DEST
+        prompt "Files go to"
+        default KBSP_APP_FILES_DEST_AUTO
+        help
+            Where kodeOS writes the files of the project's data/ folder,
+            which `idf.py flash` sends with the app as one package. Without
+            a data/ folder, or with only hidden files in it, the app goes
+            alone and this changes nothing.
+
+        config KBSP_APP_FILES_DEST_AUTO
+            bool "Automatic"
+            help
+                The SD card when it takes them, the internal memory
+                otherwise.
+
+        config KBSP_APP_FILES_DEST_SD
+            bool "SD card"
+            help
+                The SD card alone.
+
+        config KBSP_APP_FILES_DEST_FLASH
+            bool "Internal memory"
+            help
+                The internal memory alone.
+    endchoice
+
+endmenu

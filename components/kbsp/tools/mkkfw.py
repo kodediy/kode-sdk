@@ -75,7 +75,9 @@ case (`--files sketch/data` finds `Data/` or `DATA/`), as the board's path
 word is; two folders whose names differ only in case are refused. With files
 the header's name is the image's project name, which `--name` may repeat and
 may not change, and it is at most NAME_WITH_FILES_MAX characters. The sizes
-are KFW_FL_* in kdrv_kfw.h.
+are KFW_FL_* in kdrv_kfw.h. With `--list` the packer prints the path of
+every file the folder would give, by the same rules, and writes nothing: a
+build system reads it to know what the package depends on.
 
 Every refusal is one line on stderr and exit status RC_REFUSED. A refusal an
 app's data folder can meet is worded for someone who knows only that folder:
@@ -320,6 +322,20 @@ def find_folder(path: str) -> str:
     return os.path.join(parent, found[0])
 
 
+def data_folder(path: str, what: str) -> str:
+    """Return find_folder(path), refusing a file where the folder should be.
+
+    `what` names the folder the data folder sits in, a sketch's or a
+    project's, in the refusal.
+    """
+    folder = find_folder(path)
+    if folder and not os.path.isdir(folder):
+        word = os.path.basename(folder)
+        raise ValueError(f"a file named {word} is in the {what} folder; "
+                         f"{word} must be a folder")
+    return folder
+
+
 def fat_collision(names: list) -> str:
     """Return the first two names FAT takes for one, as "a and b", or "".
 
@@ -455,6 +471,28 @@ def refuse(message) -> int:
     return RC_REFUSED
 
 
+def list_files(a) -> int:
+    """Print the files `--files` would pack, one path a line, in UTF-8.
+
+    Prints nothing when the folder is not there or holds only hidden
+    files. The bytes go out as UTF-8 whatever the console's encoding, so a
+    build system reads back the very paths it hands the packer later.
+    """
+    if a.files is None:
+        return refuse("--list needs --files")
+    try:
+        folder = data_folder(a.files, a.what)
+        found = []
+        if folder:
+            found = _collect(folder)
+    except ValueError as exc:
+        return refuse(exc)
+    out = "".join(f"{path}\n" for _, path in sorted(found))
+    sys.stdout.flush()
+    sys.stdout.buffer.write(out.encode("utf-8"))
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--target", required=True, choices=sorted(TARGETS),
@@ -481,12 +519,21 @@ def main() -> int:
     ap.add_argument("--what", default="project", choices=WHATS,
                     help="what the app is called in a refusal: an ESP-IDF "
                          "project (the default) or an Arduino sketch")
-    ap.add_argument("input", help="the .bin to wrap")
-    ap.add_argument("output", help="the .kfw to write")
+    ap.add_argument("--list", action="store_true",
+                    help="with --files: print the path of every file that "
+                         "would be packed, one a line in UTF-8, and write "
+                         "nothing")
+    ap.add_argument("input", nargs="?", help="the .bin to wrap")
+    ap.add_argument("output", nargs="?", help="the .kfw to write")
     a = ap.parse_args()
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
+
+    if a.list:
+        return list_files(a)
+    if a.input is None or a.output is None:
+        return refuse("an input image and an output file are needed")
 
     if os.path.realpath(a.output) == os.path.realpath(a.input):
         return refuse(f"{a.output} is the input image, the output must be "
@@ -548,13 +595,9 @@ def main() -> int:
     folder = a.files
     if a.files is not None:
         try:
-            folder = find_folder(a.files)
+            folder = data_folder(a.files, a.what)
         except ValueError as exc:
             return refuse(exc)
-        if folder and not os.path.isdir(folder):
-            word = os.path.basename(folder)
-            return refuse(f"a file named {word} is in the {a.what} folder; "
-                          f"{word} must be a folder")
     if folder or (a.files is not None and not a.bare_without_files):
         try:
             files = files_block(folder or a.files, DESTS[a.dest])

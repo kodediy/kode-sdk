@@ -286,6 +286,41 @@ class FilesBlockTest(unittest.TestCase):
         self.assertEqual(mkkfw.find_folder(str(self.tmp / "none")), "")
         self.assertEqual(mkkfw.find_folder(str(self.tmp / "no" / "data")), "")
 
+    def list_run(self, *args):
+        return subprocess.run([sys.executable, str(TOOLS / "mkkfw.py"), "--target", "app",
+                               "--list", *args], capture_output=True)
+
+    def test_list_prints_the_files_packed_and_writes_nothing(self):
+        self.put("b.txt")
+        self.put("sub/\u00f1.txt")
+        self.put(".DS_Store")
+        run = self.list_run("--files", str(self.data))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.decode("utf-8").splitlines(),
+                         [str(self.data / "b.txt"), str(self.data / "sub" / "\u00f1.txt")])
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["data"])
+
+    def test_list_prints_nothing_without_files_to_pack(self):
+        self.put(".DS_Store")
+        for folder in (self.data, self.tmp / "none"):
+            with self.subTest(folder=folder.name):
+                run = self.list_run("--files", str(folder))
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.stdout, b"")
+
+    def test_list_refuses_what_packing_refuses(self):
+        self.put("a/b/c.txt")
+        run = self.list_run("--files", str(self.data))
+        self.assertEqual(run.returncode, REFUSED)
+        self.assertIn(b"a/b", run.stderr)
+        self.assertEqual(self.list_run().returncode, REFUSED)
+
+    def test_without_list_an_input_and_an_output_are_needed(self):
+        run = subprocess.run([sys.executable, str(TOOLS / "mkkfw.py"), "--target", "app"],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, REFUSED)
+        self.assertEqual(len(run.stderr.strip().splitlines()), 1)
+
     def test_two_data_folders_differing_in_case_are_refused(self):
         with mock.patch.object(mkkfw.os, "listdir", return_value=["data", "Data", "x"]):
             with self.assertRaises(ValueError) as caught:
