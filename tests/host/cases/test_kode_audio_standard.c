@@ -889,9 +889,9 @@ TEST_CASE("a missing file, a folder and a bad path are refused with the file lay
     expect_refused("none.wav", "flash/none.wav: no such file");
     expect_refused("d", "flash/d: it is a folder");
     TEST_ASSERT_FALSE(kode_audio_play("/flash/a.wav"));
-    TEST_ASSERT_EQUAL_STRING("bad path '/flash/a.wav': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path '/flash/a.wav': start with sd/, flash/ or data/", kode_error());
     TEST_ASSERT_FALSE(kode_audio_play(NULL));
-    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/, flash/ or data/", kode_error());
     audio_done();
 }
 

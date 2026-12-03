@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "khal_once.h"
 #include "kode.h"
 #include "kode_sys.h"
 
@@ -134,5 +135,53 @@ bool kode_file_on_flash(const char *vol);
  * @return The phrase; never NULL.
  */
 const char *kode_file_why(kode_status_t rc);
+
+/* ---- data/: the app's own files folder (kode_file_data.c) ---- */
+
+/** @brief What the user types for the app's own folder. */
+#define KODE_FILE_DATA_NAME "data"
+
+/** @brief The lookup's one-shot; external so a host case can clear it. */
+extern khal_once_t kode_file_data_once;
+
+/**
+ * @brief Whether this build takes "data" as a path word.
+ * @return true in an app; false in kodeOS, where "data" is a bad path.
+ */
+bool kode_file_data_on(void);
+
+/**
+ * @brief The volume path of the app's files folder.
+ *
+ * The first call looks the folder up, the internal memory first, then the
+ * card; the answer is kept for the run, and two tasks at the first call get
+ * the same one. With no folder on either, the path is where the internal
+ * memory's would be: a read there finds nothing.
+ *
+ * @param out Receives the folder's volume path.
+ * @param cap Bytes of @p out; APPDATA_FOLDER_MAX holds any.
+ * @return true with @p out set; false with the task's error set when the
+ *         app's name names no folder, storage did not answer, or in kodeOS.
+ */
+bool kode_file_data_root(char *out, uint32_t cap);
+
+/**
+ * @brief Make the app's files folder if the lookup found none: on the card
+ *        when the card takes it, else on the internal memory.
+ *
+ * Called by a write on data, after kode_file_data_root(). The caller holds
+ * the files lock.
+ *
+ * @return true when the folder is there; false with the task's error set.
+ */
+bool kode_file_data_make(void);
+
+/**
+ * @brief Whether a volume path is the app's files folder itself.
+ * @param vol A volume path.
+ * @return true for the folder kode_file_data_root() names; false otherwise
+ *         and before the first lookup.
+ */
+bool kode_file_data_is_root(const char *vol);
 
 #endif /* KODE_FILE_H_ */

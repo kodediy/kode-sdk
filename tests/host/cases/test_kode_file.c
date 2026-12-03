@@ -26,10 +26,12 @@
 #include "kaos.h"
 #include "kbsp_owners.h"
 #include "kdrv_storage.h"
+#include "Mockkdrv_slot.h"
 #include "khal_system.h"
 #include "kode.h"
 #include "kode_entry.h"
 #include "kode_file.h"
+#include "khal_once.h"
 #include "kode_screen_priv.h"
 #include "kode_sys.h"
 #include "kode_sys_internal.h"
@@ -128,24 +130,24 @@ TEST_CASE("a path of the longest length is accepted whole", "[kode_file]")
 
 TEST_CASE("a path that is NULL or empty is refused", "[kode_file]")
 {
-    expect_refused(NULL, "bad path '(null)': start with sd/ or flash/");
-    expect_refused("", "bad path '': start with sd/ or flash/");
+    expect_refused(NULL, "bad path '(null)': start with sd/, flash/ or data/");
+    expect_refused("", "bad path '': start with sd/, flash/ or data/");
 }
 
 TEST_CASE("a path that starts with a slash is refused", "[kode_file]")
 {
-    expect_refused("/sd/a", "bad path '/sd/a': start with sd/ or flash/");
-    expect_refused("/", "bad path '/': start with sd/ or flash/");
-    expect_refused("/sdcard/a", "bad path '/sdcard/a': start with sd/ or flash/");
+    expect_refused("/sd/a", "bad path '/sd/a': start with sd/, flash/ or data/");
+    expect_refused("/", "bad path '/': start with sd/, flash/ or data/");
+    expect_refused("/sdcard/a", "bad path '/sdcard/a': start with sd/, flash/ or data/");
 }
 
 TEST_CASE("another volume, or a name that only starts like one, is refused", "[kode_file]")
 {
-    expect_refused("usb/a", "bad path 'usb/a': start with sd/ or flash/");
-    expect_refused("sdx/a", "bad path 'sdx/a': start with sd/ or flash/");
-    expect_refused("flashy", "bad path 'flashy': start with sd/ or flash/");
-    expect_refused("s", "bad path 's': start with sd/ or flash/");
-    expect_refused("a.txt", "bad path 'a.txt': start with sd/ or flash/");
+    expect_refused("usb/a", "bad path 'usb/a': start with sd/, flash/ or data/");
+    expect_refused("sdx/a", "bad path 'sdx/a': start with sd/, flash/ or data/");
+    expect_refused("flashy", "bad path 'flashy': start with sd/, flash/ or data/");
+    expect_refused("s", "bad path 's': start with sd/, flash/ or data/");
+    expect_refused("a.txt", "bad path 'a.txt': start with sd/, flash/ or data/");
 }
 
 TEST_CASE("an empty part, a dot or a double dot is refused", "[kode_file]")
@@ -729,13 +731,13 @@ TEST_CASE("a bad path is refused by the read and the write alike", "[kode_file]"
 
     file_fresh();
     TEST_ASSERT_EQUAL_STRING("", kode_file_read("usb/a"));
-    TEST_ASSERT_EQUAL_STRING("bad path 'usb/a': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path 'usb/a': start with sd/, flash/ or data/", kode_error());
     TEST_ASSERT_NULL(kode_file_read_bytes("/sd/a", &len));
     TEST_ASSERT_EQUAL_UINT32(0U, len);
     TEST_ASSERT_FALSE(kode_file_write("sd/../a", "x"));
     TEST_ASSERT_EQUAL_STRING("bad path 'sd/../a': no empty, '.' or '..' part", kode_error());
     TEST_ASSERT_FALSE(kode_file_append(NULL, "x"));
-    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/, flash/ or data/", kode_error());
     file_no_settle();
 }
 
@@ -1161,10 +1163,10 @@ TEST_CASE("a read at an offset of nothing, of a folder or by a bad path is refus
     got = UINT32_MAX;
     TEST_ASSERT_FALSE(kode_file_read_at("usb/a", 0U, buf, TEST_PAST_ASK, &got));
     TEST_ASSERT_EQUAL_UINT32(0U, got);
-    TEST_ASSERT_EQUAL_STRING("bad path 'usb/a': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path 'usb/a': start with sd/, flash/ or data/", kode_error());
 
     TEST_ASSERT_FALSE(kode_file_read_at(NULL, 0U, buf, TEST_PAST_ASK, &got));
-    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/, flash/ or data/", kode_error());
 
     TEST_ASSERT_FALSE(kode_file_read_at("sd/../a", 0U, buf, TEST_PAST_ASK, &got));
     TEST_ASSERT_EQUAL_STRING("bad path 'sd/../a': no empty, '.' or '..' part", kode_error());
@@ -1192,7 +1194,7 @@ TEST_CASE("a read at an offset with no buffer or no count is refused", "[kode_fi
 
     /* A bad path is the error that wins over a missing buffer or count. */
     TEST_ASSERT_FALSE(kode_file_read_at("usb/a", 0U, NULL, TEST_PAST_ASK, NULL));
-    TEST_ASSERT_EQUAL_STRING("bad path 'usb/a': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path 'usb/a': start with sd/, flash/ or data/", kode_error());
     free(buf);
     file_no_settle();
 }
@@ -1295,7 +1297,7 @@ TEST_CASE("a write of bytes with no data is refused, whatever the length", "[kod
     TEST_ASSERT_FALSE(kode_file_write_bytes("sd/../k.bin", NULL, 0U));
     TEST_ASSERT_EQUAL_STRING("bad path 'sd/../k.bin': no empty, '.' or '..' part", kode_error());
     TEST_ASSERT_FALSE(kode_file_append_bytes(NULL, data, sizeof(data)));
-    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/, flash/ or data/", kode_error());
     file_no_settle();
 }
 
@@ -2228,10 +2230,10 @@ TEST_CASE("the status of a bad path is nothing and an error", "[kode_file]")
     file_fresh();
     st = kode_file_status("usb/a");
     TEST_ASSERT_FALSE(st.exists);
-    TEST_ASSERT_EQUAL_STRING("bad path 'usb/a': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path 'usb/a': start with sd/, flash/ or data/", kode_error());
     st = kode_file_status(NULL);
     TEST_ASSERT_FALSE(st.exists);
-    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/, flash/ or data/", kode_error());
     file_no_settle();
 }
 
@@ -2262,7 +2264,7 @@ TEST_CASE("exists is true for a file and a folder and false for nothing", "[kode
     TEST_ASSERT_EQUAL_STRING("", kode_error());
 
     TEST_ASSERT_FALSE(kode_file_exists("/flash/a.txt"));
-    TEST_ASSERT_EQUAL_STRING("bad path '/flash/a.txt': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path '/flash/a.txt': start with sd/, flash/ or data/", kode_error());
     file_no_settle();
 }
 
@@ -2343,10 +2345,10 @@ TEST_CASE("the space of a path inside a volume, of another name or of nothing is
     TEST_ASSERT_FALSE(kode_file_space("flash/dir", &total, &free_bytes));
     TEST_ASSERT_EQUAL_STRING("'flash/dir' is a path, not a volume: sd or flash", kode_error());
     TEST_ASSERT_FALSE(kode_file_space("usb", &total, &free_bytes));
-    TEST_ASSERT_EQUAL_STRING("bad path 'usb': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path 'usb': start with sd/, flash/ or data/", kode_error());
     TEST_ASSERT_FALSE(kode_file_space("/storage", &total, &free_bytes));
     TEST_ASSERT_FALSE(kode_file_space(NULL, &total, &free_bytes));
-    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/, flash/ or data/", kode_error());
     TEST_ASSERT_TRUE(0ULL == total);
     TEST_ASSERT_TRUE(0ULL == free_bytes);
     TEST_ASSERT_EQUAL_UINT32(0U, (uint32_t)uxQueueMessagesWaiting(AO_Storage->eQueue));
@@ -2879,7 +2881,7 @@ TEST_CASE("the list of a file or of nothing is empty and says why", "[kode_file]
     list = kode_file_list("usb");
     TEST_ASSERT_NOT_NULL(list);
     TEST_ASSERT_EQUAL_UINT32(0U, list->count);
-    TEST_ASSERT_EQUAL_STRING("bad path 'usb': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path 'usb': start with sd/, flash/ or data/", kode_error());
 
     list = kode_file_list(NULL);
     TEST_ASSERT_NOT_NULL(list);
@@ -3021,7 +3023,7 @@ TEST_CASE("deleting nothing says there is no such file", "[kode_file]")
     TEST_ASSERT_FALSE(kode_file_delete("flash/nope"));
     TEST_ASSERT_EQUAL_STRING("flash/nope: no such file", kode_error());
     TEST_ASSERT_FALSE(kode_file_delete("usb/a"));
-    TEST_ASSERT_EQUAL_STRING("bad path 'usb/a': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path 'usb/a': start with sd/, flash/ or data/", kode_error());
     TEST_ASSERT_FALSE(kode_file_delete(NULL));
     file_no_settle();
 }
@@ -3128,7 +3130,7 @@ TEST_CASE("a folder with a bad path is refused", "[kode_file]")
     TEST_ASSERT_FALSE(kode_file_create_folder("sd/../x"));
     TEST_ASSERT_EQUAL_STRING("bad path 'sd/../x': no empty, '.' or '..' part", kode_error());
     TEST_ASSERT_FALSE(kode_file_create_folder(NULL));
-    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/, flash/ or data/", kode_error());
     file_no_settle();
 }
 
@@ -3306,7 +3308,7 @@ TEST_CASE("renaming nothing says there is no such file", "[kode_file]")
     TEST_ASSERT_FALSE(kode_file_rename("flash/nope", "x"));
     TEST_ASSERT_EQUAL_STRING("flash/nope: no such file", kode_error());
     TEST_ASSERT_FALSE(kode_file_rename("usb/a", "x"));
-    TEST_ASSERT_EQUAL_STRING("bad path 'usb/a': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path 'usb/a': start with sd/, flash/ or data/", kode_error());
     TEST_ASSERT_FALSE(kode_file_rename(NULL, "x"));
     TEST_ASSERT_EQUAL_UINT32(0U, kode_sys_time_ms());
     file_no_settle();
@@ -3493,9 +3495,9 @@ TEST_CASE("moving nothing, or by a bad path, fails with the reason", "[kode_file
     TEST_ASSERT_FALSE(kode_file_move("flash/nope", "flash/x"));
     TEST_ASSERT_EQUAL_STRING("flash/nope: no such file", kode_error());
     TEST_ASSERT_FALSE(kode_file_move("usb/a", "flash/x"));
-    TEST_ASSERT_EQUAL_STRING("bad path 'usb/a': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path 'usb/a': start with sd/, flash/ or data/", kode_error());
     TEST_ASSERT_FALSE(kode_file_move("flash/a", NULL));
-    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/, flash/ or data/", kode_error());
     TEST_ASSERT_FALSE(kode_file_move(NULL, "flash/a"));
     file_no_settle();
 }
@@ -3889,4 +3891,318 @@ TEST_CASE("a name that is not UTF-8 is refused before the volume is asked", "[ko
     TEST_ASSERT_EQUAL_STRING("bad name 'caf\xE9.txt': not UTF-8", kode_error());
     TEST_ASSERT_EQUAL_STRING("x", kode_file_read("flash/cafe.txt"));
     file_no_settle();
+}
+
+/* ---- data/: the app's own files folder ------------------------------------ */
+
+/** @brief The project the running app has in the data cases. */
+#define TEST_DATA_PROJECT "demo"
+
+/** @brief The longest project name a folder takes: 31 characters. */
+#define TEST_DATA_PROJECT_LONG "abcdefghijklmnopqrstuvwxyz01234"
+
+/** @brief Bytes of a typed data path's prefix, "data/". */
+#define TEST_DATA_PREFIX_LEN 5U
+
+/** @brief The card's files folder of TEST_DATA_PROJECT, as a volume path. */
+#define TEST_DATA_SD "/sdcard" APPFILES_TREE "/" TEST_DATA_PROJECT
+
+/** @brief The internal memory's files folder of TEST_DATA_PROJECT. */
+#define TEST_DATA_FS "/storage" APPFILES_TREE "/" TEST_DATA_PROJECT
+
+/** @brief The project kdrv_running_desc() names in the next lookup. */
+static const char *s_data_project = TEST_DATA_PROJECT;
+
+/** @brief kdrv_running_desc() for the data cases: names s_data_project. */
+static kode_status_t data_running_desc(kdrv_slot_desc_t *out, int calls)
+{
+    (void)calls;
+    (void)memset(out, 0, sizeof(*out));
+    (void)snprintf(out->project, sizeof(out->project), "%s", s_data_project);
+    return KODE_OK;
+}
+
+/** @brief A clean files layer, the app named @p project, its folder not looked up yet. */
+static void data_fresh(const char *project)
+{
+    file_fresh();
+    Mockkdrv_slot_Init();
+    s_data_project = project;
+    kdrv_running_desc_StubWithCallback(&data_running_desc);
+    atomic_store(&kode_file_data_once.state, KHAL_ONCE_IDLE);
+}
+
+/** @brief The end of a data case. */
+static void data_end(void)
+{
+    file_no_settle();
+    fake_time_delay_hook(NULL);
+    Mockkdrv_slot_Destroy();
+}
+
+/** @brief Put a file @p name in @p project's files folder on the card or inside. */
+static void data_put(bool on_card, const char *project, const char *name, const char *body)
+{
+    char rel[TEST_HOST_PATH];
+
+    /* The tree's path without its leading "/": the fakes take paths within their directory. */
+    (void)snprintf(rel, sizeof(rel), "%s/%s/%s", &APPFILES_TREE[1], project, name);
+    if ( on_card )
+    {
+        fake_media_put_sd_path(rel, body, strlen(body));
+    }
+    else
+    {
+        fake_media_put_fs_path(rel, body, strlen(body));
+    }
+}
+
+/** @brief The size of @p name in TEST_DATA_PROJECT's files folder; UINT32_MAX when it is not there. */
+static uint32_t data_size(bool on_card, const char *name)
+{
+    char        dir[TEST_HOST_PATH];
+    const char *medium = fake_media_fs_dir();
+
+    if ( on_card )
+    {
+        medium = fake_media_sd_dir();
+    }
+    (void)snprintf(dir, sizeof(dir), "%s%s/%s", medium, APPFILES_TREE, TEST_DATA_PROJECT);
+    return host_size(dir, name);
+}
+
+TEST_CASE("a path on data becomes a path under the app's files folder on the card", "[kode_file]")
+{
+    data_fresh(TEST_DATA_PROJECT);
+    data_put(true, TEST_DATA_PROJECT, "seed.txt", "s");
+    expect_path("data/x.txt", TEST_DATA_SD "/x.txt");
+    expect_path("data/dir/y.bin", TEST_DATA_SD "/dir/y.bin");
+    expect_path("data", TEST_DATA_SD);
+    expect_path("data/", TEST_DATA_SD);
+    data_end();
+}
+
+TEST_CASE("with no folder on the card it is the internal memory's", "[kode_file]")
+{
+    data_fresh(TEST_DATA_PROJECT);
+    data_put(false, TEST_DATA_PROJECT, "seed.txt", "s");
+    expect_path("data/x.txt", TEST_DATA_FS "/x.txt");
+    TEST_ASSERT_EQUAL_STRING("s", kode_file_read("data/seed.txt"));
+    data_end();
+}
+
+TEST_CASE("a folder on both media is the internal memory's", "[kode_file]")
+{
+    data_fresh(TEST_DATA_PROJECT);
+    data_put(true, TEST_DATA_PROJECT, "seed.txt", "card");
+    data_put(false, TEST_DATA_PROJECT, "seed.txt", "inside");
+    expect_path("data/seed.txt", TEST_DATA_FS "/seed.txt");
+    TEST_ASSERT_EQUAL_STRING("inside", kode_file_read("data/seed.txt"));
+    data_end();
+}
+
+TEST_CASE("with no folder anywhere a read says the file is not there", "[kode_file]")
+{
+    data_fresh(TEST_DATA_PROJECT);
+    TEST_ASSERT_EQUAL_STRING("", kode_file_read("data/x.txt"));
+    TEST_ASSERT_EQUAL_STRING("data/x.txt: no such file", kode_error());
+    TEST_ASSERT_FALSE(kode_file_exists("data/x.txt"));
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    /* Nothing was made on either medium. */
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_sd_dir(), ".kode"));
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(), ".kode"));
+    data_end();
+}
+
+TEST_CASE("DATA and Data are the same word", "[kode_file]")
+{
+    data_fresh(TEST_DATA_PROJECT);
+    data_put(true, TEST_DATA_PROJECT, "seed.txt", "s");
+    expect_path("DATA/x.txt", TEST_DATA_SD "/x.txt");
+    expect_path("Data/x.txt", TEST_DATA_SD "/x.txt");
+    expect_path("dAtA", TEST_DATA_SD);
+    expect_refused("datas/x", "bad path 'datas/x': start with sd/, flash/ or data/");
+    expect_refused("dat", "bad path 'dat': start with sd/, flash/ or data/");
+    data_end();
+}
+
+/** @brief A data path of @p chars characters: "data/" and 'a's. */
+static void data_long_path(char *out, uint32_t chars)
+{
+    (void)memset(out, 'a', chars);
+    (void)memcpy(out, "data/", TEST_DATA_PREFIX_LEN);
+    out[chars] = '\0';
+}
+
+TEST_CASE("the longest data path accepted fits the extended layer's buffer", "[kode_file]")
+{
+    char user[TEST_LONG_BYTES];
+    char out[TEST_OUT_BYTES];
+
+    /* The longest folder there is: the internal memory's, for a name of 31. */
+    data_fresh(TEST_DATA_PROJECT_LONG);
+    data_put(false, TEST_DATA_PROJECT_LONG, "seed.txt", "s");
+    data_long_path(user, KODE_FILE_DATA_PATH_MAX - 1U);
+    TEST_ASSERT_TRUE_MESSAGE(kode_file_write_path(user, out, sizeof(out)), kode_error());
+    TEST_ASSERT_EQUAL_UINT32(APPDATA_FOLDER_MAX - 1U + (KODE_FILE_DATA_PATH_MAX - 1U) - (TEST_DATA_PREFIX_LEN - 1U),
+                             (uint32_t)strlen(out));
+    /* The whole-file write's copy fits too. */
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(TEST_OUT_BYTES, (uint32_t)(strlen(out) + sizeof(".tmp")));
+    data_end();
+}
+
+TEST_CASE("one character more is too long", "[kode_file]")
+{
+    char user[TEST_LONG_BYTES];
+    char want[TEST_LONG_BYTES + 32U];
+
+    data_fresh(TEST_DATA_PROJECT_LONG);
+    data_put(false, TEST_DATA_PROJECT_LONG, "seed.txt", "s");
+    data_long_path(user, KODE_FILE_DATA_PATH_MAX);
+    (void)snprintf(want, sizeof(want), "path '%s' is too long", user);
+    expect_refused(user, want);
+    /* A rename cannot make one either. */
+    TEST_ASSERT_TRUE_MESSAGE(kode_file_write("data/short.txt", "x"), kode_error());
+    (void)snprintf(want, sizeof(want), "bad name '%s': the path would be too long",
+                   &user[TEST_DATA_PREFIX_LEN]);
+    TEST_ASSERT_FALSE(kode_file_rename("data/short.txt", &user[TEST_DATA_PREFIX_LEN]));
+    TEST_ASSERT_EQUAL_STRING(want, kode_error());
+    TEST_ASSERT_EQUAL_STRING("x", kode_file_read("data/short.txt"));
+    data_end();
+}
+
+TEST_CASE("a write into data lands in the folder", "[kode_file]")
+{
+    data_fresh(TEST_DATA_PROJECT);
+    data_put(true, TEST_DATA_PROJECT, "seed.txt", "s");
+    TEST_ASSERT_TRUE_MESSAGE(kode_file_write("data/w.txt", "hello"), kode_error());
+    TEST_ASSERT_EQUAL_UINT32(5U, data_size(true, "w.txt"));
+    TEST_ASSERT_TRUE_MESSAGE(kode_file_append("data/w.txt", "!"), kode_error());
+    TEST_ASSERT_EQUAL_STRING("hello!", kode_file_read("data/w.txt"));
+    TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, data_size(false, "w.txt"));
+    data_end();
+}
+
+TEST_CASE("the first write with no folder makes it on the card, or inside with no card", "[kode_file]")
+{
+    data_fresh(TEST_DATA_PROJECT);
+    TEST_ASSERT_TRUE_MESSAGE(kode_file_write("data/a.txt", "card"), kode_error());
+    TEST_ASSERT_EQUAL_UINT32(4U, data_size(true, "a.txt"));
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(), ".kode"));
+    TEST_ASSERT_EQUAL_STRING("card", kode_file_read("data/a.txt"));
+    data_end();
+
+    data_fresh(TEST_DATA_PROJECT);
+    fake_media_set_sd_present(false);
+    TEST_ASSERT_TRUE_MESSAGE(kode_file_append("data/b.txt", "inside"), kode_error());
+    TEST_ASSERT_EQUAL_UINT32(6U, data_size(false, "b.txt"));
+    TEST_ASSERT_EQUAL_STRING("inside", kode_file_read("data/b.txt"));
+    fake_media_set_sd_present(true);
+    data_end();
+}
+
+/** @brief The second task's own data path, and what it got. */
+static char s_data_second_out[TEST_OUT_BYTES];
+
+/** @brief Whether the second task's path call succeeded. */
+static atomic_bool s_data_second_ok;
+
+/** @brief Given by the second task when its call returned. */
+static SemaphoreHandle_t s_data_second_done;
+
+/** @brief Polls the second task made while the first looked the folder up. */
+static volatile uint32_t s_data_polls;
+
+/** @brief The second task's sleep in the one-shot: really yield, and count it. */
+static void data_second_sleeps(void)
+{
+    ++s_data_polls;
+    fake_time_delay_hook(&data_second_sleeps);
+    vTaskDelay(TEST_RACE_POLL_TICKS);
+}
+
+/** @brief The second task: one data path, while the first task looks the folder up. */
+static void data_second(void *arg)
+{
+    (void)arg;
+    atomic_store(&s_data_second_ok, kode_file_path("data/b.txt", s_data_second_out,
+                                                   sizeof(s_data_second_out)));
+    (void)xSemaphoreGive(s_data_second_done);
+    vTaskDelete(NULL);
+}
+
+/** @brief Start the second task inside the first task's first round trip. */
+static bool data_let_second_in(void)
+{
+    fake_time_delay_hook(&data_second_sleeps);
+    return khal_task_start(&data_second, "t_data", TEST_STACK_BYTES, TEST_PRIO, NULL) == KODE_OK;
+}
+
+TEST_CASE("the folder is looked up once for two tasks", "[kode_file]")
+{
+    char     out[TEST_OUT_BYTES];
+    uint32_t alone;
+
+    /* What one task's lookup costs in round trips. */
+    data_fresh(TEST_DATA_PROJECT);
+    data_put(true, TEST_DATA_PROJECT, "seed.txt", "s");
+    s_waits     = 0U;
+    s_change_at = 0U;
+    s_change    = NULL;
+    fake_sem_wait_hook(&file_change_hook);
+    TEST_ASSERT_TRUE_MESSAGE(kode_file_path("data/a.txt", out, sizeof(out)), kode_error());
+    alone = s_waits;
+    TEST_ASSERT_GREATER_THAN_UINT32(0U, alone);
+    /* Kept: a second path asks nothing. */
+    TEST_ASSERT_TRUE(kode_file_path("data/c.txt", out, sizeof(out)));
+    TEST_ASSERT_EQUAL_UINT32(alone, s_waits);
+    data_end();
+
+    /* Two tasks: the second asks while the first is inside its lookup. */
+    data_fresh(TEST_DATA_PROJECT);
+    data_put(true, TEST_DATA_PROJECT, "seed.txt", "s");
+    s_data_second_done = xSemaphoreCreateBinary();
+    s_data_polls       = 0U;
+    atomic_store(&s_data_second_ok, false);
+    s_waits     = 0U;
+    s_change_at = 1U;
+    s_change    = &data_let_second_in;
+    s_change_ok = false;
+    fake_sem_wait_hook(&file_change_hook);
+    TEST_ASSERT_TRUE_MESSAGE(kode_file_path("data/a.txt", out, sizeof(out)), kode_error());
+    TEST_ASSERT_TRUE(s_change_ok);
+    TEST_ASSERT_EQUAL_INT(pdTRUE, xSemaphoreTake(s_data_second_done, pdMS_TO_TICKS(TEST_WAIT_MS)));
+    vSemaphoreDelete(s_data_second_done);
+    TEST_ASSERT_EQUAL_STRING(TEST_DATA_SD "/a.txt", out);
+    TEST_ASSERT_TRUE(atomic_load(&s_data_second_ok));
+    TEST_ASSERT_EQUAL_STRING(TEST_DATA_SD "/b.txt", s_data_second_out);
+    TEST_ASSERT_EQUAL_UINT32(alone, s_waits);
+    data_end();
+}
+
+TEST_CASE("data itself is neither deleted nor renamed", "[kode_file]")
+{
+    data_fresh(TEST_DATA_PROJECT);
+    data_put(true, TEST_DATA_PROJECT, "seed.txt", "s");
+    TEST_ASSERT_TRUE(kode_file_delete("data/seed.txt"));
+    TEST_ASSERT_FALSE(kode_file_delete("data"));
+    TEST_ASSERT_EQUAL_STRING("data: a volume cannot be deleted", kode_error());
+    TEST_ASSERT_FALSE(kode_file_rename("data/", "other"));
+    TEST_ASSERT_EQUAL_STRING("data/: a volume cannot be renamed", kode_error());
+    TEST_ASSERT_TRUE(kode_file_exists("data"));
+    data_end();
+}
+
+TEST_CASE("sd and flash paths are as before", "[kode_file]")
+{
+    data_fresh(TEST_DATA_PROJECT);
+    data_put(true, TEST_DATA_PROJECT, "seed.txt", "s");
+    expect_path("data/x", TEST_DATA_SD "/x");
+    expect_path("sd/a.txt", "/sdcard/a.txt");
+    expect_path("flash/dir/y.bin", "/storage/dir/y.bin");
+    expect_path("sd", "/sdcard");
+    expect_path("flash", "/storage");
+    TEST_ASSERT_TRUE(kode_file_write("flash/h.txt", "hello"));
+    TEST_ASSERT_EQUAL_STRING("hello", kode_file_read("flash/h.txt"));
+    data_end();
 }

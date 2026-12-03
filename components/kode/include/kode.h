@@ -528,17 +528,28 @@ bool kode_led_toggle(void);
 /* ---- Files ---- */
 
 /*
- * Paths: "sd" or "flash", then nothing or "/" and the rest: "sd/log.txt",
- * "flash/data/a.csv". Any case for the volume; no leading "/", no empty, "."
- * or ".." part, no name FAT does not take (a control character or one of
- * " * : < > ? | \ in it, or only dots and spaces). A bad path fails at once
- * and kode_error() names it. Names are UTF-8, in a path and in a listing,
- * and a path that is not well-formed UTF-8 is a bad path; a computer reads
- * the same names off the card. A file call waits for another task's file
- * call to finish.
+ * Paths: "sd", "flash" or "data", then nothing or "/" and the rest:
+ * "sd/log.txt", "flash/logs/a.csv", "data/level1.json". Any case for the
+ * first word; no leading "/", no empty, "." or ".." part, no name FAT does
+ * not take (a control character or one of " * : < > ? | \ in it, or only dots
+ * and spaces). A bad path fails at once and kode_error() names it. Names are
+ * UTF-8, in a path and in a listing, and a path that is not well-formed UTF-8
+ * is a bad path; a computer reads the same names off the card. A file call
+ * waits for another task's file call to finish.
+ *
+ * "data" is the app's own folder, on the card or on the internal memory, read
+ * and written like the other two. The app's package may bring files into it;
+ * an install replaces the files it brings and leaves the rest. With no folder
+ * yet, a read finds nothing and makes nothing, and the first write makes the
+ * folder on the card when the card takes it, else on the internal memory. A
+ * folder on both is the internal memory's. Where the folder is, is looked up
+ * once a run. "data" itself is neither deleted nor renamed. A path on data
+ * takes at most KODE_FILE_DATA_PATH_MAX bytes. kodeOS itself has no data
+ * folder.
  */
 
 #define KODE_FILE_PATH_MAX 91U      /**< Bytes of a path, NUL included. */
+#define KODE_FILE_DATA_PATH_MAX 40U /**< Bytes of a path on data, NUL included: room for the app's folder and ".tmp". */
 #define KODE_FILE_WRITE_PATH_MAX 87U /**< Bytes of a path a whole-file write takes, NUL included: room for ".tmp". */
 #define KODE_FILE_NAME_MAX 96U      /**< Bytes of one name in a listing, NUL included. */
 #define KODE_FILE_LIST_MAX 24U      /**< Entries one listing carries. */

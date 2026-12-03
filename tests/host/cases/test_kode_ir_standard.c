@@ -1456,7 +1456,7 @@ TEST_CASE("a start with a bad path fails and starts nothing", "[kode_ir_capture]
 {
     world_fresh();
     TEST_ASSERT_FALSE(kode_ir_capture_start("usb/x"));
-    TEST_ASSERT_EQUAL_STRING("bad path 'usb/x': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path 'usb/x': start with sd/, flash/ or data/", kode_error());
     TEST_ASSERT_FALSE(kode_ir_capturing());
     TEST_ASSERT_FALSE(kode_ir_capture_start(NULL));
     TEST_ASSERT_FALSE(kode_ir_capturing());
