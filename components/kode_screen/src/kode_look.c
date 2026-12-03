@@ -648,3 +648,55 @@ uint32_t kode_look_percent(int32_t min, int32_t max, int32_t v)
 
     return (uint32_t)((along * (int64_t)KODE_LOOK_PERCENT_FULL) / range);
 }
+
+void kode_look_list(kode_look_mode_t mode, int32_t room, kode_look_list_t *out)
+{
+    out->gap        = KODE_LOOK_LIST_GAP;
+    out->inset_l    = KODE_LOOK_LIST_INSET_L;
+    out->inset_r    = KODE_LOOK_LIST_INSET_R;
+    out->fade       = 0;
+    out->chevron_at = 0;
+    out->big        = false;
+    out->stepper    = false;
+    out->row_h      = KODE_LOOK_LINE_ROW_H;
+    if ( KODE_LOOK_ONE == mode )
+    {
+        out->row_h = KODE_LOOK_LIST_ONE_ROW;
+        out->fade  = KODE_LOOK_LIST_FADE;
+        out->big   = true;
+        out->h     = room;
+    }
+    else if ( KODE_LOOK_FEW == mode )
+    {
+        out->h = (KODE_LOOK_LIST_FEW_SHOWN * KODE_LOOK_LINE_ROW_H)
+                 + ((KODE_LOOK_LIST_FEW_SHOWN - 1) * KODE_LOOK_LIST_GAP);
+    }
+    else
+    {
+        /* rows, a screen with a canvas or an image, and a placed list */
+        out->inset_l    = 0;
+        out->inset_r    = 0;
+        out->chevron_at = KODE_LOOK_LIST_CHEVRON;
+        out->stepper    = true;
+        out->h          = KODE_LOOK_LINE_ROW_H;
+    }
+}
+
+int32_t kode_look_list_step(int32_t chosen, uint32_t rows, int32_t dir)
+{
+    int32_t next = -1;
+
+    if ( 0U == rows )
+    {
+        /* nothing to step to */
+    }
+    else if ( 0 > chosen )
+    {
+        next = 0;
+    }
+    else
+    {
+        next = kode_look_value_clamp(0, (int32_t)rows - 1, chosen + dir);
+    }
+    return next;
+}

@@ -714,3 +714,50 @@ TEST_CASE("a value's per cent of its range is whole, and right at both ends of a
     TEST_ASSERT_EQUAL_UINT32(100U, kode_look_percent(INT32_MIN, INT32_MAX, INT32_MAX));
     TEST_ASSERT_EQUAL_UINT32(49U, kode_look_percent(INT32_MIN, INT32_MAX, -1));
 }
+
+TEST_CASE("a list fills the body alone, shows three rows among few and is one stepping row among many", "[kode_look]")
+{
+    kode_look_list_t li;
+
+    kode_look_list(KODE_LOOK_ONE, 382, &li);
+    TEST_ASSERT_EQUAL_INT32(382, li.h);
+    TEST_ASSERT_EQUAL_INT32(64, li.row_h);
+    TEST_ASSERT_EQUAL_INT32(8, li.gap);
+    TEST_ASSERT_EQUAL_INT32(8, li.inset_l);
+    TEST_ASSERT_EQUAL_INT32(16, li.inset_r);
+    TEST_ASSERT_EQUAL_INT32(40, li.fade);
+    TEST_ASSERT_TRUE(li.big);
+    TEST_ASSERT_FALSE(li.stepper);
+    kode_look_list(KODE_LOOK_ONE, 422, &li);
+    TEST_ASSERT_EQUAL_INT32(422, li.h);
+
+    kode_look_list(KODE_LOOK_FEW, 382, &li);
+    TEST_ASSERT_EQUAL_INT32(184, li.h);
+    TEST_ASSERT_EQUAL_INT32(56, li.row_h);
+    TEST_ASSERT_EQUAL_INT32(8, li.gap);
+    TEST_ASSERT_FALSE(li.big);
+    TEST_ASSERT_FALSE(li.stepper);
+
+    kode_look_list(KODE_LOOK_MANY, 382, &li);
+    TEST_ASSERT_EQUAL_INT32(56, li.h);
+    TEST_ASSERT_EQUAL_INT32(56, li.row_h);
+    TEST_ASSERT_EQUAL_INT32(30, li.chevron_at);
+    TEST_ASSERT_TRUE(li.stepper);
+
+    kode_look_list_t plain;
+
+    kode_look_list(KODE_LOOK_PLAIN, 382, &plain);
+    TEST_ASSERT_EQUAL_INT32(li.h, plain.h);
+    TEST_ASSERT_TRUE(plain.stepper);
+}
+
+TEST_CASE("a list's chevrons step its chosen row and stop at either end", "[kode_look]")
+{
+    TEST_ASSERT_EQUAL_INT32(0, kode_look_list_step(-1, 4, 1));
+    TEST_ASSERT_EQUAL_INT32(0, kode_look_list_step(-1, 4, -1));
+    TEST_ASSERT_EQUAL_INT32(2, kode_look_list_step(1, 4, 1));
+    TEST_ASSERT_EQUAL_INT32(0, kode_look_list_step(1, 4, -1));
+    TEST_ASSERT_EQUAL_INT32(3, kode_look_list_step(3, 4, 1));
+    TEST_ASSERT_EQUAL_INT32(0, kode_look_list_step(0, 4, -1));
+    TEST_ASSERT_EQUAL_INT32(-1, kode_look_list_step(-1, 0, 1));
+}

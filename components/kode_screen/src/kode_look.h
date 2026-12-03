@@ -314,6 +314,52 @@ void kode_look_progress(kode_look_mode_t mode, kode_look_progress_t *out);
  */
 uint32_t kode_look_percent(int32_t min, int32_t max, int32_t v);
 
+/* ---- A list, px ---- */
+
+#define KODE_LOOK_LIST_ONE_ROW   64  /**< Alone: a row; its corners are half of it.               */
+#define KODE_LOOK_LIST_FEW_SHOWN 3   /**< Among two or three: the rows in view.                   */
+#define KODE_LOOK_LIST_GAP       8   /**< Between two rows.                                       */
+#define KODE_LOOK_LIST_INSET_L   8   /**< From the body's left edge to the rows.                  */
+#define KODE_LOOK_LIST_INSET_R   16  /**< From the rows to the body's right edge, the scrollbar's room. */
+#define KODE_LOOK_LIST_FADE      40  /**< Alone: the foot of the list that fades to black.         */
+#define KODE_LOOK_LIST_CHEVRON   30  /**< Among many: from either end of the row to its chevron's middle. */
+
+/** @brief How a list is drawn in a mode. */
+typedef struct {
+    int32_t h;           /**< The widget's height.                                       */
+    int32_t row_h;       /**< A row's height; its corners are half of it.                 */
+    int32_t gap;         /**< Between two rows.                                          */
+    int32_t inset_l;     /**< From the widget's left edge to the rows.                   */
+    int32_t inset_r;     /**< From the rows to its right edge.                           */
+    int32_t fade;        /**< Alone: the foot that fades to black; 0 otherwise.          */
+    int32_t chevron_at;  /**< Stepping: from either end to its chevron's middle; 0 otherwise. */
+    bool    big;         /**< The rows' text in the title face; else the name face.      */
+    bool    stepper;     /**< One row: the chosen row's text between two chevrons.       */
+} kode_look_list_t;
+
+/**
+ * @brief How a list is drawn in a mode.
+ *
+ * Alone it fills the body; among two or three it shows three rows of one
+ * line; a screen with a canvas or an image, and a placed list, draw it as
+ * one stepping row, as among many.
+ *
+ * @param mode The screen's mode.
+ * @param room The body's height, px: what a list alone fills.
+ * @param out  Its room and its parts.
+ */
+void kode_look_list(kode_look_mode_t mode, int32_t room, kode_look_list_t *out);
+
+/**
+ * @brief The row a list's chevron steps to.
+ * @param chosen The chosen row, -1 for none.
+ * @param rows   The list's rows.
+ * @param dir    1 for the next row, -1 for the one before.
+ * @return The row stepped to, held among the rows; the first when none was
+ *         chosen; -1 for a list with no rows.
+ */
+int32_t kode_look_list_step(int32_t chosen, uint32_t rows, int32_t dir);
+
 /** @brief Half the range of a time in microseconds cut to 32 bits: a difference past it is a time before, not after. */
 #define KODE_LOOK_TIME_HALF 0x80000000U
 

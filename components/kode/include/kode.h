@@ -3007,6 +3007,7 @@ bool kode_touch_read(int16_t *x, int16_t *y);
 #define KODE_VALUE_NUMBER_MAX 10U    /**< Bytes of a value's number, NUL included.            */
 #define KODE_VALUE_UNIT_MAX   16U    /**< Bytes of a value's unit, NUL included.              */
 #define KODE_BUTTON_LABEL_MAX 32U    /**< Bytes of a button's label, NUL included.            */
+#define KODE_LIST_ROWS_MAX    32U    /**< Rows of one list.                                   */
 
 #define KODE_SCREENS_MAX      16U    /**< Screens kept at once.                               */
 #define KODE_FRAME_CHANGES_MAX 512U  /**< Property changes one frame carries; one more sends them ahead. */
@@ -3345,13 +3346,43 @@ kode_widget_t kode_screen_add_slider(int32_t min, int32_t max, int32_t value);
 kode_widget_t kode_screen_add_progress(int32_t min, int32_t max);
 
 /**
+ * @brief Add a list: rows of text a finger chooses one of.
+ *
+ * Alone on its screen the list fills it and scrolls; with one or two other
+ * widgets three rows show at a time; among more, and on a screen with a
+ * canvas or an image, it is one row with the chosen row's text between two
+ * chevrons that step to the row before or after. The chosen row is yellow.
+ * A tap on a row chooses it and sends KODE_EVENT_NODE_SELECTED with its
+ * number, the first row being 0; a finger that travels more than 16 px
+ * scrolls the list and chooses nothing. kode_widget_get_value() reads the
+ * chosen row, -1 before any. Rows are added with kode_widget_add_row().
+ *
+ * @return The widget, with no rows; 0 with kode_error() saying why, also
+ *         when the screen already holds KODE_WIDGETS_MAX.
+ */
+kode_widget_t kode_screen_add_list(void);
+
+/**
+ * @brief Add a row at the end of a list.
+ *
+ * @param list A list of a kept screen.
+ * @param text At most KODE_WIDGET_TEXT_MAX - 1 bytes; copied. One too long
+ *             for its row ends in dots.
+ * @return true when the row is on its way; false with kode_error() saying why
+ *         ("no such widget", "this widget is not a list", "text is NULL",
+ *         "text is too long", or "a list holds at most 32 rows").
+ */
+bool kode_widget_add_row(kode_widget_t list, const char *text);
+
+/**
  * @brief Set a widget's value: a switch's on (any number but 0) or off (0); a
- *        slider's or a progress bar's number, held between its ends.
+ *        slider's or a progress bar's number, held between its ends; a list's
+ *        chosen row, held between -1 (none) and its last.
  *
  * The screen shows it as kode_widget_set_text() changes go, waiting for the
  * frame when the app waits for frames. It sends no signal.
  *
- * @param w     A switch, a slider or a progress bar of a kept screen.
+ * @param w     A switch, a slider, a progress bar or a list of a kept screen.
  * @param value The value.
  * @return true when the change is on its way; false with kode_error() saying
  *         why ("no such widget", or "this widget has no value").
@@ -3359,12 +3390,13 @@ kode_widget_t kode_screen_add_progress(int32_t min, int32_t max);
 bool kode_widget_set_value(kode_widget_t w, int32_t value);
 
 /**
- * @brief A widget's value: a switch's 1 for on and 0 for off; a slider's or a progress bar's number.
+ * @brief A widget's value: a switch's 1 for on and 0 for off; a slider's or a progress bar's
+ *        number; a list's chosen row, from 0, or -1 before any.
  *
  * It is the last of the app's kode_widget_set_value() and a finger's change,
  * whichever came last to the app.
  *
- * @param w A switch, a slider or a progress bar of a kept screen.
+ * @param w A switch, a slider, a progress bar or a list of a kept screen.
  * @return The value; 0 with kode_error() saying why ("no such widget", or
  *         "this widget has no value").
  */

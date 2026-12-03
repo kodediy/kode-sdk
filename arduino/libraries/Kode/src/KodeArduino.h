@@ -243,8 +243,23 @@ public:
     }
 
     /**
+     * @brief kode_widget_add_row(): Add a row at the end of a list.
+     *
+     * @param text At most KODE_WIDGET_TEXT_MAX - 1 bytes; copied. One too long
+     *             for its row ends in dots.
+     * @return true when the row is on its way; false with Kode.error() saying why
+     *         ("no such widget", "this widget is not a list", "text is NULL",
+     *         "text is too long", or "a list holds at most 32 rows").
+     */
+    bool addRow(const char *text) const
+    {
+        return kode_widget_add_row(handle, text);
+    }
+
+    /**
      * @brief kode_widget_set_value(): Set a widget's value: a switch's on (any number but 0) or off (0); a
-     *                                 slider's or a progress bar's number, held between its ends.
+     *                                 slider's or a progress bar's number, held between its ends; a list's
+     *                                 chosen row, held between -1 (none) and its last.
      *
      * The screen shows it as widget.setText() changes go, waiting for the
      * frame when the app waits for frames. It sends no signal.
@@ -259,7 +274,8 @@ public:
     }
 
     /**
-     * @brief kode_widget_get_value(): A widget's value: a switch's 1 for on and 0 for off; a slider's or a progress bar's number.
+     * @brief kode_widget_get_value(): A widget's value: a switch's 1 for on and 0 for off; a slider's or a progress bar's
+     *                                 number; a list's chosen row, from 0, or -1 before any.
      *
      * It is the last of the app's widget.setValue() and a finger's change,
      * whichever came last to the app.
@@ -2993,6 +3009,27 @@ public:
     KodeWidget addProgress(int32_t min, int32_t max) const
     {
         return KodeWidget(kode_screen_add_progress(min, max));
+    }
+
+    /**
+     * @brief kode_screen_add_list(): Add a list: rows of text a finger chooses one of.
+     *
+     * Alone on its screen the list fills it and scrolls; with one or two other
+     * widgets three rows show at a time; among more, and on a screen with a
+     * canvas or an image, it is one row with the chosen row's text between two
+     * chevrons that step to the row before or after. The chosen row is yellow.
+     * A tap on a row chooses it and sends KODE_EVENT_NODE_SELECTED with its
+     * number, the first row being 0; a finger that travels more than 16 px
+     * scrolls the list and chooses nothing. widget.getValue() reads the
+     * chosen row, -1 before any. Rows are added with widget.addRow().
+     *
+     * @return The widget, with no rows; 0 with Kode.error() saying why, also
+     *         when the screen already holds KODE_WIDGETS_MAX.
+     *         A KodeWidget here, which tests false for 0.
+     */
+    KodeWidget addList(void) const
+    {
+        return KodeWidget(kode_screen_add_list());
     }
 
     /**

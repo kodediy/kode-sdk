@@ -27,6 +27,7 @@
 #include "kbsp_board.h"
 #include "kdrv_qmc5883p.h"
 #include "kode_look.h"
+#include "kui_gesture.h"
 #include "kode_screen_priv.h"
 #include "kode_standard_ao.h"
 #include "kode_sys.h"
@@ -118,6 +119,34 @@ static void fake_slide(uint32_t slot, uint32_t gen, uint32_t place, int32_t valu
         kode_widget_value_changed(slot, gen, place, value);
         (void)kode_event_push_node(KODE_EVENT_NODE_CHANGED, kode_node_make(slot, gen, place + 1U), value);
     }
+}
+
+/**
+ * @brief What the real table does when a finger lifts off row @p row of the
+ *        list at @p place, having travelled @p travel px since it landed: a
+ *        tap chooses the row and sends node_selected; a drag only scrolls.
+ */
+static void fake_list_lift(uint32_t slot, uint32_t gen, uint32_t place, int32_t row, int32_t travel)
+{
+    kui_gesture_t g;
+
+    kui_gesture_press(&g, 0, 0, 0U, false);
+    (void)kui_gesture_move(&g, 0, travel);
+    if ( KUI_GESTURE_TAP == kui_gesture_release(&g, 0, travel) )
+    {
+        s_wval[slot][place] = row;
+        kode_widget_value_changed(slot, gen, place, row);
+        (void)kode_event_push_node(KODE_EVENT_NODE_SELECTED, kode_node_make(slot, gen, place + 1U), row);
+    }
+}
+
+/** @brief Whether the widget at @p place of the screen on the glass is a list, as the fake was handed it. */
+static bool fake_is_list(uint32_t place)
+{
+    const uint32_t slot = atomic_load(&s_shown_slot);
+
+    return (KODE_SCREENS_MAX > slot) && (KODE_WIDGETS_MAX > place)
+           && ((uint8_t)KODE_SCREEN_OP_LIST == s_wop[slot][place]);
 }
 
 /** @brief Whether the widget at @p place of the screen on the glass is a slider, as the fake was handed it. */
@@ -291,6 +320,11 @@ static bool fake_event(QEvt const *e)
             s_wop[s_last.slot][s_last.widget]  = s_last.op;
             s_wval[s_last.slot][s_last.widget] = s_last.num[0];
         }
+        else if ( ((uint8_t)KODE_SCREEN_OP_LIST == s_last.op) && (KODE_WIDGETS_MAX > s_last.widget) )
+        {
+            s_wop[s_last.slot][s_last.widget]  = s_last.op;
+            s_wval[s_last.slot][s_last.widget] = -1;
+        }
         else if ( ((uint8_t)KODE_SCREEN_OP_SLIDER == s_last.op) && (KODE_WIDGETS_MAX > s_last.widget) )
         {
             s_wop[s_last.slot][s_last.widget]  = s_last.op;
@@ -374,6 +408,14 @@ static bool fake_event(QEvt const *e)
         /* A finger held down on a slider: the fake's drag of it to the value y. */
         fake_slide(atomic_load(&s_shown_slot), atomic_load(&s_shown_gen),
                    (uint32_t)((const TouchEvt *)e)->x, (int32_t)((const TouchEvt *)e)->y);
+        handled = true;
+    }
+    else if ( ((QSignal)TOUCH_EVT_SIG == e->sig) && fake_is_list((uint32_t)((const TouchEvt *)e)->x) )
+    {
+        /* A finger lifted off a list: the row in y, how far it travelled in t_ms. */
+        fake_list_lift(atomic_load(&s_shown_slot), atomic_load(&s_shown_gen),
+                       (uint32_t)((const TouchEvt *)e)->x, (int32_t)((const TouchEvt *)e)->y,
+                       (int32_t)((const TouchEvt *)e)->t_ms);
         handled = true;
     }
     else if ( (QSignal)TOUCH_EVT_SIG == e->sig )
@@ -803,6 +845,17 @@ static void drag(uint32_t place, int16_t value)
 
     t.x = (int16_t)place;
     t.y = value;
+    TEST_ASSERT_TRUE(kode_screen_ops.event(&t.super));
+}
+
+/** @brief A finger lifting off row @p row of the list at @p place after travelling @p travel px. */
+static void list_lift(uint32_t place, int16_t row, uint32_t travel)
+{
+    TouchEvt t = { QEVT_INITIALIZER(TOUCH_EVT_SIG), 0, 0, false, 0U, false, false };
+
+    t.x    = (int16_t)place;
+    t.y    = row;
+    t.t_ms = travel;
     TEST_ASSERT_TRUE(kode_screen_ops.event(&t.super));
 }
 
@@ -4851,5 +4904,94 @@ TEST_CASE("a progress bar refuses ends that hold no range, and has no text or co
     TEST_ASSERT_FALSE(kode_widget_set_color(pb, KODE_RED));
     TEST_ASSERT_EQUAL_STRING("a progress bar has no colour of its own", kode_error());
     TEST_ASSERT_EQUAL_UINT32(before + 1U, atomic_load(&s_req_n));
+    screen_drop(s);
+}
+
+/* ---- A list -------------------------------------------------------------------- */
+
+/** @brief Room for a row's text in a case: one more than the longest. */
+#define ROW_TEXT_BYTES 8U
+
+TEST_CASE("a list holds KODE_LIST_ROWS_MAX rows, each posted in order, and refuses one more", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s  = kode_screen_make("S");
+    const kode_widget_t li = kode_screen_add_list();
+    const kode_widget_t t  = kode_screen_add_text("t");
+    char                row[ROW_TEXT_BYTES];
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, li);
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    TEST_ASSERT_EQUAL_INT32(-1, kode_widget_get_value(li));
+
+    for ( uint32_t i = 0U; KODE_LIST_ROWS_MAX > i; i++ )
+    {
+        (void)snprintf(row, sizeof(row), "row %" PRIu32, i);
+        TEST_ASSERT_TRUE(kode_widget_add_row(li, row));
+        TEST_ASSERT_TRUE(seen_wait(1U));
+        TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_ROW, s_last.op);
+        TEST_ASSERT_EQUAL_UINT32(0U, s_last.widget);
+        TEST_ASSERT_EQUAL_INT32((int32_t)i, s_last.num[0]);
+        TEST_ASSERT_EQUAL_STRING(row, s_last.text);
+    }
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_FALSE(kode_widget_add_row(li, "one more"));
+    TEST_ASSERT_EQUAL_STRING("a list holds at most 32 rows", kode_error());
+    TEST_ASSERT_FALSE(kode_widget_add_row(t, "a"));
+    TEST_ASSERT_EQUAL_STRING("this widget is not a list", kode_error());
+    TEST_ASSERT_FALSE(kode_widget_add_row(li, NULL));
+    TEST_ASSERT_EQUAL_STRING("text is NULL", kode_error());
+    TEST_ASSERT_FALSE(kode_widget_set_text(li, "%s", "x"));
+    TEST_ASSERT_EQUAL_STRING("a list's rows are added with kode_widget_add_row()", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+    screen_drop(s);
+}
+
+TEST_CASE("a tap on a list's row chooses it and sends node_selected; a drag over 16 px only scrolls", "[kode_screen]")
+{
+    signals_case();
+    const kode_screen_t s  = kode_screen_make("S");
+    const kode_widget_t li = kode_screen_add_list();
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    for ( uint32_t i = 0U; 5U > i; i++ )
+    {
+        TEST_ASSERT_TRUE(kode_widget_add_row(li, "row"));
+        TEST_ASSERT_TRUE(seen_wait(1U));
+    }
+    TEST_ASSERT_TRUE(kode_screen_show(s));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_node_connect(li, KODE_EVENT_NODE_SELECTED, &sig_a));
+    sig_settle();
+    atomic_store(&s_sig_n, 0U);
+    TEST_ASSERT_EQUAL_INT32(-1, kode_widget_get_value(li));
+
+    /* A finger that travels 17 px drags the list: nothing is chosen. */
+    list_lift(0U, 2, KUI_GESTURE_TAP_PX + 1U);
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(0U, atomic_load(&s_sig_n));
+    TEST_ASSERT_EQUAL_INT32(-1, kode_widget_get_value(li));
+
+    list_lift(0U, 3, KUI_GESTURE_TAP_PX);
+    TEST_ASSERT_TRUE(sig_wait(1U));
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(1U, atomic_load(&s_sig_n));
+    TEST_ASSERT_EQUAL_STRING(KODE_EVENT_NODE_SELECTED, s_sig[0].name);
+    TEST_ASSERT_EQUAL_UINT32(li, s_sig[0].node);
+    TEST_ASSERT_EQUAL_INT32(3, s_sig[0].value);
+    TEST_ASSERT_EQUAL_INT32(3, kode_widget_get_value(li));
+
+    /* The app chooses a row too, held among the rows, and hears nothing of it. */
+    TEST_ASSERT_TRUE(kode_widget_set_value(li, 9));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_VALUE_SET, s_last.op);
+    TEST_ASSERT_EQUAL_INT32(4, s_last.num[0]);
+    TEST_ASSERT_EQUAL_INT32(4, kode_widget_get_value(li));
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(1U, atomic_load(&s_sig_n));
+
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
     screen_drop(s);
 }

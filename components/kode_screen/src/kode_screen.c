@@ -70,6 +70,14 @@ _Static_assert(KODE_LOOK_BODY_H >= KODE_CANVAS_BODY_H_TITLE, "a canvas fits the 
 #define WIDGET_SWITCH 5U  /**< A switch.       */
 #define WIDGET_SLIDER 6U  /**< A slider.       */
 #define WIDGET_PROGRESS 7U  /**< A progress bar. */
+#define WIDGET_LIST   8U  /**< A list.         */
+
+/** @brief Half a chevron glyph's width: the glyph stands with its middle at the look's distance. */
+#define LIST_CHEVRON_HALF 15
+
+/** @brief A step back or forward along a list's rows. */
+#define LIST_STEP_BACK (-1)
+#define LIST_STEP_ON   1
 
 /** @brief A progress bar's unit. */
 #define PROGRESS_UNIT "%"
@@ -143,6 +151,12 @@ typedef struct {
     kui_gesture_t gesture;  /**< Whether the press was a tap.               */
 } press_t;
 
+/** @brief A list's rows, as the requests gave them; from khal_alloc_psram() when the list is kept. */
+typedef struct {
+    uint32_t count;                                       /**< Rows kept.                  */
+    char     text[KODE_LIST_ROWS_MAX][KODE_SCREEN_TEXT_MAX]; /**< Each row's text.          */
+} list_rows_t;
+
 /** @brief The calibration's page, over the app's screen. */
 typedef struct {
     char      line[KODE_SCREEN_TEXT_MAX];  /**< What it says; "" for no page.  */
@@ -170,9 +184,10 @@ typedef struct {
     int32_t   place_y[KODE_WIDGETS_MAX];                      /**< A placed widget's top edge, glass pixels.  */
     int32_t   size_w[KODE_WIDGETS_MAX];                       /**< A placed widget's width; 0 for the room its content needs. */
     int32_t   size_h[KODE_WIDGETS_MAX];                       /**< A placed widget's height; 0 likewise.      */
-    int32_t   value[KODE_WIDGETS_MAX];                        /**< A switch's 0 or 1, a slider's number; 0 for a widget with no value. */
+    int32_t   value[KODE_WIDGETS_MAX];                        /**< A switch's 0 or 1, a slider's number, a list's chosen row or -1; 0 for a widget with no value. */
     int32_t   lo[KODE_WIDGETS_MAX];                           /**< A slider's or a progress bar's lowest value.  */
     int32_t   hi[KODE_WIDGETS_MAX];                           /**< A slider's or a progress bar's highest value. */
+    list_rows_t *rows[KODE_WIDGETS_MAX];                      /**< A list's rows; NULL for any other widget. */
     press_t   press[KODE_WIDGETS_MAX];                     /**< Each button's press.         */
     kode_canvasbuf_t *buf[KODE_WIDGETS_MAX];                  /**< A canvas's or an image's pixels, from its request until its screen is left. */
     kode_look_mode_t  mode;                                  /**< How big the widgets on the glass are drawn. */
@@ -531,6 +546,202 @@ static void slider_cb(lv_event_t *e)
             (void)kode_event_push_node(KODE_EVENT_NODE_CHANGED, kode_node_make(s->slot, s->gen, i + 1U),
                                        s->value[i]);
         }
+    }
+}
+
+/**
+ * @brief Paint a list's rows: the chosen one yellow with dark letters, the others dark with light ones.
+ * @param s The screen; the list is on the glass and not a stepping row.
+ * @param i The list's place.
+ */
+static void list_paint(const screen_t *s, uint32_t i)
+{
+    lv_obj_t *const box = lv_obj_find_by_name(s->widget[i], "rows");
+
+    if ( NULL != box )
+    {
+        const uint32_t n = lv_obj_get_child_count(box);
+
+        for ( uint32_t r = 0U; r < n; r++ )
+        {
+            lv_obj_t *const row  = lv_obj_get_child(box, (int32_t)r);
+            lv_obj_t *const text = lv_obj_get_child(row, 0);
+            lv_color_t      fill = KUI_COLOR_SURFACE;
+            lv_color_t      ink  = KUI_COLOR_TEXT_ON_BG;
+
+            if ( (int32_t)r == s->value[i] )
+            {
+                fill = KUI_COLOR_ACTION;
+                ink  = KUI_COLOR_ON_ACCENT;
+            }
+            lv_obj_set_style_bg_color(row, fill, LV_PART_MAIN);
+            if ( NULL != text )
+            {
+                lv_obj_set_style_text_color(text, ink, LV_PART_MAIN);
+            }
+        }
+    }
+}
+
+/**
+ * @brief A finger chose row @p row of list @p i: keep it for the app, paint it and send the list's signal.
+ * @param s   The screen on the glass.
+ * @param i   The list's place.
+ * @param row The row, from 0.
+ */
+static void list_choose(screen_t *s, uint32_t i, int32_t row)
+{
+    lv_obj_t *const word = lv_obj_find_by_name(s->widget[i], "word");
+
+    s->value[i] = row;
+    kode_widget_value_changed(s->slot, s->gen, i, row);
+    if ( NULL != word )
+    {
+        lv_label_set_text(word, s->rows[i]->text[row]);
+    }
+    else
+    {
+        list_paint(s, i);
+    }
+    (void)kode_event_push_node(KODE_EVENT_NODE_SELECTED, kode_node_make(s->slot, s->gen, i + 1U), row);
+}
+
+/**
+ * @brief A press on a list's row or on its stepping row: a tap that did not
+ *        travel chooses the row, or steps to the next or the one before.
+ *
+ * A finger that travels farther scrolls the list, and LVGL sends no click.
+ *
+ * @param e The event; its user data is the list's press_t.
+ */
+static void list_cb(lv_event_t *e)
+{
+    /* cppcheck-suppress misra-c2012-11.5 ; the user data is the press_t list_create() passed */
+    press_t *const    b      = (press_t *)lv_event_get_user_data(e);
+    lv_obj_t *const   target = lv_event_get_current_target_obj(e);
+    const lv_indev_t *indev  = lv_indev_active();
+    lv_point_t        at     = { 0, 0 };
+
+    if ( NULL != indev )
+    {
+        lv_indev_get_point(indev, &at);
+    }
+    if ( LV_EVENT_PRESSED == lv_event_get_code(e) )
+    {
+        kui_gesture_press(&b->gesture, at.x, at.y, 0U, false);
+    }
+    else if ( LV_EVENT_PRESSING == lv_event_get_code(e) )
+    {
+        (void)kui_gesture_move(&b->gesture, at.x, at.y);
+    }
+    else if ( (LV_EVENT_CLICKED == lv_event_get_code(e)) && (NULL != s_glass) && (s_glass->shown == b->slot)
+              && (NULL != s_glass->kept[b->slot])
+              && (kui_gesture_release(&b->gesture, at.x, at.y) == KUI_GESTURE_TAP) )
+    {
+        screen_t *const s = s_glass->kept[b->slot];
+        const uint32_t  i = b->place;
+
+        if ( NULL == s->rows[i] )
+        {
+            /* a list with no memory for its rows chooses nothing */
+        }
+        else if ( NULL != lv_obj_find_by_name(s->widget[i], "word") )
+        {
+            lv_area_t box;
+            int32_t   dir = LIST_STEP_ON;
+
+            lv_obj_get_coords(target, &box);
+            if ( at.x < (box.x1 + (lv_area_get_width(&box) / 2)) )
+            {
+                dir = LIST_STEP_BACK;
+            }
+            const int32_t row = kode_look_list_step(s->value[i], s->rows[i]->count, dir);
+
+            if ( (0 <= row) && (row != s->value[i]) )
+            {
+                list_choose(s, i, row);
+            }
+        }
+        else
+        {
+            list_choose(s, i, (int32_t)lv_obj_get_index(target));
+        }
+    }
+    else
+    {
+        /* nothing else to do */
+    }
+}
+
+/**
+ * @brief Make list @p i show its rows: the rows not on the glass yet are added, then painted;
+ *        a stepping row says the chosen row's text.
+ * @param s The screen; the list is on the glass.
+ * @param i The list's place.
+ */
+static void list_say(screen_t *s, uint32_t i)
+{
+    lv_obj_t *const word = lv_obj_find_by_name(s->widget[i], "word");
+    lv_obj_t *const box  = lv_obj_find_by_name(s->widget[i], "rows");
+
+    if ( NULL == s->rows[i] )
+    {
+        /* no memory for its rows: it stays empty */
+    }
+    else if ( NULL != word )
+    {
+        const char *text = "";
+
+        if ( (0 <= s->value[i]) && ((uint32_t)s->value[i] < s->rows[i]->count) )
+        {
+            text = s->rows[i]->text[s->value[i]];
+        }
+        lv_label_set_text(word, text);
+    }
+    else if ( NULL != box )
+    {
+        kode_look_list_t w;
+        int32_t          room = (int32_t)KODE_CANVAS_BODY_H_BARE;
+
+        if ( '\0' != s->title[0] )
+        {
+            room = (int32_t)KODE_LOOK_BODY_H;
+        }
+        kode_look_list(s->mode, room, &w);
+        for ( uint32_t r = lv_obj_get_child_count(box); r < s->rows[i]->count; r++ )
+        {
+            lv_obj_t *const row  = lv_obj_create(box);
+            lv_obj_t *const text = lv_label_create(row);
+
+            lv_obj_remove_style_all(row);
+            lv_obj_set_size(row, lv_pct(100), w.row_h);
+            lv_obj_set_style_radius(row, w.row_h / 2, LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(row, LV_OPA_COVER, LV_PART_MAIN);
+            lv_obj_set_scrollable(row, false);
+            lv_obj_set_scroll_on_focus(row, false);
+            lv_obj_set_clickable(row, true);
+            (void)lv_obj_add_event_cb(row, &list_cb, LV_EVENT_ALL, &s->press[i]);
+
+            if ( w.big )
+            {
+                lv_obj_set_style_text_font(text, &kui_font_title, LV_PART_MAIN);
+            }
+            else
+            {
+                lv_obj_set_style_text_font(text, &kui_font_name, LV_PART_MAIN);
+            }
+            lv_obj_set_width(text, lv_pct(100));
+            lv_obj_set_style_pad_hor(row, (int32_t)KODE_LOOK_ROW_PAD_H, LV_PART_MAIN);
+            lv_obj_set_align(text, LV_ALIGN_LEFT_MID);
+            lv_label_set_long_mode(text, LV_LABEL_LONG_MODE_DOTS);
+            lv_label_set_text(text, s->rows[i]->text[r]);
+            lv_obj_set_clickable(text, false);
+        }
+        list_paint(s, i);
+    }
+    else
+    {
+        /* not built */
     }
 }
 
@@ -976,6 +1187,103 @@ static void progress_create(screen_t *s, uint32_t i)
 }
 
 /**
+ * @brief A chevron of a list's stepping row, dark on its yellow, its middle @p at from the row's end.
+ * @param row  The row.
+ * @param src  The glyph.
+ * @param side LV_ALIGN_LEFT_MID or LV_ALIGN_RIGHT_MID.
+ * @param x    Its offset from that side.
+ */
+static void list_chevron(lv_obj_t *row, const lv_image_dsc_t *src, lv_align_t side, int32_t x)
+{
+    lv_obj_t *const img = lv_image_create(row);
+
+    lv_image_set_src(img, src);
+    lv_obj_set_style_image_recolor(img, KUI_COLOR_ON_ACCENT, LV_PART_MAIN);
+    lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_align(img, side, x, 0);
+    lv_obj_set_clickable(img, false);
+}
+
+/**
+ * @brief Put a list on the glass as its mode draws it: alone, filling the
+ *        body and scrolling, its foot fading to black; among few, three rows
+ *        in view; else one yellow row with the chosen row's text between chevrons.
+ * @param s The screen; s->body exists.
+ * @param i The list's place.
+ */
+static void list_create(screen_t *s, uint32_t i)
+{
+    kode_look_list_t w;
+    int32_t          room = (int32_t)KODE_CANVAS_BODY_H_BARE;
+    lv_obj_t *const  box  = lv_obj_create(s->body);
+
+    if ( '\0' != s->title[0] )
+    {
+        room = (int32_t)KODE_LOOK_BODY_H;
+    }
+    kode_look_list(s->mode, room, &w);
+    lv_obj_remove_style_all(box);
+    lv_obj_set_size(box, lv_pct(100), w.h);
+    lv_obj_set_scroll_on_focus(box, false);
+    s->press[i].slot  = s->slot;
+    s->press[i].place = i;
+    if ( w.stepper )
+    {
+        lv_obj_t *const word = lv_label_create(box);
+
+        lv_obj_set_style_radius(box, w.h / 2, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(box, KUI_COLOR_ACTION, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(box, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_scrollable(box, false);
+        lv_obj_set_clickable(box, true);
+        (void)lv_obj_add_event_cb(box, &list_cb, LV_EVENT_ALL, &s->press[i]);
+        list_chevron(box, &kui_glyph_chev_l_30, LV_ALIGN_LEFT_MID, w.chevron_at - LIST_CHEVRON_HALF);
+        list_chevron(box, &kui_glyph_chev_r_30, LV_ALIGN_RIGHT_MID, LIST_CHEVRON_HALF - w.chevron_at);
+
+        lv_obj_set_name(word, "word");
+        lv_obj_set_style_text_font(word, &kui_font_name, LV_PART_MAIN);
+        lv_obj_set_style_text_color(word, KUI_COLOR_ON_ACCENT, LV_PART_MAIN);
+        lv_obj_set_style_text_align(word, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+        lv_obj_set_width(word, lv_pct(100));
+        lv_obj_set_style_pad_hor(word, 2 * w.chevron_at, LV_PART_MAIN);
+        lv_obj_set_align(word, LV_ALIGN_CENTER);
+        lv_label_set_long_mode(word, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_clickable(word, false);
+    }
+    else
+    {
+        lv_obj_t *const rows = kui_flex_create(box, LV_FLEX_FLOW_COLUMN, w.gap, 0U, LV_FLEX_ALIGN_START,
+                                               LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+
+        lv_obj_set_name(rows, "rows");
+        lv_obj_set_width(rows, lv_pct(100));
+        lv_obj_set_scrollable(rows, false);
+        lv_obj_set_style_pad_left(box, w.inset_l, LV_PART_MAIN);
+        lv_obj_set_style_pad_right(box, w.inset_r, LV_PART_MAIN);
+        lv_obj_set_scroll_dir(box, LV_DIR_VER);
+        lv_obj_add_style(box, &kui_style_scrollbar, LV_PART_SCROLLBAR);
+        if ( 0 < w.fade )
+        {
+            /* The foot fades to black over the rows, still while they scroll. */
+            lv_obj_t *const fade = lv_obj_create(box);
+
+            lv_obj_remove_style_all(fade);
+            lv_obj_set_floating(fade, true);
+            lv_obj_set_clickable(fade, false);
+            lv_obj_set_size(fade, lv_pct(100), w.fade);
+            lv_obj_set_align(fade, LV_ALIGN_BOTTOM_MID);
+            lv_obj_set_style_bg_opa(fade, LV_OPA_COVER, LV_PART_MAIN);
+            lv_obj_set_style_bg_color(fade, lv_color_black(), LV_PART_MAIN);
+            lv_obj_set_style_bg_grad_color(fade, lv_color_black(), LV_PART_MAIN);
+            lv_obj_set_style_bg_main_opa(fade, LV_OPA_TRANSP, LV_PART_MAIN);
+            lv_obj_set_style_bg_grad_opa(fade, LV_OPA_COVER, LV_PART_MAIN);
+            lv_obj_set_style_bg_grad_dir(fade, LV_GRAD_DIR_VER, LV_PART_MAIN);
+        }
+    }
+    s->widget[i] = box;
+}
+
+/**
  * @brief Put a slider on the glass as its mode draws it: alone or among few,
  *        its number over a level as wide as the body; else a row with the
  *        number at its left and the level filling the rest.
@@ -1268,6 +1576,10 @@ static void widget_say_in(screen_t *s, uint32_t i)
     {
         progress_say(s, i);
     }
+    else if ( (uint8_t)WIDGET_LIST == s->kind[i] )
+    {
+        list_say(s, i);
+    }
     else
     {
         /* a button keeps its label, a canvas its pixels */
@@ -1319,7 +1631,7 @@ static void widget_stand(const screen_t *s, uint32_t i)
             lv_obj_set_size(top, s->size_w[i], s->size_h[i]);
         }
         else if ( ((uint8_t)WIDGET_SWITCH == s->kind[i]) || ((uint8_t)WIDGET_SLIDER == s->kind[i])
-                  || ((uint8_t)WIDGET_PROGRESS == s->kind[i]) )
+                  || ((uint8_t)WIDGET_PROGRESS == s->kind[i]) || ((uint8_t)WIDGET_LIST == s->kind[i]) )
         {
             /* a row holds its label or number at the left and its control at the right */
             lv_obj_set_width(top, (int32_t)KODE_CANVAS_BODY_W);
@@ -1373,6 +1685,10 @@ static void widget_create(screen_t *s, uint32_t i)
     else if ( (uint8_t)WIDGET_PROGRESS == s->kind[i] )
     {
         progress_create(s, i);
+    }
+    else if ( (uint8_t)WIDGET_LIST == s->kind[i] )
+    {
+        list_create(s, i);
     }
     else if ( ((uint8_t)WIDGET_CANVAS == s->kind[i]) || ((uint8_t)WIDGET_IMAGE == s->kind[i]) )
     {
@@ -1682,6 +1998,22 @@ static void compass_show(glass_t *g)
 }
 
 /**
+ * @brief Let go of the rows of every list a screen kept.
+ * @param s The screen.
+ */
+static void rows_free(screen_t *s)
+{
+    for ( uint32_t i = 0U; KODE_WIDGETS_MAX > i; i++ )
+    {
+        if ( NULL != s->rows[i] )
+        {
+            khal_free(s->rows[i]);
+            s->rows[i] = NULL;
+        }
+    }
+}
+
+/**
  * @brief Keep a new widget under the others and put it on its page once that is built.
  * @param s    The screen.
  * @param r    The request; r->widget is the place it must take.
@@ -1720,6 +2052,16 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
             s->lo[i]    = r->num[0];
             s->hi[i]    = r->num[1];
             s->value[i] = r->num[2];
+        }
+        else if ( (uint8_t)WIDGET_LIST == kind )
+        {
+            s->value[i] = -1;
+            /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a list's rows */
+            s->rows[i] = (list_rows_t *)khal_alloc_psram(SCREEN_ALLOC_ALIGN, sizeof(list_rows_t));
+            if ( NULL == s->rows[i] )
+            {
+                KLOG_E(TAG, "no memory for the rows of list %" PRIu32 "; they are dropped", i);
+            }
         }
         else
         {
@@ -2159,6 +2501,7 @@ static screen_t *screen_take(glass_t *g, uint32_t slot)
  */
 static void screen_start(screen_t *s, KodeScreenReqEvt const *r)
 {
+    rows_free(s);
     (void)memcpy(s->title, r->text, sizeof(s->title));
     s->title[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
     s->gen   = (uint32_t)r->num[0];
@@ -2330,6 +2673,7 @@ static void screen_remove(glass_t *g, uint32_t slot)
         }
         /* Its lv_canvas objects are deleted: its pixels go. */
         kode_canvasbuf_retire(slot, s->gen);
+        rows_free(s);
         g->kept[slot] = NULL;
         khal_free(s);
     }
@@ -2430,10 +2774,40 @@ static void node_request(screen_t *s, KodeScreenReqEvt const *r)
 }
 
 /**
+ * @brief Apply a KODE_SCREEN_OP_ROW: keep a row at the end of a list and show it.
+ * @param s The kept screen.
+ * @param r The request: the list's place in widget, the row's number in num[0], its text.
+ */
+static void row_request(screen_t *s, KodeScreenReqEvt const *r)
+{
+    const uint32_t i = r->widget;
+
+    if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE)) && ((uint8_t)WIDGET_LIST == s->kind[i])
+         && (NULL != s->rows[i]) && (KODE_LIST_ROWS_MAX > s->rows[i]->count)
+         && ((uint32_t)r->num[0] == s->rows[i]->count) )
+    {
+        list_rows_t *const rows = s->rows[i];
+
+        (void)memcpy(rows->text[rows->count], r->text, sizeof(rows->text[rows->count]));
+        rows->text[rows->count][KODE_SCREEN_TEXT_MAX - 1U] = '\0';
+        rows->count++;
+        if ( NULL != s->body )
+        {
+            widget_changed(s, i);
+        }
+    }
+    else
+    {
+        KLOG_W(TAG, "no list %" PRIu32 " to take row %" PRId32 "; dropped", i, r->num[0]);
+    }
+}
+
+/**
  * @brief Apply a KODE_SCREEN_OP_VALUE_SET: give a widget with a value the one the app set.
  *
  * A switch takes 1 for any number but 0; a slider and a progress bar the
- * number, which the app's side held between its ends. Nothing is sent: the app knows what it set.
+ * number, which the app's side held between its ends; a list the row, held
+ * between -1 and its last. Nothing is sent: the app knows what it set.
  *
  * @param s The kept screen.
  * @param r The request: the widget's place in widget, the value in num[0].
@@ -2444,7 +2818,7 @@ static void value_request(screen_t *s, KodeScreenReqEvt const *r)
 
     if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE))
          && (((uint8_t)WIDGET_SWITCH == s->kind[i]) || ((uint8_t)WIDGET_SLIDER == s->kind[i])
-             || ((uint8_t)WIDGET_PROGRESS == s->kind[i])) )
+             || ((uint8_t)WIDGET_PROGRESS == s->kind[i]) || ((uint8_t)WIDGET_LIST == s->kind[i])) )
     {
         s->value[i] = r->num[0];
         if ( ((uint8_t)WIDGET_SWITCH == s->kind[i]) && (0 != r->num[0]) )
@@ -2509,6 +2883,14 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
                 widget_keep(s, r, (uint8_t)WIDGET_PROGRESS);
                 break;
             }
+            case KODE_SCREEN_OP_LIST: {
+                widget_keep(s, r, (uint8_t)WIDGET_LIST);
+                break;
+            }
+            case KODE_SCREEN_OP_ROW: {
+                row_request(s, r);
+                break;
+            }
             case KODE_SCREEN_OP_VALUE_SET: {
                 value_request(s, r);
                 break;
@@ -2543,7 +2925,7 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
                 if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE))
                     && ((uint8_t)WIDGET_CANVAS != s->kind[i]) && ((uint8_t)WIDGET_IMAGE != s->kind[i])
                     && ((uint8_t)WIDGET_SWITCH != s->kind[i]) && ((uint8_t)WIDGET_SLIDER != s->kind[i])
-                    && ((uint8_t)WIDGET_PROGRESS != s->kind[i]) )
+                    && ((uint8_t)WIDGET_PROGRESS != s->kind[i]) && ((uint8_t)WIDGET_LIST != s->kind[i]) )
                 {
                     s->color[i] = (uint32_t)r->num[0] & KODE_TEXT_RGB_MASK;
                     if ( (NULL != s->body) && widget_live(s, i) )

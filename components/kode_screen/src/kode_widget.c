@@ -44,6 +44,7 @@ _Static_assert(KODE_BUTTON_LABEL_MAX <= KODE_SCREEN_TEXT_MAX,
 #define KIND_SWITCH 6U  /**< A switch.          */
 #define KIND_SLIDER 7U  /**< A slider.          */
 #define KIND_PROGRESS 8U  /**< A progress bar.  */
+#define KIND_LIST   9U  /**< A list.            */
 
 /** @brief An answer: the ticket over one bit, set when the text was drawn or the frame came, clear when the text was dropped. */
 #define WAIT_ANSWER_BITS 1U
@@ -88,6 +89,7 @@ typedef struct {
     int32_t  value[KODE_WIDGETS_MAX];                       /**< A switch's 0 or 1, a slider's number; guarded by s_conn_lock as well. */
     int32_t  lo[KODE_WIDGETS_MAX];                          /**< A slider's or a progress bar's lowest value.  */
     int32_t  hi[KODE_WIDGETS_MAX];                          /**< A slider's or a progress bar's highest value. */
+    uint8_t  rows[KODE_WIDGETS_MAX];                        /**< A list's rows.                  */
     kode_listener_t conn[NODE_PLACES][SIGNALS];             /**< Each node's listener per signal, by place; NULL for none. */
 } kept_t;
 
@@ -1016,8 +1018,9 @@ static kode_widget_t screen_widget_put(uint8_t kind, const send_t *add, int32_t 
         if ( screen_send(&s) )
         {
             /* A slider's or a progress bar's ends travel in its request's first two numbers. */
-            k->lo[place] = add->num[0];
-            k->hi[place] = add->num[1];
+            k->lo[place]   = add->num[0];
+            k->hi[place]   = add->num[1];
+            k->rows[place] = 0U;
             widget       = screen_widget_keep(k, slot, kind, text, value);
         }
         else
@@ -1158,6 +1161,19 @@ kode_widget_t kode_screen_add_progress(int32_t min, int32_t max)
         const send_t add = { KODE_SCREEN_OP_PROGRESS, 0U, 0U, { min, max, min, 0 }, "", NULL, NULL };
 
         widget = screen_widget_put((uint8_t)KIND_PROGRESS, &add, min);
+    }
+    return widget;
+}
+
+kode_widget_t kode_screen_add_list(void)
+{
+    kode_widget_t widget = 0U;
+
+    if ( screen_enter("kode_screen_add_list") )
+    {
+        const send_t add = { KODE_SCREEN_OP_LIST, 0U, 0U, { 0, 0, 0, 0 }, "", NULL, NULL };
+
+        widget = screen_widget_put((uint8_t)KIND_LIST, &add, -1);
     }
     return widget;
 }
@@ -1778,6 +1794,11 @@ static bool widget_set(kode_widget_t p, const char *text)
         kode_err_set("a progress bar has no text");
         ok = false;
     }
+    else if ( (uint8_t)KIND_LIST == k->kind[place - 1U] )
+    {
+        kode_err_set("a list's rows are added with kode_widget_add_row()");
+        ok = false;
+    }
     else if ( (uint8_t)KIND_CANVAS == k->kind[place - 1U] )
     {
         kode_err_set("a canvas has no text");
@@ -1801,6 +1822,60 @@ static bool widget_set(kode_widget_t p, const char *text)
         ok = change_send(&s, k->gen);
     }
     khal_mutex_unlock(s_screen_lock);
+    return ok;
+}
+
+bool kode_widget_add_row(kode_widget_t list, const char *text)
+{
+    bool ok = screen_enter("kode_widget_add_row");
+
+    if ( ok && (NULL == text) )
+    {
+        kode_err_set("text is NULL");
+        ok = false;
+    }
+    if ( ok && (strlen(text) >= KODE_WIDGET_TEXT_MAX) )
+    {
+        too_long("text", KODE_WIDGET_TEXT_MAX);
+        ok = false;
+    }
+    if ( ok )
+    {
+        uint32_t slot  = KODE_SLOT_NONE;
+        uint32_t place = 0U;
+
+        khal_mutex_lock(s_screen_lock);
+        kept_t *const k = widget_find(list, &slot, &place);
+
+        ok = (NULL != k);
+        if ( !ok )
+        {
+            /* widget_find() said why */
+        }
+        else if ( (uint8_t)KIND_LIST != k->kind[place - 1U] )
+        {
+            kode_err_set("this widget is not a list");
+            ok = false;
+        }
+        else if ( KODE_LIST_ROWS_MAX <= (uint32_t)k->rows[place - 1U] )
+        {
+            kode_err_set("a list holds at most %" PRIu32 " rows", (uint32_t)KODE_LIST_ROWS_MAX);
+            ok = false;
+        }
+        else
+        {
+            /* A row is the list's shape, not a property: it goes in order with the widgets. */
+            send_t s = { KODE_SCREEN_OP_ROW, slot, place - 1U, { (int32_t)k->rows[place - 1U], 0, 0, 0 },
+                         text, NULL, NULL };
+
+            ok = screen_send(&s);
+            if ( ok )
+            {
+                k->rows[place - 1U]++;
+            }
+        }
+        khal_mutex_unlock(s_screen_lock);
+    }
     return ok;
 }
 
@@ -1886,6 +1961,11 @@ bool kode_widget_set_color(kode_widget_t p, kode_color_t color)
         else if ( (uint8_t)KIND_PROGRESS == k->kind[place - 1U] )
         {
             kode_err_set("a progress bar has no colour of its own");
+            ok = false;
+        }
+        else if ( (uint8_t)KIND_LIST == k->kind[place - 1U] )
+        {
+            kode_err_set("a list has no colour of its own");
             ok = false;
         }
         else
@@ -1981,11 +2061,12 @@ void kode_widget_value_changed(uint32_t slot, uint32_t gen, uint32_t place, int3
 /**
  * @brief Whether a widget has a value; the caller holds s_screen_lock.
  * @param kind KIND_* of the widget.
- * @return true for a switch, a slider and a progress bar.
+ * @return true for a switch, a slider, a progress bar and a list.
  */
 static bool kind_valued(uint8_t kind)
 {
-    return ((uint8_t)KIND_SWITCH == kind) || ((uint8_t)KIND_SLIDER == kind) || ((uint8_t)KIND_PROGRESS == kind);
+    return ((uint8_t)KIND_SWITCH == kind) || ((uint8_t)KIND_SLIDER == kind) || ((uint8_t)KIND_PROGRESS == kind)
+           || ((uint8_t)KIND_LIST == kind);
 }
 
 /**
@@ -1993,7 +2074,8 @@ static bool kind_valued(uint8_t kind)
  * @param k     The widget's screen.
  * @param i     The widget's place, from 0; one with a value.
  * @param value What the app asked for.
- * @return A switch's 1 for any value but 0; a slider's or a progress bar's value held between its ends.
+ * @return A switch's 1 for any value but 0; a slider's or a progress bar's value held between its ends;
+ *         a list's row held between -1 and its last.
  */
 static int32_t value_shown(const kept_t *k, uint32_t i, int32_t value)
 {
@@ -2006,6 +2088,10 @@ static int32_t value_shown(const kept_t *k, uint32_t i, int32_t value)
     else if ( ((uint8_t)KIND_SLIDER == k->kind[i]) || ((uint8_t)KIND_PROGRESS == k->kind[i]) )
     {
         v = kode_look_value_clamp(k->lo[i], k->hi[i], value);
+    }
+    else if ( (uint8_t)KIND_LIST == k->kind[i] )
+    {
+        v = kode_look_value_clamp(-1, (int32_t)k->rows[i] - 1, value);
     }
     else
     {

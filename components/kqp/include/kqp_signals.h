@@ -7777,11 +7777,15 @@ typedef struct {
 #define KODE_SCREEN_OP_SWITCH 16U /**< A switch at @c widget: @c text is its label, @c num[0] 1 for on. */
 #define KODE_SCREEN_OP_VALUE_SET 17U /**< Widget @c widget's value is @c num[0], as the app's side
                                    *   checked it: a switch's 0 or 1, a slider's or a
-                                   *   progress bar's number between its ends.          */
+                                   *   progress bar's number between its ends, a list's
+                                   *   chosen row or -1.                                */
 #define KODE_SCREEN_OP_SLIDER 18U /**< A slider at @c widget: @c num[0] its lowest value, @c num[1]
                                    *   its highest, @c num[2] its first, between them.  */
 #define KODE_SCREEN_OP_PROGRESS 19U /**< A progress bar at @c widget: @c num[0] its lowest value, @c num[1]
                                    *   its highest, @c num[2] its first, the lowest.     */
+#define KODE_SCREEN_OP_LIST   20U /**< A list at @c widget, with no rows and none chosen. */
+#define KODE_SCREEN_OP_ROW    21U /**< A row at the end of the list at @c widget: @c text, its number
+                                   *   @c num[0], from 0.                               */
 
 /** @brief Which property a KODE_SCREEN_OP_NODE changes. */
 #define KODE_NODE_PROP_VISIBLE 1U /**< @c num[1] is 1 to show the node, 0 to hide it.  */
