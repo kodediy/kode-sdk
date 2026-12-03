@@ -19,8 +19,9 @@ Layout:
     0x06  2   header length (72)
     0x08  1   target: 0 os, 1 app, 2 c5
     0x09  1   compression: 0 none, 1 deflate
-    0x0A  2   flags: bit 0 = an app-data block follows this header
-              (target app only), every other bit reserved, zero
+    0x0A  2   flags: bit 0 = an app-data block follows this header,
+              bit 1 = a files block follows it (both target app only),
+              every other bit reserved, zero
     0x0C  4   payload length, the bytes that follow this header
     0x10  4   image length, after decompression
     0x14  32  SHA-256 of the decompressed image
@@ -40,9 +41,34 @@ and `payload length` still counts the payload alone:
     0x0C  json_len bytes of app.json, exactly as the board will store it
     ...   icon_len bytes of icon.k64
 
-The sizes and offsets are KFW_AD_* in sdk/components/kdrv/apps/include/
+The sizes and offsets are KFW_AD_* in components/kdrv/apps/include/
 kdrv_kfw.h; the board checks the block with the parser the folder's reader
 uses, and validate() in kappdata.py is that parser's host twin.
+
+With flags bit 1 (`--files DIR`, target app only) the files of DIR travel
+after the app-data block (or after the header when there is none) and
+before the payload, uncompressed. `payload length` does not count it
+either; the block states its own length:
+
+    0x00  4   magic "KFL1"
+    0x04  1   dest: 0 automatic, 1 the card, 2 the internal memory
+    0x05  1   count, 1..64 files
+    0x06  2   reserved, zero
+    0x08  4   total length of the block, this header included, at most 4 MiB
+    0x0C  4   CRC32 (esp_crc32) of the table that follows
+    0x10  48 bytes per file, in table order:
+              0x00  40  name, relative, `/` between a subfolder and the file,
+                        NUL-padded, at most FL_NAME_MAX bytes
+              0x28  4   length of the file
+              0x2C  4   CRC32 (esp_crc32) of the file
+    ...   the files' bytes, one after the other, in table order
+
+The table is sorted bytewise by name. A name has one subfolder at most and
+only characters FAT takes; files and folders whose name starts with a dot are
+left out. A folder with nothing to pack gives no block and no flag. With
+files the header's name is the image's project name unless `--name` says
+otherwise, and it is at most NAME_WITH_FILES_MAX characters. The sizes are
+KFW_FL_* in kdrv_kfw.h.
 """
 import argparse
 import hashlib
@@ -61,11 +87,32 @@ NAME_MAX = 16
 ESP_IMAGE_MAGIC = 0xE9
 TARGETS = {"os": 0, "app": 1, "c5": 2}
 FLAG_APPDATA = 0x0001       # flags bit 0: an app-data block follows the header
+FLAG_FILES = 0x0002         # flags bit 1: a files block follows it
 AD_MAGIC = b"KAD1"          # the block's own magic
 AD_HDR_LEN = 12             # magic, json_len, icon_len, crc
 AD_JSON_MAX = 1024          # KFW_AD_JSON_MAX: the longest app.json a block carries
 AD_ICON_LEN = kappdata.K64_BYTES   # KFW_AD_ICON_LEN: the one icon size, 12288
 AD_ICON_NAME = "icon.k64"   # what the icon key reads once an icon is packed
+FL_MAGIC = b"KFL1"          # the files block's magic
+FL_HDR_LEN = 16             # magic, dest, count, reserved, total_len, crc
+FL_ENTRY_LEN = 48           # name, len, crc
+FL_ENTRY_NAME_LEN = 40      # the name field, NUL-padded
+FL_MAX_FILES = 64           # KFW_FL_MAX_FILES
+FL_MAX_BYTES = 4194304      # KFW_FL_MAX_BYTES: the whole block, 4 MiB
+FL_NAME_MAX = 34            # KFW_FL_NAME_MAX: bytes of a name, subfolder included
+FL_MAX_DEPTH = 2            # a subfolder and its file, no deeper
+FL_FAT_REFUSED = '\\/:*?"<>|'   # characters a FAT name never holds
+FL_CTRL_END = 0x20          # characters below this are control characters
+FL_DEL = 0x7F               # and so is DEL
+DESTS = {"auto": 0, "sd": 1, "flash": 2}
+NAME_WITH_FILES_MAX = 15    # the longest project name whose files have a folder
+RC_REFUSED = 2              # the exit status of every refusal
+DESC_OFFSET = 32            # esp_app_desc_t: after the image header and the
+                            # first segment's header (24 + 8 bytes)
+DESC_MAGIC = 0xABCD5432     # ESP_APP_DESC_MAGIC_WORD
+DESC_NAME_OFFSET = 48       # project_name[32]: after magic, secure_version,
+                            # 8 reserved bytes and version[32]
+DESC_NAME_LEN = 32
 
 
 def esp_crc32(data: bytes) -> int:
@@ -136,19 +183,148 @@ def load_appdata(folder: str) -> tuple:
     return body, icon
 
 
+def project_name(image: bytes) -> str:
+    """Return the project name in the image's app descriptor.
+
+    Raises ValueError when the image carries no descriptor where ESP-IDF
+    puts it, right after the image header and the first segment's header.
+    """
+    end = DESC_OFFSET + DESC_NAME_OFFSET + DESC_NAME_LEN
+    if len(image) < end:
+        raise ValueError(f"the image is {len(image)} bytes, too short to hold "
+                         "an app descriptor")
+    (magic,) = struct.unpack_from("<I", image, DESC_OFFSET)
+    if magic != DESC_MAGIC:
+        raise ValueError(f"the image has no app descriptor (0x{magic:08x} at "
+                         f"{DESC_OFFSET}, not 0x{DESC_MAGIC:08x})")
+    raw = image[DESC_OFFSET + DESC_NAME_OFFSET:end].split(b"\x00", 1)[0]
+    try:
+        return raw.decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise ValueError("the app descriptor's project name is not ASCII") from exc
+
+
+def _name_refusal(part: str) -> str:
+    """Why FAT refuses one part of a name, or "" when it takes it."""
+    if not part:
+        return "an empty part"
+    for ch in part:
+        if ch in FL_FAT_REFUSED:
+            return f"the character {ch!r}"
+        if ord(ch) < FL_CTRL_END or ord(ch) == FL_DEL:
+            return "a control character"
+    if part[-1] in ". ":
+        return "a trailing dot or space"
+    return ""
+
+
+def _collect(folder: str) -> list:
+    """Return [(name, path)] for every file `folder` packs, unsorted.
+
+    Hidden files and folders are left out; a symlink, a folder two levels
+    deep and anything that is not a regular file raise ValueError naming
+    them.
+    """
+    found = []
+    for root, dirs, names in os.walk(folder):
+        rel_root = os.path.relpath(root, folder)
+        parts = [] if rel_root == os.curdir else rel_root.split(os.sep)
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for d in dirs:
+            rel = "/".join(parts + [d])
+            if os.path.islink(os.path.join(root, d)):
+                raise ValueError(f"{rel}: a symlink, not a folder")
+            if len(parts) + 1 >= FL_MAX_DEPTH:
+                raise ValueError(f"{rel}: a folder two levels deep, only one "
+                                 "level of subfolders is packed")
+        for n in names:
+            if n.startswith("."):
+                continue
+            rel = "/".join(parts + [n])
+            path = os.path.join(root, n)
+            if os.path.islink(path):
+                raise ValueError(f"{rel}: a symlink, not a file")
+            if not os.path.isfile(path):
+                raise ValueError(f"{rel}: not a regular file")
+            found.append((rel, path))
+    return found
+
+
+def files_block(folder: str, dest: int) -> bytes:
+    """Return the files block for `folder`, or b"" when it has nothing to pack.
+
+    `dest` is one of DESTS' values. Every limit the board holds the block
+    to is checked here, and a refusal is a ValueError naming what is wrong.
+    """
+    if dest not in DESTS.values():
+        raise ValueError(f"dest {dest} is none of {sorted(DESTS.values())}")
+    if not os.path.isdir(folder):
+        raise ValueError(f"{folder} is not a folder")
+    found = _collect(folder)
+    if not found:
+        return b""
+    if len(found) > FL_MAX_FILES:
+        raise ValueError(f"{folder}: {len(found)} files, at most "
+                         f"{FL_MAX_FILES} are packed")
+    entries = []
+    for rel, path in found:
+        for part in rel.split("/"):
+            why = _name_refusal(part)
+            if why:
+                raise ValueError(f"{rel}: a name FAT refuses ({why})")
+        raw = rel.encode("utf-8")
+        if len(raw) > FL_NAME_MAX:
+            raise ValueError(f"{rel}: {len(raw)} bytes of name, at most "
+                             f"{FL_NAME_MAX}")
+        entries.append((raw, path))
+    entries.sort(key=lambda e: e[0])
+
+    total = FL_HDR_LEN + FL_ENTRY_LEN * len(entries)
+    total += sum(os.path.getsize(path) for _, path in entries)
+    if total > FL_MAX_BYTES:
+        raise ValueError(f"{folder}: the files block would be {total} bytes, "
+                         f"{total - FL_MAX_BYTES} bytes over {FL_MAX_BYTES}")
+
+    table = b""
+    data = b""
+    for raw, path in entries:
+        try:
+            with open(path, "rb") as fh:
+                body = fh.read()
+        except OSError as exc:
+            raise ValueError(f"cannot read {path}: {exc}") from exc
+        table += struct.pack(f"<{FL_ENTRY_NAME_LEN}sII", raw, len(body),
+                             esp_crc32(body))
+        data += body
+    if FL_HDR_LEN + len(table) + len(data) != total:
+        raise ValueError(f"{folder}: a file changed while it was packed")
+    head = struct.pack("<4sBBHII", FL_MAGIC, dest, len(entries), 0, total,
+                       esp_crc32(table))
+    if len(head) != FL_HDR_LEN:
+        raise AssertionError(f"files header is {len(head)} bytes, "
+                             f"must be {FL_HDR_LEN}")
+    return head + table + data
+
+
 def build(image: bytes, target: int, name: str, compress: bool,
-          appdata: tuple = None) -> bytes:
+          appdata: tuple = None, files: bytes = None) -> bytes:
     """Return the container for `image`. Pure, so the test can trust it.
 
-    `appdata` is (json_bytes, icon_bytes_or_empty) and needs target app.
+    `appdata` is (json_bytes, icon_bytes_or_empty) and `files` a block from
+    files_block(); both need target app. An empty `files` adds nothing.
     """
     if appdata is not None and target != TARGETS["app"]:
         raise ValueError("only an app container carries app data")
+    if files and target != TARGETS["app"]:
+        raise ValueError("only an app container carries files")
     flags = 0
     block = b""
     if appdata is not None:
         flags = FLAG_APPDATA
         block = appdata_block(*appdata)
+    if files:
+        flags |= FLAG_FILES
+        block += files
     payload = zlib.compress(image, 9) if compress else image
     head = struct.pack(
         "<4sHHBBHII32s",
@@ -169,76 +345,118 @@ def build(image: bytes, target: int, name: str, compress: bool,
     return head + block + payload
 
 
+def refuse(message) -> int:
+    """Print one line of refusal on stderr and return the refusal's status."""
+    print(str(message).replace("\n", " "), file=sys.stderr)
+    return RC_REFUSED
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--target", required=True, choices=sorted(TARGETS),
                     help="where the board is meant to write this")
     ap.add_argument("--name", default="",
-                    help="app name, for --target app only")
+                    help="app name, for --target app only; with --files it "
+                         "defaults to the image's project name")
     ap.add_argument("--no-compress", action="store_true",
                     help="store the image as-is instead of deflating it")
     ap.add_argument("--appdata", metavar="DIR",
                     help="pack DIR's app.json and icon into the container "
                          "(--target app only)")
+    ap.add_argument("--files", metavar="DIR",
+                    help="pack the files of DIR into the container "
+                         "(--target app only)")
+    ap.add_argument("--dest", default="auto", choices=list(DESTS),
+                    help="where the board writes the files: the card, the "
+                         "internal memory, or whichever has room (auto)")
+    ap.add_argument("--ceiling", metavar="BYTES", type=int,
+                    help="refuse a container longer than BYTES")
     ap.add_argument("input", help="the .bin to wrap")
     ap.add_argument("output", help="the .kfw to write")
     a = ap.parse_args()
 
-    if len(a.name) >= NAME_MAX:
-        print(f"a name must be under {NAME_MAX} bytes, "
-              f"'{a.name}' is {len(a.name)}", file=sys.stderr)
-        return 1
-    if a.name and a.target != "app":
-        print("only an app image carries a name", file=sys.stderr)
-        return 1
+    try:
+        os.remove(a.output)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        return refuse(f"cannot remove {a.output}: {exc}")
 
+    if len(a.name) >= NAME_MAX:
+        return refuse(f"a name must be under {NAME_MAX} bytes, "
+                      f"'{a.name}' is {len(a.name)}")
+    if a.name and a.target != "app":
+        return refuse("only an app image carries a name")
     if a.appdata is not None and a.target != "app":
-        print("only an app container carries --appdata", file=sys.stderr)
-        return 1
+        return refuse("only an app container carries --appdata")
+    if a.files is not None and a.target != "app":
+        return refuse("only an app container carries --files")
 
     appdata = None
     if a.appdata is not None:
         try:
             appdata = load_appdata(a.appdata)
         except ValueError as exc:
-            print(exc, file=sys.stderr)
-            return 1
+            return refuse(exc)
 
     try:
         with open(a.input, "rb") as fh:
             image = fh.read()
     except OSError as exc:
-        print(f"cannot read {a.input}: {exc}", file=sys.stderr)
-        return 1
+        return refuse(f"cannot read {a.input}: {exc}")
 
     if not image:
-        print(f"{a.input} is empty", file=sys.stderr)
-        return 1
+        return refuse(f"{a.input} is empty")
     if image[0] != ESP_IMAGE_MAGIC:
-        print(f"{a.input} starts with 0x{image[0]:02x}, not the ESP image "
-              f"magic 0x{ESP_IMAGE_MAGIC:02x} - this is not a firmware image",
-              file=sys.stderr)
-        return 1
+        return refuse(f"{a.input} starts with 0x{image[0]:02x}, not the ESP "
+                      f"image magic 0x{ESP_IMAGE_MAGIC:02x} - this is not a "
+                      "firmware image")
+
+    files = b""
+    name = a.name
+    if a.files is not None:
+        try:
+            files = files_block(a.files, DESTS[a.dest])
+        except ValueError as exc:
+            return refuse(exc)
+    if files:
+        if not name:
+            try:
+                name = project_name(image)
+            except ValueError as exc:
+                return refuse(f"{a.input}: {exc}")
+        if len(name) > NAME_WITH_FILES_MAX:
+            return refuse(f"the project name '{name}' is {len(name)} "
+                          f"characters, at most {NAME_WITH_FILES_MAX} carry "
+                          "files")
 
     try:
-        blob = build(image, TARGETS[a.target], a.name, not a.no_compress,
-                     appdata)
+        blob = build(image, TARGETS[a.target], name, not a.no_compress,
+                     appdata, files)
     except ValueError as exc:
-        print(exc, file=sys.stderr)
-        return 1
+        return refuse(exc)
+    if a.ceiling is not None and len(blob) > a.ceiling:
+        return refuse(f"{a.output} would be {len(blob)} bytes, "
+                      f"{len(blob) - a.ceiling} bytes over the ceiling of "
+                      f"{a.ceiling}")
     try:
         with open(a.output, "wb") as fh:
             fh.write(blob)
     except OSError as exc:
-        print(f"cannot write {a.output}: {exc}", file=sys.stderr)
-        return 1
+        try:
+            os.remove(a.output)
+        except OSError:
+            pass
+        return refuse(f"cannot write {a.output}: {exc}")
 
-    block_len = 0
+    block_len = len(files)
     extra = ""
     if appdata is not None:
-        block_len = AD_HDR_LEN + len(appdata[0]) + len(appdata[1])
+        block_len += AD_HDR_LEN + len(appdata[0]) + len(appdata[1])
         extra = (f", app data {len(appdata[0])} bytes of app.json + "
                  f"{len(appdata[1])} bytes of icon")
+    if files:
+        extra += f", files block {len(files)} bytes"
     ratio = (len(blob) - HDR_LEN - block_len) * 100 // len(image)
     print(f"{a.output}: {len(image)} bytes of image -> {len(blob)} bytes "
           f"({ratio}% of the original, target={a.target}{extra})")

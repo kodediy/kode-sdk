@@ -1,10 +1,10 @@
 """App data folders for kcli: validate app.json, convert an icon, name the path.
 
-The board reads a JSON subset (docs/specs/appdata.md, section B) and one raw
-icon format, 64x64 RGB565 followed by an 8-bit alpha plane. Everything that
-needs an image library happens here, on the host: the board never decodes
-a picture. Pillow is imported lazily, so `kcli` without Pillow still runs
-every verb but `appdata put` with a PNG or JPEG.
+The board reads a JSON subset (components/kdrv/apps/include/kapp_data.h)
+and one raw icon format, 64x64 RGB565 followed by an 8-bit alpha plane.
+Everything that needs an image library happens here, on the host: the board
+never decodes a picture. Pillow is imported lazily, so `kcli` without Pillow
+still runs every verb but `appdata put` with a PNG or JPEG.
 """
 import os
 import struct
