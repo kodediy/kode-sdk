@@ -14939,6 +14939,7 @@ TEST_CASE("a file source with files asks once and installs on the second pass",
           "[appmgr_ao][files]")
 {
     files_begin();
+    region_full_of_old();
     uint32_t const len = container_files("filesrc", KFW_FL_DEST_FS);
 
     ask_flash_dst("filesrc.kfw", (uint8_t)KFW_TARGET_APP);
@@ -14950,16 +14951,32 @@ TEST_CASE("a file source with files asks once and installs on the second pass",
     TEST_ASSERT_EQUAL_STRING("filesrc", seen.last.project);
     TEST_ASSERT_EQUAL_INT((int)KFW_FL_DEST_FS, (int)seen.last.dest);
     TEST_ASSERT_FALSE_MESSAGE(named_installed("filesrc"), "the install went on before the answer");
+    TEST_ASSERT_TRUE_MESSAGE(old_installed(), "an app was evicted before the answer");
 
     plan_rsp("filesrc", KODE_OK, APPDATA_MEDIUM_FS, false);
     (void)qf_support_pump(AO_AppMgr, 8U);
     storage_expect(STORAGE_OPEN_REQ_SIG, "the second pass never opened the file again");
     answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
     answer_data_bytes(s_fcont, len);
+    /* The answer lets the plan evict: the file is read through first. */
+    TEST_ASSERT_TRUE_MESSAGE(read_through_asked(), "the second pass was not stopped at its plan");
+    TEST_ASSERT_TRUE(old_installed());
+    storage_expect(STORAGE_OPEN_REQ_SIG, "the file was not opened again to be read through");
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    answer_eof();
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    storage_expect(STORAGE_OPEN_REQ_SIG, "the install did not start again after the read-through");
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    storage_expect(STORAGE_OPEN_REQ_SIG, "the install did not start again after the CRC");
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
     answer_eof();
     TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, files_seen().asks, "the second pass asked again");
     tidy_settle();
     TEST_ASSERT_TRUE(named_installed("filesrc"));
+    TEST_ASSERT_FALSE(old_installed());
     TEST_ASSERT_EQUAL_UINT(0U, files_fails());
     files_end();
 }
