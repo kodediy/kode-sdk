@@ -1406,6 +1406,12 @@ kode_status_t kfw_end(void)
             break;
 
         case KFW_ST_FLHDR:
+            /* The sink opens once this header is judged: none to abort. */
+            KLOG_E(TAG, "the stream ended inside the files block's header");
+            s_kfw.malformed = true;
+            rc = KODE_ERROR;
+            break;
+
         case KFW_ST_FLBODY:
             KLOG_E(TAG, "the stream ended inside the files block");
             s_kfw.sink->abort(s_kfw.ctx);

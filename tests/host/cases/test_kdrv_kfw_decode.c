@@ -1793,6 +1793,27 @@ TEST_CASE("a stream that ends inside the table or inside a file is refused by "
     fl_expect_none();
 }
 
+/* Inside the block's 16-byte header the sink has not been begun yet: there is
+ * nothing to abort, only a malformed stream. */
+TEST_CASE("a stream that ends inside the files header is malformed and aborts no sink",
+          "[kfw_decode]")
+{
+    for ( size_t n = FL_AT; FL_CB_AT > n; ++n )
+    {
+        fl_fresh();
+        (void)build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                              (uint8_t)KFW_FL_DEST_AUTO, FL_THREE, FL_THREE_N);
+        TEST_ASSERT_EQUAL_INT(KODE_OK, fl_run(s_fl_stream, n));
+        TEST_ASSERT_EQUAL_INT(KODE_ERROR, kfw_end());
+        TEST_ASSERT_TRUE(kfw_malformed());
+        TEST_ASSERT_EQUAL_UINT(0U, s_cb_n);
+        TEST_ASSERT_FALSE(sink_saw(SINK_BEGIN));
+        TEST_ASSERT_FALSE(sink_saw(SINK_ABORT));
+        TEST_ASSERT_EQUAL_UINT(0U, fake_psram_alloc_count());
+        fl_expect_none();
+    }
+}
+
 TEST_CASE("a refused PSRAM allocation ends the session with KODE_NO_RESOURCES",
           "[kfw_decode]")
 {
