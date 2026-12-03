@@ -161,6 +161,13 @@ static void path_too_long(const char *user)
     kode_err_set("path '%s' is too long", user);
 }
 
+/** @brief Keep @p user in the task's error as a data path too long, with the limit. */
+static void path_data_too_long(const char *user)
+{
+    kode_err_set("path '%s' is too long: data/ paths take at most %lu characters", user,
+                 (unsigned long)(KODE_FILE_DATA_PATH_MAX - 1U));
+}
+
 /**
  * @brief Length of @p user, counted up to KODE_FILE_PATH_MAX.
  * @param user A NUL-terminated string.
@@ -362,7 +369,7 @@ bool kode_file_path(const char *user, char *out, uint32_t cap)
     }
     if ( (PATH_WORD_DATA == word) && (path_length(user) >= KODE_FILE_DATA_PATH_MAX) )
     {
-        path_too_long(user);
+        path_data_too_long(user);
         return false;
     }
     if ( (vol < len) && !parts_ok(&user[vol + 1U], len - vol - 1U) )

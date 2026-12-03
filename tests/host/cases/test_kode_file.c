@@ -4060,7 +4060,9 @@ TEST_CASE("one character more is too long", "[kode_file]")
     data_fresh(TEST_DATA_PROJECT_LONG);
     data_put(false, TEST_DATA_PROJECT_LONG, "seed.txt", "s");
     data_long_path(user, KODE_FILE_DATA_PATH_MAX);
-    (void)snprintf(want, sizeof(want), "path '%s' is too long", user);
+    (void)snprintf(want, sizeof(want), "path '%s' is too long: data/ paths take at most %lu characters",
+                   user, (unsigned long)(KODE_FILE_DATA_PATH_MAX - 1U));
+    TEST_ASSERT_NOT_NULL(strstr(want, "at most 39 characters"));
     expect_refused(user, want);
     /* A rename cannot make one either. */
     TEST_ASSERT_TRUE_MESSAGE(kode_file_write("data/short.txt", "x"), kode_error());

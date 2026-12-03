@@ -544,8 +544,8 @@ bool kode_led_toggle(void);
  * folder on the card when the card takes it, else on the internal memory. A
  * folder on both is the internal memory's. Where the folder is, is looked up
  * once a run. "data" itself is neither deleted nor renamed. A path on data
- * takes at most KODE_FILE_DATA_PATH_MAX bytes. kodeOS itself has no data
- * folder.
+ * takes at most 39 characters (KODE_FILE_DATA_PATH_MAX bytes with its NUL),
+ * where one on sd or flash takes 90. kodeOS itself has no data folder.
  */
 
 #define KODE_FILE_PATH_MAX 91U      /**< Bytes of a path, NUL included. */
