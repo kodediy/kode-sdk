@@ -131,12 +131,16 @@ _Static_assert(sizeof(APPDATA_ICON_TMP) <= KAPP_DATA_ICON_MAX,
 
 /* The files step's budget counts every step a clear may take - an image, a
  * data folder or a files folder's first pass a step, and the further passes
- * of one files folder - and a clear counts its images in AppWipeMedium's
- * bytes. */
+ * of every files folder, which share KODE_RESET_FILES_PASSES - and a clear
+ * counts its images in AppWipeMedium's bytes. */
 _Static_assert(((WIPE_WALKS_MAX * 2U * (WIPE_FILES_MAX + (2U * WIPE_DIRS_MAX)))
-                + KODE_APPFILES_RM_PASSES_MAX)
+                + KODE_RESET_FILES_PASSES)
                <= KODE_RESET_FILES_STEPS,
-               "the files step's budget counts every step of a clear");
+               "the files step's budget counts every step of a clear: one a "
+               "name a walk keeps, and the passes past each files folder's "
+               "first, shared");
+_Static_assert(KODE_RESET_FILES_PASSES <= UINT16_MAX,
+               "a clear counts its shared passes in 16 bits");
 _Static_assert((WIPE_WALKS_MAX * WIPE_FILES_MAX) <= UINT8_MAX,
                "a clear's images fit AppWipeMedium's counts");
 
@@ -148,6 +152,7 @@ typedef struct {
     uint8_t  prefix[KAPP_PREFIX_LEN];                       /**< The front of the image being looked at. */
     uint16_t dirs_end[WIPE_TREES]; /**< Where each tree's folders end in dirs. */
     bool     listed[WIPE_TREES];   /**< The tree listed in a walk before this one. */
+    bool     tree_cut[WIPE_TREES]; /**< The tree's last walk did not keep all it holds. */
     uint16_t dirs_count;   /**< Folders in all.                               */
     uint16_t dirs_next;    /**< The next folder to take.                      */
     uint16_t dirs_gone;    /**< Folders taken since the trees were last walked. */
@@ -163,6 +168,11 @@ typedef struct {
                             *   data folders are done and after the card.     */
     bool     files_on;     /**< The files folder in me->fr is being removed:
                             *   a wipe's, or for a clear the one at dirs_next. */
+    uint16_t passes_left;  /**< A clear: passes past a files folder's first
+                            *   still to be made, shared by every folder.     */
+    uint16_t files_cut;    /**< A clear: files folders left because those
+                            *   passes ran out, the one cut short included.   */
+    char     cut_first[KODE_APP_PROJECT_MAX]; /**< The first of them.         */
 } WipeScratch;
 
 /** @brief What a wipe makes of one image it listed. */
@@ -3057,6 +3067,7 @@ typedef struct {
     Storage       *me;      /**< The AO: its scratch takes the names.        */
     AppWipeMedium *m;       /**< What the clear says of the medium.          */
     bool          *cut;     /**< Set when the tree holds more than a walk keeps. */
+    uint8_t        t;       /**< The tree's WIPE_TREE_* index.               */
     uint16_t       kept;    /**< Folders kept from this tree.                */
 } ClearWalk;
 
@@ -3085,7 +3096,8 @@ static bool clear_collect(const char *name, bool is_dir, uint32_t size,
     }
     if ( WIPE_DIRS_MAX <= w->kept )
     {
-        *w->cut = true;
+        *w->cut            = true;
+        x->tree_cut[w->t]  = true;
         return false;
     }
     (void)snprintf(x->dirs[x->dirs_count], sizeof(x->dirs[0]), "%s", name);
@@ -3099,7 +3111,9 @@ static bool clear_collect(const char *name, bool is_dir, uint32_t size,
  *
  * An absent tree has no folders. A tree that is there and would not read, one
  * the volume will not say anything of, and one an earlier walk listed are said
- * as a folder left and as cut: what they hold was never looked at.
+ * as a folder left and as cut: what they hold was never looked at. A files
+ * tree is not walked again once the clear's passes of files folders are
+ * spent (clear_files_step()).
  *
  * @param me     The AO, with a clear's scratch taken.
  * @param medium Whose tree.
@@ -3115,13 +3129,25 @@ static void clear_walk_tree(Storage * const me, AppDataMedium medium,
 {
     char        tree[APPDATA_FOLDER_MAX];
     kdrv_stat_t st;
-    ClearWalk   walk = { .me = me, .m = m, .cut = cut, .kept = 0U };
+    ClearWalk   walk = { .me = me, .m = m, .cut = cut, .t = t, .kept = 0U };
 
     if ( snprintf(tree, sizeof(tree), "%s%s", APPDATA_ROOT[medium],
                   APP_TREE_DIR[which]) >= (int)sizeof(tree) )
     {
         return;
     }
+    if ( (APP_TREE_FILES == which) && (0U != me->x->files_cut) )
+    {
+        /* The passes of files folders are spent: what the tree holds stays,
+         * counted where the walk before met it. Folders that walk could not
+         * keep were never looked at. */
+        if ( me->x->tree_cut[t] )
+        {
+            *cut = true;
+        }
+        return;
+    }
+    me->x->tree_cut[t] = false;
     if ( kdrv_storage_list_path(tree, &clear_collect, &walk) == KODE_OK )
     {
         me->x->listed[t] = true;
@@ -3208,13 +3234,32 @@ static bool clear_rewalk(Storage * const me)
 }
 
 /**
+ * @brief Count a files folder a clear leaves because its shared passes ran
+ *        out, and keep the first one's name for the log.
+ * @param x    The clear's scratch.
+ * @param name The folder's name.
+ */
+static void clear_files_cut(WipeScratch * const x, const char *name)
+{
+    if ( 0U == x->files_cut )
+    {
+        (void)snprintf(x->cut_first, sizeof(x->cut_first), "%s", name);
+    }
+    ++x->files_cut;
+}
+
+/**
  * @brief Take a step of the clear's files folder at dirs_next: begin its
  *        removal, or one more pass of it, and say it on its medium when it
  *        ends.
  *
  * dirs_next moves on only when the removal ends, so the steps that follow
- * come back here for the same folder. A folder the walk listed and the
- * removal does not find is said as left, as a data folder is.
+ * come back here for the same folder. A folder's first pass is one step of
+ * the walk that listed it; each pass after it takes one of the clear's
+ * KODE_RESET_FILES_PASSES, shared by every folder. Once they are spent the
+ * folder in hand stops where it is, and every files folder after it is not
+ * begun: each is said as left and counted in files_cut. A folder the walk
+ * listed and the removal does not find is said as left, as a data folder is.
  *
  * @param me The AO, with a files folder left to take.
  * @param md Its medium.
@@ -3226,8 +3271,21 @@ static void clear_files_step(Storage * const me, AppDataMedium md,
     WipeScratch * const x    = me->x;
     const char * const  name = x->dirs[x->dirs_next];
     AppFilesRmEnd       end  = APPFILES_RM_LEFT;
+    bool                cut  = false;
 
-    if ( !x->files_on )
+    if ( x->files_on && (0U == x->passes_left) )
+    {
+        cut = true;   /* the passes are spent: it stops where it is */
+    }
+    else if ( x->files_on )
+    {
+        --x->passes_left;
+    }
+    else if ( 0U != x->files_cut )
+    {
+        cut = true;   /* the passes ran out before it: never begun */
+    }
+    else
     {
         x->files_on = appfiles_rm_start(&me->fr, md, name);
         if ( !x->files_on )
@@ -3236,13 +3294,21 @@ static void clear_files_step(Storage * const me, AppDataMedium md,
                         "now; said as left", name);
         }
     }
-    if ( x->files_on )
+    if ( cut )
+    {
+        clear_files_cut(x, name);
+    }
+    else if ( x->files_on )
     {
         end = appfiles_rm_pass(&me->fr);
         if ( APPFILES_RM_MORE == end )
         {
             return;   /* its next pass, a step later */
         }
+    }
+    else
+    {
+        /* Not found: said above. */
     }
     x->files_on = false;
     ++x->dirs_next;
@@ -3259,7 +3325,7 @@ static void clear_files_step(Storage * const me, AppDataMedium md,
     else
     {
         m->folder = (uint8_t)APP_WIPE_FOLDER_LEFT;
-        if ( APPDATA_MEDIUM_SD == md )
+        if ( (!cut) && (APPDATA_MEDIUM_SD == md) )
         {
             (void)card_write_failed(me);   /* the card's remount is the next step */
         }
@@ -3403,8 +3469,9 @@ static void wipe_begin(Storage * const me, AppDataReqEvt const * const req)
     (void)memset(&me->x_sd, 0, sizeof(me->x_sd));
     (void)snprintf(me->x_project, sizeof(me->x_project), "%s", req->project);
     (void)memset(me->x, 0, sizeof(*me->x));
-    me->x->others = req->others;
-    me->x->walks  = 1U;
+    me->x->others      = req->others;
+    me->x->walks       = 1U;
+    me->x->passes_left = (uint16_t)KODE_RESET_FILES_PASSES;
     me->x_who   = req->who;
     me->x_count = 0U;
     me->x_next  = 0U;
@@ -3760,6 +3827,13 @@ static void wipe_finish(Storage * const me)
                     "%u gone and %u left on the card", me->x_project,
                (unsigned)me->x_fs.files, (unsigned)me->x_fs.left,
                (unsigned)me->x_sd.files, (unsigned)me->x_sd.left);
+    }
+    if ( 0U != me->x->files_cut )
+    {
+        KLOG_W(TAG, "the clear's %u passes of files folders ran out: %u files "
+                    "folder(s) stay, the first '%s'",
+               (unsigned)KODE_RESET_FILES_PASSES,
+               (unsigned)me->x->files_cut, me->x->cut_first);
     }
     if ( me->x_fs.cut )
     {

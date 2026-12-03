@@ -5929,6 +5929,70 @@ TEST_CASE("a folder past the passes a removal makes ends and says what stayed",
                              "the log does not say the removal stopped");
 }
 
+#define FR_RESET_APPS  3U   /**< Apps of a reset whose full files folders
+                             *   take more passes than the clear shares.      */
+
+/* Three folders of a package's files each take 128 passes past their first:
+ * more than the KODE_RESET_FILES_PASSES a clear shares. The clear ends inside
+ * the files step's budget, the folder in hand and the one after it stay, and
+ * the log counts them and names the first. */
+TEST_CASE("a reset over several large files folders ends inside its budget "
+          "and counts what stayed", "[storage_ao][appfiles][wipe][clear]")
+{
+    static const char *const app[FR_RESET_APPS] = { "a1", "a2", "a3" };
+    char     rel[32];
+    char     first[48];
+    unsigned steps  = 0U;
+    unsigned stayed = 0U;
+    unsigned named  = 0U;
+
+    storage_fresh();
+    for ( unsigned a = 0U; FR_RESET_APPS > a; ++a )
+    {
+        for ( unsigned i = 0U; FR_SUBS > i; ++i )
+        {
+            (void)snprintf(rel, sizeof(rel), "s%02u/f.txt", i);
+            fr_put(false, app[a], rel);
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE((FR_RESET_APPS * ((2U * FR_SUBS) + 1U))
+                             > KODE_RESET_FILES_PASSES,
+                             "the folders fit the shared passes");
+    fake_klog_reset();
+
+    ask_clear("welcome");
+    for ( ; (CLEAR_STEPS_MAX > steps) && (0U == ao_spy_count()); ++steps )
+    {
+        (void)qf_support_pump(AO_Storage, 1U);
+    }
+    const StorageAppWipeRspEvt * const r = take_wipe();
+
+    TEST_ASSERT_TRUE_MESSAGE(steps <= KODE_RESET_FILES_STEPS,
+                             "the clear took more steps than its budget");
+    TEST_ASSERT_TRUE(KODE_RESET_FILES_MS
+                     >= (KODE_STORAGE_TURN_MS
+                         + (steps * KODE_RESET_FILES_STEP_MS)));
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, r->status);
+    TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_LEFT, r->fs.folder);
+    for ( unsigned a = 0U; FR_RESET_APPS > a; ++a )
+    {
+        if ( fr_there(false, app[a], "") )
+        {
+            ++stayed;
+            (void)snprintf(first, sizeof(first), "the first '%s'", app[a]);
+            if ( log_says(first) )
+            {
+                ++named;
+            }
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(2U, stayed, "not one folder went whole");
+    TEST_ASSERT_TRUE_MESSAGE(log_says("2 files folder(s) stay"),
+                             "the log does not count what stayed");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, named,
+                                   "the log does not name a folder that stayed");
+}
+
 TEST_CASE("an erase asked while a files folder is being removed waits its turn",
           "[storage_ao][appfiles][wipe][turn]")
 {

@@ -4326,12 +4326,16 @@ kode_status_t storage_app_wipe_request(const char *project, QActive *who);
  * Paced as a wipe, one image, one data folder or one pass of a files folder a
  * step, and refused or kept waiting as a wipe is. A root or a tree that holds more than one walk keeps is walked
  * again once its names are spent, while that walk's pass took something, up to
- * KODE_RESET_FILES_WALKS walks. Answered once posted with a
+ * KODE_RESET_FILES_WALKS walks. Every files folder's passes past its first
+ * share KODE_RESET_FILES_PASSES: once they are spent, the folder in hand and
+ * every files folder after it stay, said as left, and the log counts them
+ * and names the first. Answered once posted with a
  * StorageAppWipeRspEvt naming @p keep, per medium:
  * - `files` the images removed; `left` the images that would not go, and
  *   those listed that would not open or read;
  * - `folder` APP_WIPE_FOLDER_LEFT when a folder would not go, when one listed
- *   is no longer found, or when a tree that is there would not read; else
+ *   is no longer found, when a tree that is there would not read, or when a
+ *   files folder stays because the shared passes ran out; else
  *   APP_WIPE_FOLDER_REMOVED when one went;
  * - `cut` when some of the medium was never looked at: a root or a tree that
  *   would not read (a tree a walk listed and the next could not included), a

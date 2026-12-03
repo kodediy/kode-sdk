@@ -1854,21 +1854,31 @@ _Static_assert(KODE_RESET_FIND_MS > KODE_APPMGR_OPEN_MS,
                                          *   image header and each data
                                          *   folder in turn.                  */
 #define KODE_RESET_FILES_WALKS  3U      /**< Walks AO_Storage makes of each
-                                         *   root, and of the two data
+                                         *   root, and of the four app
                                          *   trees, in the files step: one,
                                          *   and another while the walk
                                          *   before kept all it holds and
                                          *   its pass took something.         */
+#define KODE_RESET_FILES_PASSES KODE_APPFILES_RM_PASSES_MAX /**< Passes
+                                         *   of files folders a clear makes
+                                         *   past each folder's first, shared
+                                         *   by every folder it meets: one
+                                         *   folder of a package's files
+                                         *   whole. Once they are spent the
+                                         *   folder in hand and every files
+                                         *   folder after it stay, said as
+                                         *   left, and the log counts them.   */
 #define KODE_RESET_FILES_STEPS  ((KODE_RESET_FILES_WALKS * 6U \
                                   * KODE_APP_LIST_MAX) \
-                                 + KODE_APPFILES_RM_PASSES_MAX) /**< The files
+                                 + KODE_RESET_FILES_PASSES) /**< The files
                                          *   step's steps at most: a walk
                                          *   keeps KODE_APP_LIST_MAX images of
                                          *   each root and as many folders of
                                          *   each of the four trees, one a
-                                         *   step, and one files folder takes
-                                         *   up to KODE_APPFILES_RM_PASSES_MAX
-                                         *   passes more.                     */
+                                         *   step (a files folder's first
+                                         *   pass among them), and the
+                                         *   KODE_RESET_FILES_PASSES the
+                                         *   files folders share.             */
 #define KODE_RESET_FILES_STEP_MS 100U   /**< What one image, one folder or
                                          *   one pass of a files folder is
                                          *   allowed on average: the 10 ms
@@ -1884,7 +1894,8 @@ _Static_assert(KODE_RESET_FIND_MS > KODE_APPMGR_OPEN_MS,
 _Static_assert(KODE_RESET_FILES_MS
                >= (KODE_STORAGE_TURN_MS
                    + (KODE_RESET_FILES_STEPS * KODE_RESET_FILES_STEP_MS)),
-               "the files step must hold every step a clear may take");
+               "the files step holds every step a clear takes: one a name a "
+               "walk keeps, and the passes its files folders share");
 _Static_assert(KODE_APPFILES_RM_PASS_MS <= KODE_RESET_FILES_STEP_MS,
                "a pass of a files folder fits the files step's average");
 #define KODE_RESET_FILES_AGAIN_MS 500U  /**< The pause before the files step
