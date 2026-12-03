@@ -1131,9 +1131,34 @@ kode_widget_t kode_screen_add_switch(const char *label, bool on)
     return widget;
 }
 
-kode_widget_t kode_screen_add_slider(int32_t min, int32_t max, int32_t value)
+/**
+ * @brief Take a ranged widget's label: NULL is no name, and one too long is refused.
+ * @param label The app's label, or NULL.
+ * @param ok    Whether the call is still good.
+ * @param out   Out: the label to send, "" for none.
+ * @return @p ok, false with kode_error() set when the label is too long.
+ */
+static bool ranged_label(const char *label, bool ok, const char **out)
+{
+    bool good = ok;
+
+    *out = "";
+    if ( NULL != label )
+    {
+        *out = label;
+    }
+    if ( good && (strlen(*out) >= KODE_WIDGET_TEXT_MAX) )
+    {
+        too_long("label", KODE_WIDGET_TEXT_MAX);
+        good = false;
+    }
+    return good;
+}
+
+kode_widget_t kode_screen_add_slider(const char *label, int32_t min, int32_t max, int32_t value)
 {
     kode_widget_t widget = 0U;
+    const char   *name   = "";
     bool          ok     = screen_enter("kode_screen_add_slider");
 
     if ( ok && (min >= max) )
@@ -1141,19 +1166,21 @@ kode_widget_t kode_screen_add_slider(int32_t min, int32_t max, int32_t value)
         kode_err_set("min must be less than max");
         ok = false;
     }
+    ok = ranged_label(label, ok, &name);
     if ( ok )
     {
         const int32_t v   = kode_look_value_clamp(min, max, value);
-        const send_t  add = { KODE_SCREEN_OP_SLIDER, 0U, 0U, { min, max, v, 0 }, "", NULL, NULL };
+        const send_t  add = { KODE_SCREEN_OP_SLIDER, 0U, 0U, { min, max, v, 0 }, name, NULL, NULL };
 
         widget = screen_widget_put((uint8_t)KIND_SLIDER, &add, v);
     }
     return widget;
 }
 
-kode_widget_t kode_screen_add_progress(int32_t min, int32_t max)
+kode_widget_t kode_screen_add_progress(const char *label, int32_t min, int32_t max)
 {
     kode_widget_t widget = 0U;
+    const char   *name   = "";
     bool          ok     = screen_enter("kode_screen_add_progress");
 
     if ( ok && (min >= max) )
@@ -1161,9 +1188,10 @@ kode_widget_t kode_screen_add_progress(int32_t min, int32_t max)
         kode_err_set("min must be less than max");
         ok = false;
     }
+    ok = ranged_label(label, ok, &name);
     if ( ok )
     {
-        const send_t add = { KODE_SCREEN_OP_PROGRESS, 0U, 0U, { min, max, min, 0 }, "", NULL, NULL };
+        const send_t add = { KODE_SCREEN_OP_PROGRESS, 0U, 0U, { min, max, min, 0 }, name, NULL, NULL };
 
         widget = screen_widget_put((uint8_t)KIND_PROGRESS, &add, min);
     }
@@ -1791,12 +1819,12 @@ static bool widget_set(kode_widget_t p, const char *text)
     }
     else if ( (uint8_t)KIND_SLIDER == k->kind[place - 1U] )
     {
-        kode_err_set("a slider has no text");
+        kode_err_set("a slider's label cannot change");
         ok = false;
     }
     else if ( (uint8_t)KIND_PROGRESS == k->kind[place - 1U] )
     {
-        kode_err_set("a progress bar has no text");
+        kode_err_set("a progress bar's label cannot change");
         ok = false;
     }
     else if ( (uint8_t)KIND_LIST == k->kind[place - 1U] )

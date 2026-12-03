@@ -2973,15 +2973,18 @@ public:
     }
 
     /**
-     * @brief kode_screen_add_slider(): Add a slider: its number and a level a finger drags between two ends.
+     * @brief kode_screen_add_slider(): Add a slider: its label, its number and a level a finger drags between two ends.
      *
-     * Alone on its screen the number stands big over a big level; with one or two
-     * other widgets both are smaller; among more, and on a screen with a canvas or
-     * an image, it is a row with the number at its left. A drag sends
-     * KODE_EVENT_NODE_CHANGED each time the whole number under the finger
-     * changes, with that number; widget.getValue() reads it. The slider
-     * keeps the kit's colours and has no text of its own.
+     * Alone on its screen the label stands over a big number and a big level;
+     * with one or two other widgets the label is on the left and the number on
+     * the right, over the level; among more, and on a screen with a canvas or an
+     * image, it is a row: the label, the number, then a short level at its end. A
+     * drag sends KODE_EVENT_NODE_CHANGED each time the whole number under the
+     * finger changes, with that number; widget.getValue() reads it. The
+     * label does not change and the slider keeps the kit's colours.
      *
+     * @param label At most KODE_WIDGET_TEXT_MAX - 1 bytes; copied. NULL or ""
+     *              draws no label and keeps its room.
      * @param min   The lowest value.
      * @param max   The highest; more than @p min.
      * @param value The first value; one past an end starts at that end.
@@ -2989,29 +2992,32 @@ public:
      *         max"), also when the screen already holds KODE_WIDGETS_MAX.
      *         A KodeWidget here, which tests false for 0.
      */
-    KodeWidget addSlider(int32_t min, int32_t max, int32_t value) const
+    KodeWidget addSlider(const char *label, int32_t min, int32_t max, int32_t value) const
     {
-        return KodeWidget(kode_screen_add_slider(min, max, value));
+        return KodeWidget(kode_screen_add_slider(label, min, max, value));
     }
 
     /**
-     * @brief kode_screen_add_progress(): Add a progress bar: how far a value is between two ends, in per cent over a bar.
+     * @brief kode_screen_add_progress(): Add a progress bar: its label and how far a value is between two ends, in per cent over a bar.
      *
-     * Alone on its screen the per cent stands big over the bar; with one or two
-     * other widgets both are smaller; among more, and on a screen with a canvas or
-     * an image, it is a row with the bar along its foot. It starts at @p min;
-     * widget.setValue() moves it. A finger does nothing to it and it sends no
-     * signal. It keeps the kit's colours and has no text of its own.
+     * Alone on its screen the label stands over a big per cent and the bar; with
+     * one or two other widgets the label is on the left and the per cent on the
+     * right, over the bar; among more, and on a screen with a canvas or an image,
+     * it is a row with both over a bar along its foot. It starts at @p min;
+     * widget.setValue() moves it. A finger does nothing to it and it sends
+     * no signal. The label does not change and the bar keeps the kit's colours.
      *
+     * @param label At most KODE_WIDGET_TEXT_MAX - 1 bytes; copied. NULL or ""
+     *              draws no label and keeps its room.
      * @param min The lowest value: 0 %.
      * @param max The highest: 100 %; more than @p min.
      * @return The widget; 0 with Kode.error() saying why ("min must be less than
      *         max"), also when the screen already holds KODE_WIDGETS_MAX.
      *         A KodeWidget here, which tests false for 0.
      */
-    KodeWidget addProgress(int32_t min, int32_t max) const
+    KodeWidget addProgress(const char *label, int32_t min, int32_t max) const
     {
-        return KodeWidget(kode_screen_add_progress(min, max));
+        return KodeWidget(kode_screen_add_progress(label, min, max));
     }
 
     /**

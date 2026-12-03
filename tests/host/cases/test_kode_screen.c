@@ -4787,16 +4787,17 @@ TEST_CASE("a switch refuses what it cannot be, and a widget with no value has no
 
 /* ---- A slider ------------------------------------------------------------------ */
 
-TEST_CASE("a slider posts its ends and a value held between them", "[kode_screen]")
+TEST_CASE("a slider posts its label, its ends and a value held between them", "[kode_screen]")
 {
     screens_case();
     const kode_screen_t s  = kode_screen_make("S");
-    const kode_widget_t sl = kode_screen_add_slider(0, 100, 150);
+    const kode_widget_t sl = kode_screen_add_slider("Brightness", 0, 100, 150);
 
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, sl);
     TEST_ASSERT_TRUE(seen_wait(2U));
     TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_SLIDER, s_last.op);
     TEST_ASSERT_EQUAL_UINT32(0U, s_last.widget);
+    TEST_ASSERT_EQUAL_STRING("Brightness", s_last.text);
     TEST_ASSERT_EQUAL_INT32(0, s_last.num[0]);
     TEST_ASSERT_EQUAL_INT32(100, s_last.num[1]);
     TEST_ASSERT_EQUAL_INT32(100, s_last.num[2]);
@@ -4814,7 +4815,7 @@ TEST_CASE("a slider dragged sends node_changed only when its whole number change
 {
     signals_case();
     const kode_screen_t s  = kode_screen_make("S");
-    const kode_widget_t sl = kode_screen_add_slider(-10, 10, 0);
+    const kode_widget_t sl = kode_screen_add_slider("Level", -10, 10, 0);
 
     TEST_ASSERT_TRUE(seen_wait(2U));
     TEST_ASSERT_TRUE(kode_screen_show(s));
@@ -4842,28 +4843,39 @@ TEST_CASE("a slider dragged sends node_changed only when its whole number change
     screen_drop(s);
 }
 
-TEST_CASE("a slider refuses ends that hold no range, and has no text or colour", "[kode_screen]")
+TEST_CASE("a slider refuses ends that hold no range and a label too long, and keeps its label and colour", "[kode_screen]")
 {
     screens_case();
     const kode_screen_t s = kode_screen_make("S");
+    char                longer[LONG_TEXT_BYTES];
 
+    (void)memset(longer, 'a', sizeof(longer) - 1U);
+    longer[sizeof(longer) - 1U] = '\0';
     TEST_ASSERT_TRUE(seen_wait(1U));
     const uint32_t before = atomic_load(&s_req_n);
 
-    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_slider(5, 5, 5));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_slider("Level", 5, 5, 5));
     TEST_ASSERT_EQUAL_STRING("min must be less than max", kode_error());
-    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_slider(9, 1, 5));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_slider("Level", 9, 1, 5));
     TEST_ASSERT_EQUAL_STRING("min must be less than max", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_slider(longer, 0, 10, 5));
+    TEST_ASSERT_EQUAL_STRING("label is too long (127 bytes at most)", kode_error());
     TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
 
-    const kode_widget_t sl = kode_screen_add_slider(0, 10, 5);
+    const kode_widget_t sl = kode_screen_add_slider("Level", 0, 10, 5);
 
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_FALSE(kode_widget_set_text(sl, "%s", "x"));
-    TEST_ASSERT_EQUAL_STRING("a slider has no text", kode_error());
+    TEST_ASSERT_EQUAL_STRING("a slider's label cannot change", kode_error());
     TEST_ASSERT_FALSE(kode_widget_set_color(sl, KODE_RED));
     TEST_ASSERT_EQUAL_STRING("a slider has no colour of its own", kode_error());
     TEST_ASSERT_EQUAL_UINT32(before + 1U, atomic_load(&s_req_n));
+
+    /* No label: no name, its room kept. */
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_slider(NULL, 0, 10, 5));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_STRING("", s_last.text);
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
     screen_drop(s);
 }
 
@@ -4873,11 +4885,12 @@ TEST_CASE("a progress bar starts at its lowest end and is held between its ends"
 {
     signals_case();
     const kode_screen_t s  = kode_screen_make("S");
-    const kode_widget_t pb = kode_screen_add_progress(10, 20);
+    const kode_widget_t pb = kode_screen_add_progress("Download", 10, 20);
 
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, pb);
     TEST_ASSERT_TRUE(seen_wait(2U));
     TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_PROGRESS, s_last.op);
+    TEST_ASSERT_EQUAL_STRING("Download", s_last.text);
     TEST_ASSERT_EQUAL_INT32(10, s_last.num[0]);
     TEST_ASSERT_EQUAL_INT32(20, s_last.num[1]);
     TEST_ASSERT_EQUAL_INT32(10, s_last.num[2]);
@@ -4912,26 +4925,36 @@ TEST_CASE("a progress bar starts at its lowest end and is held between its ends"
     screen_drop(s);
 }
 
-TEST_CASE("a progress bar refuses ends that hold no range, and has no text or colour", "[kode_screen]")
+TEST_CASE("a progress bar refuses ends that hold no range and a label too long, and keeps its label and colour", "[kode_screen]")
 {
     screens_case();
     const kode_screen_t s = kode_screen_make("S");
+    char                longer[LONG_TEXT_BYTES];
 
+    (void)memset(longer, 'a', sizeof(longer) - 1U);
+    longer[sizeof(longer) - 1U] = '\0';
     TEST_ASSERT_TRUE(seen_wait(1U));
     const uint32_t before = atomic_load(&s_req_n);
 
-    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_progress(3, 3));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_progress("Done", 3, 3));
     TEST_ASSERT_EQUAL_STRING("min must be less than max", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_progress(longer, 0, 100));
+    TEST_ASSERT_EQUAL_STRING("label is too long (127 bytes at most)", kode_error());
     TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
 
-    const kode_widget_t pb = kode_screen_add_progress(0, 100);
+    const kode_widget_t pb = kode_screen_add_progress("Done", 0, 100);
 
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_FALSE(kode_widget_set_text(pb, "%s", "x"));
-    TEST_ASSERT_EQUAL_STRING("a progress bar has no text", kode_error());
+    TEST_ASSERT_EQUAL_STRING("a progress bar's label cannot change", kode_error());
     TEST_ASSERT_FALSE(kode_widget_set_color(pb, KODE_RED));
     TEST_ASSERT_EQUAL_STRING("a progress bar has no colour of its own", kode_error());
     TEST_ASSERT_EQUAL_UINT32(before + 1U, atomic_load(&s_req_n));
+
+    /* An empty label: no name, its room kept. */
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_progress("", 0, 100));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_STRING("", s_last.text);
     screen_drop(s);
 }
 
@@ -5028,7 +5051,7 @@ TEST_CASE("a value set in a frame overtakes a finger's change made before the fr
 {
     signals_case();
     const kode_screen_t s  = kode_screen_make("S");
-    const kode_widget_t sl = kode_screen_add_slider(0, 10, 0);
+    const kode_widget_t sl = kode_screen_add_slider("Level", 0, 10, 0);
 
     TEST_ASSERT_TRUE(seen_wait(2U));
     TEST_ASSERT_TRUE(kode_screen_show(s));

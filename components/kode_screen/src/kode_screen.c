@@ -40,6 +40,9 @@ _Static_assert(KODE_CANVAS_BODY_H_BARE == (KBSP_LCD_V_RES - (uint32_t)KUI_SCREEN
 _Static_assert(KODE_SCREEN_GAP_H == (uint32_t)KUI_SPACE_LG, "the body's widgets are KUI_SPACE_LG apart");
 _Static_assert(((uint32_t)KODE_LOOK_BODY_W == KODE_CANVAS_BODY_W) && (KODE_LOOK_BODY_X == KUI_SCREEN_SIDE),
                "the look's body is the screen's");
+_Static_assert(((uint32_t)KODE_LOOK_WIDGET_NAME_GAP == KODE_LOOK_NAME_GAP)
+               && ((uint32_t)KODE_LOOK_WIDGET_ROW_SIDE == KODE_LOOK_ROW_PAD_H),
+               "a ranged widget's name stands as a value's and a row's do");
 _Static_assert(KODE_LOOK_ROW_GAP == (uint32_t)KUI_SPACE_MD, "rows are KUI_SPACE_MD apart");
 _Static_assert(KODE_LOOK_BODY_H == (KBSP_LCD_V_RES - KODE_LOOK_BODY_Y - (uint32_t)KUI_SCREEN_BOTTOM),
                "under a title the body runs down to KUI_SCREEN_BOTTOM");
@@ -1123,9 +1126,80 @@ static void switch_create(screen_t *s, uint32_t i)
 }
 
 /**
- * @brief Put a progress bar on the glass as its mode draws it: its per cent
- *        over a bar as wide as the body, or a row with the bar along its foot.
- *        It takes no touch.
+ * @brief Put a ranged widget's name and number in @p box as its mode draws
+ *        them: alone, the name over the number in the biggest face; among few,
+ *        or in a row of its own, a line with the name at the left and the
+ *        number at the right; else both straight in @p box, the name taking
+ *        the room the rest leaves. An empty name keeps its room.
+ * @param s      The screen.
+ * @param i      The widget's place.
+ * @param box    Where they go.
+ * @param name_h Alone: the name's line; 0 otherwise.
+ * @param gap    Alone: between the name and the number.
+ * @param line_h Among few or in a line: the line's height.
+ * @param inline_row Both straight in @p box, a row.
+ * @return The number.
+ */
+static lv_obj_t *ranged_words(screen_t *s, uint32_t i, lv_obj_t *box, int32_t name_h, int32_t gap,
+                              int32_t line_h, bool inline_row)
+{
+    const look_t *const l    = look();
+    lv_obj_t           *num  = NULL;
+    lv_obj_t           *name = NULL;
+
+    if ( KODE_LOOK_ONE == s->mode )
+    {
+        lv_obj_t *const head = kui_flex_create(box, LV_FLEX_FLOW_COLUMN, gap, 0U, LV_FLEX_ALIGN_START,
+                                               LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+        lv_obj_set_width(head, lv_pct(100));
+        lv_obj_set_scrollable(head, false);
+        name = lv_label_create(head);
+        lv_obj_add_style(name, &l->name, LV_PART_MAIN);
+        lv_obj_set_size(name, lv_pct(100), name_h);
+        /* The number in the biggest face that fits, as a value alone. */
+        num = value_create(head, false, &s->unit_obj[i]);
+    }
+    else
+    {
+        lv_obj_t *line = box;
+
+        if ( !inline_row )
+        {
+            line = kui_flex_create(box, LV_FLEX_FLOW_ROW, (int32_t)KODE_LOOK_ROW_GAP, 0U, LV_FLEX_ALIGN_START,
+                                   LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            lv_obj_set_size(line, lv_pct(100), line_h);
+            lv_obj_set_scrollable(line, false);
+        }
+        name = lv_label_create(line);
+        num  = lv_label_create(line);
+        if ( KODE_LOOK_FEW == s->mode )
+        {
+            lv_obj_add_style(name, &l->few, LV_PART_MAIN);
+            lv_obj_add_style(num, &l->few, LV_PART_MAIN);
+        }
+        else
+        {
+            lv_obj_set_style_text_font(name, &kui_font_name, LV_PART_MAIN);
+            lv_obj_set_style_text_font(num, &kui_font_name, LV_PART_MAIN);
+        }
+        lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
+        lv_obj_set_style_text_align(num, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+        lv_obj_set_style_text_color(num, LOOK_ACCENT, LV_PART_MAIN);
+        lv_obj_set_flex_grow(name, 1U);
+    }
+    lv_obj_set_name(name, "name");
+    lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
+    lv_label_set_text(name, s->text[i]);
+    lv_obj_set_name(num, "number");
+    return num;
+}
+
+/**
+ * @brief Put a progress bar on the glass as its mode draws it: alone, its
+ *        name over a big per cent over a bar as wide as the body; among few, a
+ *        line of the name and the per cent over that bar; else a row with that
+ *        line over a bar along its foot. It takes no touch.
  * @param s The screen; s->body exists.
  * @param i The progress bar's place.
  */
@@ -1133,7 +1207,6 @@ static void progress_create(screen_t *s, uint32_t i)
 {
     const look_t *const  l = look();
     kode_look_progress_t w;
-    lv_obj_t            *num = NULL;
 
     kode_look_progress(s->mode, &w);
 
@@ -1147,34 +1220,16 @@ static void progress_create(screen_t *s, uint32_t i)
         lv_obj_add_style(box, &l->row, LV_PART_MAIN);
         lv_obj_set_style_pad_top(box, w.top, LV_PART_MAIN);
         lv_obj_set_style_pad_bottom(box, w.foot, LV_PART_MAIN);
+        lv_obj_set_style_pad_hor(box, w.side, LV_PART_MAIN);
         lv_obj_set_height(box, w.h);
     }
-    if ( KODE_LOOK_ONE == s->mode )
-    {
-        /* The per cent in the biggest face that fits, as a value alone. */
-        num = value_create(box, false, &s->unit_obj[i]);
-    }
-    else
-    {
-        num = lv_label_create(box);
-        if ( w.row )
-        {
-            lv_obj_set_style_text_font(num, &kui_font_name, LV_PART_MAIN);
-            lv_obj_set_width(num, lv_pct(100));
-        }
-        else
-        {
-            lv_obj_add_style(num, &l->few, LV_PART_MAIN);
-        }
-        lv_obj_set_style_text_color(num, LOOK_ACCENT, LV_PART_MAIN);
-    }
-    lv_obj_set_name(num, "number");
+    (void)ranged_words(s, i, box, w.name_h, w.name_gap, w.number_h, false);
 
     lv_obj_t *const bar = lv_bar_create(box);
 
     lv_obj_remove_style_all(bar);
     lv_obj_set_name(bar, "bar");
-    lv_obj_set_size(bar, lv_pct(100), w.bar);
+    lv_obj_set_size(bar, w.bar_w, w.bar);
     lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(bar, KUI_COLOR_REST, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
@@ -1290,9 +1345,10 @@ static void list_create(screen_t *s, uint32_t i)
 }
 
 /**
- * @brief Put a slider on the glass as its mode draws it: alone or among few,
- *        its number over a level as wide as the body; else a row with the
- *        number at its left and the level filling the rest.
+ * @brief Put a slider on the glass as its mode draws it: alone, its name over
+ *        a big number over a level as wide as the body; among few, a line of
+ *        the name and the number over that level; else a row of the name, the
+ *        number and a short level at its end.
  * @param s The screen; s->body exists.
  * @param i The slider's place.
  */
@@ -1301,49 +1357,27 @@ static void slider_create(screen_t *s, uint32_t i)
     const look_t *const l   = look();
     kode_look_slider_t  w;
     lv_obj_t           *box = NULL;
-    lv_obj_t           *num = NULL;
 
     kode_look_slider(s->mode, &w);
     if ( w.stacked )
     {
         box = kui_flex_create(s->body, LV_FLEX_FLOW_COLUMN, w.gap, 0U, LV_FLEX_ALIGN_START,
                               LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        /* The track is the body's width; the box and the body are wider by the knob's overhang. */
+        lv_obj_set_width(box, w.box_w);
+        lv_obj_set_style_pad_hor(box, w.overhang, LV_PART_MAIN);
     }
     else
     {
         box = kui_flex_create(s->body, LV_FLEX_FLOW_ROW, w.gap, 0U, LV_FLEX_ALIGN_START,
                               LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_add_style(box, &l->row, LV_PART_MAIN);
+        lv_obj_set_style_pad_left(box, w.side, LV_PART_MAIN);
         lv_obj_set_style_pad_right(box, w.end, LV_PART_MAIN);
-        lv_obj_set_height(box, w.h);
+        lv_obj_set_size(box, lv_pct(100), w.h);
     }
-    lv_obj_set_width(box, lv_pct(100));
     lv_obj_set_scrollable(box, false);
-    if ( w.stacked )
-    {
-        /* The track is the body's width; the box and the body are wider by the knob's overhang. */
-        lv_obj_set_width(box, w.box_w);
-        lv_obj_set_style_pad_hor(box, w.overhang, LV_PART_MAIN);
-    }
-    if ( KODE_LOOK_ONE == s->mode )
-    {
-        /* The number in the biggest face that fits, as a value alone. */
-        num = value_create(box, false, &s->unit_obj[i]);
-    }
-    else
-    {
-        num = lv_label_create(box);
-        if ( w.stacked )
-        {
-            lv_obj_add_style(num, &l->few, LV_PART_MAIN);
-        }
-        else
-        {
-            lv_obj_set_style_text_font(num, &kui_font_name, LV_PART_MAIN);
-        }
-        lv_obj_set_style_text_color(num, LOOK_ACCENT, LV_PART_MAIN);
-    }
-    lv_obj_set_name(num, "number");
+    (void)ranged_words(s, i, box, w.name_h, w.name_gap, w.number_h, w.row);
 
     lv_obj_t *const level = kui_level_create(box, KUI_COLOR_LEVEL);
 
@@ -1357,7 +1391,7 @@ static void slider_create(screen_t *s, uint32_t i)
     }
     else
     {
-        lv_obj_set_flex_grow(level, 1U);
+        lv_obj_set_width(level, w.level_w);
     }
     s->press[i].slot  = s->slot;
     s->press[i].place = i;

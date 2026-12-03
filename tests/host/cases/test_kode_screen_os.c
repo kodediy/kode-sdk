@@ -129,9 +129,9 @@ TEST_CASE("the kodeOS image refuses the screen", "[kode_screen]")
     TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
     TEST_ASSERT_EQUAL_INT32(0, kode_widget_get_value_os(1U));
     TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
-    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_slider_os(0, 10, 5));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_slider_os("Level", 0, 10, 5));
     TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
-    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_progress_os(0, 10));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_progress_os("Done", 0, 10));
     TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
     TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_list_os());
     TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());

@@ -548,12 +548,18 @@ void kode_look_slider(kode_look_mode_t mode, kode_look_slider_t *out)
     out->track_w  = 0;
     out->overhang = 0;
     out->box_w    = 0;
+    out->level_w  = 0;
+    out->side     = 0;
+    out->name_h   = 0;
+    out->name_gap = 0;
     out->stacked  = false;
     out->row      = false;
     out->track    = KODE_LOOK_LEVEL_TRACK;
     out->knob_pad = KODE_LOOK_LEVEL_KNOB_PAD;
     if ( KODE_LOOK_ONE == mode )
     {
+        out->name_h   = KODE_LOOK_WIDGET_NAME_H;
+        out->name_gap = KODE_LOOK_WIDGET_NAME_GAP;
         out->number_h = KODE_LOOK_SLIDER_ONE_NUMBER;
         out->gap      = KODE_LOOK_SLIDER_ONE_GAP;
         out->track    = KODE_LOOK_SLIDER_ONE_TRACK;
@@ -569,13 +575,15 @@ void kode_look_slider(kode_look_mode_t mode, kode_look_slider_t *out)
     else
     {
         /* rows, a screen with a canvas or an image, and a placed slider */
-        out->gap = KODE_LOOK_SLIDER_ROW_GAP;
-        out->end = KODE_LOOK_SLIDER_ROW_END;
-        out->row = true;
+        out->gap     = KODE_LOOK_SLIDER_ROW_GAP;
+        out->end     = KODE_LOOK_SLIDER_ROW_END;
+        out->level_w = KODE_LOOK_SLIDER_ROW_LEVEL_W;
+        out->side    = KODE_LOOK_WIDGET_ROW_SIDE;
+        out->row     = true;
     }
     if ( out->stacked )
     {
-        out->h        = out->number_h + out->gap + out->track + (2 * out->knob_pad);
+        out->h        = out->name_h + out->name_gap + out->number_h + out->gap + out->track + (2 * out->knob_pad);
         out->track_w  = KODE_LOOK_SLIDER_TRACK_W;
         out->overhang = (out->track / 2) + out->knob_pad;
         out->box_w    = out->track_w + (2 * out->overhang);
@@ -628,11 +636,17 @@ bool kode_look_value_take(int32_t *shown, int32_t now)
 
 void kode_look_progress(kode_look_mode_t mode, kode_look_progress_t *out)
 {
-    out->top  = 0;
-    out->foot = 0;
-    out->row  = false;
+    out->top      = 0;
+    out->foot     = 0;
+    out->side     = 0;
+    out->name_h   = 0;
+    out->name_gap = 0;
+    out->bar_w    = KODE_LOOK_BODY_W;
+    out->row      = false;
     if ( KODE_LOOK_ONE == mode )
     {
+        out->name_h   = KODE_LOOK_WIDGET_NAME_H;
+        out->name_gap = KODE_LOOK_WIDGET_NAME_GAP;
         out->number_h = KODE_LOOK_SLIDER_ONE_NUMBER;
         out->gap      = KODE_LOOK_SLIDER_ONE_GAP;
         out->bar      = KODE_LOOK_PROGRESS_ONE_BAR;
@@ -651,9 +665,11 @@ void kode_look_progress(kode_look_mode_t mode, kode_look_progress_t *out)
         out->bar      = KODE_LOOK_PROGRESS_ROW_BAR;
         out->top      = KODE_LOOK_PROGRESS_ROW_TOP;
         out->foot     = KODE_LOOK_PROGRESS_ROW_FOOT;
+        out->side     = KODE_LOOK_WIDGET_ROW_SIDE;
+        out->bar_w    = KODE_LOOK_BODY_W - (2 * KODE_LOOK_WIDGET_ROW_SIDE);
         out->row      = true;
     }
-    out->h = out->top + out->number_h + out->gap + out->bar + out->foot;
+    out->h = out->top + out->name_h + out->name_gap + out->number_h + out->gap + out->bar + out->foot;
 }
 
 uint32_t kode_look_percent(int32_t min, int32_t max, int32_t v)

@@ -614,12 +614,14 @@ TEST_CASE("a switch is a label over a big toggle alone, a line among few and a r
     TEST_ASSERT_TRUE(plain.row);
 }
 
-TEST_CASE("a slider is its number over a big level alone, a smaller one among few and a row among many", "[kode_look]")
+TEST_CASE("a slider is its name and number over a big level alone, a smaller one among few and a row among many", "[kode_look]")
 {
     kode_look_slider_t sl;
 
     kode_look_slider(KODE_LOOK_ONE, &sl);
-    TEST_ASSERT_EQUAL_INT32(193, sl.h);
+    TEST_ASSERT_EQUAL_INT32(231, sl.h);
+    TEST_ASSERT_EQUAL_INT32(34, sl.name_h);
+    TEST_ASSERT_EQUAL_INT32(4, sl.name_gap);
     TEST_ASSERT_EQUAL_INT32(117, sl.number_h);
     TEST_ASSERT_EQUAL_INT32(36, sl.gap);
     TEST_ASSERT_EQUAL_INT32(16, sl.track);
@@ -632,6 +634,7 @@ TEST_CASE("a slider is its number over a big level alone, a smaller one among fe
 
     kode_look_slider(KODE_LOOK_FEW, &sl);
     TEST_ASSERT_EQUAL_INT32(83, sl.h);
+    TEST_ASSERT_EQUAL_INT32(0, sl.name_h);
     TEST_ASSERT_EQUAL_INT32(41, sl.number_h);
     TEST_ASSERT_EQUAL_INT32(14, sl.gap);
     TEST_ASSERT_EQUAL_INT32(12, sl.track);
@@ -647,6 +650,8 @@ TEST_CASE("a slider is its number over a big level alone, a smaller one among fe
     TEST_ASSERT_EQUAL_INT32(8, sl.knob_pad);
     TEST_ASSERT_EQUAL_INT32(14, sl.gap);
     TEST_ASSERT_EQUAL_INT32(20, sl.end);
+    TEST_ASSERT_EQUAL_INT32(120, sl.level_w);
+    TEST_ASSERT_EQUAL_INT32(26, sl.side);
     TEST_ASSERT_EQUAL_INT32(0, sl.track_w);
     TEST_ASSERT_EQUAL_INT32(0, sl.overhang);
     TEST_ASSERT_FALSE(sl.stacked);
@@ -701,12 +706,15 @@ TEST_CASE("a value is held between its ends, and a drag counts only when its who
     TEST_ASSERT_FALSE(kode_look_value_take(&shown, 41));
 }
 
-TEST_CASE("a progress bar is its per cent over a bar alone or among few and a row of 64 among many", "[kode_look]")
+TEST_CASE("a progress bar is its name and per cent over a bar alone or among few and a row of 64 among many", "[kode_look]")
 {
     kode_look_progress_t pb;
 
     kode_look_progress(KODE_LOOK_ONE, &pb);
-    TEST_ASSERT_EQUAL_INT32(169, pb.h);
+    TEST_ASSERT_EQUAL_INT32(207, pb.h);
+    TEST_ASSERT_EQUAL_INT32(34, pb.name_h);
+    TEST_ASSERT_EQUAL_INT32(4, pb.name_gap);
+    TEST_ASSERT_EQUAL_INT32(346, pb.bar_w);
     TEST_ASSERT_EQUAL_INT32(117, pb.number_h);
     TEST_ASSERT_EQUAL_INT32(36, pb.gap);
     TEST_ASSERT_EQUAL_INT32(16, pb.bar);
@@ -714,6 +722,8 @@ TEST_CASE("a progress bar is its per cent over a bar alone or among few and a ro
 
     kode_look_progress(KODE_LOOK_FEW, &pb);
     TEST_ASSERT_EQUAL_INT32(67, pb.h);
+    TEST_ASSERT_EQUAL_INT32(0, pb.name_h);
+    TEST_ASSERT_EQUAL_INT32(346, pb.bar_w);
     TEST_ASSERT_EQUAL_INT32(41, pb.number_h);
     TEST_ASSERT_EQUAL_INT32(14, pb.gap);
     TEST_ASSERT_EQUAL_INT32(12, pb.bar);
@@ -725,6 +735,8 @@ TEST_CASE("a progress bar is its per cent over a bar alone or among few and a ro
     TEST_ASSERT_EQUAL_INT32(8, pb.bar);
     TEST_ASSERT_EQUAL_INT32(9, pb.top);
     TEST_ASSERT_EQUAL_INT32(10, pb.foot);
+    TEST_ASSERT_EQUAL_INT32(26, pb.side);
+    TEST_ASSERT_EQUAL_INT32(294, pb.bar_w);
     /* The bar stands at the row's y + 46. */
     TEST_ASSERT_EQUAL_INT32(46, pb.top + pb.number_h + pb.gap);
     TEST_ASSERT_TRUE(pb.row);
