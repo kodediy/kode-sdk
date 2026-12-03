@@ -395,6 +395,20 @@ const uint8_t *kfw_files_bytes(const kfw_files_t *fl, uint8_t i);
  */
 kode_status_t kfw_hdr_parse(const void *buf, size_t len, kfw_hdr_t *out);
 
+/**
+ * @brief Parse and judge a files block's header: whether it is sound.
+ *
+ * Sound is KFW_FL_MAGIC, reserved 0, a known dest, count 1..KFW_FL_FILES_MAX
+ * and a total_len that holds the header and the table and is at most
+ * KFW_FL_BYTES_MAX. The table, names and lengths are not judged here.
+ *
+ * @param buf  At least KFW_FL_HDR_LEN bytes: the block's header.
+ * @param len  How many bytes @p buf holds.
+ * @param[out] out  Filled only on KODE_OK.
+ * @return KODE_OK for a sound header, or KODE_ERROR with the reason logged.
+ */
+kode_status_t kfw_fl_hdr_parse(const void *buf, size_t len, kfw_fl_hdr_t *out);
+
 /** @brief SHA-256 of @p data into the KFW_SHA_LEN bytes at @p out. */
 void kfw_sha256(const void *data, size_t len, uint8_t *out);
 

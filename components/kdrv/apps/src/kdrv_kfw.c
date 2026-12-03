@@ -562,31 +562,48 @@ const uint8_t *kfw_files_bytes(const kfw_files_t *fl, uint8_t i)
     return at;
 }
 
-/**
- * @brief Whether a block's header describes a block this firmware takes.
- * @param h  The block's header, its magic already checked.
- * @return true when reserved is 0, dest is known, count is 1..KFW_FL_FILES_MAX
- *         and total_len holds the table and is at most KFW_FL_BYTES_MAX.
- */
-static bool fl_hdr_ok(const kfw_fl_hdr_t *h)
+kode_status_t kfw_fl_hdr_parse(const void *buf, size_t len, kfw_fl_hdr_t *out)
 {
-    uint32_t const table = (uint32_t)KFW_FL_ENTRY_LEN * (uint32_t)h->count;
-    bool           ok    = true;
+    kfw_fl_hdr_t h;
+    uint32_t     table;
+    bool         ok = true;
 
-    if ( (0U != h->reserved) || ((uint8_t)KFW_FL_DEST_COUNT <= h->dest) )
+    if ( (NULL == buf) || (NULL == out) || ((size_t)KFW_FL_HDR_LEN > len) )
+    {
+        return KODE_ERROR;
+    }
+    (void)memcpy(&h, buf, sizeof(h));
+
+    if ( KFW_FL_MAGIC != h.magic )
+    {
+        KLOG_E(TAG, "files: no magic - the payload cannot be found");
+        return KODE_ERROR;
+    }
+    table = (uint32_t)KFW_FL_ENTRY_LEN * (uint32_t)h.count;
+    if ( (0U != h.reserved) || ((uint8_t)KFW_FL_DEST_COUNT <= h.dest) )
     {
         ok = false;
     }
-    if ( (0U == h->count) || ((uint8_t)KFW_FL_FILES_MAX < h->count) )
+    if ( (0U == h.count) || ((uint8_t)KFW_FL_FILES_MAX < h.count) )
     {
         ok = false;
     }
-    if ( ((uint32_t)KFW_FL_BYTES_MAX < h->total_len)
-        || (((uint32_t)KFW_FL_HDR_LEN + table) > h->total_len) )
+    if ( ((uint32_t)KFW_FL_BYTES_MAX < h.total_len)
+        || (((uint32_t)KFW_FL_HDR_LEN + table) > h.total_len) )
     {
         ok = false;
     }
-    return ok;
+    if ( !ok )
+    {
+        KLOG_E(TAG, "files: dest %u count %u reserved %u total %u "
+                    "is not a block this firmware takes",
+               (unsigned)h.dest, (unsigned)h.count,
+               (unsigned)h.reserved, (unsigned)h.total_len);
+        return KODE_ERROR;
+    }
+
+    *out = h;
+    return KODE_OK;
 }
 
 /**
@@ -1214,23 +1231,9 @@ kode_status_t kfw_feed(const void *data, size_t len)
                 {
                     return KODE_OK;     /* the block's header spans more chunks */
                 }
-                (void)memcpy(&s_kfw.fl_hdr, s_kfw.fl_hdr_buf,
-                             sizeof(s_kfw.fl_hdr));
-                if ( KFW_FL_MAGIC != s_kfw.fl_hdr.magic )
+                if ( kfw_fl_hdr_parse(s_kfw.fl_hdr_buf, sizeof(s_kfw.fl_hdr_buf),
+                                      &s_kfw.fl_hdr) != KODE_OK )
                 {
-                    KLOG_E(TAG, "files: no magic - the payload cannot be found");
-                    s_kfw.malformed = true;
-                    s_kfw.st = KFW_ST_DEAD;
-                    return KODE_ERROR;
-                }
-                if ( !fl_hdr_ok(&s_kfw.fl_hdr) )
-                {
-                    KLOG_E(TAG, "files: dest %u count %u reserved %u total %u "
-                                "is not a block this firmware takes",
-                           (unsigned)s_kfw.fl_hdr.dest,
-                           (unsigned)s_kfw.fl_hdr.count,
-                           (unsigned)s_kfw.fl_hdr.reserved,
-                           (unsigned)s_kfw.fl_hdr.total_len);
                     s_kfw.malformed = true;
                     s_kfw.st = KFW_ST_DEAD;
                     return KODE_ERROR;

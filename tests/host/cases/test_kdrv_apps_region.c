@@ -1799,6 +1799,198 @@ TEST_CASE("a parked container is sized with its app-data block",
     TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_apps_pending_consume());
 }
 
+/** @brief The files a parked files block claims. */
+#define PARK_FL_COUNT     3U
+
+/** @brief The total_len a parked files block claims: its header, a table of
+ *         PARK_FL_COUNT entries and 100 bytes of files. */
+#define PARK_FL_TOTAL     (KFW_FL_HDR_LEN + (KFW_FL_ENTRY_LEN * PARK_FL_COUNT) + 100U)
+
+/**
+ * @brief Park the headers of a container for an app with a files block: its
+ *        own 72 bytes, the files block's 16 right after, and, with @p with_ad,
+ *        the app-data block's 12 where the files block ends.
+ * @param with_ad Set KFW_FLAG_APPDATA too and write the app-data header.
+ * @param fh      The files block's header as it is written.
+ * @param payload The payload length the container claims.
+ */
+static void park_files_headers(bool with_ad, const kfw_fl_hdr_t *fh,
+                               uint32_t payload)
+{
+    const esp_partition_t * const p = mailbox();
+    kfw_hdr_t    h;
+    kfw_ad_hdr_t ad;
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, esp_partition_erase_range(p, 0, 0x1000U));
+
+    (void)memset(&h, 0, sizeof(h));
+    h.magic       = KFW_MAGIC;
+    h.hdr_version = (uint16_t)KFW_HDR_VERSION;
+    h.hdr_len     = (uint16_t)KFW_HDR_LEN;
+    h.target      = (uint8_t)KFW_TARGET_APP;
+    h.comp        = (uint8_t)KFW_COMP_NONE;
+    h.flags       = KFW_FLAG_FILES;
+    if ( with_ad )
+    {
+        h.flags = (uint16_t)(KFW_FLAG_FILES | KFW_FLAG_APPDATA);
+    }
+    h.payload_len = payload;
+    h.image_len   = payload;
+    h.crc = kfw_crc32(&h, offsetof(kfw_hdr_t, crc));
+    TEST_ASSERT_EQUAL_INT(ESP_OK, esp_partition_write(p, 0, &h, sizeof(h)));
+    TEST_ASSERT_EQUAL_INT(ESP_OK,
+        esp_partition_write(p, KFW_HDR_LEN, fh, sizeof(*fh)));
+
+    if ( with_ad )
+    {
+        (void)memset(&ad, 0, sizeof(ad));
+        ad.magic    = KFW_AD_MAGIC;
+        ad.json_len = PARK_JSON_LEN;
+        ad.icon_len = 0U;
+        TEST_ASSERT_EQUAL_INT(ESP_OK,
+            esp_partition_write(p, KFW_HDR_LEN + fh->total_len, &ad, sizeof(ad)));
+    }
+}
+
+/** @brief A sound files header: PARK_FL_COUNT files, PARK_FL_TOTAL bytes. */
+static kfw_fl_hdr_t park_fl_hdr(kfw_fl_dest_t dest)
+{
+    kfw_fl_hdr_t fh;
+
+    (void)memset(&fh, 0, sizeof(fh));
+    fh.magic     = KFW_FL_MAGIC;
+    fh.dest      = (uint8_t)dest;
+    fh.count     = (uint8_t)PARK_FL_COUNT;
+    fh.total_len = PARK_FL_TOTAL;
+    return fh;
+}
+
+/* The files block comes first after the header and counts its whole
+ * total_len; an app-data block after it counts as before. */
+TEST_CASE("a mailbox package with a files block reports its whole length",
+          "[apps_region]")
+{
+    kfw_fl_hdr_t const fh = park_fl_hdr(KFW_FL_DEST_AUTO);
+    uint32_t const room = (uint32_t)KAPPS_PENDING_INTENT_OFF - (uint32_t)KFW_HDR_LEN;
+    uint32_t len = 0U;
+    uint32_t dec = 0U;
+
+    apps_ready();
+    park_files_headers(false, &fh, PARK_PAYLOAD_LEN);
+    TEST_ASSERT_TRUE(kdrv_apps_pending_present(&len, &dec));
+    TEST_ASSERT_EQUAL_UINT32(KFW_HDR_LEN + PARK_FL_TOTAL + PARK_PAYLOAD_LEN, len);
+    TEST_ASSERT_EQUAL_UINT32(PARK_PAYLOAD_LEN, dec);
+
+    park_files_headers(true, &fh, PARK_PAYLOAD_LEN);
+    TEST_ASSERT_TRUE(kdrv_apps_pending_present(&len, &dec));
+    TEST_ASSERT_EQUAL_UINT32(KFW_HDR_LEN + PARK_FL_TOTAL + KFW_AD_HDR_LEN
+                             + PARK_JSON_LEN + PARK_PAYLOAD_LEN, len);
+    TEST_ASSERT_EQUAL_UINT32(PARK_PAYLOAD_LEN, dec);
+
+    /* The block meets the mailbox's ceiling with the payload: exactly the
+     * room is taken, one byte more is refused. */
+    park_files_headers(false, &fh, room - PARK_FL_TOTAL);
+    TEST_ASSERT_TRUE(kdrv_apps_pending_present(&len, NULL));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KAPPS_PENDING_INTENT_OFF, len);
+    park_files_headers(false, &fh, room - PARK_FL_TOTAL + 1U);
+    TEST_ASSERT_FALSE(kdrv_apps_pending_present(&len, NULL));
+}
+
+TEST_CASE("kdrv_apps_pending_files gives the block's length and destination",
+          "[apps_region]")
+{
+    kfw_fl_hdr_t const fh = park_fl_hdr(KFW_FL_DEST_SD);
+    uint32_t      fl_len = 0U;
+    uint8_t       count  = 0U;
+    kfw_fl_dest_t dest   = KFW_FL_DEST_AUTO;
+
+    apps_ready();
+    park_files_headers(true, &fh, PARK_PAYLOAD_LEN);
+    TEST_ASSERT_EQUAL_INT(KODE_OK,
+        kdrv_apps_pending_files(&fl_len, &count, &dest));
+    TEST_ASSERT_EQUAL_UINT32(PARK_FL_TOTAL, fl_len);
+    TEST_ASSERT_EQUAL_UINT8(PARK_FL_COUNT, count);
+    TEST_ASSERT_EQUAL_INT(KFW_FL_DEST_SD, dest);
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_apps_pending_consume());
+}
+
+TEST_CASE("a bare image and a package without the flag give 0",
+          "[apps_region]")
+{
+    uint32_t      fl_len = 1U;
+    uint8_t       count  = 1U;
+    kfw_fl_dest_t dest   = KFW_FL_DEST_FS;
+
+    apps_ready();
+    (void)park_image(1U, 0x40U);
+    TEST_ASSERT_EQUAL_INT(KODE_OK,
+        kdrv_apps_pending_files(&fl_len, &count, &dest));
+    TEST_ASSERT_EQUAL_UINT32(0U, fl_len);
+    TEST_ASSERT_EQUAL_UINT8(0U, count);
+    TEST_ASSERT_EQUAL_INT(KFW_FL_DEST_AUTO, dest);
+
+    fl_len = 1U;
+    count  = 1U;
+    dest   = KFW_FL_DEST_FS;
+    park_container_headers(true, KFW_AD_MAGIC, 0U);
+    TEST_ASSERT_EQUAL_INT(KODE_OK,
+        kdrv_apps_pending_files(&fl_len, &count, &dest));
+    TEST_ASSERT_EQUAL_UINT32(0U, fl_len);
+    TEST_ASSERT_EQUAL_UINT8(0U, count);
+    TEST_ASSERT_EQUAL_INT(KFW_FL_DEST_AUTO, dest);
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_apps_pending_consume());
+}
+
+/* Without a sound files header the payload cannot be found: the mailbox is
+ * cleared like a container claiming more than it holds. */
+TEST_CASE("a files header with a bad magic makes the mailbox image malformed",
+          "[apps_region]")
+{
+    const esp_partition_t * const p = mailbox();
+    kfw_fl_hdr_t  fh;
+    uint32_t      len    = 0U;
+    uint32_t      fl_len = 1U;
+    uint8_t       count  = 1U;
+    kfw_fl_dest_t dest   = KFW_FL_DEST_FS;
+    uint8_t       first  = 0U;
+
+    apps_ready();
+    fh = park_fl_hdr(KFW_FL_DEST_AUTO);
+    fh.magic = KFW_AD_MAGIC;
+    park_files_headers(false, &fh, PARK_PAYLOAD_LEN);
+    TEST_ASSERT_FALSE(kdrv_apps_pending_present(&len, NULL));
+    TEST_ASSERT_EQUAL_INT(ESP_OK, esp_partition_read(p, 0, &first, sizeof(first)));
+    TEST_ASSERT_EQUAL_HEX8_MESSAGE(0xFFU, first,
+        "the mailbox should have been cleared, not re-read every boot");
+
+    park_files_headers(false, &fh, PARK_PAYLOAD_LEN);
+    TEST_ASSERT_EQUAL_INT(KODE_ERROR,
+        kdrv_apps_pending_files(&fl_len, &count, &dest));
+    TEST_ASSERT_EQUAL_UINT32(0U, fl_len);
+    TEST_ASSERT_EQUAL_UINT8(0U, count);
+    TEST_ASSERT_EQUAL_INT(KFW_FL_DEST_AUTO, dest);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, esp_partition_read(p, 0, &first, sizeof(first)));
+    TEST_ASSERT_EQUAL_HEX8(0xFFU, first);
+
+    /* The decoder's other checks hold here too: a count of 0, a destination
+     * it does not know and a total too short for the table. */
+    fh = park_fl_hdr(KFW_FL_DEST_AUTO);
+    fh.count = 0U;
+    park_files_headers(false, &fh, PARK_PAYLOAD_LEN);
+    TEST_ASSERT_FALSE(kdrv_apps_pending_present(&len, NULL));
+
+    fh = park_fl_hdr(KFW_FL_DEST_COUNT);
+    park_files_headers(false, &fh, PARK_PAYLOAD_LEN);
+    TEST_ASSERT_FALSE(kdrv_apps_pending_present(&len, NULL));
+
+    fh = park_fl_hdr(KFW_FL_DEST_AUTO);
+    fh.total_len = KFW_FL_HDR_LEN + (KFW_FL_ENTRY_LEN * PARK_FL_COUNT) - 1U;
+    park_files_headers(false, &fh, PARK_PAYLOAD_LEN);
+    TEST_ASSERT_FALSE(kdrv_apps_pending_present(&len, NULL));
+}
+
 /* A segment that merely exceeds the partition, without wrapping. */
 TEST_CASE("a segment running past the end of the mailbox is refused",
           "[apps_region]")

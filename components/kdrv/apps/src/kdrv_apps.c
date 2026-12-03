@@ -1303,18 +1303,59 @@ kode_status_t kdrv_apps_pending_verify(void)
 }
 
 /**
- * @brief The bytes an app-data block takes in a parked container.
+ * @brief The files block's header in a parked container.
  *
- * The header's payload_len does not count the block: the block states its own
- * length, in the header that follows the container's. A block whose header
- * cannot be read or does not start with its magic counts as none - the decoder
- * refuses that container when the mailbox is adopted, and says why.
+ * The block follows the container's header and states its whole length in
+ * its own. A header that is not sound leaves the app-data block and the
+ * payload nowhere to be found, so the mailbox is consumed, as a container
+ * claiming more than the mailbox holds is.
  *
  * @param p   The mailbox.
  * @param hdr The container's header, already parsed.
+ * @param[out] fh  The block's header; all zero when the container has none.
+ * @return KODE_OK with a sound block or none; KODE_IO_ERROR when it cannot be
+ *         read; KODE_ERROR when it is not sound and the mailbox was consumed.
+ */
+static kode_status_t pending_files_hdr(const esp_partition_t *p,
+                                       const kfw_hdr_t *hdr, kfw_fl_hdr_t *fh)
+{
+    uint8_t raw[KFW_FL_HDR_LEN];
+
+    (void)memset(fh, 0, sizeof(*fh));
+    if ( (hdr->flags & KFW_FLAG_FILES) == 0U )
+    {
+        return KODE_OK;
+    }
+    if ( esp_partition_read(p, KFW_HDR_LEN, raw, sizeof(raw)) != ESP_OK )
+    {
+        return KODE_IO_ERROR;
+    }
+    if ( kfw_fl_hdr_parse(raw, sizeof(raw), fh) != KODE_OK )
+    {
+        KLOG_W(TAG, "mailbox holds a container whose files block is not "
+                    "sound; discarding it");
+        (void)kdrv_apps_pending_consume();
+        return KODE_ERROR;
+    }
+    return KODE_OK;
+}
+
+/**
+ * @brief The bytes an app-data block takes in a parked container.
+ *
+ * The header's payload_len does not count the block: the block states its own
+ * length, in the header that follows the container's and its files block. A
+ * block whose header cannot be read or does not start with its magic counts
+ * as none - the decoder refuses that container when the mailbox is adopted,
+ * and says why.
+ *
+ * @param p   The mailbox.
+ * @param hdr The container's header, already parsed.
+ * @param at  Where the block's header sits: after the files block, if any.
  * @return KFW_AD_HDR_LEN plus the block's two lengths; 0 for no block.
  */
-static uint32_t pending_block_len(const esp_partition_t *p, const kfw_hdr_t *hdr)
+static uint32_t pending_block_len(const esp_partition_t *p, const kfw_hdr_t *hdr,
+                                  uint32_t at)
 {
     kfw_ad_hdr_t ad;
 
@@ -1322,7 +1363,7 @@ static uint32_t pending_block_len(const esp_partition_t *p, const kfw_hdr_t *hdr
     {
         return 0U;
     }
-    if ( (esp_partition_read(p, KFW_HDR_LEN, &ad, sizeof(ad)) != ESP_OK)
+    if ( (esp_partition_read(p, at, &ad, sizeof(ad)) != ESP_OK)
         || (KFW_AD_MAGIC != ad.magic) )
     {
         return 0U;
@@ -1354,6 +1395,13 @@ bool kdrv_apps_pending_present(uint32_t *img_len, uint32_t *decoded_len)
         if ( (esp_partition_read(p, 0, raw, sizeof(raw)) == ESP_OK)
             && (kfw_hdr_parse(raw, sizeof(raw), &hdr) == KODE_OK) )
         {
+            /* The files block comes first and states where the app-data
+             * block and the payload start. */
+            kfw_fl_hdr_t fh;
+            if ( pending_files_hdr(p, &hdr, &fh) != KODE_OK )
+            {
+                return false;
+            }
             /* The same ceiling the walk and write_begin() enforce: a header
              * is only a claim, and one whose payload runs into the intent
              * sector - or past the partition, or around 32 bits - describes
@@ -1362,7 +1410,9 @@ bool kdrv_apps_pending_present(uint32_t *img_len, uint32_t *decoded_len)
              * its way under the limit. Discarded like a broken image, and
              * for the same reason: so it is not re-read every boot. */
             uint32_t const room = pending_intent_off(p) - (uint32_t)KFW_HDR_LEN;
-            uint32_t const block = pending_block_len(p, &hdr);
+            /* At most KFW_FL_BYTES_MAX and a 16-bit pair: no wrap. */
+            uint32_t const block = fh.total_len
+                + pending_block_len(p, &hdr, (uint32_t)KFW_HDR_LEN + fh.total_len);
             if ( (hdr.payload_len > room) || ((room - hdr.payload_len) < block) )
             {
                 KLOG_W(TAG, "mailbox holds a container claiming %lu payload "
@@ -1406,6 +1456,48 @@ bool kdrv_apps_pending_present(uint32_t *img_len, uint32_t *decoded_len)
         *decoded_len = len;      /* a bare image is its own decoded form */
     }
     return true;
+}
+
+kode_status_t kdrv_apps_pending_files(uint32_t *files_len, uint8_t *files_count,
+                                      kfw_fl_dest_t *dest)
+{
+    const esp_partition_t *p = pending_part();
+    uint8_t                raw[KFW_HDR_LEN];
+    kfw_hdr_t              hdr;
+    kfw_fl_hdr_t           fh;
+    kode_status_t          rc;
+
+    if ( (NULL == files_len) || (NULL == files_count) || (NULL == dest) )
+    {
+        return KODE_DENIED;
+    }
+    *files_len   = 0U;
+    *files_count = 0U;
+    *dest        = KFW_FL_DEST_AUTO;
+    if ( NULL == p )
+    {
+        return KODE_DENIED;
+    }
+    if ( esp_partition_read(p, 0, raw, sizeof(raw)) != ESP_OK )
+    {
+        return KODE_IO_ERROR;
+    }
+    if ( ESP_IMAGE_HEADER_MAGIC == raw[0] )
+    {
+        return KODE_OK;                  /* a bare image brings no files */
+    }
+    if ( kfw_hdr_parse(raw, sizeof(raw), &hdr) != KODE_OK )
+    {
+        return KODE_OK;                  /* not a container: nothing to bring */
+    }
+    rc = pending_files_hdr(p, &hdr, &fh);
+    if ( KODE_OK == rc )
+    {
+        *files_len   = fh.total_len;
+        *files_count = fh.count;
+        *dest        = (kfw_fl_dest_t)fh.dest;
+    }
+    return rc;
 }
 
 kode_status_t kdrv_apps_pending_read(uint32_t offset, void *buf, size_t len)
