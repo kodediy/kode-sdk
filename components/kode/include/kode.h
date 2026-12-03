@@ -2981,6 +2981,7 @@ bool kode_touch_read(int16_t *x, int16_t *y);
  * When the cell is critical on battery, before the board switches itself off,
  * a notice covers the screen until a tap closes it or a cable comes. */
 
+#define KODE_NODE_POSITION_MAX 4096U /**< The farthest a placed widget is put from the glass's corner, px. */
 #define KODE_WIDGETS_MAX      32U    /**< Widgets on one screen.                              */
 #define KODE_WIDGET_TEXT_MAX  128U   /**< Bytes of a title or a widget's text, NUL included.  */
 #define KODE_SCREEN_BUSY_MS   2000U  /**< How long a call waits while the screen is behind.   */
@@ -3092,6 +3093,66 @@ bool kode_node_set_layer(kode_node_t n, int32_t layer);
  *         ("no such widget", "no such screen" or "the screen is on the glass").
  */
 bool kode_node_remove(kode_node_t n);
+
+/**
+ * @brief Place a widget by hand.
+ *
+ * The widget leaves the layout and stays where it is put: its top-left
+ * corner at (@p x, @p y) in glass pixels, the glass being 410 by 502. The
+ * others are laid out as if it were not there and it does not count when the
+ * look picks their size. It is drawn at one size, the face a screen with a
+ * canvas or an image gives (see kode_node_set_size()). The position is kept
+ * as a float and drawn rounded to the nearest pixel.
+ *
+ * @param n A widget of a kept screen.
+ * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX.
+ * @param y Top edge, likewise.
+ * @return true when the screen has it on its way; false with kode_error()
+ *         saying why ("no such widget", "a screen has no position" or
+ *         "a position is a number").
+ */
+bool kode_node_set_position(kode_node_t n, float x, float y);
+
+/**
+ * @brief Move a placed widget by a distance, so a speed times a step adds up.
+ *
+ * @param n  A placed widget.
+ * @param dx Pixels to the right; negative to the left.
+ * @param dy Pixels down; negative up.
+ * @return true when the screen has it on its way; false with kode_error()
+ *         saying why ("this widget is laid out" before its first
+ *         kode_node_set_position(), or the reasons of that call).
+ */
+bool kode_node_move(kode_node_t n, float dx, float dy);
+
+/**
+ * @brief Where a placed widget stands: its left edge.
+ * @param n A placed widget.
+ * @return The x last set, fractions included; 0 with kode_error() saying why
+ *         when the widget is laid out or is not a widget.
+ */
+float kode_node_get_x(kode_node_t n);
+
+/**
+ * @brief Where a placed widget stands: its top edge.
+ * @param n A placed widget.
+ * @return The y last set, fractions included; 0 with kode_error() saying why
+ *         when the widget is laid out or is not a widget.
+ */
+float kode_node_get_y(kode_node_t n);
+
+/**
+ * @brief Give a placed widget a width and a height, in glass pixels, rounded.
+ *
+ * Without a call a placed widget takes the room its content needs.
+ *
+ * @param n A placed widget.
+ * @param w Width, 1 to KODE_NODE_POSITION_MAX.
+ * @param h Height, likewise.
+ * @return true when the screen has it on its way; false with kode_error()
+ *         saying why ("this widget is laid out", "no such widget" or "a size is a number above 0").
+ */
+bool kode_node_set_size(kode_node_t n, float w, float h);
 
 /**
  * @brief Add a line of text under the last widget of the screen being built; a long one wraps.

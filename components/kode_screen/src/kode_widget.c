@@ -10,6 +10,7 @@
 #include <inttypes.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <math.h>
 #include <string.h>
 
 #include "khal_once.h"
@@ -65,7 +66,12 @@ typedef struct {
     uint32_t used_h;                                        /**< Body taken by its widgets, px. */
     uint8_t  kind[KODE_WIDGETS_MAX];                         /**< KIND_* of each.               */
     char     label[KODE_WIDGETS_MAX][KODE_BUTTON_LABEL_MAX]; /**< A button's label, lower case. */
+    uint32_t placed;                                        /**< Bit n set: the widget at place n + 1 is placed by hand. */
+    float    x[KODE_WIDGETS_MAX];                           /**< A placed widget's left edge, glass pixels. */
+    float    y[KODE_WIDGETS_MAX];                           /**< A placed widget's top edge, glass pixels. */
 } kept_t;
+
+_Static_assert(KODE_WIDGETS_MAX <= 32U, "one bit of kept_t.placed for each place");
 
 /** @brief Each place's tap word of one kept screen: the generation of the button's screen over TAP_FLAG. */
 typedef atomic_uint_least32_t tap_row_t[KODE_WIDGETS_MAX];
@@ -332,6 +338,9 @@ static kode_screen_t screen_keep(kept_t *k, uint32_t slot, uint32_t gen, const c
     k->gen      = gen;
     k->count    = 0U;
     k->used_h   = 0U;
+    k->placed   = 0U;
+    (void)memset(k->x, 0, sizeof(k->x));
+    (void)memset(k->y, 0, sizeof(k->y));
     k->titled   = ('\0' != t[0]);
     s_kept[slot] = k;
     s_gen_last  = gen;
@@ -1547,4 +1556,257 @@ bool kode_node_remove(kode_node_t n)
         /* screen_enter() said why */
     }
     return ok;
+}
+
+/** @brief Half a pixel: what rounds a float to the nearest whole one. */
+#define PLACE_HALF 0.5f
+
+/**
+ * @brief A float in glass pixels as a whole number: rounded to the nearest, halves away from 0.
+ * @param v A number within plus or minus KODE_NODE_POSITION_MAX.
+ * @return The pixel.
+ */
+static int32_t glass_px(float v)
+{
+    int32_t px;
+
+    if ( v < 0.0f )
+    {
+        px = -(int32_t)(PLACE_HALF - v);
+    }
+    else
+    {
+        px = (int32_t)(v + PLACE_HALF);
+    }
+    return px;
+}
+
+/**
+ * @brief Whether a position is a number the glass can hold.
+ * @param v The coordinate.
+ * @return true when it is; false with the error set.
+ */
+static bool position_ok(float v)
+{
+    bool ok = !isnan(v);
+
+    if ( !ok )
+    {
+        kode_err_set("a position is a number");
+    }
+    else if ( (v > (float)KODE_NODE_POSITION_MAX) || (v < -(float)KODE_NODE_POSITION_MAX) )
+    {
+        kode_err_set("a position is within %" PRIu32 " pixels of the corner", (uint32_t)KODE_NODE_POSITION_MAX);
+        ok = false;
+    }
+    else
+    {
+        /* a number within the glass's reach */
+    }
+    return ok;
+}
+
+/**
+ * @brief Whether a size is a number the glass can hold.
+ * @param v The width or the height.
+ * @return true when it is; false with the error set.
+ */
+static bool size_ok(float v)
+{
+    const bool ok = (!isnan(v)) && (v >= 1.0f) && (v <= (float)KODE_NODE_POSITION_MAX);
+
+    if ( !ok )
+    {
+        kode_err_set("a size is a number from 1 to %" PRIu32, (uint32_t)KODE_NODE_POSITION_MAX);
+    }
+    return ok;
+}
+
+/**
+ * @brief Whether the two numbers of a position or a size request are good ones.
+ * @param prop KODE_NODE_PROP_POSITION or KODE_NODE_PROP_SIZE.
+ * @param a    x, or the width.
+ * @param b    y, or the height.
+ * @return true when they are; false with the error set.
+ */
+static bool values_ok(uint32_t prop, float a, float b)
+{
+    bool ok;
+
+    if ( KODE_NODE_PROP_SIZE == prop )
+    {
+        ok = size_ok(a) && size_ok(b);
+    }
+    else
+    {
+        ok = position_ok(a) && position_ok(b);
+    }
+    return ok;
+}
+
+/**
+ * @brief Place a widget, move it, or size it: the three calls that keep a float on the app's side.
+ * @param n        The node.
+ * @param prop     KODE_NODE_PROP_POSITION or KODE_NODE_PROP_SIZE.
+ * @param a        x (or dx), or the width.
+ * @param b        y (or dy), or the height.
+ * @param relative true: @p a and @p b are added to the position kept.
+ * @return true when posted; false with the error set.
+ */
+static bool node_place(kode_node_t n, uint32_t prop, float a, float b, bool relative)
+{
+    uint32_t slot  = KODE_SLOT_NONE;
+    uint32_t place = 0U;
+    bool     ok    = false;
+
+    khal_mutex_lock(s_screen_lock);
+    if ( kode_node_split(n, NULL, NULL, &place) && (KODE_NODE_PLACE_ROOT == place) )
+    {
+        if ( KODE_NODE_PROP_SIZE == prop )
+        {
+            kode_err_set("a screen has no size");
+        }
+        else
+        {
+            kode_err_set("a screen has no position");
+        }
+    }
+    else
+    {
+        kept_t *const k = widget_find(n, &slot, &place);
+
+        if ( NULL != k )
+        {
+            const uint32_t at      = place - 1U;
+            const bool     placed  = (0U != ((k->placed >> at) & 1U));
+            float          va      = a;
+            float          vb      = b;
+
+            if ( relative && placed )
+            {
+                va += k->x[at];
+                vb += k->y[at];
+            }
+            if ( (relative || (KODE_NODE_PROP_SIZE == prop)) && (!placed) )
+            {
+                kode_err_set("this widget is laid out");
+            }
+            else if ( !values_ok(prop, va, vb) )
+            {
+                /* the error is set */
+            }
+            else
+            {
+                send_t s = { KODE_SCREEN_OP_NODE, slot, at, { (int32_t)prop, glass_px(va), glass_px(vb), 0 },
+                             "", NULL };
+
+                ok = screen_send(&s);
+                if ( ok && (KODE_NODE_PROP_POSITION == prop) )
+                {
+                    k->placed |= ((uint32_t)1U << at);
+                    k->x[at] = va;
+                    k->y[at] = vb;
+                }
+            }
+        }
+    }
+    khal_mutex_unlock(s_screen_lock);
+    return ok;
+}
+
+bool kode_node_set_position(kode_node_t n, float x, float y)
+{
+    bool ok = screen_enter("kode_node_set_position");
+
+    if ( ok )
+    {
+        ok = node_place(n, KODE_NODE_PROP_POSITION, x, y, false);
+    }
+    return ok;
+}
+
+bool kode_node_move(kode_node_t n, float dx, float dy)
+{
+    bool ok = screen_enter("kode_node_move");
+
+    if ( ok )
+    {
+        ok = node_place(n, KODE_NODE_PROP_POSITION, dx, dy, true);
+    }
+    return ok;
+}
+
+bool kode_node_set_size(kode_node_t n, float w, float h)
+{
+    bool ok = screen_enter("kode_node_set_size");
+
+    if ( ok )
+    {
+        ok = node_place(n, KODE_NODE_PROP_SIZE, w, h, false);
+    }
+    return ok;
+}
+
+/**
+ * @brief Read where a placed widget stands.
+ * @param n     The node.
+ * @param which 0 for x, 1 for y.
+ * @return The coordinate; 0 with the error set when the widget is laid out or is none.
+ */
+static float node_coord(kode_node_t n, uint32_t which)
+{
+    uint32_t slot  = KODE_SLOT_NONE;
+    uint32_t place = 0U;
+    float    v     = 0.0f;
+
+    khal_mutex_lock(s_screen_lock);
+    if ( kode_node_split(n, NULL, NULL, &place) && (KODE_NODE_PLACE_ROOT == place) )
+    {
+        kode_err_set("a screen has no position");
+    }
+    else
+    {
+        const kept_t *const k = widget_find(n, &slot, &place);
+
+        if ( NULL == k )
+        {
+            /* widget_find() said why */
+        }
+        else if ( 0U == ((k->placed >> (place - 1U)) & 1U) )
+        {
+            kode_err_set("this widget is laid out");
+        }
+        else if ( 0U == which )
+        {
+            v = k->x[place - 1U];
+        }
+        else
+        {
+            v = k->y[place - 1U];
+        }
+    }
+    khal_mutex_unlock(s_screen_lock);
+    return v;
+}
+
+float kode_node_get_x(kode_node_t n)
+{
+    float v = 0.0f;
+
+    if ( screen_enter("kode_node_get_x") )
+    {
+        v = node_coord(n, 0U);
+    }
+    return v;
+}
+
+float kode_node_get_y(kode_node_t n)
+{
+    float v = 0.0f;
+
+    if ( screen_enter("kode_node_get_y") )
+    {
+        v = node_coord(n, 1U);
+    }
+    return v;
 }

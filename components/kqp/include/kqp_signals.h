@@ -7771,6 +7771,8 @@ typedef struct {
 #define KODE_NODE_PROP_VISIBLE 1U /**< @c num[1] is 1 to show the node, 0 to hide it.  */
 #define KODE_NODE_PROP_LAYER   2U /**< @c num[1] is the layer: higher is in front.     */
 #define KODE_NODE_PROP_REMOVE  3U /**< Take the node off its screen for good.          */
+#define KODE_NODE_PROP_POSITION 4U /**< Place the widget: @c num[1] is x, @c num[2] is y, glass pixels. */
+#define KODE_NODE_PROP_SIZE    5U /**< Size a placed widget: @c num[1] is width, @c num[2] height, glass pixels. */
 
 /**
  * @brief One change to the standard layer's screen (KODE_SCREEN_REQ_SIG).

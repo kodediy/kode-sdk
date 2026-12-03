@@ -2957,6 +2957,81 @@ public:
     {
         return kode_node_remove(n);
     }
+
+    /**
+     * @brief kode_node_set_position(): Place a widget by hand.
+     *
+     * The widget leaves the layout and stays where it is put: its top-left
+     * corner at (@p x, @p y) in glass pixels, the glass being 410 by 502. The
+     * others are laid out as if it were not there and it does not count when the
+     * look picks their size. It is drawn at one size, the face a screen with a
+     * canvas or an image gives (see Kode.node.setSize()). The position is kept
+     * as a float and drawn rounded to the nearest pixel.
+     *
+     * @param n A widget of a kept screen.
+     * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX.
+     * @param y Top edge, likewise.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "a screen has no position" or
+     *         "a position is a number").
+     */
+    bool setPosition(kode_node_t n, float x, float y) const
+    {
+        return kode_node_set_position(n, x, y);
+    }
+
+    /**
+     * @brief kode_node_move(): Move a placed widget by a distance, so a speed times a step adds up.
+     *
+     * @param n  A placed widget.
+     * @param dx Pixels to the right; negative to the left.
+     * @param dy Pixels down; negative up.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out" before its first
+     *         Kode.node.setPosition(), or the reasons of that call).
+     */
+    bool move(kode_node_t n, float dx, float dy) const
+    {
+        return kode_node_move(n, dx, dy);
+    }
+
+    /**
+     * @brief kode_node_get_x(): Where a placed widget stands: its left edge.
+     * @param n A placed widget.
+     * @return The x last set, fractions included; 0 with Kode.error() saying why
+     *         when the widget is laid out or is not a widget.
+     */
+    float getX(kode_node_t n) const
+    {
+        return kode_node_get_x(n);
+    }
+
+    /**
+     * @brief kode_node_get_y(): Where a placed widget stands: its top edge.
+     * @param n A placed widget.
+     * @return The y last set, fractions included; 0 with Kode.error() saying why
+     *         when the widget is laid out or is not a widget.
+     */
+    float getY(kode_node_t n) const
+    {
+        return kode_node_get_y(n);
+    }
+
+    /**
+     * @brief kode_node_set_size(): Give a placed widget a width and a height, in glass pixels, rounded.
+     *
+     * Without a call a placed widget takes the room its content needs.
+     *
+     * @param n A placed widget.
+     * @param w Width, 1 to KODE_NODE_POSITION_MAX.
+     * @param h Height, likewise.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out", "no such widget" or "a size is a number above 0").
+     */
+    bool setSize(kode_node_t n, float w, float h) const
+    {
+        return kode_node_set_size(n, w, h);
+    }
 };
 
 /** @brief Kode.jpeg: the kode_jpeg_*() calls. */

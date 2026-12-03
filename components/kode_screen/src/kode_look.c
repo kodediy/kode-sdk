@@ -273,7 +273,7 @@ kode_look_mode_t kode_look_mode_of(const uint8_t *flags, uint32_t count)
 
     for ( uint32_t i = 0U; i < count; i++ )
     {
-        if ( 0U == (flags[i] & (KODE_LOOK_WIDGET_HIDDEN | KODE_LOOK_WIDGET_GONE)) )
+        if ( 0U == (flags[i] & (KODE_LOOK_WIDGET_HIDDEN | KODE_LOOK_WIDGET_GONE | KODE_LOOK_WIDGET_PLACED)) )
         {
             seen++;
             pixels = pixels || (0U != (flags[i] & KODE_LOOK_WIDGET_PIXELS));

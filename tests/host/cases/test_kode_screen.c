@@ -3582,3 +3582,107 @@ TEST_CASE("kode_node_remove() of a screen removes it, and refuses the one on the
     TEST_ASSERT_FALSE(kode_node_remove(s));
     TEST_ASSERT_EQUAL_STRING("no such screen", kode_error());
 }
+
+/* ---- Nodes: placed by hand ----------------------------------------------------- */
+
+TEST_CASE("a placed widget is not counted by the look", "[kode_screen]")
+{
+    const uint8_t laid[4]   = { 0U, 0U, 0U, 0U };
+    const uint8_t placed[4] = { 0U, 0U, KODE_LOOK_WIDGET_PLACED, 0U };
+    const uint8_t pix[2]    = { KODE_LOOK_WIDGET_PIXELS | KODE_LOOK_WIDGET_PLACED, 0U };
+
+    TEST_ASSERT_EQUAL_INT(KODE_LOOK_MANY, kode_look_mode_of(laid, 4U));
+    TEST_ASSERT_EQUAL_INT(KODE_LOOK_FEW, kode_look_mode_of(placed, 4U));
+    TEST_ASSERT_EQUAL_INT(KODE_LOOK_ONE, kode_look_mode_of(pix, 2U));
+}
+
+TEST_CASE("a widget posted a position leaves the layout", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+    const kode_widget_t a = kode_screen_add_text("a");
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_TRUE(kode_node_set_position(a, 10.4f, -20.6f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_NODE, s_last.op);
+    TEST_ASSERT_EQUAL_INT32(KODE_NODE_PROP_POSITION, NODE_PROP);
+    TEST_ASSERT_EQUAL_INT32(10, s_last.num[1]);
+    TEST_ASSERT_EQUAL_INT32(-21, s_last.num[2]);
+    TEST_ASSERT_EQUAL_FLOAT(10.4f, kode_node_get_x(a));
+    TEST_ASSERT_EQUAL_FLOAT(-20.6f, kode_node_get_y(a));
+    TEST_ASSERT_TRUE(kode_node_set_size(a, 120.0f, 40.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_INT32(KODE_NODE_PROP_SIZE, NODE_PROP);
+    TEST_ASSERT_EQUAL_INT32(120, s_last.num[1]);
+    TEST_ASSERT_EQUAL_INT32(40, s_last.num[2]);
+    screen_drop(s);
+}
+
+TEST_CASE("move adds fractions on the app's side and posts rounded pixels", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+    const kode_widget_t a = kode_screen_add_text("a");
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_TRUE(kode_node_set_position(a, 0.0f, 0.0f));
+    for ( uint32_t i = 0U; i < 10U; i++ )
+    {
+        TEST_ASSERT_TRUE(kode_node_move(a, 0.25f, 0.0f));
+    }
+    TEST_ASSERT_TRUE(seen_wait(11U));
+    TEST_ASSERT_EQUAL_FLOAT(2.5f, kode_node_get_x(a));
+    TEST_ASSERT_EQUAL_INT32(3, s_last.num[1]);
+    screen_drop(s);
+}
+
+TEST_CASE("a placed canvas of the glass's size is accepted on a screen with a title", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+    const kode_canvas_t c = kode_screen_add_canvas(KODE_CANVAS_WIDTH_MAX, KODE_CANVAS_HEIGHT_MAX);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, c);
+    TEST_ASSERT_TRUE(kode_node_set_position(c, 0.0f, 0.0f));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_EQUAL_INT32(KODE_NODE_PROP_POSITION, NODE_PROP);
+    screen_drop(s);
+}
+
+TEST_CASE("the position of a laid-out widget is 0, and move and size are refused", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+    const kode_widget_t a = kode_screen_add_text("a");
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_node_get_x(a));
+    TEST_ASSERT_EQUAL_STRING("this widget is laid out", kode_error());
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_node_get_y(a));
+    TEST_ASSERT_FALSE(kode_node_move(a, 1.0f, 1.0f));
+    TEST_ASSERT_EQUAL_STRING("this widget is laid out", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_size(a, 10.0f, 10.0f));
+    TEST_ASSERT_EQUAL_STRING("this widget is laid out", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+    screen_drop(s);
+}
+
+TEST_CASE("a screen has no position, and a foreign handle or NaN is refused", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+    const kode_widget_t a = kode_screen_add_text("a");
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_FALSE(kode_node_set_position(s, 1.0f, 1.0f));
+    TEST_ASSERT_EQUAL_STRING("a screen has no position", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_position(0U, 1.0f, 1.0f));
+    TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_position(a, NAN, 1.0f));
+    TEST_ASSERT_EQUAL_STRING("a position is a number", kode_error());
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_node_get_x(s));
+    screen_drop(s);
+}

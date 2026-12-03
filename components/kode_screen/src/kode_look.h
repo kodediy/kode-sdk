@@ -81,11 +81,14 @@ kode_look_mode_t kode_look_mode(uint32_t count, bool pixels);
 /** @brief A widget's flag: it is a canvas or an image. */
 #define KODE_LOOK_WIDGET_PIXELS 0x04U
 
+/** @brief A widget's flag: it is placed by hand; it leaves the layout and does not count for the look. */
+#define KODE_LOOK_WIDGET_PLACED 0x08U
+
 /**
- * @brief How big a screen's widgets are drawn, counting only the ones that are seen.
+ * @brief How big a screen's widgets are drawn, counting only the ones that are laid out and seen.
  *
- * A hidden or removed widget is not counted, and a canvas or an image that is
- * not seen does not make the screen plain.
+ * A hidden, removed or placed widget is not counted, and a canvas or an image
+ * that is not counted does not make the screen plain.
  *
  * @param flags KODE_LOOK_WIDGET_* of each widget, by place.
  * @param count Widgets on the screen, removed ones included.

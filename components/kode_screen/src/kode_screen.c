@@ -144,6 +144,10 @@ typedef struct {
     uint32_t  color[KODE_WIDGETS_MAX];                        /**< Each widget's colour, 0xRRGGBB, or WIDGET_COLOR_KIT. */
     uint8_t   flag[KODE_WIDGETS_MAX];                         /**< KODE_LOOK_WIDGET_* of each: hidden, removed, pixels. */
     int32_t   layer[KODE_WIDGETS_MAX];                        /**< Each widget's layer; higher is in front. */
+    int32_t   place_x[KODE_WIDGETS_MAX];                      /**< A placed widget's left edge, glass pixels. */
+    int32_t   place_y[KODE_WIDGETS_MAX];                      /**< A placed widget's top edge, glass pixels.  */
+    int32_t   size_w[KODE_WIDGETS_MAX];                       /**< A placed widget's width; 0 for the room its content needs. */
+    int32_t   size_h[KODE_WIDGETS_MAX];                       /**< A placed widget's height; 0 likewise.      */
     press_t   press[KODE_WIDGETS_MAX];                       /**< Each button's press.         */
     kode_canvasbuf_t *buf[KODE_WIDGETS_MAX];                  /**< A canvas's or an image's pixels, from its request until its screen is left. */
     kode_look_mode_t  mode;                                  /**< How big the widgets on the glass are drawn. */
@@ -838,11 +842,11 @@ static void text_create(screen_t *s, uint32_t i)
 }
 
 /**
- * @brief Make widget @p i say what is kept for it.
+ * @brief Make widget @p i say what is kept for it, in the screen's mode.
  * @param s The screen; the widget is on the glass.
  * @param i The widget's place.
  */
-static void widget_say(screen_t *s, uint32_t i)
+static void widget_say_in(screen_t *s, uint32_t i)
 {
     if ( (uint8_t)WIDGET_TEXT == s->kind[i] )
     {
@@ -859,12 +863,77 @@ static void widget_say(screen_t *s, uint32_t i)
 }
 
 /**
+ * @brief Whether widget @p i is placed by hand.
+ * @param s The screen.
+ * @param i The widget's place.
+ * @return true when it is.
+ */
+static bool widget_placed(const screen_t *s, uint32_t i)
+{
+    return 0U != (s->flag[i] & KODE_LOOK_WIDGET_PLACED);
+}
+
+/**
+ * @brief Make widget @p i say what is kept for it: a placed one in the face a screen with a canvas gets.
+ * @param s The screen; the widget is on the glass.
+ * @param i The widget's place.
+ */
+static void widget_say(screen_t *s, uint32_t i)
+{
+    const kode_look_mode_t mode = s->mode;
+
+    if ( widget_placed(s, i) )
+    {
+        s->mode = KODE_LOOK_PLAIN;
+    }
+    widget_say_in(s, i);
+    s->mode = mode;
+}
+
+/**
+ * @brief Stand a placed widget where it was put: the last object its page's root got.
+ * @param s The screen; its page exists.
+ * @param i The widget's place.
+ */
+static void widget_stand(const screen_t *s, uint32_t i)
+{
+    lv_obj_t *const top = lv_obj_get_child(s->root, -1);
+
+    if ( NULL != top )
+    {
+        lv_obj_set_pos(top, s->place_x[i], s->place_y[i]);
+        if ( (0 < s->size_w[i]) && (0 < s->size_h[i]) )
+        {
+            lv_obj_set_size(top, s->size_w[i], s->size_h[i]);
+        }
+        else if ( ((uint8_t)WIDGET_CANVAS != s->kind[i]) && ((uint8_t)WIDGET_IMAGE != s->kind[i]) )
+        {
+            lv_obj_set_width(top, LV_SIZE_CONTENT);
+        }
+        else
+        {
+            /* a picture keeps its own size */
+        }
+    }
+}
+
+/**
  * @brief Put widget @p i on the glass, under the ones before it.
  * @param s The screen; s->body exists.
  * @param i The widget's place.
  */
 static void widget_create(screen_t *s, uint32_t i)
 {
+    lv_obj_t *const        column = s->body;
+    const kode_look_mode_t mode   = s->mode;
+    const bool             placed = widget_placed(s, i);
+
+    if ( placed )
+    {
+        /* A placed widget hangs from the page, in the plain face. */
+        s->body = s->root;
+        s->mode = KODE_LOOK_PLAIN;
+    }
     s->widget[i]   = NULL;
     s->unit_obj[i] = NULL;
     if ( (uint8_t)WIDGET_VALUE == s->kind[i] )
@@ -884,7 +953,13 @@ static void widget_create(screen_t *s, uint32_t i)
         text_create(s, i);
     }
     widget_paint(s, i);
-    widget_say(s, i);
+    widget_say_in(s, i);
+    s->body = column;
+    s->mode = mode;
+    if ( placed )
+    {
+        widget_stand(s, i);
+    }
 }
 
 /**
@@ -1084,7 +1159,7 @@ static void widget_changed(screen_t *s, uint32_t i)
     {
         /* off the page: it says what it now holds when it is back on it */
     }
-    else if ( ((uint8_t)WIDGET_TEXT == s->kind[i]) && (KODE_LOOK_ONE == s->mode) )
+    else if ( ((uint8_t)WIDGET_TEXT == s->kind[i]) && (KODE_LOOK_ONE == s->mode) && (!widget_placed(s, i)) )
     {
         kode_look_text_t t;
 
@@ -1206,6 +1281,8 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
         s->color[i] = WIDGET_COLOR_KIT;
         s->flag[i]  = 0U;
         s->layer[i] = 0;
+        s->size_w[i] = 0;
+        s->size_h[i] = 0;
         s->count++;
         if ( NULL != s->body )
         {
@@ -1239,6 +1316,8 @@ static void canvas_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
         s->color[i] = WIDGET_COLOR_KIT;
         s->flag[i]  = KODE_LOOK_WIDGET_PIXELS;
         s->layer[i] = 0;
+        s->size_w[i] = 0;
+        s->size_h[i] = 0;
         s->widget[i] = NULL;
         s->count++;
         if ( NULL != s->body )
@@ -1764,7 +1843,7 @@ static void screen_remove(glass_t *g, uint32_t slot)
 }
 
 /**
- * @brief Apply a KODE_SCREEN_OP_NODE: hide or show a widget, set its layer, or remove it.
+ * @brief Apply a KODE_SCREEN_OP_NODE: hide or show a widget, set its layer, place or size it, or remove it.
  *
  * The page is laid out again from what is kept, so what is seen counts for
  * the look and the layers are in front of one another. A removed widget's
@@ -1802,6 +1881,17 @@ static void node_request(screen_t *s, KodeScreenReqEvt const *r)
     else if ( KODE_NODE_PROP_REMOVE == prop )
     {
         s->flag[i] |= KODE_LOOK_WIDGET_GONE;
+    }
+    else if ( KODE_NODE_PROP_POSITION == prop )
+    {
+        s->place_x[i] = r->num[1];
+        s->place_y[i] = r->num[2];
+        s->flag[i]   |= KODE_LOOK_WIDGET_PLACED;
+    }
+    else if ( KODE_NODE_PROP_SIZE == prop )
+    {
+        s->size_w[i] = r->num[1];
+        s->size_h[i] = r->num[2];
     }
     else
     {
