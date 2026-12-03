@@ -14679,3 +14679,399 @@ TEST_CASE("a terminal install's held write tells the console to wait, then that 
     TEST_ASSERT_TRUE(named_installed("new"));
     keep_end();
 }
+
+/* ---- Where a package's files go, asked before anything is given up --------
+ * A package with a files block stops at its header the first time: AO_Storage
+ * is asked where the files fit, and only an answer that they do lets the
+ * install plan, evict and write. A terminal's wire is held in memory first and
+ * asked about once it has ended.
+ */
+
+/** @brief The files a case's package carries. */
+static const uint8_t FILES_A[] = { 'h', 'i', '!' };
+static const uint8_t FILES_B[] = { 1U, 2U, 3U, 4U, 5U };
+#define FILES_N      2U    /**< Files in the block. */
+#define FILES_TOTAL  ((uint32_t)(KFW_FL_HDR_LEN + (KFW_FL_ENTRY_LEN * FILES_N) \
+                                 + sizeof(FILES_A) + sizeof(FILES_B)))   /**< The block's total_len. */
+
+/** @brief The bytes of a package built by container_files(). */
+static uint8_t s_fcont[KFW_HDR_LEN + FILES_TOTAL + sizeof(s_named_img)];
+
+/**
+ * @brief Build in s_fcont a package for @p project: the header naming it, the
+ *        files block asking for @p dest, then image_named()'s image.
+ * @return The package's length.
+ */
+static uint32_t container_files(const char *project, kfw_fl_dest_t dest)
+{
+    static const char * const names[FILES_N] = { "a.txt", "lv/b.bin" };
+    const uint8_t * const     data[FILES_N]  = { FILES_A, FILES_B };
+    uint32_t const            lens[FILES_N]  = { (uint32_t)sizeof(FILES_A),
+                                                 (uint32_t)sizeof(FILES_B) };
+    uint32_t const ilen  = image_named(project);
+    uint32_t const table = (uint32_t)KFW_HDR_LEN + KFW_FL_HDR_LEN;
+    uint32_t       at    = table + (KFW_FL_ENTRY_LEN * FILES_N);
+    kfw_hdr_t      h;
+    kfw_fl_hdr_t   fh;
+
+    (void)memset(s_fcont, 0, sizeof(s_fcont));
+    for ( uint32_t i = 0U; FILES_N > i; ++i )
+    {
+        kfw_fl_entry_t e;
+
+        (void)memset(&e, 0, sizeof(e));
+        (void)snprintf(e.name, sizeof(e.name), "%s", names[i]);
+        e.len = lens[i];
+        e.crc = kfw_crc32(data[i], lens[i]);
+        (void)memcpy(&s_fcont[table + (KFW_FL_ENTRY_LEN * i)], &e, sizeof(e));
+        (void)memcpy(&s_fcont[at], data[i], lens[i]);
+        at += lens[i];
+    }
+    (void)memset(&fh, 0, sizeof(fh));
+    fh.magic     = KFW_FL_MAGIC;
+    fh.dest      = (uint8_t)dest;
+    fh.count     = (uint8_t)FILES_N;
+    fh.total_len = FILES_TOTAL;
+    fh.crc       = kfw_crc32(&s_fcont[table], (size_t)KFW_FL_ENTRY_LEN * FILES_N);
+    (void)memcpy(&s_fcont[KFW_HDR_LEN], &fh, sizeof(fh));
+    (void)memcpy(&s_fcont[at], s_named_img, ilen);
+
+    (void)memset(&h, 0, sizeof(h));
+    h.magic       = KFW_MAGIC;
+    h.hdr_version = (uint16_t)KFW_HDR_VERSION;
+    h.hdr_len     = (uint16_t)KFW_HDR_LEN;
+    h.target      = (uint8_t)KFW_TARGET_APP;
+    h.comp        = (uint8_t)KFW_COMP_NONE;
+    h.flags       = KFW_FLAG_FILES;
+    h.payload_len = ilen;
+    h.image_len   = ilen;
+    (void)snprintf(h.name, sizeof(h.name), "%s", project);
+    kfw_sha256(s_named_img, ilen, h.sha256);
+    h.crc = kfw_crc32(&h, offsetof(kfw_hdr_t, crc));
+    (void)memcpy(s_fcont, &h, sizeof(h));
+    return at + ilen;
+}
+
+/** @brief What AO_Storage's queue held of the question about the files. */
+typedef struct {
+    unsigned        asks;   /**< APPFILES_PLAN_REQ_SIGs.   */
+    AppFilesPlanEvt last;   /**< A copy of the last one.   */
+} files_seen_t;
+
+/** @brief Count the questions about the files in AO_Storage's queue, and empty it. */
+static files_seen_t files_seen(void)
+{
+    files_seen_t seen;
+    const QEvt  *e = NULL;
+
+    (void)memset(&seen, 0, sizeof(seen));
+    while ( storage_pop(&e) == pdTRUE )
+    {
+        if ( (enum_t)e->sig == APPFILES_PLAN_REQ_SIG )
+        {
+            ++seen.asks;
+            seen.last = *(AppFilesPlanEvt const *)e;
+        }
+        QF_gc(e);
+    }
+    return seen;
+}
+
+/** @brief AO_Storage's answer to the question about @p project's files. */
+static void plan_rsp(const char *project, kode_status_t rc, AppDataMedium medium,
+                     bool busy)
+{
+    AppFilesPlanRspEvt r;
+
+    (void)memset(&r, 0, sizeof(r));
+    r.super = (QEvt)QEVT_INITIALIZER(APPFILES_PLAN_RSP_SIG);
+    (void)snprintf(r.project, sizeof(r.project), "%s", project);
+    r.rc     = rc;
+    r.medium = medium;
+    r.busy   = busy;
+    QASM_DISPATCH(AO_AppMgr, &r.super, 0U);
+}
+
+/** @brief Put s_fcont's @p len bytes in the mailbox. */
+static void park_files(uint32_t len)
+{
+    kdrv_apps_pending_write_abort();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_apps_pending_write_begin(len));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_apps_pending_write(s_fcont, len));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_apps_pending_write_end());
+}
+
+/** @brief Ask for the adoption of what the mailbox holds, as the boot does. */
+static void adopt_now(void)
+{
+    static const QEvt adopt = QEVT_INITIALIZER(APP_ADOPT_SIG);
+
+    QASM_DISPATCH(AO_AppMgr, &adopt, 0U);
+}
+
+/** @brief Steps for an adoption that evicts "old" to take its CRC and copy the package. */
+#define FILES_ADOPT_TICKS  100U
+
+/** @brief The start of a files case: the tidy cases' start, the spy on failures too. */
+static void files_begin(void)
+{
+    tidy_begin_case();
+    ao_spy_subscribe(APP_FLASH_FAIL_SIG);
+}
+
+/** @brief The end of a files case. */
+static void files_end(void)
+{
+    QActive_unsubscribe(ao_spy(), APP_FLASH_FAIL_SIG);
+    kdrv_apps_pending_write_abort();
+    (void)kdrv_apps_pending_consume();
+    tidy_end_case();
+}
+
+/** @brief How many APP_FLASH_FAIL_SIGs the spy holds, the spy drained. */
+static unsigned files_fails(void)
+{
+    unsigned n = 0U;
+
+    for ( const QEvt *e = ao_spy_take(); NULL != e; e = ao_spy_take() )
+    {
+        if ( (enum_t)e->sig == APP_FLASH_FAIL_SIG )
+        {
+            ++n;
+        }
+    }
+    return n;
+}
+
+TEST_CASE("a mailbox package with files asks AO_Storage before any app is evicted",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    region_full_of_old();
+    uint32_t const len = container_files("withfiles", KFW_FL_DEST_SD);
+    park_files(len);
+
+    adopt_now();
+    files_seen_t const seen = files_seen();
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, seen.asks, "AO_Storage was not asked where the files go");
+    TEST_ASSERT_EQUAL_STRING("withfiles", seen.last.project);
+    TEST_ASSERT_EQUAL_UINT32(FILES_TOTAL, seen.last.files_len);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)FILES_N, seen.last.count);
+    TEST_ASSERT_EQUAL_INT((int)KFW_FL_DEST_SD, (int)seen.last.dest);
+    TEST_ASSERT_TRUE_MESSAGE(old_installed(), "an app was evicted before the answer");
+
+    plan_rsp("withfiles", KODE_OK, APPDATA_MEDIUM_SD, false);
+    run_ticks(FILES_ADOPT_TICKS);
+    tidy_settle();
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, files_seen().asks, "the adoption asked twice");
+    TEST_ASSERT_TRUE_MESSAGE(named_installed("withfiles"),
+        "the answer that the files fit did not let the adoption go on");
+    TEST_ASSERT_FALSE(old_installed());
+    files_end();
+}
+
+TEST_CASE("a refusal ends the adoption with no app evicted and the mailbox consumed",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    region_full_of_old();
+    uint32_t const len = container_files("nofit", KFW_FL_DEST_AUTO);
+    park_files(len);
+
+    adopt_now();
+    TEST_ASSERT_EQUAL_UINT(1U, files_seen().asks);
+    plan_rsp("nofit", KODE_NO_RESOURCES, APPDATA_MEDIUM_NONE, false);
+    run_ticks(FILES_ADOPT_TICKS);
+
+    TEST_ASSERT_TRUE_MESSAGE(old_installed(), "an app was evicted for files that do not fit");
+    TEST_ASSERT_FALSE(named_installed("nofit"));
+    TEST_ASSERT_FALSE_MESSAGE(kdrv_apps_pending_present(NULL, NULL),
+        "the mailbox kept a package whose files fit nowhere");
+    TEST_ASSERT_TRUE(klog_has("files do not fit"));
+    files_end();
+}
+
+TEST_CASE("a file source with files asks once and installs on the second pass",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    uint32_t const len = container_files("filesrc", KFW_FL_DEST_FS);
+
+    ask_flash_dst("filesrc.kfw", (uint8_t)KFW_TARGET_APP);
+    storage_expect(STORAGE_OPEN_REQ_SIG, "the install never asked for its file");
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    files_seen_t const seen = files_seen();
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, seen.asks, "AO_Storage was not asked where the files go");
+    TEST_ASSERT_EQUAL_STRING("filesrc", seen.last.project);
+    TEST_ASSERT_EQUAL_INT((int)KFW_FL_DEST_FS, (int)seen.last.dest);
+    TEST_ASSERT_FALSE_MESSAGE(named_installed("filesrc"), "the install went on before the answer");
+
+    plan_rsp("filesrc", KODE_OK, APPDATA_MEDIUM_FS, false);
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    storage_expect(STORAGE_OPEN_REQ_SIG, "the second pass never opened the file again");
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    answer_eof();
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, files_seen().asks, "the second pass asked again");
+    tidy_settle();
+    TEST_ASSERT_TRUE(named_installed("filesrc"));
+    TEST_ASSERT_EQUAL_UINT(0U, files_fails());
+    files_end();
+}
+
+TEST_CASE("an HTTP source with files asks once", "[appmgr_ao][files]")
+{
+    files_begin();
+    (void)net_seen();
+    uint32_t const len = container_files("netfiles", KFW_FL_DEST_AUTO);
+
+    ask_https("https://example.invalid/netfiles.kfw");
+    TEST_ASSERT_EQUAL_UINT(1U, net_seen().opens);
+    answer_net_open(len, (uint8_t)KODE_OK);
+    net_answer_bytes(s_fcont, len);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, files_seen().asks, "AO_Storage was not asked where the files go");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, net_seen().closes, "the first download was not let go");
+
+    plan_rsp("netfiles", KODE_OK, APPDATA_MEDIUM_SD, false);
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, net_seen().opens, "the install did not go on");
+    answer_net_open(len, (uint8_t)KODE_OK);
+    net_answer_bytes(s_fcont, len);
+    net_answer_end(true);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, files_seen().asks, "the second pass asked again");
+    tidy_settle();
+    TEST_ASSERT_TRUE(named_installed("netfiles"));
+    TEST_ASSERT_EQUAL_UINT(0U, files_fails());
+    files_end();
+}
+
+TEST_CASE("a terminal install with files is held in PSRAM and then asks",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    uint32_t const len = container_files("termfiles", KFW_FL_DEST_AUTO);
+
+    ask_recv(len, khal_crc32(KHAL_CRC32_INIT, s_fcont, len), false);
+    raw_armed(true);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, files_seen().asks, "asked before the wire");
+    feed(s_fcont, (uint16_t)len);
+    TEST_ASSERT_TRUE_MESSAGE(klog_has("the image is held in memory"),
+        "the wire of a package with files was not held");
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    files_seen_t const seen = files_seen();
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, seen.asks, "AO_Storage was not asked where the files go");
+    TEST_ASSERT_EQUAL_STRING("termfiles", seen.last.project);
+    TEST_ASSERT_FALSE(named_installed("termfiles"));
+    TEST_ASSERT_EQUAL_UINT(0U, spy_ends().recv_done);
+
+    plan_rsp("termfiles", KODE_OK, APPDATA_MEDIUM_FS, false);
+    stage_write();
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, files_seen().asks, "the write from memory asked again");
+    tidy_settle();
+    TEST_ASSERT_TRUE(named_installed("termfiles"));
+    files_end();
+}
+
+TEST_CASE("a package with no files asks nothing and installs as before",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    uint32_t const len = container_named("plainpkg", false, false);
+
+    ask_flash_dst("plainpkg.kfw", (uint8_t)KFW_TARGET_APP);
+    storage_expect(STORAGE_OPEN_REQ_SIG, "the install never asked for its file");
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_cont, len);
+    answer_eof();
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, files_seen().asks, "a package with no files asked");
+    tidy_settle();
+    TEST_ASSERT_TRUE(named_installed("plainpkg"));
+    files_end();
+}
+
+TEST_CASE("the answer of one install is not used by the next", "[appmgr_ao][files]")
+{
+    files_begin();
+    uint32_t const len = container_files("twice", KFW_FL_DEST_AUTO);
+
+    ask_flash_dst("twice.kfw", (uint8_t)KFW_TARGET_APP);
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    TEST_ASSERT_EQUAL_UINT(1U, files_seen().asks);
+    plan_rsp("twice", KODE_OK, APPDATA_MEDIUM_SD, false);
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    /* The second pass finds its file gone: the install ends. */
+    answer_open_with(0U, (uint8_t)KDRV_MEDIUM_FS, (uint8_t)KODE_ERROR);
+    TEST_ASSERT_EQUAL_UINT(1U, files_fails());
+    TEST_ASSERT_FALSE(named_installed("twice"));
+
+    ask_flash_dst("twice.kfw", (uint8_t)KFW_TARGET_APP);
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, files_seen().asks,
+        "the next install went on with the last one's answer");
+    TEST_ASSERT_FALSE(named_installed("twice"));
+    plan_rsp("twice", KODE_NO_RESOURCES, APPDATA_MEDIUM_NONE, false);
+    TEST_ASSERT_EQUAL_UINT(1U, files_fails());
+    appmgr_inst_rec_t const got = inst_read(APPMGR_INST_KEY_APP);
+    char id_kv[24];
+    (void)snprintf(id_kv, sizeof(id_kv), "id=%lu ", (unsigned long)got.id);
+    TEST_ASSERT_EQUAL_UINT8(APPMGR_INST_FAILED, got.state);
+    TEST_ASSERT_EQUAL_UINT8(APPMGR_WHY_FILES_ROOM, got.why);
+    TEST_ASSERT_NOT_NULL_MESSAGE(inst_line_with(id_kv, "why=files_room"),
+        "the record does not say why=files_room");
+    files_end();
+}
+
+TEST_CASE("a busy answer about the files is asked again, and the install goes on",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    uint32_t const len = container_files("busyask", KFW_FL_DEST_AUTO);
+
+    ask_flash_dst("busyask.kfw", (uint8_t)KFW_TARGET_APP);
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    TEST_ASSERT_EQUAL_UINT(1U, files_seen().asks);
+    plan_rsp("busyask", KODE_DENIED, APPDATA_MEDIUM_NONE, true);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, files_seen().asks, "asked again without a pause");
+    run_ticks(QF_SUPPORT_STEPS(KODE_APPMGR_PUT_RETRY_MS) + 2U);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, files_seen().asks, "a busy answer was not asked again");
+    TEST_ASSERT_EQUAL_UINT(0U, files_fails());
+
+    plan_rsp("busyask", KODE_OK, APPDATA_MEDIUM_FS, false);
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    answer_eof();
+    tidy_settle();
+    TEST_ASSERT_TRUE(named_installed("busyask"));
+    TEST_ASSERT_EQUAL_UINT(0U, files_fails());
+    files_end();
+}
+
+TEST_CASE("a silent AO_Storage ends the install at the budget with nothing evicted",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    region_full_of_old();
+    uint32_t const len = container_files("silent", KFW_FL_DEST_AUTO);
+
+    ask_flash_dst("silent.kfw", (uint8_t)KFW_TARGET_APP);
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    TEST_ASSERT_EQUAL_UINT(1U, files_seen().asks);
+    run_ticks(APPMGR_OPEN_DEADLINE_TICKS + 50U);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, files_fails(), "the wait for the answer never ended");
+    TEST_ASSERT_TRUE(old_installed());
+    TEST_ASSERT_TRUE(klog_has("did not say where the app's files go"));
+    (void)storage_requests();                  /* the file let go at the end */
+
+    /* The late answer changes nothing. */
+    plan_rsp("silent", KODE_OK, APPDATA_MEDIUM_FS, false);
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    TEST_ASSERT_EQUAL_UINT(0U, storage_requests());
+    TEST_ASSERT_TRUE(old_installed());
+    files_end();
+}

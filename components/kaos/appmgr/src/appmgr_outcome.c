@@ -124,7 +124,7 @@ static void inst_line(char *buf, size_t cap, uint8_t kind,
     static const char * const WHY_WORD[APPMGR_WHY_COUNT] = {
         "-", "missing", "cut", "corrupt", "write", "no_room", "wrong_board",
         "busy", "keep", "cancelled", "stalled", "reset", "switch", "unconfirmed",
-        "crashed", "other",
+        "crashed", "other", "files_room", "files_write", "files_damaged",
     };
     char name[CONSOLE_QUOTED_MAX(APPMGR_INST_NAME_MAX)];
     char ver[CONSOLE_QUOTED_MAX(APPMGR_INST_VER_MAX)];

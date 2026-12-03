@@ -199,6 +199,15 @@ _Static_assert((KAPPS_MAX_ENTRIES + 1U) <= UINT8_MAX,
 #define APPMGR_PUT_RETRY_TICKS KQP_TICKS_PER_MS(KODE_APPMGR_PUT_RETRY_MS) /**< The pause before a fetched folder's put is asked again, in ticks. */
 #define APPMGR_TIDY_LATE_TICKS KQP_TICKS_PER_MS(APPMGR_TIDY_LATE_MS) /**< APPMGR_TIDY_LATE_MS (kaos.h) in ticks. */
 
+/* Where a package's files go is asked of AO_Storage before the install gives
+ * anything up (AppMgr_planning). A card put in since the last listing is
+ * mounted for the answer, so it gets the long-stop of an open. */
+#define APPMGR_FILES_PLAN_TICKS  KQP_TICKS_PER_MS(KODE_APPMGR_OPEN_MS) /**< The longest the answer is waited for, in ticks. */
+#define APPMGR_FILES_PLAN_TRIES  KODE_APPMGR_PUT_TRIES   /**< Busy answers asked again before the install ends busy. */
+#define APPMGR_FILES_RETRY_TICKS APPMGR_PUT_RETRY_TICKS  /**< The pause before each of those, in ticks. */
+_Static_assert(UINT8_MAX > APPMGR_FILES_PLAN_TRIES,
+               "the busy answers of the question about the files are counted in a byte");
+
 /* An app's data folder fetched from a URL (APPDATA_GET_REQ_SIG): its two
  * files, by the names the folder gives them. */
 #define GET_JSON_NAME   KAPP_DATA_JSON_NAME   /**< The folder's first file.               */
@@ -449,8 +458,10 @@ typedef struct {
      * with nothing given up. The mailbox is verified in place. */
     bool        verify_pending;                /**< appmgr_place() deferred: read the source through first. */
     bool        verify_done;                   /**< The source was read through, or needs no reading. */
-    bool        verify_restart;                /**< The next FLASH_REQ_SIG goes on with this install: its source
-                                                *   was read through, or the copy it waited for is seen to. */
+    bool        verify_restart;                /**< The next FLASH_REQ_SIG, or the mailbox's next APP_ADOPT_SIG,
+                                                *   goes on with this install: its source was read through,
+                                                *   the copy it waited for is seen to, or its files have
+                                                *   somewhere to go. */
     bool        verify_opened;                 /**< The read-through's own open has answered. */
     uint8_t    *stage;                         /**< PSRAM: a URL's or a terminal's image, held whole;
                                                 *   NULL when none. Freed by keep_clear(). */
@@ -465,6 +476,27 @@ typedef struct {
     bool        staging;                       /**< A terminal's wire goes into `stage` and the check. */
     bool        recv_owed;                     /**< A terminal install written from `stage`: the
                                                 *   console's `>ok` or `>err` is still owed. */
+
+    /* ---- Where the package's files go, asked before anything is given up --
+     * A package with a files block stops at its header the first time, as
+     * the read-through does, and AO_Storage is asked where the files fit
+     * (AppMgr_planning). KODE_OK starts the install again from the top with
+     * the medium remembered in files_medium; any other answer ends it with
+     * nothing given up. A terminal's wire is held in `stage` first, as one
+     * that evicts is, and asked about once it has ended. The mailbox is asked
+     * from APP_ADOPT_SIG, before its plan. keep_clear() forgets all but
+     * files_stale at the end of every install. */
+    bool        files_pending;                 /**< appmgr_place() deferred: ask where the files go first. */
+    bool        files_asked;                   /**< This install's answer is in: files_medium holds it. */
+    bool        files_out;                     /**< A question is posted and its answer not yet in. */
+    AppDataMedium files_medium;                /**< Where the answer puts the files; APPDATA_MEDIUM_NONE
+                                                *   while there is none. */
+    uint8_t     files_count;                   /**< The block's count, as asked.               */
+    kfw_fl_dest_t files_dest;                  /**< Where the block asks its files to go.      */
+    uint8_t     files_tries;                   /**< Busy answers of the question in hand.      */
+    uint8_t     files_stale;                   /**< Answers still owed to questions given up on. */
+    uint32_t    files_len;                     /**< The block's total_len, as asked.           */
+    char        files_project[KDRV_SLOT_PROJECT_MAX]; /**< The name asked with: the package's own. */
 
     /* ---- The CRC of the victims before an eviction ----------------------
      * One round per install: the first plan that names victims abandons the
@@ -712,6 +744,7 @@ static QState AppMgr_flashing(AppMgr * const me, QEvt const * const e);
 static QState AppMgr_adopting(AppMgr * const me, QEvt const * const e);
 static QState AppMgr_keeping(AppMgr * const me, QEvt const * const e);
 static QState AppMgr_verifying(AppMgr * const me, QEvt const * const e);
+static QState AppMgr_planning(AppMgr * const me, QEvt const * const e);
 static QState AppMgr_busy(AppMgr * const me, QEvt const * const e);
 static QState AppMgr_asking(AppMgr * const me, QEvt const * const e);
 static QState AppMgr_finding(AppMgr * const me, QEvt const * const e);
@@ -736,6 +769,8 @@ static kode_status_t xfer_end(AppMgr * const me);
 static void          xfer_abort(AppMgr * const me);
 static void          keep_pause(AppMgr * const me);
 static void          keep_clear(AppMgr * const me);
+static QState        files_ask(AppMgr * const me);
+static bool          files_owed_answer(AppMgr * const me);
 static const kapps_entry_t *keep_entry(uint32_t seq);
 static bool          keep_owed_answer(AppMgr * const me, QEvt const * const e);
 static QState        evict_ask(AppMgr * const me, QEvt const * const e);
@@ -1195,6 +1230,15 @@ static void keep_clear(AppMgr * const me)
     me->keep_hashing = false;
     me->keep_count   = 0U;
     me->keep_idx     = 0U;
+    me->files_pending    = false;   /* the next install asks for itself */
+    me->files_asked      = false;
+    me->files_out        = false;
+    me->files_medium     = APPDATA_MEDIUM_NONE;
+    me->files_tries      = 0U;
+    me->files_len        = 0U;
+    me->files_count      = 0U;
+    me->files_dest       = KFW_FL_DEST_AUTO;
+    me->files_project[0] = '\0';
 }
 
 /** @return The victim's index in the round, or -1. */
@@ -1377,6 +1421,38 @@ static bool keep_defer(AppMgr * const me, const kapps_dir_t *d,
         }
     }
     return 0U < fresh;
+}
+
+/**
+ * @brief Decide whether AO_Storage is asked where the package's files go before
+ *        this install goes on, and note the question.
+ *
+ * Only a package with a files block whose answer this install does not hold
+ * yet is stopped.
+ *
+ * @param me        The AO.
+ * @param name      The package's name: what the files folder is asked by.
+ * @param files_len The block's total_len; 0 when the package brings none.
+ * @param count     The block's count.
+ * @param dest      Where the block asks its files to go.
+ * @return true to defer the install.
+ */
+static bool files_defer(AppMgr * const me, const char *name, uint32_t files_len,
+                        uint8_t count, kfw_fl_dest_t dest)
+{
+    if ( (0U == files_len) || me->files_asked )
+    {
+        return false;
+    }
+    me->files_len   = files_len;
+    me->files_count = count;
+    me->files_dest  = dest;
+    me->files_project[0] = '\0';
+    if ( NULL != name )
+    {
+        (void)snprintf(me->files_project, sizeof(me->files_project), "%s", name);
+    }
+    return true;
 }
 
 /**
@@ -3190,16 +3266,15 @@ static void tidy_answered(AppMgr * const me)
  * @brief Place the image now that its real length is known (kfw_hdr_cb_t).
  *
  * The decoder calls it before it opens the sink. A compressed container's file
- * size is not the image's, so the region cannot be planned any earlier.
+ * size is not the image's, so the region cannot be planned any earlier. A
+ * package with files whose answer this install does not hold stops here
+ * before its plan (files_defer()).
  */
 static kode_status_t appmgr_place(void *ctx, uint32_t img_len, const char *name,
                                   uint32_t files_len, uint8_t files_count,
                                   kfw_fl_dest_t dest)
 {
     AppMgr * const me = (AppMgr *)ctx;
-    (void)files_len;
-    (void)files_count;
-    (void)dest;
 
     if ( 0U == img_len )
     {
@@ -3228,6 +3303,22 @@ static kode_status_t appmgr_place(void *ctx, uint32_t img_len, const char *name,
     if ( own_refuse(me, name) )
     {
         appmgr_inst_why(APPMGR_WHY_WRONG_BOARD);
+        return KODE_ERROR;       /* the decoder stops before the sink opens */
+    }
+    if ( files_defer(me, name, files_len, files_count, dest) )
+    {
+        if ( ((uint8_t)APPMGR_ORIGIN_CONSOLE == me->origin) && !me->from_stage )
+        {
+            /* A stream cannot wait for the answer: it is held whole and
+             * asked about once it has ended (recv_stage()). */
+            me->verify_pending = true;
+        }
+        else
+        {
+            me->files_pending = true;
+            KLOG_I(TAG, "AO_Storage is asked where the files of '%s' go before "
+                        "this install gives anything up", me->files_project);
+        }
         return KODE_ERROR;       /* the decoder stops before the sink opens */
     }
 
@@ -3978,7 +4069,7 @@ static bool consume_chunk(AppMgr * const me, const StorageDataEvt *d)
     req_settle(me, APP_REQ_TAKEN);
     if ( KODE_OK != wst )
     {
-        if ( me->keep_pending || me->verify_pending )
+        if ( me->keep_pending || me->verify_pending || me->files_pending )
         {
             return false;        /* deferred, not failed: the caller moves on */
         }
@@ -4926,6 +5017,13 @@ static QState AppMgr_idle(AppMgr * const me, QEvt const * const e)
             status = Q_HANDLED();
             break;
         }
+        case APPFILES_PLAN_RSP_SIG: {
+            /* Only a late answer about files given up on reaches this state:
+             * spent here, or the next install's question would take it. */
+            (void)files_owed_answer(me);
+            status = Q_HANDLED();
+            break;
+        }
         case APP_RUN_REQ_SIG: {
             AppFlashEvt const * const req = Q_EVT_CAST(AppFlashEvt);
             kapps_dir_t const *d = kdrv_apps_dir();
@@ -5032,13 +5130,14 @@ static QState AppMgr_idle(AppMgr * const me, QEvt const * const e)
                 status = Q_HANDLED();
                 break;
             }
-            /* A round that is running was started by this adoption's first
-             * pass, which asked for it again; any other round is somebody
-             * else's and over. */
-            if ( !me->keep_round )
+            /* A round that is running, or an answer about the files, was
+             * had by this adoption's first pass, which asked for it again;
+             * any other is somebody else's and over. */
+            if ( !me->keep_round && !me->verify_restart )
             {
                 keep_clear(me);
             }
+            me->verify_restart = false;
             me->origin = (uint8_t)APPMGR_ORIGIN_MAILBOX;
 
             /* The host tool's own signal, not a guess from the image's
@@ -5114,6 +5213,36 @@ static QState AppMgr_idle(AppMgr * const me, QEvt const * const e)
                     KLOG_W(TAG, "the mailbox keeps it: install src=\"pending\" dst=os");
                     keep_clear(me);
                     status = Q_HANDLED();
+                    break;
+                }
+                /* Where its files go is asked before the plan: an answer that
+                 * they fit nowhere costs no app. */
+                uint32_t      fl_len   = 0U;
+                uint8_t       fl_count = 0U;
+                kfw_fl_dest_t fl_dest  = KFW_FL_DEST_AUTO;
+                kode_status_t const fst = kdrv_apps_pending_files(&fl_len, &fl_count,
+                                                                  &fl_dest);
+                if ( KODE_OK != fst )
+                {
+                    if ( KODE_ERROR == fst )
+                    {
+                        KLOG_E(TAG, "the mailbox's files block is not sound; "
+                                    "discarded (no app evicted)");
+                    }
+                    else
+                    {
+                        KLOG_E(TAG, "the mailbox's files block cannot be read; "
+                                    "mailbox left intact");
+                    }
+                    keep_clear(me);
+                    status = Q_HANDLED();
+                    break;
+                }
+                if ( files_defer(me, project, fl_len, fl_count, fl_dest) )
+                {
+                    KLOG_I(TAG, "AO_Storage is asked where the files of '%s' go "
+                                "before the mailbox is adopted", me->files_project);
+                    status = files_ask(me);
                     break;
                 }
                 if ( kdrv_apps_plan(&dir, kdrv_apps_region_size(), decoded_len,
@@ -5489,6 +5618,328 @@ static void install_again(AppMgr * const me)
     r->asker_src = me->keep_req.asker_src;
     (void)snprintf(r->src, sizeof(r->src), "%s", me->keep_req.src);
     QACTIVE_POST_LIFO(&me->super, &r->super);
+}
+
+/* ---- Where the package's files go, before anything is given up -------------
+ * Why, and for which sources, is the block comment on AppMgr's files fields.
+ */
+
+/**
+ * @brief Spend an answer owed to a question about the files given up on.
+ * @param me The AO.
+ * @return true when an APPFILES_PLAN_RSP_SIG just in was such a late answer.
+ */
+static bool files_owed_answer(AppMgr * const me)
+{
+    bool spent = false;
+
+    if ( 0U < me->files_stale )
+    {
+        --me->files_stale;
+        spent = true;
+    }
+    return spent;
+}
+
+/**
+ * @brief Post the question noted by files_defer() to AO_Storage.
+ * @param me The AO.
+ * @return What appfiles_plan_request() answered.
+ */
+static kode_status_t files_post(AppMgr * const me)
+{
+    kode_status_t const st = appfiles_plan_request(me->files_project, me->files_len,
+                                                   me->files_count, me->files_dest,
+                                                   &me->super);
+
+    me->files_out = (KODE_OK == st);
+    return st;
+}
+
+/**
+ * @brief End the install over its files, with nothing given up.
+ *
+ * Nothing was planned or committed. A mailbox package is discarded when it is
+ * at fault and left for the next boot when AO_Storage was not; any other
+ * install ends as flash_fail() ends it.
+ *
+ * @param me      The AO.
+ * @param why     The install record's cause.
+ * @param phrase  The log's phrase.
+ * @param reason  What the glass is told (kfail_t).
+ * @param consume The mailbox is discarded.
+ * @return AppMgr_idle.
+ */
+static QState files_fail(AppMgr * const me, appmgr_inst_why_t why,
+                         const char *phrase, kfail_t reason, bool consume)
+{
+    appmgr_inst_why(why);
+    if ( (uint8_t)APPMGR_ORIGIN_MAILBOX == me->origin )
+    {
+        if ( consume )
+        {
+            KLOG_E(TAG, "adoption failed: %s; mailbox discarded (no app evicted)",
+                   phrase);
+            (void)kdrv_apps_pending_consume();
+        }
+        else
+        {
+            KLOG_E(TAG, "adoption failed: %s; mailbox left intact (no app evicted)",
+                   phrase);
+        }
+        appmgr_inst_failed((uint32_t)progress_pct(me));
+        keep_clear(me);
+        return Q_TRAN(&AppMgr_idle);
+    }
+    flash_fail(me, phrase, reason);
+    return Q_TRAN(&AppMgr_idle);
+}
+
+/**
+ * @brief AO_Storage had no turn for the question: ask again after a pause, or
+ *        end the install as busy once it has been asked often enough.
+ * @param me The AO, in AppMgr_planning, no question out.
+ * @return The QP status.
+ */
+static QState files_busy(AppMgr * const me)
+{
+    if ( APPMGR_FILES_PLAN_TRIES <= me->files_tries )
+    {
+        return files_fail(me, APPMGR_WHY_BUSY, "AO_Storage had no turn to say where "
+                                               "the app's files go; ask again",
+                          KFAIL_BUSY, false);
+    }
+    ++me->files_tries;
+    KLOG_N(TAG, "AO_Storage had no turn for the files of '%s'; asking again "
+                "(%u of %u)", me->files_project, (unsigned)me->files_tries,
+           (unsigned)APPMGR_FILES_PLAN_TRIES);
+    (void)QTimeEvt_rearm(&me->idle, APPMGR_FILES_RETRY_TICKS);
+    return Q_HANDLED();
+}
+
+/**
+ * @brief Stop the install at its header and ask AO_Storage where its files go.
+ *
+ * The transfer was let go before the call (keep_pause()), or never began (the
+ * mailbox).
+ *
+ * @param me The AO, with the question noted by files_defer().
+ * @return AppMgr_planning; AppMgr_idle when the question is refused.
+ */
+static QState files_ask(AppMgr * const me)
+{
+    me->files_pending = false;
+    me->files_tries   = 0U;
+    kode_status_t const st = files_post(me);
+    if ( KODE_DENIED == st )
+    {
+        return files_fail(me, APPMGR_WHY_OTHER, "AO_Storage refused the question "
+                                                "about the app's files",
+                          KFAIL_WRITE, true);
+    }
+    if ( KODE_OK != st )
+    {
+        me->files_tries = 1U;    /* no event to ask with: the pause counts as a try */
+    }
+    return Q_TRAN(&AppMgr_planning);
+}
+
+/**
+ * @brief The files have somewhere to go: start the install again from the top.
+ *
+ * The mailbox is adopted again, a terminal's held image written again from
+ * `stage`, any other source asked for again; verify_restart keeps the answer.
+ *
+ * @param me The AO, its answer in files_medium.
+ * @return The QP status.
+ */
+static QState files_resume(AppMgr * const me)
+{
+    if ( (uint8_t)APPMGR_ORIGIN_MAILBOX == me->origin )
+    {
+        static const QEvt adopt = QEVT_INITIALIZER(APP_ADOPT_SIG);
+
+        me->verify_restart = true;
+        me->dst_forced     = me->keep_forced;
+        me->os_target      = false;
+        QACTIVE_POST_LIFO(&me->super, &adopt);
+        return Q_TRAN(&AppMgr_idle);
+    }
+    if ( (uint8_t)APPMGR_ORIGIN_CONSOLE == me->origin )
+    {
+        return transfer_start(me, me->stage_len, (uint8_t)KDRV_MEDIUM_COUNT);
+    }
+    me->verify_restart = true;
+    install_again(me);           /* a failed post calls flash_fail() itself */
+    return Q_TRAN(&AppMgr_idle);
+}
+
+/**
+ * @brief Judge AO_Storage's answer about the files.
+ * @param me  The AO, in AppMgr_planning, the answer's question no longer out.
+ * @param rsp The answer.
+ * @return The QP status.
+ */
+static QState files_judge(AppMgr * const me, AppFilesPlanRspEvt const * const rsp)
+{
+    if ( KODE_OK == rsp->rc )
+    {
+        const char *where = "the internal memory";
+
+        if ( APPDATA_MEDIUM_SD == rsp->medium )
+        {
+            where = "the card";
+        }
+        me->files_medium = rsp->medium;
+        me->files_asked  = true;
+        KLOG_N(TAG, "the files of '%s' go to %s", me->files_project, where);
+        return files_resume(me);
+    }
+    if ( (KODE_DENIED == rsp->rc) && rsp->busy )
+    {
+        return files_busy(me);
+    }
+    if ( KODE_NO_RESOURCES == rsp->rc )
+    {
+        return files_fail(me, APPMGR_WHY_FILES_ROOM, "the app's files do not fit "
+                                                     "anywhere they may go",
+                          KFAIL_WRITE, true);
+    }
+    if ( KODE_ERROR == rsp->rc )
+    {
+        return files_fail(me, APPMGR_WHY_FILES_WRITE, "the memory the app's files "
+                                                      "would go to cannot be used",
+                          KFAIL_WRITE, true);
+    }
+    return files_fail(me, APPMGR_WHY_OTHER, "AO_Storage refused the question "
+                                            "about the app's files",
+                      KFAIL_WRITE, true);
+}
+
+/**
+ * @brief Waiting for AO_Storage to say where the package's files go.
+ *
+ * Nothing was planned, evicted or committed. The answer has
+ * APPMGR_FILES_PLAN_TICKS; a busy one is asked again APPMGR_FILES_PLAN_TRIES
+ * times, APPMGR_FILES_RETRY_TICKS apart, on the same timer. An answer given up
+ * on is owed (files_stale) and spent when it comes, wherever the AO is. Every
+ * other request is refused as busy.
+ *
+ * @param me The AO.
+ * @param e  The event.
+ * @return The QP status.
+ */
+static QState AppMgr_planning(AppMgr * const me, QEvt const * const e)
+{
+    QState status;
+    switch ( e->sig )
+    {
+        case Q_ENTRY_SIG: {
+            uint32_t ticks = APPMGR_FILES_PLAN_TICKS;
+
+            if ( !me->files_out )
+            {
+                ticks = APPMGR_FILES_RETRY_TICKS;
+            }
+            (void)QTimeEvt_rearm(&me->idle, ticks);
+            status = Q_HANDLED();
+            break;
+        }
+        case Q_EXIT_SIG: {
+            (void)QTimeEvt_disarm(&me->idle);
+            status = Q_HANDLED();
+            break;
+        }
+        case APPFILES_PLAN_RSP_SIG: {
+            AppFilesPlanRspEvt const * const rsp = Q_EVT_CAST(AppFilesPlanRspEvt);
+
+            status = Q_HANDLED();
+            if ( files_owed_answer(me) )
+            {
+                /* the answer of a question given up on */
+            }
+            else if ( me->files_out && (strcmp(rsp->project, me->files_project) == 0) )
+            {
+                me->files_out = false;
+                status = files_judge(me, rsp);
+            }
+            else
+            {
+                KLOG_W(TAG, "an answer about the files of '%s' nobody asked for "
+                            "is ignored", rsp->project);
+            }
+            break;
+        }
+        case APP_RECV_IDLE_SIG: {
+            if ( me->files_out )
+            {
+                ++me->files_stale;       /* its answer may still come */
+                me->files_out = false;
+                status = files_fail(me, APPMGR_WHY_OTHER, "AO_Storage did not say "
+                                                          "where the app's files go",
+                                    KFAIL_WRITE, false);
+            }
+            else
+            {
+                kode_status_t const st = files_post(me);
+
+                status = Q_HANDLED();
+                if ( KODE_OK == st )
+                {
+                    (void)QTimeEvt_rearm(&me->idle, APPMGR_FILES_PLAN_TICKS);
+                }
+                else if ( KODE_DENIED == st )
+                {
+                    status = files_fail(me, APPMGR_WHY_OTHER, "AO_Storage refused "
+                                        "the question about the app's files",
+                                        KFAIL_WRITE, true);
+                }
+                else
+                {
+                    status = files_busy(me);
+                }
+            }
+            break;
+        }
+        case APP_CANCEL_REQ_SIG: {
+            if ( (uint8_t)APPMGR_ORIGIN_MAILBOX == me->origin )
+            {
+                status = Q_SUPER(&AppMgr_busy);   /* an adoption is nobody's to cancel */
+                break;
+            }
+            if ( me->files_out )
+            {
+                ++me->files_stale;
+                me->files_out = false;
+            }
+            status = files_fail(me, APPMGR_WHY_CANCELLED, "the person went back",
+                                KFAIL_WRITE, false);
+            break;
+        }
+        case FLASH_REQ_SIG:
+        case APP_RUN_REQ_SIG:
+        case APP_ERASE_REQ_SIG:
+        case APP_LIST_REQ_SIG:
+        case APP_RECV_REQ_SIG: {
+            KLOG_W(TAG, "busy asking where the files of '%s' go; request ignored",
+                   me->files_project);
+            busy_deny(e);
+            status = Q_HANDLED();
+            break;
+        }
+        case APP_CAT_REQ_SIG: {
+            KLOG_W(TAG, "busy asking where the files of '%s' go; app_cat request "
+                        "denied", me->files_project);
+            app_cat_deny(me);
+            status = Q_HANDLED();
+            break;
+        }
+        default: {
+            status = Q_SUPER(&AppMgr_busy);
+            break;
+        }
+    }
+    return status;
 }
 
 /** @brief The victim's directory entry, found again by seq; NULL if gone. */
@@ -8286,6 +8737,11 @@ static QState AppMgr_busy(AppMgr * const me, QEvt const * const e)
             status = Q_HANDLED();
             break;
         }
+        case APPFILES_PLAN_RSP_SIG: {
+            (void)files_owed_answer(me);   /* only a late answer reaches here */
+            status = Q_HANDLED();
+            break;
+        }
         case APP_ERASE_REQ_SIG: {
             /* A state under this one that names no refusal of its own. */
             KLOG_W(TAG, "busy; the erase of '%s' is refused",
@@ -8834,6 +9290,11 @@ static QState flashing_chunk(AppMgr * const me, StorageDataEvt const * const d, 
             me->busy_pending = false;
             req_settle(me, APP_REQ_TAKEN);
             return Q_TRAN(&AppMgr_copying);
+        }
+        if ( me->files_pending )
+        {
+            keep_pause(me);
+            return files_ask(me);
         }
         if ( me->verify_pending )
         {
