@@ -59,6 +59,7 @@
 #define kode_screen_add_progress       kode_screen_add_progress_os
 #define kode_screen_add_list           kode_screen_add_list_os
 #define kode_widget_add_row            kode_widget_add_row_os
+#define kode_screen_add_icon           kode_screen_add_icon_os
 #include "kode_standard_ao.c"
 #include "kode_widget.c"
 
@@ -136,5 +137,7 @@ TEST_CASE("the kodeOS image refuses the screen", "[kode_screen]")
     TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_list_os());
     TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
     TEST_ASSERT_FALSE(kode_widget_add_row_os(1U, "a"));
+    TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_icon_os("wifi"));
     TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
 }

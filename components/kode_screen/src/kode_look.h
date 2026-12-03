@@ -412,6 +412,39 @@ int32_t kode_look_list_step(int32_t chosen, uint32_t rows, int32_t dir);
  */
 int32_t kode_look_list_shown(int32_t chosen, uint32_t rows, bool *dim);
 
+/* ---- An icon, px ---- */
+
+#define KODE_LOOK_ICON_ONE 96  /**< Alone: the glyph's size at most, and its room.                     */
+#define KODE_LOOK_ICON_FEW 72  /**< Among two or three: the glyph's size at most, and its room.        */
+#define KODE_LOOK_ICON_ROW 52  /**< Among more: the glyph's size at most, in a slot of a row's height. */
+
+/** @brief How an icon is drawn in a mode: a bare glyph, centred in its room. */
+typedef struct {
+    int32_t at_most;  /**< The biggest the glyph may be.  */
+    int32_t h;        /**< The widget's height.           */
+} kode_look_icon_t;
+
+/**
+ * @brief How an icon is drawn in a mode.
+ *
+ * A screen with a canvas or an image, and a placed icon, draw it as among many.
+ *
+ * @param mode The screen's mode.
+ * @param out  Its room and its glyph's size at most.
+ */
+void kode_look_icon(kode_look_mode_t mode, kode_look_icon_t *out);
+
+/**
+ * @brief The size an icon's glyph is drawn at.
+ * @param drawn   Bit s set: the glyph is drawn at @p sizes[s].
+ * @param sizes   The sizes glyphs are drawn at, px, smallest first.
+ * @param n       How many; at most 8.
+ * @param at_most The room's size.
+ * @return The index into @p sizes of the largest size the glyph has up to
+ *         @p at_most, else of its smallest; -1 when it is drawn at none.
+ */
+int32_t kode_look_icon_pick(uint8_t drawn, const uint16_t sizes[], uint32_t n, int32_t at_most);
+
 /** @brief Half the range of a time in microseconds cut to 32 bits: a difference past it is a time before, not after. */
 #define KODE_LOOK_TIME_HALF 0x80000000U
 

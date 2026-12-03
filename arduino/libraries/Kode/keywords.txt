@@ -31,6 +31,7 @@ KodeWifiNetwork	KEYWORD1
 
 addButton	KEYWORD2
 addCanvas	KEYWORD2
+addIcon	KEYWORD2
 addImage	KEYWORD2
 addList	KEYWORD2
 addListener	KEYWORD2

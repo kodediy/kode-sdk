@@ -733,6 +733,52 @@ int32_t kode_look_list_step(int32_t chosen, uint32_t rows, int32_t dir)
     return next;
 }
 
+void kode_look_icon(kode_look_mode_t mode, kode_look_icon_t *out)
+{
+    if ( KODE_LOOK_ONE == mode )
+    {
+        out->at_most = KODE_LOOK_ICON_ONE;
+        out->h       = KODE_LOOK_ICON_ONE;
+    }
+    else if ( KODE_LOOK_FEW == mode )
+    {
+        out->at_most = KODE_LOOK_ICON_FEW;
+        out->h       = KODE_LOOK_ICON_FEW;
+    }
+    else
+    {
+        /* rows, a screen with a canvas or an image, and a placed icon */
+        out->at_most = KODE_LOOK_ICON_ROW;
+        out->h       = KODE_LOOK_LINE_ROW_H;
+    }
+}
+
+int32_t kode_look_icon_pick(uint8_t drawn, const uint16_t sizes[], uint32_t n, int32_t at_most)
+{
+    int32_t best     = -1;
+    int32_t smallest = -1;
+
+    for ( uint32_t z = 0U; z < n; z++ )
+    {
+        if ( 0U != (drawn & (uint8_t)(1U << z)) )
+        {
+            if ( 0 > smallest )
+            {
+                smallest = (int32_t)z;
+            }
+            if ( (int32_t)sizes[z] <= at_most )
+            {
+                best = (int32_t)z;
+            }
+        }
+    }
+    if ( 0 > best )
+    {
+        best = smallest;
+    }
+    return best;
+}
+
 int32_t kode_look_list_shown(int32_t chosen, uint32_t rows, bool *dim)
 {
     int32_t shown = -1;

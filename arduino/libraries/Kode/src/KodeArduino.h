@@ -3044,6 +3044,28 @@ public:
     }
 
     /**
+     * @brief kode_screen_add_icon(): Add an icon: one of the kit's line glyphs, bare, in the kit's light grey.
+     *
+     * It is drawn at the largest size the kit draws its glyph up to the room it
+     * has: 96 px alone on its screen, 72 with one or two other widgets, 52 among
+     * more and on a screen with a canvas or an image, in a slot of a row's
+     * height. It takes no touch, sends no signal and has no text, colour or
+     * value of its own.
+     *
+     * @param name The glyph's name, one of the kit's: wifi, bt, torch, cup, power,
+     *             more, spk0, vib, spk1, spk2, spk3, clock, moon, watch, scene,
+     *             chip, info, lock, check, sd, phone, x, games, tool, talk, brush,
+     *             maker, spark, chev_l, chev_r, share, apps, sun0, sun1, sun2, sun3.
+     * @return The widget; 0 with Kode.error() saying why ("no such icon: <name>"),
+     *         also when the screen already holds KODE_WIDGETS_MAX.
+     *         A KodeWidget here, which tests false for 0.
+     */
+    KodeWidget addIcon(const char *name) const
+    {
+        return KodeWidget(kode_screen_add_icon(name));
+    }
+
+    /**
      * @brief kode_screen_add_canvas(): Add a canvas under the screen's last widget.
      * @param width  1 to KODE_CANVAS_WIDTH_MAX.
      * @param height 1 to KODE_CANVAS_HEIGHT_MAX.

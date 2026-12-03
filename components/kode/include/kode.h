@@ -3386,6 +3386,24 @@ kode_widget_t kode_screen_add_list(void);
 bool kode_widget_add_row(kode_widget_t list, const char *text);
 
 /**
+ * @brief Add an icon: one of the kit's line glyphs, bare, in the kit's light grey.
+ *
+ * It is drawn at the largest size the kit draws its glyph up to the room it
+ * has: 96 px alone on its screen, 72 with one or two other widgets, 52 among
+ * more and on a screen with a canvas or an image, in a slot of a row's
+ * height. It takes no touch, sends no signal and has no text, colour or
+ * value of its own.
+ *
+ * @param name The glyph's name, one of the kit's: wifi, bt, torch, cup, power,
+ *             more, spk0, vib, spk1, spk2, spk3, clock, moon, watch, scene,
+ *             chip, info, lock, check, sd, phone, x, games, tool, talk, brush,
+ *             maker, spark, chev_l, chev_r, share, apps, sun0, sun1, sun2, sun3.
+ * @return The widget; 0 with kode_error() saying why ("no such icon: <name>"),
+ *         also when the screen already holds KODE_WIDGETS_MAX.
+ */
+kode_widget_t kode_screen_add_icon(const char *name);
+
+/**
  * @brief Set a widget's value: a switch's on (any number but 0) or off (0); a
  *        slider's or a progress bar's number, held between its ends; a list's
  *        chosen row, held between -1 (none) and its last.

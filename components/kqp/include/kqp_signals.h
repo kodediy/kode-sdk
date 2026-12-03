@@ -7786,6 +7786,8 @@ typedef struct {
 #define KODE_SCREEN_OP_LIST   20U /**< A list at @c widget, with no rows and none chosen. */
 #define KODE_SCREEN_OP_ROW    21U /**< A row at the end of the list at @c widget: @c text, its number
                                    *   @c num[0], from 0.                               */
+#define KODE_SCREEN_OP_ICON   22U /**< An icon at @c widget: @c num[0] its glyph in the kit's
+                                   *   kui_glyph_names, @c text the glyph's name.       */
 
 /** @brief Which property a KODE_SCREEN_OP_NODE changes. */
 #define KODE_NODE_PROP_VISIBLE 1U /**< @c num[1] is 1 to show the node, 0 to hide it.  */

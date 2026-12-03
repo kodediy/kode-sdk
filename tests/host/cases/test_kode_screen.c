@@ -27,6 +27,7 @@
 #include "kbsp_board.h"
 #include "kdrv_qmc5883p.h"
 #include "kode_look.h"
+#include "kui_glyph_names.h"
 #include "kui_gesture.h"
 #include "kode_screen_priv.h"
 #include "kode_standard_ao.h"
@@ -5071,5 +5072,45 @@ TEST_CASE("a value set in a frame overtakes a finger's change made before the fr
 
     TEST_ASSERT_TRUE(kode_screen_new("Base"));
     TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(s);
+}
+
+/* ---- An icon ------------------------------------------------------------------- */
+
+TEST_CASE("an icon posts the kit's glyph by its name, and refuses a name the kit has not", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_icon("nope"));
+    TEST_ASSERT_EQUAL_STRING("no such icon: nope", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_icon(NULL));
+    TEST_ASSERT_EQUAL_STRING("name is NULL", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+
+    const kode_widget_t ic = kode_screen_add_icon("wifi");
+    uint32_t            g  = 0U;
+
+    while ( (g < KUI_GLYPH_COUNT) && (0 != strcmp("wifi", kui_glyph_names[g].name)) )
+    {
+        g++;
+    }
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, ic);
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_ICON, s_last.op);
+    TEST_ASSERT_EQUAL_STRING("wifi", s_last.text);
+    TEST_ASSERT_EQUAL_INT32((int32_t)g, s_last.num[0]);
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+
+    TEST_ASSERT_FALSE(kode_widget_set_text(ic, "%s", "x"));
+    TEST_ASSERT_EQUAL_STRING("an icon has no text", kode_error());
+    TEST_ASSERT_FALSE(kode_widget_set_color(ic, KODE_RED));
+    TEST_ASSERT_EQUAL_STRING("an icon has no colour of its own", kode_error());
+    TEST_ASSERT_FALSE(kode_widget_set_value(ic, 1));
+    TEST_ASSERT_EQUAL_STRING("this widget has no value", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before + 1U, atomic_load(&s_req_n));
     screen_drop(s);
 }

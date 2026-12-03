@@ -40,6 +40,7 @@ _Static_assert(KODE_CANVAS_BODY_H_BARE == (KBSP_LCD_V_RES - (uint32_t)KUI_SCREEN
 _Static_assert(KODE_SCREEN_GAP_H == (uint32_t)KUI_SPACE_LG, "the body's widgets are KUI_SPACE_LG apart");
 _Static_assert(((uint32_t)KODE_LOOK_BODY_W == KODE_CANVAS_BODY_W) && (KODE_LOOK_BODY_X == KUI_SCREEN_SIDE),
                "the look's body is the screen's");
+_Static_assert(KUI_GLYPH_SIZE_COUNT <= 8U, "an icon's glyph sizes are a bit each of one byte");
 _Static_assert(((uint32_t)KODE_LOOK_WIDGET_NAME_GAP == KODE_LOOK_NAME_GAP)
                && ((uint32_t)KODE_LOOK_WIDGET_ROW_SIDE == KODE_LOOK_ROW_PAD_H),
                "a ranged widget's name stands as a value's and a row's do");
@@ -76,6 +77,7 @@ _Static_assert(KODE_LOOK_BODY_H >= KODE_CANVAS_BODY_H_TITLE, "a canvas fits the 
 #define WIDGET_SLIDER 6U  /**< A slider.       */
 #define WIDGET_PROGRESS 7U  /**< A progress bar. */
 #define WIDGET_LIST   8U  /**< A list.         */
+#define WIDGET_ICON   9U  /**< An icon.        */
 
 
 /** @brief A step back or forward along a list's rows. */
@@ -1306,6 +1308,48 @@ static void list_chevron(lv_obj_t *row, const lv_image_dsc_t *src, lv_align_t si
 }
 
 /**
+ * @brief Put an icon on the glass: its glyph bare, light grey, centred in the
+ *        room its mode gives it, at the largest size the kit draws it up to
+ *        that room. It takes no touch.
+ * @param s The screen; s->body exists.
+ * @param i The icon's place; its value is its glyph in the kit's table.
+ */
+static void icon_create(screen_t *s, uint32_t i)
+{
+    kode_look_icon_t w;
+    lv_obj_t *const  box = lv_obj_create(s->body);
+    int32_t          at  = -1;
+
+    kode_look_icon(s->mode, &w);
+    lv_obj_remove_style_all(box);
+    lv_obj_set_size(box, lv_pct(100), w.h);
+    lv_obj_set_scrollable(box, false);
+    lv_obj_set_clickable(box, false);
+    if ( (0 <= s->value[i]) && ((uint32_t)s->value[i] < KUI_GLYPH_COUNT) )
+    {
+        const uint32_t g = (uint32_t)s->value[i];
+
+        at = kode_look_icon_pick(kui_glyph_names[g].drawn, kui_glyph_sizes, KUI_GLYPH_SIZE_COUNT, w.at_most);
+        if ( 0 <= at )
+        {
+            lv_obj_t *const img = lv_image_create(box);
+
+            lv_obj_set_name(img, "glyph");
+            lv_image_set_src(img, kui_glyph_images[g][at]);
+            lv_obj_set_style_image_recolor(img, KUI_COLOR_TEXT_ON_BG, LV_PART_MAIN);
+            lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, LV_PART_MAIN);
+            lv_obj_set_align(img, LV_ALIGN_CENTER);
+            lv_obj_set_clickable(img, false);
+        }
+    }
+    if ( 0 > at )
+    {
+        KLOG_W(TAG, "icon %" PRIu32 " names no glyph; it stays empty", i);
+    }
+    s->widget[i] = box;
+}
+
+/**
  * @brief Put a list on the glass as its mode draws it: alone, filling the
  *        body and scrolling, its foot fading to black; among few, three rows
  *        in view; else one yellow row with the chosen row's text between chevrons.
@@ -1773,6 +1817,10 @@ static void widget_create(screen_t *s, uint32_t i)
     {
         list_create(s, i);
     }
+    else if ( (uint8_t)WIDGET_ICON == s->kind[i] )
+    {
+        icon_create(s, i);
+    }
     else if ( ((uint8_t)WIDGET_CANVAS == s->kind[i]) || ((uint8_t)WIDGET_IMAGE == s->kind[i]) )
     {
         canvas_create(s, i);
@@ -2141,6 +2189,11 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
             s->lo[i]    = r->num[0];
             s->hi[i]    = r->num[1];
             s->value[i] = r->num[2];
+        }
+        else if ( (uint8_t)WIDGET_ICON == kind )
+        {
+            /* Its glyph in the kit's table: the app's side found it there. */
+            s->value[i] = r->num[0];
         }
         else if ( (uint8_t)WIDGET_LIST == kind )
         {
@@ -2980,6 +3033,10 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
                 row_request(s, r);
                 break;
             }
+            case KODE_SCREEN_OP_ICON: {
+                widget_keep(s, r, (uint8_t)WIDGET_ICON);
+                break;
+            }
             case KODE_SCREEN_OP_VALUE_SET: {
                 value_request(s, r);
                 break;
@@ -3014,7 +3071,8 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
                 if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE))
                     && ((uint8_t)WIDGET_CANVAS != s->kind[i]) && ((uint8_t)WIDGET_IMAGE != s->kind[i])
                     && ((uint8_t)WIDGET_SWITCH != s->kind[i]) && ((uint8_t)WIDGET_SLIDER != s->kind[i])
-                    && ((uint8_t)WIDGET_PROGRESS != s->kind[i]) && ((uint8_t)WIDGET_LIST != s->kind[i]) )
+                    && ((uint8_t)WIDGET_PROGRESS != s->kind[i]) && ((uint8_t)WIDGET_LIST != s->kind[i])
+                    && ((uint8_t)WIDGET_ICON != s->kind[i]) )
                 {
                     s->color[i] = (uint32_t)r->num[0] & KODE_TEXT_RGB_MASK;
                     if ( (NULL != s->body) && widget_live(s, i) )

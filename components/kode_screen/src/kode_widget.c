@@ -20,6 +20,7 @@
 #include "kbsp_board.h"
 #include "kode_look.h"
 #include "kode_screen_priv.h"
+#include "kui_glyph_names.h"
 #include "kqp.h"
 
 _Static_assert(KODE_WIDGET_TEXT_MAX == KODE_SCREEN_TEXT_MAX,
@@ -45,6 +46,7 @@ _Static_assert(KODE_BUTTON_LABEL_MAX <= KODE_SCREEN_TEXT_MAX,
 #define KIND_SLIDER 7U  /**< A slider.          */
 #define KIND_PROGRESS 8U  /**< A progress bar.  */
 #define KIND_LIST   9U  /**< A list.            */
+#define KIND_ICON   10U /**< An icon.           */
 
 /** @brief An answer: the ticket over one bit, set when the text was drawn or the frame came, clear when the text was dropped. */
 #define WAIT_ANSWER_BITS 1U
@@ -1211,6 +1213,39 @@ kode_widget_t kode_screen_add_list(void)
     return widget;
 }
 
+kode_widget_t kode_screen_add_icon(const char *name)
+{
+    kode_widget_t widget = 0U;
+    bool          ok     = screen_enter("kode_screen_add_icon");
+    uint32_t      g      = 0U;
+
+    if ( ok && (NULL == name) )
+    {
+        kode_err_set("name is NULL");
+        ok = false;
+    }
+    if ( ok )
+    {
+        while ( (g < KUI_GLYPH_COUNT) && (0 != strcmp(name, kui_glyph_names[g].name)) )
+        {
+            g++;
+        }
+        if ( KUI_GLYPH_COUNT == g )
+        {
+            kode_err_set("no such icon: %s", name);
+            ok = false;
+        }
+    }
+    if ( ok )
+    {
+        const send_t add = { KODE_SCREEN_OP_ICON, 0U, 0U, { (int32_t)g, 0, 0, 0 }, kui_glyph_names[g].name,
+                             NULL, NULL };
+
+        widget = screen_widget_put((uint8_t)KIND_ICON, &add, 0);
+    }
+    return widget;
+}
+
 kode_widget_t kode_screen_add_button(const char *label)
 {
     kode_widget_t widget = 0U;
@@ -1827,6 +1862,11 @@ static bool widget_set(kode_widget_t p, const char *text)
         kode_err_set("a progress bar's label cannot change");
         ok = false;
     }
+    else if ( (uint8_t)KIND_ICON == k->kind[place - 1U] )
+    {
+        kode_err_set("an icon has no text");
+        ok = false;
+    }
     else if ( (uint8_t)KIND_LIST == k->kind[place - 1U] )
     {
         kode_err_set("a list's rows are added with kode_widget_add_row()");
@@ -1999,6 +2039,11 @@ bool kode_widget_set_color(kode_widget_t p, kode_color_t color)
         else if ( (uint8_t)KIND_LIST == k->kind[place - 1U] )
         {
             kode_err_set("a list has no colour of its own");
+            ok = false;
+        }
+        else if ( (uint8_t)KIND_ICON == k->kind[place - 1U] )
+        {
+            kode_err_set("an icon has no colour of its own");
             ok = false;
         }
         else

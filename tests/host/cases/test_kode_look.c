@@ -11,6 +11,7 @@
 #include "unity.h"
 
 #include "kode_look.h"
+#include "kui_glyph_names.h"
 
 /** @brief Bytes of the marked text a case asks for. */
 #define MARKED_BYTES 96U
@@ -805,6 +806,55 @@ TEST_CASE("a list's chevrons step its chosen row and stop at either end", "[kode
     TEST_ASSERT_EQUAL_INT32(3, kode_look_list_step(3, 4, 1));
     TEST_ASSERT_EQUAL_INT32(0, kode_look_list_step(0, 4, -1));
     TEST_ASSERT_EQUAL_INT32(-1, kode_look_list_step(-1, 0, 1));
+}
+
+TEST_CASE("an icon's room is 96 alone, 72 among few and a slot of 56 among many, the glyph no bigger", "[kode_look]")
+{
+    kode_look_icon_t ic;
+
+    kode_look_icon(KODE_LOOK_ONE, &ic);
+    TEST_ASSERT_EQUAL_INT32(96, ic.at_most);
+    TEST_ASSERT_EQUAL_INT32(96, ic.h);
+    kode_look_icon(KODE_LOOK_FEW, &ic);
+    TEST_ASSERT_EQUAL_INT32(72, ic.at_most);
+    TEST_ASSERT_EQUAL_INT32(72, ic.h);
+    kode_look_icon(KODE_LOOK_MANY, &ic);
+    TEST_ASSERT_EQUAL_INT32(52, ic.at_most);
+    TEST_ASSERT_EQUAL_INT32(56, ic.h);
+
+    kode_look_icon_t plain;
+
+    kode_look_icon(KODE_LOOK_PLAIN, &plain);
+    TEST_ASSERT_EQUAL_INT32(ic.at_most, plain.at_most);
+    TEST_ASSERT_EQUAL_INT32(ic.h, plain.h);
+}
+
+TEST_CASE("an icon is drawn at the largest size its glyph has up to the room's, else its smallest", "[kode_look]")
+{
+    static const uint16_t sizes[] = { 16U, 30U, 40U, 64U, 96U };
+    const uint32_t        n       = (uint32_t)(sizeof(sizes) / sizeof(sizes[0]));
+
+    /* Drawn at 30, 40 and 96. */
+    TEST_ASSERT_EQUAL_INT32(4, kode_look_icon_pick(0x16U, sizes, n, 96));
+    TEST_ASSERT_EQUAL_INT32(2, kode_look_icon_pick(0x16U, sizes, n, 72));
+    TEST_ASSERT_EQUAL_INT32(2, kode_look_icon_pick(0x16U, sizes, n, 52));
+    TEST_ASSERT_EQUAL_INT32(1, kode_look_icon_pick(0x16U, sizes, n, 39));
+    /* Nothing small enough: its smallest. */
+    TEST_ASSERT_EQUAL_INT32(1, kode_look_icon_pick(0x16U, sizes, n, 20));
+    /* Drawn at no size. */
+    TEST_ASSERT_EQUAL_INT32(-1, kode_look_icon_pick(0U, sizes, n, 96));
+}
+
+TEST_CASE("every glyph of the kit has a size that fits an icon's row", "[kode_look]")
+{
+    for ( uint32_t g = 0U; g < KUI_GLYPH_COUNT; g++ )
+    {
+        const int32_t at = kode_look_icon_pick(kui_glyph_names[g].drawn, kui_glyph_sizes, KUI_GLYPH_SIZE_COUNT,
+                                               52);
+
+        TEST_ASSERT_TRUE(0 <= at);
+        TEST_ASSERT_TRUE(52U >= kui_glyph_sizes[at]);
+    }
 }
 
 TEST_CASE("a stepping list shows its chosen row, its first one dimmed before any, and nothing with no rows", "[kode_look]")
