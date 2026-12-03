@@ -45,6 +45,9 @@
 #define kode_node_get_x                kode_node_get_x_os
 #define kode_node_get_y                kode_node_get_y_os
 #define kode_node_set_size             kode_node_set_size_os
+#define kode_node_connect              kode_node_connect_os
+#define kode_node_disconnect           kode_node_disconnect_os
+#define kode_node_connection           kode_node_connection_os
 #include "kode_standard_ao.c"
 #include "kode_widget.c"
 
@@ -102,5 +105,9 @@ TEST_CASE("the kodeOS image refuses the screen", "[kode_screen]")
     TEST_ASSERT_FALSE(kode_node_set_size_os(1U, 1.0f, 1.0f));
     TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
     TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_node_get_x_os(1U));
+    TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
+    TEST_ASSERT_FALSE(kode_node_connect_os(1U, KODE_EVENT_NODE_PRESSED, NULL));
+    TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
+    TEST_ASSERT_FALSE(kode_node_disconnect_os(1U, KODE_EVENT_NODE_PRESSED));
     TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
 }

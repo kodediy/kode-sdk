@@ -388,7 +388,10 @@ static void button_cb(lv_event_t *e)
             if ( (NULL != s_glass) && (s_glass->shown == b->slot) && (NULL != s_glass->kept[b->slot])
                 && (kui_gesture_release(&b->gesture, at.x, at.y) == KUI_GESTURE_TAP) )
             {
-                kode_widget_tapped(b->slot, s_glass->kept[b->slot]->gen, b->place);
+                const uint32_t gen = s_glass->kept[b->slot]->gen;
+
+                kode_widget_tapped(b->slot, gen, b->place);
+                (void)kode_event_push_node(KODE_EVENT_NODE_PRESSED, kode_node_make(b->slot, gen, b->place + 1U), 0);
             }
             break;
         }
@@ -1742,6 +1745,44 @@ static void screen_glass(glass_t *g, screen_t *s)
 }
 
 /**
+ * @brief Say that the glass changed screen: the one it left is hidden, then
+ *        the one it took is shown; nothing when it is the same screen.
+ * @param left_slot The slot the glass showed, KODE_SLOT_NONE for none.
+ * @param left_gen  That screen's generation.
+ * @param slot      The slot it shows now.
+ * @param gen       That screen's generation.
+ */
+static void glass_turned(uint32_t left_slot, uint32_t left_gen, uint32_t slot, uint32_t gen)
+{
+    if ( (left_slot != slot) || (left_gen != gen) )
+    {
+        if ( KODE_SLOT_NONE != left_slot )
+        {
+            (void)kode_event_push_node(KODE_EVENT_SCREEN_HIDDEN,
+                                       kode_node_make(left_slot, left_gen, KODE_NODE_PLACE_ROOT), 0);
+        }
+        (void)kode_event_push_node(KODE_EVENT_SCREEN_SHOWN, kode_node_make(slot, gen, KODE_NODE_PLACE_ROOT), 0);
+    }
+}
+
+/**
+ * @brief The generation of the screen on the glass.
+ * @param g The glass.
+ * @return It; 0 when the glass shows none.
+ */
+static uint32_t shown_gen(const glass_t *g)
+{
+    const screen_t *const s   = screen_at(g, g->shown);
+    uint32_t              gen = 0U;
+
+    if ( NULL != s )
+    {
+        gen = s->gen;
+    }
+    return gen;
+}
+
+/**
  * @brief kode_screen_new(): the screen at the request's slot starts over as a
  *        new one and goes on the glass, and what the slot held is let go.
  * @param g The glass.
@@ -1753,10 +1794,13 @@ static void screen_new(glass_t *g, KodeScreenReqEvt const *r)
 
     if ( NULL != s )
     {
-        const uint32_t left = s->gen;
+        const uint32_t left      = s->gen;
+        const uint32_t left_slot = g->shown;
+        const uint32_t left_gen  = shown_gen(g);
 
         screen_start(s, r);
         g->shown = r->slot;
+        glass_turned(left_slot, left_gen, r->slot, s->gen);
         if ( g->open )
         {
             if ( NULL != s->scr )
@@ -1808,7 +1852,11 @@ static void screen_show(glass_t *g, uint32_t slot)
     }
     else
     {
+        const uint32_t left_slot = g->shown;
+        const uint32_t left_gen  = shown_gen(g);
+
         g->shown = slot;
+        glass_turned(left_slot, left_gen, slot, s->gen);
         if ( g->open )
         {
             screen_glass(g, s);

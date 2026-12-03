@@ -58,7 +58,20 @@ _Static_assert(KODE_BUTTON_LABEL_MAX <= KODE_SCREEN_TEXT_MAX,
 /** @brief The tap word's flag: tapped since the last ask. */
 #define TAP_FLAG 1U
 
-/** @brief One kept screen as the callers number it; guarded by s_screen_lock. */
+#define SIGNALS       5U       /**< How many signals a node has a place for: s_signals. */
+#define SIGNAL_SCREEN 3U       /**< The index of a screen's first signal; a widget's are under it. */
+#define SIGNAL_NONE   SIGNALS  /**< No signal: a name none has. */
+
+/** @brief Each signal's event name, by the index a connection is kept under: a widget's, then a screen's. */
+static const char *const s_signals[SIGNALS] = {
+    KODE_EVENT_NODE_PRESSED, KODE_EVENT_NODE_CHANGED, KODE_EVENT_NODE_SELECTED,
+    KODE_EVENT_SCREEN_SHOWN, KODE_EVENT_SCREEN_HIDDEN,
+};
+
+/** @brief Places a kept screen numbers: the screen itself, then its widgets. */
+#define NODE_PLACES (KODE_WIDGETS_MAX + 1U)
+
+/** @brief One kept screen as the callers number it; guarded by s_screen_lock, its gen and conn by s_conn_lock as well. */
 typedef struct {
     uint32_t gen;                                           /**< The screen's generation.        */
     uint32_t count;                                         /**< Widgets on it.                 */
@@ -68,6 +81,7 @@ typedef struct {
     uint32_t placed;                                        /**< Bit n set: the widget at place n + 1 is placed by hand. */
     float    x[KODE_WIDGETS_MAX];                           /**< A placed widget's left edge, glass pixels. */
     float    y[KODE_WIDGETS_MAX];                           /**< A placed widget's top edge, glass pixels. */
+    kode_listener_t conn[NODE_PLACES][SIGNALS];             /**< Each node's listener per signal, by place; NULL for none. */
 } kept_t;
 
 _Static_assert(KODE_WIDGETS_MAX <= 32U, "one bit of kept_t.placed for each place");
@@ -112,6 +126,16 @@ static uint32_t s_shown;
 /** @brief The lock; made by the first call. */
 static khal_mutex_t s_screen_lock;
 
+/**
+ * @brief The connections' lock; made by the first call.
+ *
+ * Guards the kept screens' connections, the pointers of s_kept and their
+ * generations, which are written under s_screen_lock as well. Held for a read
+ * or a write and never across a request, so the listener task that looks a
+ * connection up never waits behind a screen call.
+ */
+static khal_mutex_t s_conn_lock;
+
 /** @brief Each slot's semaphore, given when its text is drawn; made by the first call. */
 static khal_sem_t s_text_sem[TEXT_SLOTS];
 
@@ -133,6 +157,15 @@ static bool screen_start(void)
     {
         s_screen_lock = khal_mutex_create();
         if ( NULL == s_screen_lock )
+        {
+            kode_err_set("no memory for the screen lock");
+            ok = false;
+        }
+    }
+    if ( ok && (NULL == s_conn_lock) )
+    {
+        s_conn_lock = khal_mutex_create();
+        if ( NULL == s_conn_lock )
         {
             kode_err_set("no memory for the screen lock");
             ok = false;
@@ -334,13 +367,16 @@ static kept_t *slot_take(uint32_t *slot)
  */
 static kode_screen_t screen_keep(kept_t *k, uint32_t slot, uint32_t gen, const char *t)
 {
-    k->gen      = gen;
     k->count    = 0U;
     k->placed   = 0U;
     (void)memset(k->x, 0, sizeof(k->x));
     (void)memset(k->y, 0, sizeof(k->y));
     k->titled   = ('\0' != t[0]);
+    khal_mutex_lock(s_conn_lock);
+    k->gen       = gen;
+    (void)memset(k->conn, 0, sizeof(k->conn));
     s_kept[slot] = k;
+    khal_mutex_unlock(s_conn_lock);
     s_gen_last  = gen;
     s_built     = slot;
     s_made      = true;
@@ -538,7 +574,9 @@ bool kode_screen_remove(kode_screen_t s)
             ok = screen_send(&gone);
             if ( ok )
             {
+                khal_mutex_lock(s_conn_lock);
                 s_kept[slot] = NULL;
+                khal_mutex_unlock(s_conn_lock);
                 khal_free(k);
                 if ( s_built == slot )
                 {
@@ -1449,6 +1487,9 @@ bool kode_node_post(kode_node_t n, uint32_t prop, int32_t a, int32_t b)
             {
                 k->kind[place - 1U] = (uint8_t)KIND_GONE;
                 (void)memset(k->label[place - 1U], 0, sizeof(k->label[place - 1U]));
+                khal_mutex_lock(s_conn_lock);
+                (void)memset(k->conn[place], 0, sizeof(k->conn[place]));
+                khal_mutex_unlock(s_conn_lock);
             }
         }
     }
@@ -1752,4 +1793,161 @@ float kode_node_get_y(kode_node_t n)
         v = node_coord(n, 1U);
     }
     return v;
+}
+
+/**
+ * @brief The index of the signal whose event @p name is, any case.
+ * @param name What the caller typed.
+ * @return Its index; SIGNAL_NONE for a name no signal has.
+ */
+static uint32_t signal_find(const char *name)
+{
+    uint32_t found = SIGNAL_NONE;
+
+    for ( uint32_t i = 0U; (SIGNALS > i) && (SIGNAL_NONE == found); i++ )
+    {
+        if ( kode_name_is(name, s_signals[i]) )
+        {
+            found = i;
+        }
+    }
+    return found;
+}
+
+/**
+ * @brief The place of a connection: the node checked, the signal one it sends; the caller holds s_screen_lock.
+ * @param n      The node.
+ * @param signal What the caller typed.
+ * @param place  Out: the node's place, KODE_NODE_PLACE_ROOT for a screen.
+ * @param sig    Out: the signal's index.
+ * @return The node's screen; NULL with the error set.
+ */
+static kept_t *connection_find(kode_node_t n, const char *signal, uint32_t *place, uint32_t *sig)
+{
+    uint32_t   slot = KODE_SLOT_NONE;
+    uint32_t   at   = KODE_WIDGETS_MAX;
+    const bool root = kode_node_split(n, NULL, NULL, &at) && (KODE_NODE_PLACE_ROOT == at);
+    kept_t    *k    = NULL;
+
+    if ( root )
+    {
+        k = screen_named(n, &slot);
+    }
+    else
+    {
+        k = widget_find(n, &slot, &at);
+    }
+    if ( (NULL != k) && (NULL == signal) )
+    {
+        kode_err_set("signal is NULL");
+        k = NULL;
+    }
+    if ( NULL != k )
+    {
+        const uint32_t i = signal_find(signal);
+
+        if ( SIGNAL_NONE == i )
+        {
+            kode_err_set("unknown signal '%s'", signal);
+            k = NULL;
+        }
+        else if ( root && (SIGNAL_SCREEN > i) )
+        {
+            kode_err_set("a screen does not send '%s'", s_signals[i]);
+            k = NULL;
+        }
+        else if ( (!root) && (SIGNAL_SCREEN <= i) )
+        {
+            kode_err_set("a widget does not send '%s'", s_signals[i]);
+            k = NULL;
+        }
+        else
+        {
+            *place = at;
+            *sig   = i;
+        }
+    }
+    return k;
+}
+
+bool kode_node_connect(kode_node_t n, const char *signal, kode_listener_t fn)
+{
+    bool ok = screen_enter("kode_node_connect");
+
+    if ( ok && (NULL == fn) )
+    {
+        kode_err_set("listener is NULL");
+        ok = false;
+    }
+    if ( ok )
+    {
+        uint32_t place = 0U;
+        uint32_t sig   = SIGNAL_NONE;
+
+        khal_mutex_lock(s_screen_lock);
+        kept_t *const k = connection_find(n, signal, &place, &sig);
+
+        ok = (NULL != k);
+        if ( ok )
+        {
+            khal_mutex_lock(s_conn_lock);
+            k->conn[place][sig] = fn;
+            khal_mutex_unlock(s_conn_lock);
+        }
+        khal_mutex_unlock(s_screen_lock);
+    }
+    return ok;
+}
+
+bool kode_node_disconnect(kode_node_t n, const char *signal)
+{
+    bool ok = screen_enter("kode_node_disconnect");
+
+    if ( ok )
+    {
+        uint32_t place = 0U;
+        uint32_t sig   = SIGNAL_NONE;
+
+        khal_mutex_lock(s_screen_lock);
+        kept_t *const k = connection_find(n, signal, &place, &sig);
+
+        ok = (NULL != k);
+        if ( ok )
+        {
+            khal_mutex_lock(s_conn_lock);
+            ok = (NULL != k->conn[place][sig]);
+            k->conn[place][sig] = NULL;
+            khal_mutex_unlock(s_conn_lock);
+            if ( !ok )
+            {
+                kode_err_set("no listener is connected to '%s' of this node", s_signals[sig]);
+            }
+        }
+        khal_mutex_unlock(s_screen_lock);
+    }
+    return ok;
+}
+
+kode_listener_t kode_node_connection(uint32_t node, const char *name)
+{
+    uint32_t        slot  = KODE_SLOT_NONE;
+    uint32_t        gen   = 0U;
+    uint32_t        place = KODE_WIDGETS_MAX;
+    const uint32_t  sig   = signal_find(name);
+    kode_listener_t fn    = NULL;
+
+    if ( (NULL != s_conn_lock) && (SIGNAL_NONE != sig) && kode_node_split(node, &slot, &gen, &place)
+         && (KODE_SCREENS_MAX > slot) && (NODE_PLACES > place) )
+    {
+        khal_mutex_lock(s_conn_lock);
+        const kept_t *const k = s_kept[slot];
+
+        /* The screen the node was made on; a node removed has no connection left. */
+        if ( (NULL != k) && (gen == k->gen) )
+        {
+            fn = k->conn[place][sig];
+        }
+        khal_mutex_unlock(s_conn_lock);
+    }
+    return fn;
 }

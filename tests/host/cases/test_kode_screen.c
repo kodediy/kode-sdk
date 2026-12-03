@@ -76,6 +76,7 @@ static _Atomic uint32_t  s_shown_gen;     /**< The generation of the screen on i
 static kode_canvasbuf_t *s_canvas;        /**< The pixels of the last canvas request. */
 static atomic_bool       s_retired;       /**< A screen request has retired its canvases. */
 static atomic_bool       s_drop_text;     /**< The fake drops the texts it is handed.    */
+static _Atomic uint32_t  s_buttons[KODE_SCREENS_MAX]; /**< Each slot's buttons, a bit per place, as the fake was handed them. */
 
 /**
  * @brief The fake's click on the button at @p place of the kept screen @p slot,
@@ -87,6 +88,35 @@ static void fake_click(uint32_t slot, uint32_t gen, uint32_t place)
     if ( atomic_load(&s_shown_slot) == slot )
     {
         kode_widget_tapped(slot, gen, place);
+        if ( (KODE_SCREENS_MAX > slot) && (KODE_WIDGETS_MAX > place)
+             && (0U != ((atomic_load(&s_buttons[slot]) >> place) & 1U)) )
+        {
+            (void)kode_event_push_node(KODE_EVENT_NODE_PRESSED, kode_node_make(slot, gen, place + 1U), 0);
+        }
+    }
+}
+
+/**
+ * @brief What the real table does when the glass changes screen: the one it
+ *        leaves is hidden, then the one it takes is shown.
+ * @param slot The screen now on the glass.
+ * @param gen  Its generation.
+ */
+static void fake_glass_turn(uint32_t slot, uint32_t gen)
+{
+    const uint32_t left_slot = atomic_load(&s_shown_slot);
+    const uint32_t left_gen  = atomic_load(&s_shown_gen);
+
+    atomic_store(&s_shown_slot, slot);
+    atomic_store(&s_shown_gen, gen);
+    if ( (left_slot != slot) || (left_gen != gen) )
+    {
+        if ( 0U != left_gen )
+        {
+            (void)kode_event_push_node(KODE_EVENT_SCREEN_HIDDEN,
+                                       kode_node_make(left_slot, left_gen, KODE_NODE_PLACE_ROOT), 0);
+        }
+        (void)kode_event_push_node(KODE_EVENT_SCREEN_SHOWN, kode_node_make(slot, gen, KODE_NODE_PLACE_ROOT), 0);
     }
 }
 
@@ -182,8 +212,8 @@ static bool fake_event(QEvt const *e)
             s_slot_gen[s_last.slot] = (uint32_t)s_last.num[0];
             atomic_store(&s_slot, (uint32_t)s_last.slot);
             atomic_store(&s_gen, (uint32_t)s_last.num[0]);
-            atomic_store(&s_shown_slot, (uint32_t)s_last.slot);
-            atomic_store(&s_shown_gen, (uint32_t)s_last.num[0]);
+            atomic_store(&s_buttons[s_last.slot], 0U);
+            fake_glass_turn((uint32_t)s_last.slot, (uint32_t)s_last.num[0]);
             kode_canvasbuf_retire(s_last.slot, left);
             atomic_store(&s_retired, true);
         }
@@ -192,14 +222,23 @@ static bool fake_event(QEvt const *e)
             s_slot_gen[s_last.slot] = (uint32_t)s_last.num[0];
             atomic_store(&s_slot, (uint32_t)s_last.slot);
             atomic_store(&s_gen, (uint32_t)s_last.num[0]);
+            atomic_store(&s_buttons[s_last.slot], 0U);
         }
         else if ( (uint8_t)KODE_SCREEN_OP_SHOW == s_last.op )
         {
-            atomic_store(&s_shown_slot, (uint32_t)s_last.slot);
-            atomic_store(&s_shown_gen, s_slot_gen[s_last.slot]);
+            fake_glass_turn((uint32_t)s_last.slot, s_slot_gen[s_last.slot]);
+        }
+        else if ( (uint8_t)KODE_SCREEN_OP_BUTTON == s_last.op )
+        {
+            (void)atomic_fetch_or(&s_buttons[s_last.slot], (uint32_t)1U << s_last.widget);
+        }
+        else if ( ((uint8_t)KODE_SCREEN_OP_NODE == s_last.op) && (KODE_NODE_PROP_REMOVE == (uint32_t)s_last.num[0]) )
+        {
+            (void)atomic_fetch_and(&s_buttons[s_last.slot], ~((uint32_t)1U << s_last.widget));
         }
         else if ( (uint8_t)KODE_SCREEN_OP_REMOVE == s_last.op )
         {
+            atomic_store(&s_buttons[s_last.slot], 0U);
             kode_canvasbuf_retire(s_last.slot, s_slot_gen[s_last.slot]);
             s_slot_gen[s_last.slot] = 0U;
             atomic_store(&s_retired, true);
@@ -3673,5 +3712,385 @@ TEST_CASE("position and size refusals leave nothing posted", "[kode_screen]")
     TEST_ASSERT_EQUAL_STRING("a screen has no position", kode_error());
     TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
     TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_node_get_x(a));
+    screen_drop(s);
+}
+
+/* ---- Signals ------------------------------------------------------------------- */
+
+/** @brief Calls the signal cases can record. */
+#define SIG_MAX 64U
+
+/** @brief Who the barrier listener is in a record. */
+#define SIG_BARRIER 99
+
+/** @brief Buttons connected in the case that fills no listener's place. */
+#define SIG_CONNECTED 20U
+
+/** @brief The event names the full-table case registers its listeners under. */
+static const char *const SIG_NAMES[] = {
+    KODE_EVENT_NODE_PRESSED, KODE_EVENT_NODE_CHANGED, KODE_EVENT_NODE_SELECTED,
+    KODE_EVENT_SCREEN_SHOWN, KODE_EVENT_SCREEN_HIDDEN, KODE_EVENT_BUTTON_UP_PRESSED,
+    KODE_EVENT_BUTTON_DOWN_PRESSED, KODE_EVENT_BUTTON_LEFT_PRESSED,
+};
+
+/** @brief How many names SIG_NAMES holds. */
+#define SIG_NAMES_N (sizeof(SIG_NAMES) / sizeof(SIG_NAMES[0]))
+
+/** @brief What a signal's listener saw. */
+typedef struct {
+    int      who;                        /**< Which listener function. */
+    char     name[KODE_EVENT_NAME_MAX];  /**< The event's name.        */
+    uint32_t node;                       /**< The node that sent it.   */
+} sig_rec_t;
+
+static sig_rec_t         s_sig[SIG_MAX];  /**< What the listeners saw, in order.     */
+static _Atomic uint32_t  s_sig_n;         /**< How many records.                     */
+static SemaphoreHandle_t s_sig_given;     /**< Given once per call.                  */
+static atomic_bool       s_removed_ok;    /**< What the removing listener's remove answered. */
+static atomic_bool       s_shown_ok;      /**< What its show answered.               */
+static _Atomic uint32_t  s_other;         /**< The screen the removing listener shows. */
+
+/** @brief Record one call and tell the case. */
+static void sig_record(int who, const kode_event_t *e)
+{
+    const uint32_t i = atomic_load(&s_sig_n);
+
+    if ( SIG_MAX > i )
+    {
+        s_sig[i].who = who;
+        (void)snprintf(s_sig[i].name, sizeof(s_sig[i].name), "%s", e->name);
+        s_sig[i].node = e->node;
+    }
+    atomic_store(&s_sig_n, i + 1U);
+    (void)xSemaphoreGive(s_sig_given);
+}
+
+static void sig_a(const kode_event_t *e) { sig_record(1, e); }
+static void sig_b(const kode_event_t *e) { sig_record(2, e); }
+static void sig_c(const kode_event_t *e) { sig_record(3, e); }
+static void sig_d(const kode_event_t *e) { sig_record(4, e); }
+static void sig_named(const kode_event_t *e) { sig_record(5, e); }
+static void sig_barrier(const kode_event_t *e) { sig_record(SIG_BARRIER, e); }
+
+/** @brief A listener that takes its own node off its screen and puts another on the glass. */
+static void sig_remover(const kode_event_t *e)
+{
+    atomic_store(&s_removed_ok, kode_node_remove(e->node));
+    atomic_store(&s_shown_ok, kode_screen_show(atomic_load(&s_other)));
+    sig_record(6, e);
+}
+
+/** @brief Forget what was recorded. */
+static void sig_reset(void)
+{
+    if ( NULL == s_sig_given )
+    {
+        s_sig_given = xSemaphoreCreateCounting(SIG_MAX, 0U);
+    }
+    while ( xSemaphoreTake(s_sig_given, 0U) == pdTRUE )
+    {
+    }
+    atomic_store(&s_sig_n, 0U);
+}
+
+/** @brief Wait for @p n more calls. */
+static bool sig_wait(uint32_t n)
+{
+    bool ok = true;
+
+    for ( uint32_t i = 0U; (i < n) && ok; i++ )
+    {
+        ok = (xSemaphoreTake(s_sig_given, pdMS_TO_TICKS(TEST_WAIT_MS)) == pdTRUE);
+    }
+    return ok;
+}
+
+/**
+ * @brief Wait until every event pushed so far has been delivered: one last
+ *        event goes behind them, and its listener is the last call.
+ */
+static void sig_settle(void)
+{
+    TEST_ASSERT_TRUE(kode_event_add_listener(KODE_EVENT_BATTERY_LOW, &sig_barrier));
+    const uint32_t before = atomic_load(&s_sig_n);
+    bool           seen   = false;
+
+    kode_event_push(KODE_EVENT_BATTERY_LOW, NULL, 0, NULL);
+    while ( !seen && sig_wait(1U) )
+    {
+        const uint32_t n = atomic_load(&s_sig_n);
+
+        seen = (n > before) && (SIG_BARRIER == s_sig[n - 1U].who);
+    }
+    TEST_ASSERT_TRUE(seen);
+    atomic_store(&s_sig_n, atomic_load(&s_sig_n) - 1U);
+    TEST_ASSERT_TRUE(kode_event_remove_listener(KODE_EVENT_BATTERY_LOW, &sig_barrier));
+}
+
+/** @brief A case of signals: several screens, and nothing recorded. */
+static void signals_case(void)
+{
+    screens_case();
+    sig_reset();
+}
+
+TEST_CASE("a tap on a button calls the listener connected to it once, with its node", "[kode_screen]")
+{
+    signals_case();
+    const kode_screen_t s = kode_screen_make("S");
+    const kode_widget_t a = kode_screen_add_button("A");
+    const kode_widget_t b = kode_screen_add_button("B");
+
+    TEST_ASSERT_TRUE(kode_screen_show(s));
+    TEST_ASSERT_TRUE(seen_wait(4U));
+    TEST_ASSERT_TRUE(kode_node_connect(a, KODE_EVENT_NODE_PRESSED, &sig_a));
+    TEST_ASSERT_TRUE(kode_node_connect(b, "Node_Pressed", &sig_b));
+
+    click(1U);
+    TEST_ASSERT_TRUE(sig_wait(1U));
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(1U, atomic_load(&s_sig_n));
+    TEST_ASSERT_EQUAL_INT(2, s_sig[0].who);
+    TEST_ASSERT_EQUAL_STRING(KODE_EVENT_NODE_PRESSED, s_sig[0].name);
+    TEST_ASSERT_EQUAL_UINT32(b, s_sig[0].node);
+
+    /* The signal is a second way to hear the tap: the count is still there. */
+    TEST_ASSERT_TRUE(kode_widget_was_pressed(b));
+    TEST_ASSERT_FALSE(kode_widget_was_pressed(a));
+
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(s);
+}
+
+TEST_CASE("a listener of a signal's event hears every node", "[kode_screen]")
+{
+    signals_case();
+    const kode_screen_t s = kode_screen_make("S");
+    const kode_widget_t a = kode_screen_add_button("A");
+    const kode_widget_t b = kode_screen_add_button("B");
+
+    TEST_ASSERT_TRUE(kode_screen_show(s));
+    TEST_ASSERT_TRUE(seen_wait(4U));
+    TEST_ASSERT_TRUE(kode_event_add_listener(KODE_EVENT_NODE_PRESSED, &sig_named));
+    TEST_ASSERT_TRUE(kode_node_connect(b, KODE_EVENT_NODE_PRESSED, &sig_b));
+
+    click(0U);
+    click(1U);
+    TEST_ASSERT_TRUE(sig_wait(3U));
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(3U, atomic_load(&s_sig_n));
+    TEST_ASSERT_EQUAL_INT(5, s_sig[0].who);
+    TEST_ASSERT_EQUAL_UINT32(a, s_sig[0].node);
+    /* The named listeners first, then the node's own. */
+    TEST_ASSERT_EQUAL_INT(5, s_sig[1].who);
+    TEST_ASSERT_EQUAL_UINT32(b, s_sig[1].node);
+    TEST_ASSERT_EQUAL_INT(2, s_sig[2].who);
+    TEST_ASSERT_EQUAL_UINT32(b, s_sig[2].node);
+
+    TEST_ASSERT_TRUE(kode_event_remove_listener(KODE_EVENT_NODE_PRESSED, &sig_named));
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(s);
+}
+
+/** @brief What a second task does while this one waits: tap the button at place 1. */
+static void tap_while_waiting(void)
+{
+    click(1U);
+}
+
+TEST_CASE("kode_event_wait() takes a signal by its event's name, with the node", "[kode_screen]")
+{
+    kode_event_t out = { NULL, NULL, -1, NULL, -1, -1, 0U };
+
+    signals_case();
+    const kode_screen_t s = kode_screen_make("S");
+    (void)kode_screen_add_button("A");
+    const kode_widget_t b = kode_screen_add_button("B");
+
+    TEST_ASSERT_TRUE(kode_screen_show(s));
+    TEST_ASSERT_TRUE(seen_wait(4U));
+
+    fake_sem_wait_hook(&tap_while_waiting);
+    const bool got = kode_event_wait(KODE_EVENT_NODE_PRESSED, TEST_WAIT_MS, &out);
+    fake_sem_wait_hook(NULL);
+
+    TEST_ASSERT_TRUE(got);
+    TEST_ASSERT_EQUAL_STRING(KODE_EVENT_NODE_PRESSED, out.name);
+    TEST_ASSERT_EQUAL_UINT32(b, out.node);
+
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(s);
+}
+
+TEST_CASE("twenty connections take no place of the listeners' table", "[kode_screen]")
+{
+    static const kode_listener_t fns[] = { &sig_a, &sig_b, &sig_c, &sig_d };
+    kode_widget_t buttons[SIG_CONNECTED];
+    char          label[KODE_BUTTON_LABEL_MAX];
+
+    signals_case();
+    const kode_screen_t s = kode_screen_make("S");
+
+    for ( uint32_t i = 0U; SIG_CONNECTED > i; i++ )
+    {
+        (void)snprintf(label, sizeof(label), "b%" PRIu32, i);
+        buttons[i] = kode_screen_add_button(label);
+        TEST_ASSERT_NOT_EQUAL_UINT32(0U, buttons[i]);
+    }
+    TEST_ASSERT_TRUE(seen_wait(1U + SIG_CONNECTED));
+    for ( uint32_t i = 0U; SIG_CONNECTED > i; i++ )
+    {
+        TEST_ASSERT_TRUE(kode_node_connect(buttons[i], KODE_EVENT_NODE_PRESSED, &sig_a));
+    }
+
+    _Static_assert((SIG_NAMES_N * (sizeof(fns) / sizeof(fns[0]))) == KODE_LISTENERS_MAX,
+                   "the case fills the table with distinct pairs");
+    for ( uint32_t i = 0U; KODE_LISTENERS_MAX > i; i++ )
+    {
+        TEST_ASSERT_TRUE(kode_event_add_listener(SIG_NAMES[i % SIG_NAMES_N], fns[i / SIG_NAMES_N]));
+    }
+    for ( uint32_t i = 0U; KODE_LISTENERS_MAX > i; i++ )
+    {
+        TEST_ASSERT_TRUE(kode_event_remove_listener(SIG_NAMES[i % SIG_NAMES_N], fns[i / SIG_NAMES_N]));
+    }
+    screen_drop(s);
+}
+
+TEST_CASE("a screen shown over another: the one it covers is hidden, then it is shown", "[kode_screen]")
+{
+    signals_case();
+    const kode_screen_t a = kode_screen_make("A");
+    const kode_screen_t b = kode_screen_make("B");
+
+    TEST_ASSERT_TRUE(kode_screen_show(a));
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    sig_settle();
+    sig_reset();
+    TEST_ASSERT_TRUE(kode_event_add_listener(KODE_EVENT_SCREEN_HIDDEN, &sig_named));
+    TEST_ASSERT_TRUE(kode_event_add_listener(KODE_EVENT_SCREEN_SHOWN, &sig_named));
+    TEST_ASSERT_TRUE(kode_node_connect(a, KODE_EVENT_SCREEN_HIDDEN, &sig_a));
+    TEST_ASSERT_TRUE(kode_node_connect(b, KODE_EVENT_SCREEN_SHOWN, &sig_b));
+
+    TEST_ASSERT_TRUE(kode_screen_show(b));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(sig_wait(4U));
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(4U, atomic_load(&s_sig_n));
+    TEST_ASSERT_EQUAL_STRING(KODE_EVENT_SCREEN_HIDDEN, s_sig[0].name);
+    TEST_ASSERT_EQUAL_INT(5, s_sig[0].who);
+    TEST_ASSERT_EQUAL_UINT32(a, s_sig[0].node);
+    TEST_ASSERT_EQUAL_INT(1, s_sig[1].who);
+    TEST_ASSERT_EQUAL_UINT32(a, s_sig[1].node);
+    TEST_ASSERT_EQUAL_STRING(KODE_EVENT_SCREEN_SHOWN, s_sig[2].name);
+    TEST_ASSERT_EQUAL_INT(5, s_sig[2].who);
+    TEST_ASSERT_EQUAL_UINT32(b, s_sig[2].node);
+    TEST_ASSERT_EQUAL_INT(2, s_sig[3].who);
+    TEST_ASSERT_EQUAL_UINT32(b, s_sig[3].node);
+
+    TEST_ASSERT_TRUE(kode_event_remove_listener(KODE_EVENT_SCREEN_HIDDEN, &sig_named));
+    TEST_ASSERT_TRUE(kode_event_remove_listener(KODE_EVENT_SCREEN_SHOWN, &sig_named));
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(a);
+    screen_drop(b);
+}
+
+TEST_CASE("a listener may remove its own node: no later call reaches it", "[kode_screen]")
+{
+    signals_case();
+    const kode_screen_t other = kode_screen_make("Other");
+    const kode_screen_t s     = kode_screen_make("S");
+    const kode_widget_t x     = kode_screen_add_button("X");
+
+    TEST_ASSERT_TRUE(kode_screen_show(s));
+    TEST_ASSERT_TRUE(seen_wait(4U));
+    /* The show's own screen_shown is delivered before s is connected. */
+    sig_settle();
+    sig_reset();
+    atomic_store(&s_other, other);
+    atomic_store(&s_removed_ok, false);
+    atomic_store(&s_shown_ok, false);
+    TEST_ASSERT_TRUE(kode_node_connect(x, KODE_EVENT_NODE_PRESSED, &sig_remover));
+    TEST_ASSERT_TRUE(kode_node_connect(s, KODE_EVENT_SCREEN_SHOWN, &sig_a));
+
+    /* Two taps queued: the first call removes the node, the second finds it gone. */
+    TEST_ASSERT_TRUE(kode_event_push_node(KODE_EVENT_NODE_PRESSED, x, 0));
+    TEST_ASSERT_TRUE(kode_event_push_node(KODE_EVENT_NODE_PRESSED, x, 0));
+    TEST_ASSERT_TRUE(sig_wait(1U));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(1U, atomic_load(&s_sig_n));
+    TEST_ASSERT_EQUAL_INT(6, s_sig[0].who);
+    TEST_ASSERT_TRUE(atomic_load(&s_removed_ok));
+    TEST_ASSERT_TRUE(atomic_load(&s_shown_ok));
+    TEST_ASSERT_EQUAL_UINT32(slot_of(other), atomic_load(&s_shown_slot));
+
+    /* A screen removed takes its connections with it. */
+    screen_drop(s);
+    TEST_ASSERT_TRUE(kode_event_push_node(KODE_EVENT_SCREEN_SHOWN, s, 0));
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(1U, atomic_load(&s_sig_n));
+
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(other);
+}
+
+TEST_CASE("a disconnected signal is not called, and a connection is refused what it cannot take", "[kode_screen]")
+{
+    signals_case();
+    const kode_screen_t s = kode_screen_make("S");
+    const kode_widget_t b = kode_screen_add_button("B");
+
+    TEST_ASSERT_TRUE(kode_screen_show(s));
+    TEST_ASSERT_TRUE(seen_wait(3U));
+
+    TEST_ASSERT_TRUE(kode_node_connect(b, KODE_EVENT_NODE_PRESSED, &sig_a));
+    /* One listener per signal of a node: the second takes the first's place. */
+    TEST_ASSERT_TRUE(kode_node_connect(b, KODE_EVENT_NODE_PRESSED, &sig_b));
+    click(0U);
+    TEST_ASSERT_TRUE(sig_wait(1U));
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(1U, atomic_load(&s_sig_n));
+    TEST_ASSERT_EQUAL_INT(2, s_sig[0].who);
+
+    TEST_ASSERT_TRUE(kode_node_disconnect(b, "NODE_PRESSED"));
+    click(0U);
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(1U, atomic_load(&s_sig_n));
+    TEST_ASSERT_FALSE(kode_node_disconnect(b, KODE_EVENT_NODE_PRESSED));
+    TEST_ASSERT_EQUAL_STRING("no listener is connected to 'node_pressed' of this node", kode_error());
+
+    TEST_ASSERT_FALSE(kode_node_connect(b, KODE_EVENT_NODE_PRESSED, NULL));
+    TEST_ASSERT_EQUAL_STRING("listener is NULL", kode_error());
+    TEST_ASSERT_FALSE(kode_node_connect(b, NULL, &sig_a));
+    TEST_ASSERT_EQUAL_STRING("signal is NULL", kode_error());
+    TEST_ASSERT_FALSE(kode_node_connect(b, "node_tapped", &sig_a));
+    TEST_ASSERT_EQUAL_STRING("unknown signal 'node_tapped'", kode_error());
+    TEST_ASSERT_FALSE(kode_node_connect(b, KODE_EVENT_SCREEN_SHOWN, &sig_a));
+    TEST_ASSERT_EQUAL_STRING("a widget does not send 'screen_shown'", kode_error());
+    TEST_ASSERT_FALSE(kode_node_connect(s, KODE_EVENT_NODE_PRESSED, &sig_a));
+    TEST_ASSERT_EQUAL_STRING("a screen does not send 'node_pressed'", kode_error());
+    TEST_ASSERT_FALSE(kode_node_connect(0U, KODE_EVENT_NODE_PRESSED, &sig_a));
+    TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
+    TEST_ASSERT_FALSE(kode_node_disconnect(kode_node_make(slot_of(s), 0x3FFFFEU, KODE_NODE_PLACE_ROOT),
+                                           KODE_EVENT_SCREEN_SHOWN));
+    TEST_ASSERT_EQUAL_STRING("no such screen", kode_error());
+
+    /* A removed widget's connection goes with it. */
+    TEST_ASSERT_TRUE(kode_node_connect(b, KODE_EVENT_NODE_PRESSED, &sig_a));
+    TEST_ASSERT_TRUE(kode_node_remove(b));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_event_push_node(KODE_EVENT_NODE_PRESSED, b, 0));
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(1U, atomic_load(&s_sig_n));
+    TEST_ASSERT_FALSE(kode_node_connect(b, KODE_EVENT_NODE_PRESSED, &sig_a));
+    TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
+
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
     screen_drop(s);
 }

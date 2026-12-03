@@ -73,6 +73,10 @@ KAOS_WEAK void ble_pair_subscribe(QActive const *who);
 KAOS_WEAK void ir_capture_request(IrSymbol *out, size_t cap, size_t *n, khal_sem_t done,
                                   uint32_t ms, uint32_t gen, uint32_t *ack);
 
+/* A node's connections, named weakly: they live in kode_screen, which an app
+ * that never draws does not link, and only kode_screen pushes a node's event. */
+KAOS_WEAK kode_listener_t kode_node_connection(uint32_t node, const char *name);
+
 /**
  * @brief Have AO_Ir listen for ir_received: a capture with no buffer, no
  *        waiter and no deadline, which arms the receiver and displaces no
@@ -177,6 +181,11 @@ static const kode_known_t s_known[] = {
     { KODE_EVENT_BLE_TAKEN_NAME,        &kaos_radio_start, "KODE_EVENT_BLE_TAKEN",        &ble_listen },
     { KODE_EVENT_BLE_PAIR_CODE_NAME,    &kaos_radio_start, "KODE_EVENT_BLE_PAIR_CODE",    &ble_pair_listen },
     { KODE_EVENT_BLE_PAIR_DONE_NAME,    &kaos_radio_start, "KODE_EVENT_BLE_PAIR_DONE",    &ble_pair_listen },
+    { KODE_EVENT_NODE_PRESSED,   NULL,              NULL,                        NULL             },
+    { KODE_EVENT_NODE_CHANGED,   NULL,              NULL,                        NULL             },
+    { KODE_EVENT_NODE_SELECTED,  NULL,              NULL,                        NULL             },
+    { KODE_EVENT_SCREEN_SHOWN,   NULL,              NULL,                        NULL             },
+    { KODE_EVENT_SCREEN_HIDDEN,  NULL,              NULL,                        NULL             },
     { NULL,                      NULL,              NULL,                        NULL             }
 };
 
@@ -633,7 +642,7 @@ static void drain(kode_events_t *s)
         const size_t n = listeners_match(s, en->name, fns);
         khal_mutex_unlock(s->lock);
 
-        const kode_event_t ev = { en->name, en->source, en->value, en->text, en->x, en->y };
+        const kode_event_t ev = { en->name, en->source, en->value, en->text, en->x, en->y, en->node };
 
         /* Without the lock: a listener may add or remove listeners and make any kode.h call. */
         for ( size_t i = 0U; i < n; i++ )
@@ -643,6 +652,16 @@ static void drain(kode_events_t *s)
             if ( listener_is_registered(s, en->name, fns[i]) )
             {
                 fns[i](&ev);
+            }
+        }
+        if ( 0U != en->node )
+        {
+            /* Looked up now, not at the push: a node removed since has none. */
+            const kode_listener_t own = kode_node_connection(en->node, en->name);
+
+            if ( NULL != own )
+            {
+                own(&ev);
             }
         }
 
@@ -762,6 +781,7 @@ static kode_event_copy_t *entry_put(kode_events_t *s, const char *name, const ch
         en->value = value;
         en->x     = 0;
         en->y     = 0;
+        en->node  = 0U;
         s->count++;
     }
     return en;
@@ -806,6 +826,30 @@ void kode_event_push(const char *name, const char *source, int32_t value, const 
         khal_mutex_unlock(s->lock);
         entry_after(s, put, lost);
     }
+}
+
+bool kode_event_push_node(const char *name, uint32_t node, int32_t value)
+{
+    kode_events_t *const s   = events_get();
+    bool                 put = false;
+
+    if ( NULL != s )
+    {
+        char lost[KODE_EVENT_NAME_MAX];
+
+        lost[0] = '\0';
+        khal_mutex_lock(s->lock);
+        kode_event_copy_t *const en = entry_put(s, name, NULL, value, NULL, lost);
+
+        if ( NULL != en )
+        {
+            en->node = node;
+            put      = true;
+        }
+        khal_mutex_unlock(s->lock);
+        entry_after(s, put, lost);
+    }
+    return put;
 }
 
 /* cppcheck-suppress misra-c2012-8.7 ; kode_standard_ao.c calls it */
@@ -1212,6 +1256,7 @@ bool kode_event_wait(const char *event, uint32_t ms, kode_event_t *out)
                     out->text   = t->got.text;
                     out->x      = t->got.x;
                     out->y      = t->got.y;
+                    out->node   = t->got.node;
                 }
                 else
                 {

@@ -2958,6 +2958,46 @@ public:
     }
 
     /**
+     * @brief kode_node_connect(): Call @p fn when the node sends @p signal.
+     *
+     * A signal is one of the node's events: KODE_EVENT_NODE_PRESSED,
+     * KODE_EVENT_NODE_CHANGED and KODE_EVENT_NODE_SELECTED for a widget,
+     * KODE_EVENT_SCREEN_SHOWN and KODE_EVENT_SCREEN_HIDDEN for a screen, the
+     * words in any case. @p fn runs in the listener task, as a kode_listener_t,
+     * after the event's own listeners, with the node in the event's node. A node
+     * holds one listener per signal: connecting another takes its place. The
+     * connection goes with the node, removed or its screen removed, and an event
+     * still queued for it then reaches nobody. A connection takes no place of the
+     * KODE_LISTENERS_MAX.
+     *
+     * @param n      A widget of a kept screen, or a kept screen.
+     * @param signal The signal's event name.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "listener is NULL", "signal is NULL",
+     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
+     *         or "a screen does not send '<signal>'").
+     */
+    bool connect(kode_node_t n, const char *signal, kode_listener_t fn) const
+    {
+        return kode_node_connect(n, signal, fn);
+    }
+
+    /**
+     * @brief kode_node_disconnect(): Stop calling the listener connected to @p signal of the node; a call already running finishes.
+     *
+     * @param n      A widget of a kept screen, or a kept screen.
+     * @param signal The signal's event name, as connected.
+     * @return true when it was connected; false with Kode.error() saying why
+     *         ("no listener is connected to '<signal>' of this node", or a
+     *         refusal of Kode.node.connect()).
+     */
+    bool disconnect(kode_node_t n, const char *signal) const
+    {
+        return kode_node_disconnect(n, signal);
+    }
+
+    /**
      * @brief kode_node_set_position(): Place a widget by hand.
      *
      * The widget leaves the layout and stays where it is put: its top-left

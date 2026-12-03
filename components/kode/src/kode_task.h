@@ -27,6 +27,7 @@ typedef struct {
     int32_t value;                          /**< Its number.         */
     int16_t x;                              /**< Its point's x; 0 for an event that is not the finger. */
     int16_t y;                              /**< Its point's y; 0 for an event that is not the finger. */
+    uint32_t node;                          /**< The node that sent it; 0 for an event that is not a node's. */
 } kode_event_copy_t;
 
 /* Its task's alone, except while it waits: the dispatch task then fills hit and got under

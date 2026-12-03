@@ -270,8 +270,18 @@ kode_buttons_t kode_button_read_all(void);
  * The events with no owner to link have a constant each, the same word:
  * KODE_EVENT_BUTTON_<B>_PRESSED and _RELEASED, KODE_EVENT_BUTTON_TOP_HELD and
  * _BOTTOM_HELD, KODE_EVENT_PIN_<N>_CHANGED, KODE_EVENT_MQTT_MESSAGE,
- * KODE_EVENT_BATTERY_LOW, KODE_EVENT_PIN_POWER_5V_CUT and KODE_EVENT_NFC_TAG.
- * The words as text, any case, work the same.
+ * KODE_EVENT_BATTERY_LOW, KODE_EVENT_PIN_POWER_5V_CUT, KODE_EVENT_NFC_TAG and
+ * the five signals of a screen's nodes below. The words as text, any case,
+ * work the same.
+ *
+ * node_pressed, node_changed, node_selected, screen_shown and screen_hidden:
+ * a node of a kept screen sent a signal; the node is the event's node, the
+ * value the signal's number (0 for a press, a shown and a hidden screen). A
+ * tap on a button is node_pressed; a screen put on the glass in place of
+ * another sends screen_hidden for the one it covers, then screen_shown.
+ * A listener of the event hears every node's; kode_node_connect() hears one
+ * node's, after the event's listeners, and takes no place of the
+ * KODE_LISTENERS_MAX.
  */
 
 #define KODE_EVENT_BUTTON_UP_PRESSED      "button_up_pressed"       /**< The pad's up button went down.        */
@@ -308,6 +318,12 @@ kode_buttons_t kode_button_read_all(void);
 #define KODE_EVENT_BATTERY_LOW            "battery_low"             /**< The level fell below KODE_BATTERY_LOW_PCT. */
 #define KODE_EVENT_PIN_POWER_5V_CUT       "pin_power_5v_cut"        /**< The board stopped J3's 5 V.           */
 #define KODE_EVENT_NFC_TAG                "nfc_tag"                 /**< A tag was read.                       */
+
+#define KODE_EVENT_NODE_PRESSED           "node_pressed"            /**< A button of a screen was tapped.      */
+#define KODE_EVENT_NODE_CHANGED           "node_changed"            /**< A widget's value changed.             */
+#define KODE_EVENT_NODE_SELECTED          "node_selected"           /**< A row of a list was chosen.           */
+#define KODE_EVENT_SCREEN_SHOWN           "screen_shown"            /**< A kept screen went on the glass.      */
+#define KODE_EVENT_SCREEN_HIDDEN          "screen_hidden"           /**< A kept screen left the glass.         */
 
 /* cppcheck-suppress misra-c2012-2.5 ; a name for the apps that listen, never used inside the SDK */
 /** @brief "ir_received", naming the infrared so the app links it. */
@@ -412,6 +428,7 @@ typedef struct {
     const char *text;   /**< Its payload; "" when it has none. */
     int16_t     x;      /**< A touch event's x, in glass pixels; 0 for every other event. */
     int16_t     y;      /**< A touch event's y, in glass pixels; 0 for every other event. */
+    uint32_t    node;   /**< The node that sent a node's signal (kode_node_connect()); 0 for every other event. */
 } kode_event_t;
 
 /**
@@ -3095,6 +3112,40 @@ bool kode_node_set_layer(kode_node_t n, int32_t layer);
  *         ("no such widget", "no such screen" or "the screen is on the glass").
  */
 bool kode_node_remove(kode_node_t n);
+
+/**
+ * @brief Call @p fn when the node sends @p signal.
+ *
+ * A signal is one of the node's events: KODE_EVENT_NODE_PRESSED,
+ * KODE_EVENT_NODE_CHANGED and KODE_EVENT_NODE_SELECTED for a widget,
+ * KODE_EVENT_SCREEN_SHOWN and KODE_EVENT_SCREEN_HIDDEN for a screen, the
+ * words in any case. @p fn runs in the listener task, as a kode_listener_t,
+ * after the event's own listeners, with the node in the event's node. A node
+ * holds one listener per signal: connecting another takes its place. The
+ * connection goes with the node, removed or its screen removed, and an event
+ * still queued for it then reaches nobody. A connection takes no place of the
+ * KODE_LISTENERS_MAX.
+ *
+ * @param n      A widget of a kept screen, or a kept screen.
+ * @param signal The signal's event name.
+ * @param fn     The listener.
+ * @return true when connected; false with kode_error() saying why ("no such
+ *         widget", "no such screen", "listener is NULL", "signal is NULL",
+ *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
+ *         or "a screen does not send '<signal>'").
+ */
+bool kode_node_connect(kode_node_t n, const char *signal, kode_listener_t fn);
+
+/**
+ * @brief Stop calling the listener connected to @p signal of the node; a call already running finishes.
+ *
+ * @param n      A widget of a kept screen, or a kept screen.
+ * @param signal The signal's event name, as connected.
+ * @return true when it was connected; false with kode_error() saying why
+ *         ("no listener is connected to '<signal>' of this node", or a
+ *         refusal of kode_node_connect()).
+ */
+bool kode_node_disconnect(kode_node_t n, const char *signal);
 
 /**
  * @brief Place a widget by hand.
