@@ -76,6 +76,19 @@ static kode_canvasbuf_t *s_canvas;        /**< The pixels of the last canvas req
 static atomic_bool       s_retired;       /**< A screen request has retired its canvases. */
 static atomic_bool       s_drop_text;     /**< The fake drops the texts it is handed.    */
 
+/**
+ * @brief The fake's click on the button at @p place of the kept screen @p slot,
+ *        @p gen: as the real table's button callback, it hands over only a
+ *        click on the screen it shows.
+ */
+static void fake_click(uint32_t slot, uint32_t gen, uint32_t place)
+{
+    if ( atomic_load(&s_shown_slot) == slot )
+    {
+        kode_widget_tapped(slot, gen, place);
+    }
+}
+
 /** @brief Requests for the calibration's sheet the fake keeps, one a per cent and the words. */
 #define SHEET_LOG_MAX  128U
 
@@ -217,8 +230,8 @@ static bool fake_event(QEvt const *e)
     }
     else if ( (QSignal)TOUCH_EVT_SIG == e->sig )
     {
-        kode_widget_tapped(atomic_load(&s_shown_slot), atomic_load(&s_shown_gen),
-                           (uint32_t)((const TouchEvt *)e)->x);
+        fake_click(atomic_load(&s_shown_slot), atomic_load(&s_shown_gen),
+                   (uint32_t)((const TouchEvt *)e)->x);
         handled = true;
     }
     else if ( (QSignal)DISPLAY_PARK_SIG == e->sig )
@@ -3132,12 +3145,26 @@ TEST_CASE("the root place names the screen itself", "[kode_screen]")
 
 /* ---- Several screens kept ------------------------------------------------------ */
 
-/** @brief A case of several screens: one put on the glass by kode_screen_new(), heard. */
+/**
+ * @brief A case of several screens: one put on the glass by kode_screen_new(),
+ *        heard, and every other screen a case before kept let go.
+ */
 static void screens_case(void)
 {
     screen_case();
     TEST_ASSERT_TRUE(kode_screen_new("Base"));
     TEST_ASSERT_TRUE(seen_wait(1U));
+
+    const uint32_t base = atomic_load(&s_shown_slot);
+
+    for ( uint32_t slot = 0U; slot < KODE_SCREENS_MAX; slot++ )
+    {
+        if ( (slot != base) && (0U != s_slot_gen[slot]) )
+        {
+            TEST_ASSERT_TRUE(kode_screen_remove(kode_node_make(slot, s_slot_gen[slot], KODE_NODE_PLACE_ROOT)));
+            TEST_ASSERT_TRUE(seen_wait(1U));
+        }
+    }
 }
 
 /** @brief Let a screen a case made go, so the next case finds only kode_screen_new()'s. */
@@ -3368,15 +3395,15 @@ TEST_CASE("a finger resting on a button while another screen is shown taps nothi
     TEST_ASSERT_TRUE(seen_wait(5U));
 
     /* The finger lands on Go while A is on the glass; B goes on the glass
-     * before it lifts, and LVGL still sends the release to Go: the click the
-     * real table hands over then names A. */
+     * before it lifts, and LVGL still sends the release to Go: the click
+     * names A, which the table no longer shows. */
     const uint32_t a_slot = atomic_load(&s_shown_slot);
     const uint32_t a_gen  = atomic_load(&s_shown_gen);
 
     TEST_ASSERT_EQUAL_UINT32(slot_of(a), a_slot);
     TEST_ASSERT_TRUE(kode_screen_show(b));
     TEST_ASSERT_TRUE(seen_wait(1U));
-    kode_widget_tapped(a_slot, a_gen, 0U);
+    fake_click(a_slot, a_gen, 0U);
     TEST_ASSERT_FALSE(kode_widget_was_pressed(go));
     TEST_ASSERT_EQUAL_STRING("", kode_error());
     TEST_ASSERT_FALSE(kode_widget_was_pressed(on));

@@ -378,7 +378,8 @@ static void button_cb(lv_event_t *e)
             break;
         }
         case LV_EVENT_CLICKED: {
-            if ( (NULL != s_glass) && (KODE_SCREENS_MAX > b->slot) && (NULL != s_glass->kept[b->slot])
+            /* A finger that landed on a screen since replaced on the glass taps nothing. */
+            if ( (NULL != s_glass) && (s_glass->shown == b->slot) && (NULL != s_glass->kept[b->slot])
                 && (kui_gesture_release(&b->gesture, at.x, at.y) == KUI_GESTURE_TAP) )
             {
                 kode_widget_tapped(b->slot, s_glass->kept[b->slot]->gen, b->place);
@@ -1904,6 +1905,8 @@ static bool screen_event(QEvt const *e)
                     && (kscreen_open(&g->screen, Q_EVT_CAST(DisplayStateEvt)) == KODE_OK) )
                 {
                     g->open = true;
+                    /* LVGL's own screen is on the glass until the first kept
+                     * screen is shown, and carries the compass sheet then. */
                     lv_obj_add_style(lv_screen_active(), &kui_style_screen, LV_PART_MAIN);
                     if ( NULL != screen_at(g, g->shown) )
                     {

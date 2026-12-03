@@ -100,8 +100,8 @@ static uint32_t s_text_ticket;
 /** @brief KODE_SCREENS_MAX rows of tap words from khal_alloc_psram(), taken by the first call. */
 static tap_row_t *s_taps;
 
-/** @brief The root node of the screen last asked onto the glass; 0 for none. */
-static atomic_uint_least32_t s_shown;
+/** @brief The root node of the screen last asked onto the glass, 0 for none; guarded by s_screen_lock. */
+static uint32_t s_shown;
 
 /** @brief The lock; made by the first call. */
 static khal_mutex_t s_screen_lock;
@@ -366,22 +366,18 @@ static bool screen_renew(const char *t)
 
     if ( ok )
     {
-        const uint32_t       gen = gen_next();
-        const uint_least32_t was = atomic_load(&s_shown);
-        send_t               s   = { KODE_SCREEN_OP_NEW, slot, 0U, { (int32_t)gen, 0, 0, 0 }, t, NULL };
+        const uint32_t gen = gen_next();
+        send_t         s   = { KODE_SCREEN_OP_NEW, slot, 0U, { (int32_t)gen, 0, 0, 0 }, t, NULL };
 
-        /* On the glass before the Active Object hears of it: a tap on its way
-         * for the screen it replaces counts for nothing. */
-        atomic_store(&s_shown, (uint_least32_t)kode_node_make(slot, gen, KODE_NODE_PLACE_ROOT));
         ok = screen_send(&s);
         if ( ok )
         {
             (void)screen_keep(k, slot, gen, t);
             s_new_slot = slot;
+            s_shown    = kode_node_make(slot, gen, KODE_NODE_PLACE_ROOT);
         }
         else
         {
-            atomic_store(&s_shown, was);
             if ( fresh )
             {
                 khal_free(k);
@@ -493,15 +489,12 @@ bool kode_screen_show(kode_screen_t s)
         ok = (NULL != screen_named(s, &slot));
         if ( ok )
         {
-            const uint_least32_t was  = atomic_load(&s_shown);
-            send_t               show = { KODE_SCREEN_OP_SHOW, slot, 0U, { 0, 0, 0, 0 }, "", NULL };
+            send_t show = { KODE_SCREEN_OP_SHOW, slot, 0U, { 0, 0, 0, 0 }, "", NULL };
 
-            /* As kode_screen_new() does: a tap on its way for the screen left behind counts for nothing. */
-            atomic_store(&s_shown, (uint_least32_t)s);
             ok = screen_send(&show);
-            if ( !ok )
+            if ( ok )
             {
-                atomic_store(&s_shown, was);
+                s_shown = s;
             }
         }
         khal_mutex_unlock(s_screen_lock);
@@ -525,7 +518,7 @@ bool kode_screen_remove(kode_screen_t s)
         {
             /* screen_named() said why */
         }
-        else if ( (uint32_t)atomic_load(&s_shown) == s )
+        else if ( s_shown == s )
         {
             kode_err_set("the screen is on the glass");
             ok = false;
@@ -1409,8 +1402,7 @@ void kode_widget_tapped(uint32_t slot, uint32_t gen, uint32_t place)
 {
     const uint32_t g = gen & KODE_WIDGET_GEN_MASK;
 
-    if ( (NULL != s_taps) && (KODE_SCREENS_MAX > slot) && (KODE_WIDGETS_MAX > place)
-         && ((uint32_t)atomic_load(&s_shown) == kode_node_make(slot, g, KODE_NODE_PLACE_ROOT)) )
+    if ( (NULL != s_taps) && (KODE_SCREENS_MAX > slot) && (KODE_WIDGETS_MAX > place) )
     {
         uint_least32_t word = atomic_load(&s_taps[slot][place]);
         bool           done = false;

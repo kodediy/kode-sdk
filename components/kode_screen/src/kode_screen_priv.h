@@ -130,10 +130,9 @@ extern const kode_screen_ops_t kode_screen_ops;
  * @brief Say that the button at @p place of the kept screen @p slot, @p gen was tapped.
  *
  * Called by the screen's half on the Active Object's thread. Takes no lock
- * (the caller's half may hold it while it waits for that very thread). A tap
- * counts for nothing when it is meant for a screen that is not the one
- * kode_screen_show() or kode_screen_new() last put on the glass, for an older
- * screen of the slot, or for a place past the last.
+ * (the caller's half may hold it while it waits for that very thread). The
+ * caller hands over only taps on the screen it shows. A tap counts for nothing
+ * when it is meant for an older screen of the slot or for a place past the last.
  *
  * @param slot  The kept screen.
  * @param gen   The screen's generation, as the screen request carried it.
