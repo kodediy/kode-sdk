@@ -27,7 +27,10 @@
 # Python) over the image and that folder: build/<project>.kfw is the app and
 # its files in one package, and `flash` and `app-flash` write it to the
 # mailbox in place of the image; kodeOS writes the files into the app's
-# folder where CONFIG_KBSP_APP_FILES_DEST says. With no such folder the image
+# folder where the choice of CONFIG_KBSP_APP_FILES_DEST_AUTO,
+# CONFIG_KBSP_APP_FILES_DEST_SD and CONFIG_KBSP_APP_FILES_DEST_FLASH says
+# (the card when it takes them, the card alone, the internal memory alone).
+# With no such folder the image
 # goes alone. Which files there are is the packer's to say (`--list`, the
 # same rules it packs by), read at configure time; two globs make the build
 # configure again when the folder or a file in it appears or goes, and every
@@ -121,7 +124,8 @@ function(kbsp_pack_app_files app_bin out_var)
         return()
     endif()
 
-    # The packer's word for CONFIG_KBSP_APP_FILES_DEST's choice.
+    # The packer's word for the choice: CONFIG_KBSP_APP_FILES_DEST_SD,
+    # CONFIG_KBSP_APP_FILES_DEST_FLASH, else CONFIG_KBSP_APP_FILES_DEST_AUTO.
     set(dest auto)
     if(CONFIG_KBSP_APP_FILES_DEST_SD)
         set(dest sd)
@@ -129,10 +133,15 @@ function(kbsp_pack_app_files app_bin out_var)
         set(dest flash)
     endif()
 
+    # The packer's ceiling refuses a package the mailbox cannot hold as it is
+    # packed; kbsp_mailbox_check_size checks what `flash` writes, which is
+    # also the bare image the packer never sees when the folder has no files.
     math(EXPR ceiling "${KBSP_MAILBOX_IMAGE_MAX}")
     # ESP-IDF's rule that writes the image names its stamp as the output, not
     # the image, and rewrites the stamp with the image: the stamp is what the
-    # package depends on, as ESP-IDF's own signing step does.
+    # package depends on, as ESP-IDF's own signing step does. An image a step
+    # of the project's own signs in place leaves the stamp as it was, so that
+    # signing alone does not pack the package again.
     add_custom_command(OUTPUT "${build_dir}/${package}"
         COMMAND ${python} -B ${packer} --target app --files ${data}
             --dest ${dest} --ceiling ${ceiling}

@@ -112,11 +112,13 @@ FL_MAGIC = b"KFL1"          # the files block's magic
 FL_HDR_LEN = 16             # magic, dest, count, reserved, total_len, crc
 FL_ENTRY_LEN = 48           # name, len, crc
 FL_ENTRY_NAME_LEN = 40      # the name field, NUL-padded
-FL_MAX_FILES = 64           # KFW_FL_MAX_FILES
-FL_MAX_BYTES = 4194304      # KFW_FL_MAX_BYTES: the whole block, 4 MiB
+FL_MAX_FILES = 64           # KFW_FL_FILES_MAX
+FL_MAX_BYTES = 4194304      # KFW_FL_BYTES_MAX: the whole block, 4 MiB
 FL_NAME_MAX = 34            # KFW_FL_NAME_MAX: bytes of a name, subfolder included
 FL_MAX_DEPTH = 2            # a subfolder and its file, no deeper
 FL_FAT_REFUSED = '\\/:*?"<>|'   # characters a FAT name never holds
+FL_LIST_REFUSED = ";[]"     # characters a CMake list splits or escapes on,
+                            # so a name holding one never reaches the build
 FL_CTRL_END = 0x20          # characters below this are control characters
 FL_DEL = 0x7F               # and so is DEL
 HIDDEN_NAMES = ("thumbs.db", "desktop.ini", "__macosx")   # what Windows and
@@ -302,16 +304,20 @@ def _long_name(rel: str, size: int) -> str:
 def find_folder(path: str) -> str:
     """Return the folder `path` names, its last word matched in any case.
 
-    Returns "" when nothing in the parent folder has that name in any case;
-    raises ValueError naming both when two entries differ only in case.
+    Returns "" when nothing in the parent folder has that name in any case,
+    or there is no parent folder; raises ValueError naming both when two
+    entries differ only in case, and naming the parent when it cannot be
+    read.
     """
     parent, word = os.path.split(os.path.normpath(path))
     if not parent:
         parent = os.curdir
     try:
         names = sorted(os.listdir(parent))
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return ""
+    except OSError as exc:
+        raise ValueError(f"cannot read {parent}: {exc.strerror}") from exc
     found = [n for n in names if n.casefold() == word.casefold()]
     if len(found) > 1:
         raise ValueError(f"{' and '.join(found)} are both here, and the board "
@@ -383,6 +389,10 @@ def files_block(folder: str, dest: int) -> bytes:
                          f"{FL_MAX_FILES} can be sent")
     entries = []
     for rel, path in found:
+        for ch in FL_LIST_REFUSED:
+            if ch in rel:
+                raise ValueError(f"{rel}: the build cannot carry a name that "
+                                 f"holds {ch}: rename it")
         for part in rel.split("/"):
             why = _name_refusal(part)
             if why:

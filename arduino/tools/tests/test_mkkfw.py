@@ -479,6 +479,24 @@ class FilesBlockTest(unittest.TestCase):
                 err = self.refused("--files", str(self.data))
                 self.assertIn(bad, err)
 
+    def test_a_name_a_cmake_list_splits_is_refused_in_one_line(self):
+        for bad in ("a;b.txt", "lv[1].bin", "x]y.txt"):
+            with self.subTest(bad=bad):
+                for old in self.data.iterdir():
+                    old.unlink()
+                self.put(bad)
+                err = self.refused("--files", str(self.data))
+                self.assertIn(bad, err)
+                self.assertIn("rename it", err)
+
+    def test_a_parent_folder_that_cannot_be_read_is_refused(self):
+        denied = PermissionError(13, "Permission denied")
+        with mock.patch.object(mkkfw.os, "listdir", side_effect=denied):
+            with self.assertRaises(ValueError) as caught:
+                mkkfw.find_folder(str(self.data))
+        self.assertIn("cannot read", str(caught.exception))
+        self.assertIn("Permission denied", str(caught.exception))
+
     def test_names_that_differ_only_in_case_collide(self):
         cases = ((["A.txt", "a.txt"], "A.txt and a.txt"),
                  (["Sub/x", "sub/x"], "Sub/x and sub/x"),
@@ -597,6 +615,50 @@ class FilesBlockTest(unittest.TestCase):
         files = mkkfw.files_block(str(self.data), DEST_AUTO)
         with self.assertRaises(ValueError):
             mkkfw.build(self.image, 0, "", False, None, files)
+
+
+
+KFW_H = TOOLS.parent.parent / "kdrv" / "apps" / "include" / "kdrv_kfw.h"
+
+
+def header_defines(path: Path) -> dict:
+    """Return {name: int} for every #define in `path` whose value is a C
+    integer literal or a product of them, its U and parentheses stripped."""
+    found = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        words = line.split(None, 2)
+        if len(words) < 3 or words[0] != "#define":
+            continue
+        value = words[2].split("/*")[0].strip()
+        bare = value.replace("U", "").replace("(", "").replace(")", "")
+        if not bare or any(c not in "0123456789xXabcdefABCDEF* " for c in bare):
+            continue
+        product = 1
+        for term in bare.split("*"):
+            product *= int(term.strip(), 0)
+        found[words[1]] = product
+    return found
+
+
+class HeaderTiesTest(unittest.TestCase):
+    """The packer's FL_* values are the board's KFW_FL_* ones."""
+
+    def test_the_packer_reads_the_files_block_as_the_board_does(self):
+        h = header_defines(KFW_H)
+        pairs = {
+            "KFW_FL_HDR_LEN": mkkfw.FL_HDR_LEN,
+            "KFW_FL_ENTRY_LEN": mkkfw.FL_ENTRY_LEN,
+            "KFW_FL_NAME_BYTES": mkkfw.FL_ENTRY_NAME_LEN,
+            "KFW_FL_FILES_MAX": mkkfw.FL_MAX_FILES,
+            "KFW_FL_BYTES_MAX": mkkfw.FL_MAX_BYTES,
+            "KFW_FL_NAME_MAX": mkkfw.FL_NAME_MAX,
+            "KFW_FLAG_FILES": mkkfw.FLAG_FILES,
+            "KFW_FL_MAGIC": struct.unpack("<I", mkkfw.FL_MAGIC)[0],
+        }
+        for name, packer in pairs.items():
+            with self.subTest(name=name):
+                self.assertIn(name, h)
+                self.assertEqual(h[name], packer)
 
 
 if __name__ == "__main__":
