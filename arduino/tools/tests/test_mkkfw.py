@@ -151,7 +151,7 @@ class MkkfwTest(unittest.TestCase):
 
 
 class FilesBlockTest(unittest.TestCase):
-    """The files block: a folder of files packed after the app-data block."""
+    """The files block: a folder of files packed before the app-data block."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -366,9 +366,9 @@ class FilesBlockTest(unittest.TestCase):
         (flags,) = struct.unpack_from("<H", pkg, FLAGS_AT)
         self.assertEqual(flags, FLAG_APPDATA | FLAG_FILES)
         ad = mkkfw.appdata_block(body, b"")
-        self.assertEqual(pkg[HEADER_LEN:HEADER_LEN + len(ad)], ad)
-        self.assertEqual(pkg[HEADER_LEN + len(ad):HEADER_LEN + len(ad) + len(files)], files)
-        self.assertEqual(pkg[HEADER_LEN + len(ad) + len(files):], self.image)
+        self.assertEqual(pkg[HEADER_LEN:HEADER_LEN + len(files)], files)
+        self.assertEqual(pkg[HEADER_LEN + len(files):HEADER_LEN + len(files) + len(ad)], ad)
+        self.assertEqual(pkg[HEADER_LEN + len(files) + len(ad):], self.image)
 
     def test_files_need_target_app(self):
         self.put("one.txt")

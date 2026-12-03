@@ -20,8 +20,8 @@ Layout:
     0x08  1   target: 0 os, 1 app, 2 c5
     0x09  1   compression: 0 none, 1 deflate
     0x0A  2   flags: bit 0 = an app-data block follows this header,
-              bit 1 = a files block follows it (both target app only),
-              every other bit reserved, zero
+              bit 1 = a files block follows it, before the app-data
+              block (both target app only), every other bit reserved, zero
     0x0C  4   payload length, the bytes that follow this header
     0x10  4   image length, after decompression
     0x14  32  SHA-256 of the decompressed image
@@ -29,7 +29,8 @@ Layout:
     0x38  16  name, NUL-padded; empty unless target is app
 
 With flags bit 0 (`--appdata DIR`, target app only) the app's metadata
-travels right after the header, before the payload, uncompressed. It seals
+travels after the header (and after the files block when there is one),
+before the payload, uncompressed. It seals
 itself, so the image SHA-256 and the header CRC cover what they always did,
 and `payload length` still counts the payload alone:
 
@@ -46,9 +47,10 @@ kdrv_kfw.h; the board checks the block with the parser the folder's reader
 uses, and validate() in kappdata.py is that parser's host twin.
 
 With flags bit 1 (`--files DIR`, target app only) the files of DIR travel
-after the app-data block (or after the header when there is none) and
-before the payload, uncompressed. `payload length` does not count it
-either; the block states its own length:
+right after the header, before the app-data block and the payload,
+uncompressed: the board learns the files' size from the first chunk it
+reads. `payload length` does not count it either; the block states its own
+length:
 
     0x00  4   magic "KFL1"
     0x04  1   dest: 0 automatic, 1 the card, 2 the internal memory
@@ -352,12 +354,12 @@ def build(image: bytes, target: int, name: str, compress: bool,
         raise ValueError("only an app container carries files")
     flags = 0
     block = b""
-    if appdata is not None:
-        flags = FLAG_APPDATA
-        block = appdata_block(*appdata)
     if files:
-        flags |= FLAG_FILES
-        block += files
+        flags = FLAG_FILES
+        block = files
+    if appdata is not None:
+        flags |= FLAG_APPDATA
+        block += appdata_block(*appdata)
     payload = zlib.compress(image, 9) if compress else image
     head = struct.pack(
         "<4sHHBBHII32s",
