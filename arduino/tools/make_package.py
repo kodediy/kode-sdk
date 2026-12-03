@@ -2,6 +2,7 @@
 """The Kode Dot's Boards Manager package: two archives and the index that lists them.
 
     arduino/tools/make_package.py --libs DIR --out DIR --base-url URL
+                                  (--windows-packer FILE | --no-windows-packer)
                                   [--previous-index FILE] [--espressif-index FILE_OR_URL]
 
 writes into --out:
@@ -13,11 +14,15 @@ writes into --out:
     package_kode_index.json      the index, its addresses under --base-url
 
 The platform is Espressif's core at the release arduino/pins.env pins, taken
-by the address and checksum Espressif's index gives, with four things of ours:
-boards.txt (the Kode Dot alone), variants/kodedot, libraries/Kode, and
-three lines of platform.txt (the name, the version and the path of the
-libraries' tool). The archive written is read back, and any file under cores/
-or Espressif's libraries/ that is not Espressif's stops the run.
+by the address and checksum Espressif's index gives, with five things of ours:
+boards.txt (the Kode Dot alone), variants/kodedot, libraries/Kode, three
+lines of platform.txt (the name, the version and the path of the libraries'
+tool), and the packer the board's post-objcopy hook runs: tools/mkkfw.py and
+tools/kappdata.py, which it imports, for macOS and Linux, and tools/mkkfw.exe,
+the same script built for Windows, given as --windows-packer. Only a local
+build goes without it, told so by --no-windows-packer. The archive written is
+read back, and any file under cores/ or Espressif's libraries/ that is not
+Espressif's stops the run.
 
 DIR is the ESP32-P4 libraries the library builder made with the SDK inside:
 the folder that holds flags/, include/, lib/ and sdkconfig. Libraries whose
@@ -53,6 +58,10 @@ BOARDS = ARDUINO / "boards.txt"
 VARIANT = ARDUINO / "variants" / "kodedot"
 LIBRARY = ARDUINO / "libraries" / "Kode"
 COMPONENT = SDK / "components" / "kode" / "idf_component.yml"
+# The packer the board's hook runs, and the module it imports, shipped in the platform's tools/.
+PACKER_FILES = (SDK / "tools" / "mkkfw.py", SDK / "tools" / "kappdata.py")
+PACKER_WINDOWS = "mkkfw.exe"
+TOOLS_DIR = "tools/"
 
 ESPRESSIF_INDEX = "https://espressif.github.io/arduino-esp32/package_esp32_index.json"
 ESPRESSIF_ARCHITECTURE = "esp32"
@@ -343,12 +352,15 @@ def same_untouched(source, built):
         fail(f"{len(differ)} files under cores/ or libraries/ are not Espressif's, the first {differ[0]}")
 
 
-def core_archive(source, version, out):
-    """The platform: Espressif's archive with our board entry, variant, library and platform.txt."""
+def core_archive(source, version, out, windows_packer=None):
+    """The platform: Espressif's archive with our board entry, variant, library, platform.txt and packer.
+
+    windows_packer is the packer built for Windows, shipped as tools/mkkfw.exe; None leaves it out.
+    """
     folder = f"{CORE_NAME}-{version}"
     path = out / f"{folder}.zip"
     try:
-        write_core(source, version, folder, path)
+        write_core(source, version, folder, path, windows_packer)
     except SystemExit:
         path.unlink(missing_ok=True)
         raise
@@ -356,8 +368,12 @@ def core_archive(source, version, out):
     return path
 
 
-def write_core(source, version, folder, path):
+def write_core(source, version, folder, path, windows_packer=None):
     """core_archive()'s writing, into path."""
+    packer = [(TOOLS_DIR + file.name, file) for file in PACKER_FILES]
+    if windows_packer is not None:
+        packer.append((TOOLS_DIR + PACKER_WINDOWS, windows_packer))
+    ours_in_tools = {name for name, _ in packer} | {TOOLS_DIR + PACKER_WINDOWS}
     with zipfile.ZipFile(source) as theirs, zipfile.ZipFile(path, "w") as ours:
         top = top_folder(theirs, source.name)
         platform = None
@@ -365,6 +381,8 @@ def write_core(source, version, folder, path):
             rel = info.filename[len(top):]
             if rel.startswith(KODE_LIBRARY):
                 fail(f"{source.name} already has {KODE_LIBRARY}")
+            if rel in ours_in_tools:
+                fail(f"{source.name} already has {rel}")
             if rel == "platform.txt":
                 platform = theirs.read(info).decode("utf-8")
             elif rel != "boards.txt" and not rel.startswith("variants/"):
@@ -376,6 +394,8 @@ def write_core(source, version, folder, path):
         for root, under in ((VARIANT, "variants/kodedot"), (LIBRARY, KODE_LIBRARY.rstrip("/"))):
             for file in files_of(root):
                 add_file(ours, f"{folder}/{under}/{file.relative_to(root).as_posix()}", file)
+        for name, file in packer:
+            add_file(ours, f"{folder}/{name}", file)
 
 
 def build_tree(libs):
@@ -440,12 +460,20 @@ def main():
                     help="the index published last, whose versions stay listed")
     ap.add_argument("--espressif-index", default=ESPRESSIF_INDEX, metavar="FILE_OR_URL",
                     help="Espressif's index (default: its published address)")
+    windows = ap.add_mutually_exclusive_group(required=True)
+    windows.add_argument("--windows-packer", type=Path, metavar="FILE",
+                         help=f"the packer built for Windows, shipped as tools/{PACKER_WINDOWS}")
+    windows.add_argument("--no-windows-packer", action="store_true",
+                         help="a local build: the package goes without the Windows packer, "
+                              "so no sketch builds with it on Windows")
     args = ap.parse_args()
-    for needed in (PINS, COMPONENT, BOARDS, VARIANT, LIBRARY):
+    for needed in (PINS, COMPONENT, BOARDS, VARIANT, LIBRARY) + PACKER_FILES:
         if not needed.exists():
             fail(f"{needed} is not there: is {SDK} a kode-sdk checkout?")
     if not args.libs.is_dir():
         fail(f"{args.libs} is not a folder")
+    if args.windows_packer is not None and not args.windows_packer.is_file():
+        fail(f"{args.windows_packer} is not a file")
     release = read_pins().get("ARDUINO_CORE")
     if not release:
         fail(f"{PINS.relative_to(SDK)} has no ARDUINO_CORE")
@@ -460,7 +488,7 @@ def main():
         source = Path(tmp) / platform["archiveFileName"]
         download(platform["url"], source)
         checked(source, platform["checksum"], platform["size"])
-        core = archive_of(core_archive(source, version, args.out))
+        core = archive_of(core_archive(source, version, args.out, args.windows_packer))
     libs = archive_of(libs_archive(args.libs, version, args.out))
     made = index(espressif, release, version, core, libs, args.base_url, old)
     (args.out / INDEX_FILE).write_text(json.dumps(made, indent=2) + "\n", encoding="utf-8")
