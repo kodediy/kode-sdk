@@ -177,6 +177,46 @@ bool kode_look_face_has(kode_look_face_t face, const char *number, size_t len);
  */
 size_t kode_look_mark(const char *text, uint32_t rgb, char *out, size_t cap);
 
+/** @brief A row of one line, px: a text's, a switch's, a slider's. */
+#define KODE_LOOK_LINE_ROW_H 56
+
+/* ---- A switch, px ---- */
+
+#define KODE_LOOK_SWITCH_ONE_LABEL_H 49   /**< Alone: its label's line, the 40 px face's.               */
+#define KODE_LOOK_SWITCH_ONE_GAP     32   /**< Alone: between the label and the toggle under it.        */
+#define KODE_LOOK_SWITCH_ONE_W       176  /**< Alone: the toggle's width.                               */
+#define KODE_LOOK_SWITCH_ONE_H       96   /**< Alone: the toggle's height.                              */
+#define KODE_LOOK_SWITCH_ONE_PAD     8    /**< Alone: between the toggle's edge and its knob.           */
+#define KODE_LOOK_SWITCH_FEW_W       112  /**< Among two or three: the toggle's width.                  */
+#define KODE_LOOK_SWITCH_FEW_H       64   /**< Among two or three: the toggle's height, and the line's. */
+#define KODE_LOOK_SWITCH_FEW_PAD     6    /**< Among two or three: between the toggle's edge and its knob. */
+#define KODE_LOOK_SWITCH_ROW_W       76   /**< In a row: the toggle's width.                            */
+#define KODE_LOOK_SWITCH_ROW_H       44   /**< In a row: the toggle's height.                           */
+#define KODE_LOOK_SWITCH_ROW_PAD     4    /**< In a row: between the toggle's edge and its knob.        */
+#define KODE_LOOK_SWITCH_ROW_END     6    /**< In a row: from the toggle to the row's right edge, and over and under it. */
+
+/** @brief How a switch is drawn in a mode. */
+typedef struct {
+    int32_t h;         /**< The widget's height.                                             */
+    int32_t toggle_w;  /**< The toggle's width.                                              */
+    int32_t toggle_h;  /**< The toggle's height; its corners are half of it.                 */
+    int32_t pad;       /**< Between the toggle's edge and its round knob.                    */
+    int32_t gap;       /**< Alone: between the label and the toggle under it; 0 otherwise.   */
+    int32_t end;       /**< In a row: from the toggle to the row's right edge; 0 otherwise.  */
+    bool    stacked;   /**< The label over the toggle, both centred; else the label left and the toggle right. */
+    bool    row;       /**< In a row's box.                                                  */
+} kode_look_switch_t;
+
+/**
+ * @brief How a switch is drawn in a mode.
+ *
+ * A screen with a canvas or an image, and a placed switch, draw it as a row.
+ *
+ * @param mode The screen's mode.
+ * @param out  Its room and its parts.
+ */
+void kode_look_switch(kode_look_mode_t mode, kode_look_switch_t *out);
+
 /** @brief Half the range of a time in microseconds cut to 32 bits: a difference past it is a time before, not after. */
 #define KODE_LOOK_TIME_HALF 0x80000000U
 

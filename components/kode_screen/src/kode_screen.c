@@ -67,6 +67,7 @@ _Static_assert(KODE_LOOK_BODY_H >= KODE_CANVAS_BODY_H_TITLE, "a canvas fits the 
 #define WIDGET_BUTTON 2U  /**< A button.       */
 #define WIDGET_CANVAS 3U  /**< A canvas.       */
 #define WIDGET_IMAGE  4U  /**< An image.       */
+#define WIDGET_SWITCH 5U  /**< A switch.       */
 
 /** @brief A widget's colour while it keeps the kit's: no 0xRRGGBB reaches it. */
 #define WIDGET_COLOR_KIT UINT32_MAX
@@ -155,7 +156,8 @@ typedef struct {
     int32_t   place_y[KODE_WIDGETS_MAX];                      /**< A placed widget's top edge, glass pixels.  */
     int32_t   size_w[KODE_WIDGETS_MAX];                       /**< A placed widget's width; 0 for the room its content needs. */
     int32_t   size_h[KODE_WIDGETS_MAX];                       /**< A placed widget's height; 0 likewise.      */
-    press_t   press[KODE_WIDGETS_MAX];                       /**< Each button's press.         */
+    int32_t   value[KODE_WIDGETS_MAX];                        /**< A switch's 0 or 1; 0 for a widget with no value. */
+    press_t   press[KODE_WIDGETS_MAX];                     /**< Each button's press.         */
     kode_canvasbuf_t *buf[KODE_WIDGETS_MAX];                  /**< A canvas's or an image's pixels, from its request until its screen is left. */
     kode_look_mode_t  mode;                                  /**< How big the widgets on the glass are drawn. */
     kode_look_shape_t shape;                                 /**< What the text alone on the glass was read as. */
@@ -373,8 +375,61 @@ static kode_look_fit_t number_fit(const look_t *l, kode_look_mode_t mode, const 
 }
 
 /**
- * @brief A click on a button: a tap that did not travel is a tap.
- * @param e The event; its user data is the button's press_t.
+ * @brief Make switch @p i say its label and its state: on, a yellow toggle
+ *        with its dark knob at the right; off, a grey one with its knob at the left.
+ * @param s The screen; the switch is on the glass.
+ * @param i The switch's place.
+ */
+static void switch_say(const screen_t *s, uint32_t i)
+{
+    lv_obj_t *const name   = lv_obj_find_by_name(s->widget[i], "name");
+    lv_obj_t *const toggle = lv_obj_find_by_name(s->widget[i], "toggle");
+    lv_obj_t *const knob   = lv_obj_find_by_name(s->widget[i], "knob");
+
+    if ( NULL != name )
+    {
+        lv_label_set_text(name, s->text[i]);
+    }
+    if ( (NULL != toggle) && (NULL != knob) )
+    {
+        lv_color_t fill = KUI_COLOR_REST;
+        lv_color_t dot  = KUI_COLOR_TEXT_MUTED;
+        lv_align_t side = LV_ALIGN_LEFT_MID;
+
+        if ( 0 != s->value[i] )
+        {
+            fill = KUI_COLOR_LEVEL;
+            dot  = KUI_COLOR_ON_ACCENT;
+            side = LV_ALIGN_RIGHT_MID;
+        }
+        lv_obj_set_style_bg_color(toggle, fill, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(knob, dot, LV_PART_MAIN);
+        lv_obj_align(knob, side, 0, 0);
+    }
+}
+
+/**
+ * @brief A tap on switch @p i: flip it, keep the new state for the app, then send its signal.
+ * @param s The screen on the glass.
+ * @param i The switch's place.
+ */
+static void switch_flip(screen_t *s, uint32_t i)
+{
+    int32_t on = 1;
+
+    if ( 0 != s->value[i] )
+    {
+        on = 0;
+    }
+    s->value[i] = on;
+    kode_widget_value_changed(s->slot, s->gen, i, on);
+    switch_say(s, i);
+    (void)kode_event_push_node(KODE_EVENT_NODE_CHANGED, kode_node_make(s->slot, s->gen, i + 1U), on);
+}
+
+/**
+ * @brief A click on a button or a switch: a tap that did not travel is a tap.
+ * @param e The event; its user data is the widget's press_t.
  */
 static void button_cb(lv_event_t *e)
 {
@@ -402,10 +457,19 @@ static void button_cb(lv_event_t *e)
             if ( (NULL != s_glass) && (s_glass->shown == b->slot) && (NULL != s_glass->kept[b->slot])
                 && (kui_gesture_release(&b->gesture, at.x, at.y) == KUI_GESTURE_TAP) )
             {
-                const uint32_t gen = s_glass->kept[b->slot]->gen;
+                screen_t *const s   = s_glass->kept[b->slot];
+                const uint32_t  gen = s->gen;
 
-                kode_widget_tapped(b->slot, gen, b->place);
-                (void)kode_event_push_node(KODE_EVENT_NODE_PRESSED, kode_node_make(b->slot, gen, b->place + 1U), 0);
+                if ( (uint8_t)WIDGET_SWITCH == s->kind[b->place] )
+                {
+                    switch_flip(s, b->place);
+                }
+                else
+                {
+                    kode_widget_tapped(b->slot, gen, b->place);
+                    (void)kode_event_push_node(KODE_EVENT_NODE_PRESSED, kode_node_make(b->slot, gen, b->place + 1U),
+                                               0);
+                }
             }
             break;
         }
@@ -666,6 +730,81 @@ static void button_create(screen_t *s, uint32_t i)
 }
 
 /**
+ * @brief Put a switch on the glass as its mode draws it: alone, its label over
+ *        a big toggle; among few, a line with the toggle at its right; else a row.
+ *        A tap anywhere on it flips it.
+ * @param s The screen; s->body exists.
+ * @param i The switch's place.
+ */
+static void switch_create(screen_t *s, uint32_t i)
+{
+    const look_t *const l    = look();
+    kode_look_switch_t  w;
+    lv_obj_t           *box  = NULL;
+    lv_obj_t           *name = NULL;
+
+    kode_look_switch(s->mode, &w);
+    if ( w.stacked )
+    {
+        box  = kui_flex_create(s->body, LV_FLEX_FLOW_COLUMN, w.gap, 0U, LV_FLEX_ALIGN_START,
+                               LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        name = lv_label_create(box);
+        lv_obj_add_style(name, &l->sentence, LV_PART_MAIN);
+        lv_obj_set_style_text_font(name, &kui_font_display_40, LV_PART_MAIN);
+        lv_obj_set_width(name, lv_pct(100));
+    }
+    else
+    {
+        box = kui_flex_create(s->body, LV_FLEX_FLOW_ROW, (int32_t)KODE_LOOK_ROW_GAP, 0U,
+                              LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_height(box, w.h);
+        name = lv_label_create(box);
+        if ( w.row )
+        {
+            lv_obj_add_style(box, &l->row, LV_PART_MAIN);
+            lv_obj_set_style_pad_left(box, (int32_t)KODE_LOOK_ROW_PAD_H, LV_PART_MAIN);
+            lv_obj_set_style_pad_right(box, w.end, LV_PART_MAIN);
+        }
+        else
+        {
+            lv_obj_add_style(name, &l->few, LV_PART_MAIN);
+            lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
+        }
+        lv_obj_set_flex_grow(name, 1U);
+    }
+    lv_obj_set_width(box, lv_pct(100));
+    lv_obj_set_scrollable(box, false);
+    lv_obj_set_scroll_on_focus(box, false);
+    lv_obj_set_clickable(box, true);
+    lv_obj_set_name(name, "name");
+    lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
+
+    lv_obj_t *const toggle = lv_obj_create(box);
+    lv_obj_t *const knob   = lv_obj_create(toggle);
+
+    lv_obj_remove_style_all(toggle);
+    lv_obj_set_name(toggle, "toggle");
+    lv_obj_set_size(toggle, w.toggle_w, w.toggle_h);
+    lv_obj_set_style_radius(toggle, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(toggle, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(toggle, w.pad, LV_PART_MAIN);
+    lv_obj_set_clickable(toggle, false);
+    lv_obj_set_scrollable(toggle, false);
+
+    lv_obj_remove_style_all(knob);
+    lv_obj_set_name(knob, "knob");
+    lv_obj_set_size(knob, w.toggle_h - (2 * w.pad), w.toggle_h - (2 * w.pad));
+    lv_obj_set_style_radius(knob, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(knob, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_clickable(knob, false);
+
+    s->press[i].slot  = s->slot;
+    s->press[i].place = i;
+    (void)lv_obj_add_event_cb(box, &button_cb, LV_EVENT_ALL, &s->press[i]);
+    s->widget[i] = box;
+}
+
+/**
  * @brief Give widget @p i the colour kept for it, if it has one.
  *
  * Set on the default state, so the kit's held style still greys a button
@@ -873,6 +1012,10 @@ static void widget_say_in(screen_t *s, uint32_t i)
     {
         value_say(s->widget[i], s->unit_obj[i], s->mode, s->text[i], s->unit[i]);
     }
+    else if ( (uint8_t)WIDGET_SWITCH == s->kind[i] )
+    {
+        switch_say(s, i);
+    }
     else
     {
         /* a button keeps its label, a canvas its pixels */
@@ -923,6 +1066,11 @@ static void widget_stand(const screen_t *s, uint32_t i)
         {
             lv_obj_set_size(top, s->size_w[i], s->size_h[i]);
         }
+        else if ( (uint8_t)WIDGET_SWITCH == s->kind[i] )
+        {
+            /* a row holds its label at the left and its toggle at the right */
+            lv_obj_set_width(top, (int32_t)KODE_CANVAS_BODY_W);
+        }
         else if ( ((uint8_t)WIDGET_CANVAS != s->kind[i]) && ((uint8_t)WIDGET_IMAGE != s->kind[i]) )
         {
             lv_obj_set_width(top, LV_SIZE_CONTENT);
@@ -960,6 +1108,10 @@ static void widget_create(screen_t *s, uint32_t i)
     else if ( (uint8_t)WIDGET_BUTTON == s->kind[i] )
     {
         button_create(s, i);
+    }
+    else if ( (uint8_t)WIDGET_SWITCH == s->kind[i] )
+    {
+        switch_create(s, i);
     }
     else if ( ((uint8_t)WIDGET_CANVAS == s->kind[i]) || ((uint8_t)WIDGET_IMAGE == s->kind[i]) )
     {
@@ -1293,6 +1445,11 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
             {
                 s->unit[i][n] = r->text[from + n];
             }
+        }
+        s->value[i] = 0;
+        if ( ((uint8_t)WIDGET_SWITCH == kind) && (0 != r->num[0]) )
+        {
+            s->value[i] = 1;
         }
         s->kind[i]  = kind;
         s->color[i] = WIDGET_COLOR_KIT;
@@ -1999,6 +2156,36 @@ static void node_request(screen_t *s, KodeScreenReqEvt const *r)
 }
 
 /**
+ * @brief Apply a KODE_SCREEN_OP_VALUE_SET: give a widget with a value the one the app set.
+ *
+ * A switch takes 1 for any number but 0. Nothing is sent: the app knows what it set.
+ *
+ * @param s The kept screen.
+ * @param r The request: the widget's place in widget, the value in num[0].
+ */
+static void value_request(screen_t *s, KodeScreenReqEvt const *r)
+{
+    const uint32_t i = r->widget;
+
+    if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE)) && ((uint8_t)WIDGET_SWITCH == s->kind[i]) )
+    {
+        s->value[i] = 0;
+        if ( 0 != r->num[0] )
+        {
+            s->value[i] = 1;
+        }
+        if ( NULL != s->body )
+        {
+            widget_changed(s, i);
+        }
+    }
+    else
+    {
+        KLOG_W(TAG, "no widget %" PRIu32 " with a value to set; dropped", i);
+    }
+}
+
+/**
  * @brief Apply one request about a widget to its kept screen, and to its page once that is built.
  * @param s The kept screen at the request's slot; NULL for none.
  * @param r The request.
@@ -2033,6 +2220,14 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
                 widget_keep(s, r, (uint8_t)WIDGET_BUTTON);
                 break;
             }
+            case KODE_SCREEN_OP_SWITCH: {
+                widget_keep(s, r, (uint8_t)WIDGET_SWITCH);
+                break;
+            }
+            case KODE_SCREEN_OP_VALUE_SET: {
+                value_request(s, r);
+                break;
+            }
             case KODE_SCREEN_OP_CANVAS: {
                 canvas_keep(s, r, (uint8_t)WIDGET_CANVAS);
                 break;
@@ -2061,7 +2256,8 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
             }
             case KODE_SCREEN_OP_COLOR: {
                 if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE))
-                    && ((uint8_t)WIDGET_CANVAS != s->kind[i]) && ((uint8_t)WIDGET_IMAGE != s->kind[i]) )
+                    && ((uint8_t)WIDGET_CANVAS != s->kind[i]) && ((uint8_t)WIDGET_IMAGE != s->kind[i])
+                    && ((uint8_t)WIDGET_SWITCH != s->kind[i]) )
                 {
                     s->color[i] = (uint32_t)r->num[0] & KODE_TEXT_RGB_MASK;
                     if ( (NULL != s->body) && widget_live(s, i) )
@@ -2134,6 +2330,12 @@ static void change_apply(glass_t *g, const kode_frame_t *f, const kode_frame_cha
         else if ( KODE_NODE_PROP_COLOR == c->prop )
         {
             r.op     = KODE_SCREEN_OP_COLOR;
+            r.num[0] = c->a;
+            widget_request(s, &r);
+        }
+        else if ( KODE_NODE_PROP_VALUE == c->prop )
+        {
+            r.op     = KODE_SCREEN_OP_VALUE_SET;
             r.num[0] = c->a;
             widget_request(s, &r);
         }

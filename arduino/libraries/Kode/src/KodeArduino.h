@@ -243,6 +243,35 @@ public:
     }
 
     /**
+     * @brief kode_widget_set_value(): Set a widget's value: a switch's on (any number but 0) or off (0).
+     *
+     * The screen shows it as widget.setText() changes go, waiting for the
+     * frame when the app waits for frames. It sends no signal.
+     *
+     * @param value The value.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such widget", or "this widget has no value").
+     */
+    bool setValue(int32_t value) const
+    {
+        return kode_widget_set_value(handle, value);
+    }
+
+    /**
+     * @brief kode_widget_get_value(): A widget's value: a switch's 1 for on and 0 for off.
+     *
+     * It is the last of the app's widget.setValue() and a finger's change,
+     * whichever came last to the app.
+     *
+     * @return The value; 0 with Kode.error() saying why ("no such widget", or
+     *         "this widget has no value").
+     */
+    int32_t getValue(void) const
+    {
+        return kode_widget_get_value(handle);
+    }
+
+    /**
      * @brief kode_widget_set_text(): Change what a text widget says, or a value's number, printf style.
      *
      * The text is at most KODE_WIDGET_TEXT_MAX - 1 bytes, and a value's number
@@ -2900,6 +2929,27 @@ public:
     KodeWidget addButton(const char *label) const
     {
         return KodeWidget(kode_screen_add_button(label));
+    }
+
+    /**
+     * @brief kode_screen_add_switch(): Add a switch: its label and a toggle a tap turns on or off.
+     *
+     * Alone on its screen the label stands over a big toggle; with one or two
+     * other widgets the label is on the left and the toggle on the right; among
+     * more, and on a screen with a canvas or an image, it is a row. A tap
+     * anywhere on it flips it and sends KODE_EVENT_NODE_CHANGED with its new
+     * value, 1 for on and 0 for off; widget.getValue() reads it. The label
+     * does not change and the switch keeps the kit's colours.
+     *
+     * @param label At most KODE_WIDGET_TEXT_MAX - 1 bytes; copied.
+     * @param on    true to start on.
+     * @return The widget; 0 with Kode.error() saying why, also when the screen
+     *         already holds KODE_WIDGETS_MAX.
+     *         A KodeWidget here, which tests false for 0.
+     */
+    KodeWidget addSwitch(const char *label, bool on) const
+    {
+        return KodeWidget(kode_screen_add_switch(label, on));
     }
 
     /**

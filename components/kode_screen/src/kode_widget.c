@@ -41,6 +41,7 @@ _Static_assert(KODE_BUTTON_LABEL_MAX <= KODE_SCREEN_TEXT_MAX,
 #define KIND_CANVAS 3U  /**< A canvas.          */
 #define KIND_IMAGE  4U  /**< An image.          */
 #define KIND_GONE   5U  /**< Removed: the place stays, no handle names it. */
+#define KIND_SWITCH 6U  /**< A switch.          */
 
 /** @brief An answer: the ticket over one bit, set when the text was drawn or the frame came, clear when the text was dropped. */
 #define WAIT_ANSWER_BITS 1U
@@ -82,6 +83,7 @@ typedef struct {
     uint32_t placed;                                        /**< Bit n set: the widget at place n + 1 is placed by hand. */
     float    x[KODE_WIDGETS_MAX];                           /**< A placed widget's left edge, glass pixels. */
     float    y[KODE_WIDGETS_MAX];                           /**< A placed widget's top edge, glass pixels. */
+    int32_t  value[KODE_WIDGETS_MAX];                       /**< A switch's 0 or 1; guarded by s_conn_lock as well. */
     kode_listener_t conn[NODE_PLACES][SIGNALS];             /**< Each node's listener per signal, by place; NULL for none. */
 } kept_t;
 
@@ -131,10 +133,11 @@ static khal_mutex_t s_screen_lock;
 /**
  * @brief The connections' lock; made by the first call.
  *
- * Guards the kept screens' connections, the pointers of s_kept and their
- * generations, which are written under s_screen_lock as well. Held for a read
- * or a write and never across a request, so the listener task that looks a
- * connection up never waits behind a screen call.
+ * Guards the kept screens' connections and values, the pointers of s_kept
+ * and their generations, which are written under s_screen_lock as well. Held
+ * for a read or a write and never across a request, so neither the listener
+ * task that looks a connection up nor the Active Object that keeps a value a
+ * finger set ever waits behind a screen call.
  */
 static khal_mutex_t s_conn_lock;
 
@@ -357,7 +360,7 @@ static bool frame_hand(uint32_t wait)
 
 /**
  * @brief The change a property request makes, as a frame holds it.
- * @param s   The request: KODE_SCREEN_OP_SET, _COLOR or _NODE.
+ * @param s   The request: KODE_SCREEN_OP_SET, _COLOR, _NODE or _VALUE_SET.
  * @param gen The generation of the widget's screen.
  * @return The change; its text index is not set.
  */
@@ -375,6 +378,11 @@ static kode_frame_change_t frame_change(const send_t *s, uint32_t gen)
         c.prop = (uint32_t)s->num[0];
         c.a    = s->num[1];
         c.b    = s->num[2];
+    }
+    else if ( KODE_SCREEN_OP_VALUE_SET == s->op )
+    {
+        c.prop = KODE_NODE_PROP_VALUE;
+        c.a    = s->num[0];
     }
     else
     {
@@ -510,7 +518,7 @@ static bool frame_holds(void)
  * after the last wait) is noted and the frame handed over with it at once.
  * The caller holds s_screen_lock.
  *
- * @param s   The request: KODE_SCREEN_OP_SET, _COLOR or _NODE, already checked.
+ * @param s   The request: KODE_SCREEN_OP_SET, _COLOR, _NODE or _VALUE_SET, already checked.
  * @param gen The generation of the widget's screen.
  * @return true when posted or noted; false with the error set.
  */
@@ -923,12 +931,16 @@ static uint32_t screen_button_find(const kept_t *k, const char *label)
  * @param slot  Its slot.
  * @param kind  KIND_*.
  * @param text  A button's label, else "".
+ * @param value Its first value: a switch's 0 or 1; 0 for a widget with none.
  * @return The widget; the caller holds s_screen_lock and has checked there is room.
  */
-static kode_widget_t screen_widget_keep(kept_t *k, uint32_t slot, uint8_t kind, const char *text)
+static kode_widget_t screen_widget_keep(kept_t *k, uint32_t slot, uint8_t kind, const char *text, int32_t value)
 {
     const uint32_t place = k->count;
 
+    khal_mutex_lock(s_conn_lock);
+    k->value[place] = value;
+    khal_mutex_unlock(s_conn_lock);
     k->kind[place] = kind;
     (void)memset(k->label[place], 0, sizeof(k->label[place]));
     if ( (uint8_t)KIND_BUTTON == kind )
@@ -959,17 +971,18 @@ static bool screen_has_room(const kept_t *k)
 }
 
 /**
- * @brief Add a widget under the others of the screen being built: the one path text, value and button take.
+ * @brief Add a widget under the others of the screen being built: the one path every widget but a canvas and an image takes.
  * @param kind  KIND_*.
- * @param text  The widget's text, already checked to fit: a line, a number or a label.
- * @param unit  A value's unit, else NULL.
+ * @param add   The request: its op, its text already checked to fit (a line, a number, a label, or ""),
+ *              a value's unit or NULL, and its numbers; its slot and place are filled here.
+ * @param value The widget's first value, as get_value() answers it; 0 for a widget with none.
  * @return The widget; 0 with the error set.
  */
-static kode_widget_t screen_widget_add(uint8_t kind, const char *text, const char *unit)
+static kode_widget_t screen_widget_put(uint8_t kind, const send_t *add, int32_t value)
 {
-    static const uint8_t ops[] = { KODE_SCREEN_OP_TEXT, KODE_SCREEN_OP_VALUE, KODE_SCREEN_OP_BUTTON };
-    kode_widget_t         widget = 0U;
-    uint32_t              slot   = KODE_SLOT_NONE;
+    const char   *text   = add->text;
+    kode_widget_t widget = 0U;
+    uint32_t      slot   = KODE_SLOT_NONE;
 
     khal_mutex_lock(s_screen_lock);
     kept_t *const k = screen_built(&slot);
@@ -989,13 +1002,15 @@ static kode_widget_t screen_widget_add(uint8_t kind, const char *text, const cha
     else
     {
         const uint32_t place = k->count;
-        send_t         s     = { ops[kind], slot, place, { 0, 0, 0, 0 }, text, unit, NULL };
+        send_t         s     = *add;
 
+        s.slot   = slot;
+        s.widget = place;
         /* The button's word is ready before the Active Object can hear of it. */
         atomic_store(&s_taps[slot][place], (uint_least32_t)(k->gen << TAP_GEN_SHIFT));
         if ( screen_send(&s) )
         {
-            widget = screen_widget_keep(k, slot, kind, text);
+            widget = screen_widget_keep(k, slot, kind, text, value);
         }
         else
         {
@@ -1004,6 +1019,21 @@ static kode_widget_t screen_widget_add(uint8_t kind, const char *text, const cha
     }
     khal_mutex_unlock(s_screen_lock);
     return widget;
+}
+
+/**
+ * @brief Add a text, a value or a button under the others of the screen being built.
+ * @param kind  KIND_TEXT, KIND_VALUE or KIND_BUTTON.
+ * @param text  The widget's text, already checked to fit: a line, a number or a label.
+ * @param unit  A value's unit, else NULL.
+ * @return The widget; 0 with the error set.
+ */
+static kode_widget_t screen_widget_add(uint8_t kind, const char *text, const char *unit)
+{
+    static const uint8_t ops[] = { KODE_SCREEN_OP_TEXT, KODE_SCREEN_OP_VALUE, KODE_SCREEN_OP_BUTTON };
+    const send_t         add   = { ops[kind], 0U, 0U, { 0, 0, 0, 0 }, text, unit, NULL };
+
+    return screen_widget_put(kind, &add, 0);
 }
 
 kode_widget_t kode_screen_add_text(const char *text)
@@ -1056,6 +1086,31 @@ kode_widget_t kode_screen_add_value(const char *number, const char *unit)
     if ( ok )
     {
         widget = screen_widget_add((uint8_t)KIND_VALUE, number, u);
+    }
+    return widget;
+}
+
+kode_widget_t kode_screen_add_switch(const char *label, bool on)
+{
+    kode_widget_t widget = 0U;
+    bool          ok     = screen_enter("kode_screen_add_switch");
+
+    if ( ok && (NULL == label) )
+    {
+        kode_err_set("label is NULL");
+        ok = false;
+    }
+    if ( ok && (strlen(label) >= KODE_WIDGET_TEXT_MAX) )
+    {
+        too_long("label", KODE_WIDGET_TEXT_MAX);
+        ok = false;
+    }
+    if ( ok )
+    {
+        const int32_t value = (int32_t)on;
+        const send_t  add   = { KODE_SCREEN_OP_SWITCH, 0U, 0U, { value, 0, 0, 0 }, label, NULL, NULL };
+
+        widget = screen_widget_put((uint8_t)KIND_SWITCH, &add, value);
     }
     return widget;
 }
@@ -1182,7 +1237,7 @@ static kode_canvas_t screen_canvas_add(uint32_t w, uint32_t h)
 
             if ( screen_send(&s) )
             {
-                canvas = screen_widget_keep(k, slot, (uint8_t)KIND_CANVAS, "");
+                canvas = screen_widget_keep(k, slot, (uint8_t)KIND_CANVAS, "", 0);
             }
             else
             {
@@ -1247,7 +1302,7 @@ kode_widget_t kode_screen_image_add(const char *path, kode_png_t *png)
             png->rgba = NULL;
             if ( screen_send(&s) )
             {
-                image = screen_widget_keep(k, slot, (uint8_t)KIND_IMAGE, "");
+                image = screen_widget_keep(k, slot, (uint8_t)KIND_IMAGE, "", 0);
             }
             else
             {
@@ -1661,6 +1716,11 @@ static bool widget_set(kode_widget_t p, const char *text)
         kode_err_set("a button's label cannot change");
         ok = false;
     }
+    else if ( (uint8_t)KIND_SWITCH == k->kind[place - 1U] )
+    {
+        kode_err_set("a switch's label cannot change");
+        ok = false;
+    }
     else if ( (uint8_t)KIND_CANVAS == k->kind[place - 1U] )
     {
         kode_err_set("a canvas has no text");
@@ -1756,6 +1816,11 @@ bool kode_widget_set_color(kode_widget_t p, kode_color_t color)
             kode_err_set("an image has no colour of its own");
             ok = false;
         }
+        else if ( (uint8_t)KIND_SWITCH == k->kind[place - 1U] )
+        {
+            kode_err_set("a switch has no colour of its own");
+            ok = false;
+        }
         else
         {
             send_t s = { KODE_SCREEN_OP_COLOR, slot, place - 1U,
@@ -1826,6 +1891,122 @@ bool kode_widget_was_pressed(kode_widget_t w)
         khal_mutex_unlock(s_screen_lock);
     }
     return pressed;
+}
+
+void kode_widget_value_changed(uint32_t slot, uint32_t gen, uint32_t place, int32_t value)
+{
+    const uint32_t g = gen & KODE_WIDGET_GEN_MASK;
+
+    if ( (NULL != s_conn_lock) && (KODE_SCREENS_MAX > slot) && (KODE_WIDGETS_MAX > place) )
+    {
+        khal_mutex_lock(s_conn_lock);
+        kept_t *const k = s_kept[slot];
+
+        /* A finger on an older screen of the slot changes nothing kept now. */
+        if ( (NULL != k) && (g == k->gen) )
+        {
+            k->value[place] = value;
+        }
+        khal_mutex_unlock(s_conn_lock);
+    }
+}
+
+/**
+ * @brief Whether a widget has a value; the caller holds s_screen_lock.
+ * @param kind KIND_* of the widget.
+ * @return true for a switch.
+ */
+static bool kind_valued(uint8_t kind)
+{
+    return (uint8_t)KIND_SWITCH == kind;
+}
+
+/**
+ * @brief The value a widget is set to, as the screen shows it.
+ * @param kind  KIND_* of the widget, one with a value.
+ * @param value What the app asked for.
+ * @return A switch's 1 for any value but 0.
+ */
+static int32_t value_shown(uint8_t kind, int32_t value)
+{
+    int32_t v = value;
+
+    if ( ((uint8_t)KIND_SWITCH == kind) && (0 != value) )
+    {
+        v = 1;
+    }
+    return v;
+}
+
+bool kode_widget_set_value(kode_widget_t w, int32_t value)
+{
+    bool ok = screen_enter("kode_widget_set_value");
+
+    if ( ok )
+    {
+        uint32_t slot  = KODE_SLOT_NONE;
+        uint32_t place = 0U;
+
+        khal_mutex_lock(s_screen_lock);
+        kept_t *const k = widget_find(w, &slot, &place);
+
+        ok = (NULL != k);
+        if ( !ok )
+        {
+            /* widget_find() said why */
+        }
+        else if ( !kind_valued(k->kind[place - 1U]) )
+        {
+            kode_err_set("this widget has no value");
+            ok = false;
+        }
+        else
+        {
+            const int32_t v = value_shown(k->kind[place - 1U], value);
+            send_t        s = { KODE_SCREEN_OP_VALUE_SET, slot, place - 1U, { v, 0, 0, 0 }, "", NULL, NULL };
+
+            ok = change_send(&s, k->gen);
+            if ( ok )
+            {
+                khal_mutex_lock(s_conn_lock);
+                k->value[place - 1U] = v;
+                khal_mutex_unlock(s_conn_lock);
+            }
+        }
+        khal_mutex_unlock(s_screen_lock);
+    }
+    return ok;
+}
+
+int32_t kode_widget_get_value(kode_widget_t w)
+{
+    int32_t v = 0;
+
+    if ( screen_enter("kode_widget_get_value") )
+    {
+        uint32_t slot  = KODE_SLOT_NONE;
+        uint32_t place = 0U;
+
+        khal_mutex_lock(s_screen_lock);
+        const kept_t *const k = widget_find(w, &slot, &place);
+
+        if ( NULL == k )
+        {
+            /* widget_find() said why */
+        }
+        else if ( !kind_valued(k->kind[place - 1U]) )
+        {
+            kode_err_set("this widget has no value");
+        }
+        else
+        {
+            khal_mutex_lock(s_conn_lock);
+            v = k->value[place - 1U];
+            khal_mutex_unlock(s_conn_lock);
+        }
+        khal_mutex_unlock(s_screen_lock);
+    }
+    return v;
 }
 
 /**

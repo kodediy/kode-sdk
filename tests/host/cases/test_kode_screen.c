@@ -85,6 +85,25 @@ static kode_frame_t      s_frame;         /**< A copy of the last frame's change
 static uint32_t          s_frame_due;     /**< When the fake's last frame was due, us. */
 static bool              s_frame_once;    /**< The fake has answered a waiter: s_frame_due holds a time. */
 static _Atomic uint8_t   s_ops[OPS_LOG_MAX]; /**< Each request's op, by its number s_req_n, in a ring. */
+static uint8_t           s_wop[KODE_SCREENS_MAX][KODE_WIDGETS_MAX];  /**< The op that added each widget, as the fake was handed it. */
+static int32_t           s_wval[KODE_SCREENS_MAX][KODE_WIDGETS_MAX]; /**< Each widget's value, as the fake keeps it.            */
+
+/**
+ * @brief What the real table does when a finger flips a switch of the screen it
+ *        shows: the value kept on both sides, then node_changed.
+ */
+static void fake_switch_flip(uint32_t slot, uint32_t gen, uint32_t place)
+{
+    int32_t v = 1;
+
+    if ( 0 != s_wval[slot][place] )
+    {
+        v = 0;
+    }
+    s_wval[slot][place] = v;
+    kode_widget_value_changed(slot, gen, place, v);
+    (void)kode_event_push_node(KODE_EVENT_NODE_CHANGED, kode_node_make(slot, gen, place + 1U), v);
+}
 
 /**
  * @brief The fake's click on the button at @p place of the kept screen @p slot,
@@ -93,7 +112,12 @@ static _Atomic uint8_t   s_ops[OPS_LOG_MAX]; /**< Each request's op, by its numb
  */
 static void fake_click(uint32_t slot, uint32_t gen, uint32_t place)
 {
-    if ( atomic_load(&s_shown_slot) == slot )
+    if ( (atomic_load(&s_shown_slot) == slot) && (KODE_SCREENS_MAX > slot) && (KODE_WIDGETS_MAX > place)
+         && ((uint8_t)KODE_SCREEN_OP_SWITCH == s_wop[slot][place]) )
+    {
+        fake_switch_flip(slot, gen, place);
+    }
+    else if ( atomic_load(&s_shown_slot) == slot )
     {
         kode_widget_tapped(slot, gen, place);
         if ( (KODE_SCREENS_MAX > slot) && (KODE_WIDGETS_MAX > place)
@@ -221,6 +245,7 @@ static bool fake_event(QEvt const *e)
             atomic_store(&s_slot, (uint32_t)s_last.slot);
             atomic_store(&s_gen, (uint32_t)s_last.num[0]);
             atomic_store(&s_buttons[s_last.slot], 0U);
+            (void)memset(s_wop[s_last.slot], 0, sizeof(s_wop[s_last.slot]));
             fake_glass_turn((uint32_t)s_last.slot, (uint32_t)s_last.num[0]);
             kode_canvasbuf_retire(s_last.slot, left);
             atomic_store(&s_retired, true);
@@ -231,10 +256,20 @@ static bool fake_event(QEvt const *e)
             atomic_store(&s_slot, (uint32_t)s_last.slot);
             atomic_store(&s_gen, (uint32_t)s_last.num[0]);
             atomic_store(&s_buttons[s_last.slot], 0U);
+            (void)memset(s_wop[s_last.slot], 0, sizeof(s_wop[s_last.slot]));
         }
         else if ( (uint8_t)KODE_SCREEN_OP_SHOW == s_last.op )
         {
             fake_glass_turn((uint32_t)s_last.slot, s_slot_gen[s_last.slot]);
+        }
+        else if ( ((uint8_t)KODE_SCREEN_OP_SWITCH == s_last.op) && (KODE_WIDGETS_MAX > s_last.widget) )
+        {
+            s_wop[s_last.slot][s_last.widget]  = s_last.op;
+            s_wval[s_last.slot][s_last.widget] = s_last.num[0];
+        }
+        else if ( ((uint8_t)KODE_SCREEN_OP_VALUE_SET == s_last.op) && (KODE_WIDGETS_MAX > s_last.widget) )
+        {
+            s_wval[s_last.slot][s_last.widget] = s_last.num[0];
         }
         else if ( (uint8_t)KODE_SCREEN_OP_BUTTON == s_last.op )
         {
@@ -3780,6 +3815,7 @@ typedef struct {
     int      who;                        /**< Which listener function. */
     char     name[KODE_EVENT_NAME_MAX];  /**< The event's name.        */
     uint32_t node;                       /**< The node that sent it.   */
+    int32_t  value;                      /**< The signal's number.     */
 } sig_rec_t;
 
 static sig_rec_t         s_sig[SIG_MAX];  /**< What the listeners saw, in order.     */
@@ -3798,7 +3834,8 @@ static void sig_record(int who, const kode_event_t *e)
     {
         s_sig[i].who = who;
         (void)snprintf(s_sig[i].name, sizeof(s_sig[i].name), "%s", e->name);
-        s_sig[i].node = e->node;
+        s_sig[i].node  = e->node;
+        s_sig[i].value = e->value;
     }
     atomic_store(&s_sig_n, i + 1U);
     (void)xSemaphoreGive(s_sig_given);
@@ -4488,4 +4525,134 @@ TEST_CASE("two waits a refresh apart answer the refresh's time, and the first on
     fake_time_advance_us(KBSP_LCD_FRAME_US);
     TEST_ASSERT_FLOAT_WITHIN(FRAME_TOL_S, 1.0f / PANEL_HZ, frame_wait());
     TEST_ASSERT_FLOAT_WITHIN(FRAME_TOL_S, (float)KBSP_LCD_FRAME_US / US_PER_S, 1.0f / PANEL_HZ);
+}
+
+/* ---- A switch ------------------------------------------------------------------ */
+
+TEST_CASE("a switch posts its label and state, and a tap flips it with one node_changed", "[kode_screen]")
+{
+    signals_case();
+    const kode_screen_t s  = kode_screen_make("S");
+    const kode_widget_t sw = kode_screen_add_switch("Lamp", false);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, sw);
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_SWITCH, s_last.op);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_last.widget);
+    TEST_ASSERT_EQUAL_STRING("Lamp", s_last.text);
+    TEST_ASSERT_EQUAL_INT32(0, s_last.num[0]);
+    TEST_ASSERT_EQUAL_INT32(0, kode_widget_get_value(sw));
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+
+    TEST_ASSERT_TRUE(kode_screen_show(s));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_node_connect(sw, KODE_EVENT_NODE_CHANGED, &sig_a));
+    sig_settle();
+    atomic_store(&s_sig_n, 0U);
+
+    click(0U);
+    TEST_ASSERT_TRUE(sig_wait(1U));
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(1U, atomic_load(&s_sig_n));
+    TEST_ASSERT_EQUAL_STRING(KODE_EVENT_NODE_CHANGED, s_sig[0].name);
+    TEST_ASSERT_EQUAL_UINT32(sw, s_sig[0].node);
+    TEST_ASSERT_EQUAL_INT32(1, s_sig[0].value);
+    TEST_ASSERT_EQUAL_INT32(1, kode_widget_get_value(sw));
+
+    /* A second tap turns it off again. */
+    click(0U);
+    TEST_ASSERT_TRUE(sig_wait(1U));
+    TEST_ASSERT_EQUAL_INT32(0, s_sig[1].value);
+    TEST_ASSERT_EQUAL_INT32(0, kode_widget_get_value(sw));
+
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(s);
+}
+
+TEST_CASE("a switch set on by any number but 0 posts 1 and sends no signal", "[kode_screen]")
+{
+    signals_case();
+    const kode_widget_t sw = kode_screen_add_switch("Fan", true);
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_INT32(1, s_last.num[0]);
+    TEST_ASSERT_EQUAL_INT32(1, kode_widget_get_value(sw));
+    TEST_ASSERT_TRUE(kode_node_connect(sw, KODE_EVENT_NODE_CHANGED, &sig_a));
+
+    TEST_ASSERT_TRUE(kode_widget_set_value(sw, 0));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_VALUE_SET, s_last.op);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_last.widget);
+    TEST_ASSERT_EQUAL_INT32(0, s_last.num[0]);
+    TEST_ASSERT_EQUAL_INT32(0, kode_widget_get_value(sw));
+
+    TEST_ASSERT_TRUE(kode_widget_set_value(sw, 5));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_INT32(1, s_last.num[0]);
+    TEST_ASSERT_EQUAL_INT32(1, kode_widget_get_value(sw));
+
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(0U, atomic_load(&s_sig_n));
+}
+
+TEST_CASE("a switch's value waits for the frame like any property", "[kode_frame]")
+{
+    screens_case();
+    const kode_screen_t s  = kode_screen_make("S");
+    const kode_widget_t sw = kode_screen_add_switch("Lamp", false);
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    (void)frame_wait();
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_TRUE(kode_widget_set_value(sw, 1));
+    TEST_ASSERT_EQUAL_INT32(1, kode_widget_get_value(sw));
+    frame_quiet(before);
+    (void)frame_wait();
+    TEST_ASSERT_EQUAL_UINT32(1U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT32(sw, s_frame.change[0].node);
+    TEST_ASSERT_EQUAL_UINT32(KODE_NODE_PROP_VALUE, s_frame.change[0].prop);
+    TEST_ASSERT_EQUAL_INT32(1, s_frame.change[0].a);
+    screen_drop(s);
+}
+
+TEST_CASE("a switch refuses what it cannot be, and a widget with no value has none", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+    char                longer[LONG_TEXT_BYTES];
+
+    (void)memset(longer, 'a', sizeof(longer) - 1U);
+    longer[sizeof(longer) - 1U] = '\0';
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_switch(NULL, true));
+    TEST_ASSERT_EQUAL_STRING("label is NULL", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_switch(longer, true));
+    TEST_ASSERT_EQUAL_STRING("label is too long (127 bytes at most)", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+
+    const kode_widget_t sw = kode_screen_add_switch("Lamp", false);
+    const kode_widget_t t  = kode_screen_add_text("t");
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_FALSE(kode_widget_set_text(sw, "%s", "Fan"));
+    TEST_ASSERT_EQUAL_STRING("a switch's label cannot change", kode_error());
+    TEST_ASSERT_FALSE(kode_widget_set_color(sw, KODE_RED));
+    TEST_ASSERT_EQUAL_STRING("a switch has no colour of its own", kode_error());
+    TEST_ASSERT_FALSE(kode_widget_set_value(t, 1));
+    TEST_ASSERT_EQUAL_STRING("this widget has no value", kode_error());
+    TEST_ASSERT_EQUAL_INT32(0, kode_widget_get_value(t));
+    TEST_ASSERT_EQUAL_STRING("this widget has no value", kode_error());
+    TEST_ASSERT_FALSE(kode_widget_set_value(s, 1));
+    TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before + 2U, atomic_load(&s_req_n));
+
+    TEST_ASSERT_TRUE(kode_node_remove(sw));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_INT32(0, kode_widget_get_value(sw));
+    TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
+    screen_drop(s);
 }

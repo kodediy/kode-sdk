@@ -506,3 +506,37 @@ uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick)
     }
     return ticks;
 }
+
+void kode_look_switch(kode_look_mode_t mode, kode_look_switch_t *out)
+{
+    out->gap     = 0;
+    out->end     = 0;
+    out->stacked = false;
+    out->row     = false;
+    if ( KODE_LOOK_ONE == mode )
+    {
+        out->toggle_w = KODE_LOOK_SWITCH_ONE_W;
+        out->toggle_h = KODE_LOOK_SWITCH_ONE_H;
+        out->pad      = KODE_LOOK_SWITCH_ONE_PAD;
+        out->gap      = KODE_LOOK_SWITCH_ONE_GAP;
+        out->stacked  = true;
+        out->h        = KODE_LOOK_SWITCH_ONE_LABEL_H + KODE_LOOK_SWITCH_ONE_GAP + KODE_LOOK_SWITCH_ONE_H;
+    }
+    else if ( KODE_LOOK_FEW == mode )
+    {
+        out->toggle_w = KODE_LOOK_SWITCH_FEW_W;
+        out->toggle_h = KODE_LOOK_SWITCH_FEW_H;
+        out->pad      = KODE_LOOK_SWITCH_FEW_PAD;
+        out->h        = KODE_LOOK_SWITCH_FEW_H;
+    }
+    else
+    {
+        /* rows, a screen with a canvas or an image, and a placed switch */
+        out->toggle_w = KODE_LOOK_SWITCH_ROW_W;
+        out->toggle_h = KODE_LOOK_SWITCH_ROW_H;
+        out->pad      = KODE_LOOK_SWITCH_ROW_PAD;
+        out->end      = KODE_LOOK_SWITCH_ROW_END;
+        out->row      = true;
+        out->h        = KODE_LOOK_LINE_ROW_H;
+    }
+}

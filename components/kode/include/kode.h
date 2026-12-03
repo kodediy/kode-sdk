@@ -277,7 +277,9 @@ kode_buttons_t kode_button_read_all(void);
  * node_pressed, node_changed, node_selected, screen_shown and screen_hidden:
  * a node of a kept screen sent a signal; the node is the event's node, the
  * value the signal's number (0 for a press, a shown and a hidden screen). A
- * tap on a button is node_pressed; a screen put on the glass in place of
+ * tap on a button is node_pressed; a finger that flips a switch is
+ * node_changed with its new 0 or 1; a value the app sets sends nothing. A
+ * screen put on the glass in place of
  * another sends screen_hidden for the one it covers, then screen_shown.
  * A listener of the event hears every node's; kode_node_connect() hears one
  * node's, after the event's listeners, and takes no place of the
@@ -3290,6 +3292,48 @@ kode_widget_t kode_screen_add_value(const char *number, const char *unit);
  *         already holds KODE_WIDGETS_MAX.
  */
 kode_widget_t kode_screen_add_button(const char *label);
+
+/**
+ * @brief Add a switch: its label and a toggle a tap turns on or off.
+ *
+ * Alone on its screen the label stands over a big toggle; with one or two
+ * other widgets the label is on the left and the toggle on the right; among
+ * more, and on a screen with a canvas or an image, it is a row. A tap
+ * anywhere on it flips it and sends KODE_EVENT_NODE_CHANGED with its new
+ * value, 1 for on and 0 for off; kode_widget_get_value() reads it. The label
+ * does not change and the switch keeps the kit's colours.
+ *
+ * @param label At most KODE_WIDGET_TEXT_MAX - 1 bytes; copied.
+ * @param on    true to start on.
+ * @return The widget; 0 with kode_error() saying why, also when the screen
+ *         already holds KODE_WIDGETS_MAX.
+ */
+kode_widget_t kode_screen_add_switch(const char *label, bool on);
+
+/**
+ * @brief Set a widget's value: a switch's on (any number but 0) or off (0).
+ *
+ * The screen shows it as kode_widget_set_text() changes go, waiting for the
+ * frame when the app waits for frames. It sends no signal.
+ *
+ * @param w     A switch of a kept screen.
+ * @param value The value.
+ * @return true when the change is on its way; false with kode_error() saying
+ *         why ("no such widget", or "this widget has no value").
+ */
+bool kode_widget_set_value(kode_widget_t w, int32_t value);
+
+/**
+ * @brief A widget's value: a switch's 1 for on and 0 for off.
+ *
+ * It is the last of the app's kode_widget_set_value() and a finger's change,
+ * whichever came last to the app.
+ *
+ * @param w A switch of a kept screen.
+ * @return The value; 0 with kode_error() saying why ("no such widget", or
+ *         "this widget has no value").
+ */
+int32_t kode_widget_get_value(kode_widget_t w);
 
 /**
  * @brief Change what a text widget says, or a value's number, printf style.

@@ -7774,6 +7774,9 @@ typedef struct {
                                    *   the frame's time: a ticket over a slot, as
                                    *   KODE_SCREEN_OP_DRAW_TEXT's, or a slot past the
                                    *   callers' when nobody waits.                      */
+#define KODE_SCREEN_OP_SWITCH 16U /**< A switch at @c widget: @c text is its label, @c num[0] 1 for on. */
+#define KODE_SCREEN_OP_VALUE_SET 17U /**< Widget @c widget's value is @c num[0], as the app's side
+                                   *   checked it: a switch's 0 or 1.                   */
 
 /** @brief Which property a KODE_SCREEN_OP_NODE changes. */
 #define KODE_NODE_PROP_VISIBLE 1U /**< @c num[1] is 1 to show the node, 0 to hide it.  */
@@ -7783,6 +7786,7 @@ typedef struct {
 #define KODE_NODE_PROP_SIZE    5U /**< Size a placed widget: @c num[1] is width, @c num[2] height, glass pixels. */
 #define KODE_NODE_PROP_TEXT    6U /**< A frame's change only: the node says the change's text (KODE_SCREEN_OP_SET). */
 #define KODE_NODE_PROP_COLOR   7U /**< A frame's change only: the node is painted the change's first value (KODE_SCREEN_OP_COLOR). */
+#define KODE_NODE_PROP_VALUE   8U /**< A frame's change only: the node's value is the change's first value (KODE_SCREEN_OP_VALUE_SET). */
 
 /** @brief A frame's changes: a block of PSRAM the screen's two halves agree on (kode_screen_priv.h). */
 struct kode_frame;

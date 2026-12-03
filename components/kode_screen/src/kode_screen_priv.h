@@ -141,6 +141,21 @@ extern const kode_screen_ops_t kode_screen_ops;
 void kode_widget_tapped(uint32_t slot, uint32_t gen, uint32_t place);
 
 /**
+ * @brief Keep the value a finger gave the widget at @p place of the kept screen @p slot, @p gen.
+ *
+ * Called by the screen's half on the Active Object's thread, before it sends
+ * the widget's signal, so the app reads the value its listener hears of.
+ * Takes only the connections' lock, which no caller holds across a request.
+ * A value for an older screen of the slot is dropped.
+ *
+ * @param slot  The kept screen.
+ * @param gen   The screen's generation, as the screen request carried it.
+ * @param place The widget's place on the screen, from 0.
+ * @param value Its value: a switch's 0 or 1.
+ */
+void kode_widget_value_changed(uint32_t slot, uint32_t gen, uint32_t place, int32_t value);
+
+/**
  * @brief The screen being built: the one every add goes to.
  *
  * Called with kode_widget.c's screen lock held. Before any screen was made,

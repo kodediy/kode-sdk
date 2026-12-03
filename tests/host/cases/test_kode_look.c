@@ -572,3 +572,44 @@ TEST_CASE("the grid runs on across the clock's wrap", "[kode_look]")
     TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last + WORK_US, true, PERIOD_US));
     TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last, true, PERIOD_US));
 }
+
+/* ---- The new widgets' room in each mode ---------------------------------------- */
+
+TEST_CASE("a switch is a label over a big toggle alone, a line among few and a row among many", "[kode_look]")
+{
+    kode_look_switch_t sw;
+
+    kode_look_switch(KODE_LOOK_ONE, &sw);
+    TEST_ASSERT_EQUAL_INT32(177, sw.h);
+    TEST_ASSERT_EQUAL_INT32(176, sw.toggle_w);
+    TEST_ASSERT_EQUAL_INT32(96, sw.toggle_h);
+    TEST_ASSERT_EQUAL_INT32(8, sw.pad);
+    TEST_ASSERT_EQUAL_INT32(32, sw.gap);
+    TEST_ASSERT_TRUE(sw.stacked);
+    TEST_ASSERT_FALSE(sw.row);
+
+    kode_look_switch(KODE_LOOK_FEW, &sw);
+    TEST_ASSERT_EQUAL_INT32(64, sw.h);
+    TEST_ASSERT_EQUAL_INT32(112, sw.toggle_w);
+    TEST_ASSERT_EQUAL_INT32(64, sw.toggle_h);
+    TEST_ASSERT_EQUAL_INT32(6, sw.pad);
+    TEST_ASSERT_FALSE(sw.stacked);
+    TEST_ASSERT_FALSE(sw.row);
+
+    kode_look_switch(KODE_LOOK_MANY, &sw);
+    TEST_ASSERT_EQUAL_INT32(56, sw.h);
+    TEST_ASSERT_EQUAL_INT32(76, sw.toggle_w);
+    TEST_ASSERT_EQUAL_INT32(44, sw.toggle_h);
+    TEST_ASSERT_EQUAL_INT32(4, sw.pad);
+    TEST_ASSERT_EQUAL_INT32(6, sw.end);
+    TEST_ASSERT_TRUE(sw.row);
+
+    /* A screen with a canvas draws it as a row, as a placed one is. */
+    kode_look_switch_t plain;
+
+    kode_look_switch(KODE_LOOK_PLAIN, &plain);
+    TEST_ASSERT_EQUAL_INT32(sw.h, plain.h);
+    TEST_ASSERT_EQUAL_INT32(sw.toggle_w, plain.toggle_w);
+    TEST_ASSERT_EQUAL_INT32(sw.pad, plain.pad);
+    TEST_ASSERT_TRUE(plain.row);
+}
