@@ -2069,6 +2069,9 @@ enum KodeSignals {
                                  *   change the screen (KodeScreenReqEvt).    */
     KODE_SCREEN_TICK_SIG,       /**< The standard layer's AO private one-shot
                                  *   QTimeEvt: the screen's render pass.     */
+    KODE_SCREEN_FRAME_SIG,      /**< The standard layer's AO private one-shot
+                                 *   QTimeEvt: a frame is due to the callers
+                                 *   waiting for one.                        */
     KODE_TOUCH_LISTEN_SIG,      /**< The standard layer's AO (direct post, from
                                  *   kode_standard_ao_touch_listen()):
                                  *   subscribe to the finger and turn it into
@@ -7766,6 +7769,11 @@ typedef struct {
 #define KODE_SCREEN_OP_NODE   14U /**< A property of the node at @c widget (its place, from 0):
                                    *   @c num[0] is the KODE_NODE_PROP_*, @c num[1] and
                                    *   @c num[2] its values.                            */
+#define KODE_SCREEN_OP_FRAME  15U /**< A frame: the changes in @c frame, applied in order,
+                                   *   then @c num[3] answered after the render pass with
+                                   *   the frame's time: a ticket over a slot, as
+                                   *   KODE_SCREEN_OP_DRAW_TEXT's, or a slot past the
+                                   *   callers' when nobody waits.                      */
 
 /** @brief Which property a KODE_SCREEN_OP_NODE changes. */
 #define KODE_NODE_PROP_VISIBLE 1U /**< @c num[1] is 1 to show the node, 0 to hide it.  */
@@ -7773,6 +7781,11 @@ typedef struct {
 #define KODE_NODE_PROP_REMOVE  3U /**< Take the node off its screen for good.          */
 #define KODE_NODE_PROP_POSITION 4U /**< Place the widget: @c num[1] is x, @c num[2] is y, glass pixels. */
 #define KODE_NODE_PROP_SIZE    5U /**< Size a placed widget: @c num[1] is width, @c num[2] height, glass pixels. */
+#define KODE_NODE_PROP_TEXT    6U /**< A frame's change only: the node says the change's text (KODE_SCREEN_OP_SET). */
+#define KODE_NODE_PROP_COLOR   7U /**< A frame's change only: the node is painted the change's first value (KODE_SCREEN_OP_COLOR). */
+
+/** @brief A frame's changes: a block of PSRAM the screen's two halves agree on (kode_screen_priv.h). */
+struct kode_frame;
 
 /**
  * @brief One change to the standard layer's screen (KODE_SCREEN_REQ_SIG).
@@ -7789,6 +7802,8 @@ typedef struct {
     uint32_t widget;                            /**< Which widget.           */
     char     text[KODE_SCREEN_TEXT_MAX];        /**< Its text, NUL-ended.    */
     int32_t  num[KODE_SCREEN_REQ_NUMS];         /**< The op's numbers.       */
+    struct kode_frame *frame;                   /**< KODE_SCREEN_OP_FRAME: its changes, which the
+                                                 *   screen frees; NULL for none and every other op. */
 } KodeScreenReqEvt;
 
 /** @brief One line of console input (CONSOLE_LINE_SIG): published by AO_Log

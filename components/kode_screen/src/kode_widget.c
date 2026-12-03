@@ -17,6 +17,7 @@
 #include "khal_sync.h"
 #include "khal_system.h"
 #include "khal_time.h"
+#include "kbsp_board.h"
 #include "kode_screen_priv.h"
 #include "kqp.h"
 
@@ -40,17 +41,16 @@ _Static_assert(KODE_BUTTON_LABEL_MAX <= KODE_SCREEN_TEXT_MAX,
 #define KIND_IMAGE  4U  /**< An image.          */
 #define KIND_GONE   5U  /**< Removed: the place stays, no handle names it. */
 
-/** @brief People waiting at once for a text to be drawn; each has a semaphore of its own. */
-#define TEXT_SLOTS 4U
+/** @brief An answer: the ticket over one bit, set when the text was drawn or the frame came, clear when the text was dropped. */
+#define WAIT_ANSWER_BITS 1U
+#define WAIT_ANSWER_DONE 1U
 
-/** @brief A text answer: the ticket over one bit, set when the text was drawn and clear when it was dropped. */
-#define TEXT_ANSWER_BITS  1U
-#define TEXT_ANSWER_DRAWN 1U
+/** @brief The wait word: a ticket of 23 bits over the slot, so it stays positive. */
+#define WAIT_SLOT_BITS   8U
+#define WAIT_TICKET_MASK 0x007FFFFFU
 
-/** @brief The text wait word: a ticket of 23 bits over the slot, so it stays positive. */
-#define TEXT_SLOT_BITS   8U
-#define TEXT_SLOT_MASK   0xFFU
-#define TEXT_TICKET_MASK 0x007FFFFFU
+_Static_assert(KODE_WAIT_SLOT_MASK == (((uint32_t)1U << WAIT_SLOT_BITS) - 1U), "the slot is the word's low byte");
+_Static_assert(KODE_WAIT_SLOTS < KODE_WAIT_NONE, "no caller has the slot of nobody");
 
 /** @brief Bits under the generation in a tap word. */
 #define TAP_GEN_SHIFT 8U
@@ -97,6 +97,7 @@ typedef struct {
     int32_t     num[KODE_SCREEN_REQ_NUMS];  /**< The request's numbers.  */
     const char *text;   /**< Its text.                    */
     const char *unit;   /**< Sent after the text's NUL, or NULL. */
+    kode_frame_t *frame; /**< KODE_SCREEN_OP_FRAME's changes, or NULL; the screen's once posted. */
 } send_t;
 
 /** @brief The kept screens by slot, each from khal_alloc_psram(); NULL for a free slot. Guarded by s_screen_lock. */
@@ -114,8 +115,8 @@ static uint32_t s_gen_last;
 /** @brief A screen was made: an add no longer makes the first one. Guarded by s_screen_lock. */
 static bool s_made;
 
-/** @brief The last text ticket given out; guarded by s_screen_lock. */
-static uint32_t s_text_ticket;
+/** @brief The last wait ticket given out, a text's or a frame's; guarded by s_screen_lock. */
+static uint32_t s_wait_ticket;
 
 /** @brief KODE_SCREENS_MAX rows of tap words from khal_alloc_psram(), taken by the first call. */
 static tap_row_t *s_taps;
@@ -136,14 +137,32 @@ static khal_mutex_t s_screen_lock;
  */
 static khal_mutex_t s_conn_lock;
 
-/** @brief Each slot's semaphore, given when its text is drawn; made by the first call. */
-static khal_sem_t s_text_sem[TEXT_SLOTS];
+/** @brief Each slot's semaphore, given when its text is drawn or its frame comes; made by the first call. */
+static khal_sem_t s_wait_sem[KODE_WAIT_SLOTS];
 
 /** @brief The slot is some call's. */
-static atomic_bool s_text_busy[TEXT_SLOTS];
+static atomic_bool s_wait_busy[KODE_WAIT_SLOTS];
 
-/** @brief The screen's last answer for the slot: the ticket over a drawn bit. */
-static atomic_uint_least32_t s_text_done[TEXT_SLOTS];
+/** @brief The screen's last answer for the slot: the ticket over a done bit. */
+static atomic_uint_least32_t s_wait_done[KODE_WAIT_SLOTS];
+
+/** @brief The time of the frame the screen last answered the slot with, us; written before the answer. */
+static atomic_uint_least32_t s_wait_at[KODE_WAIT_SLOTS];
+
+/** @brief The app has waited for a frame: its property changes are noted in s_frame. Set under s_screen_lock. */
+static atomic_bool s_frames;
+
+/** @brief The changes noted since the last hand-over, from khal_alloc_psram(); NULL for none. Guarded by s_screen_lock. */
+static kode_frame_t *s_frame;
+
+/** @brief khal_time_ms() when the first change of s_frame was noted; guarded by s_screen_lock. */
+static uint32_t s_frame_since;
+
+/** @brief The time of the frame the last wait returned for, us; guarded by s_screen_lock. */
+static uint32_t s_frame_at;
+
+/** @brief s_frame_at holds a frame: a wait has returned since the first. Guarded by s_screen_lock. */
+static bool s_frame_known;
 
 /**
  * @brief Make the lock, take the screen's memory and attach it: what the first call runs.
@@ -171,13 +190,13 @@ static bool screen_start(void)
             ok = false;
         }
     }
-    for ( uint32_t i = 0U; ok && (TEXT_SLOTS > i); i++ )
+    for ( uint32_t i = 0U; ok && (KODE_WAIT_SLOTS > i); i++ )
     {
-        if ( NULL == s_text_sem[i] )
+        if ( NULL == s_wait_sem[i] )
         {
-            s_text_sem[i] = khal_sem_create();
+            s_wait_sem[i] = khal_sem_create();
         }
-        if ( NULL == s_text_sem[i] )
+        if ( NULL == s_wait_sem[i] )
         {
             kode_err_set("no memory for the screen lock");
             ok = false;
@@ -206,8 +225,11 @@ static bool screen_start(void)
     return ok;
 }
 
+static void frame_due(void);
+
 /**
- * @brief The prologue of a public call: kode_enter(), then the screen attached.
+ * @brief The prologue of a public call: kode_enter(), the screen attached, then
+ *        the changes noted too long ago handed over.
  * @param name The public name of the call.
  * @return true when the call may go on; false with the error set.
  */
@@ -219,6 +241,10 @@ static bool screen_enter(const char *name)
     if ( ok )
     {
         ok = khal_once_try(&once, &screen_start);
+    }
+    if ( ok )
+    {
+        frame_due();
     }
     return ok;
 }
@@ -264,6 +290,7 @@ static bool screen_send_attempt(void *ctx)
         e->op     = s->op;
         e->slot   = (uint8_t)s->slot;
         e->widget  = s->widget;
+        e->frame  = s->frame;
         posted   = kode_standard_ao_screen_post(&e->super);
     }
     return posted;
@@ -283,6 +310,212 @@ static bool screen_send(send_t *s)
         kode_err_set("the screen is busy");
     }
     return posted;
+}
+
+/* ---- A frame's changes ---- */
+
+/** @brief Microseconds in a second: what turns a frame's time into the seconds a wait answers. */
+#define FRAME_US_PER_S 1000000.0f
+
+/**
+ * @brief Hand the changes noted to the screen as one frame; the caller holds s_screen_lock.
+ *
+ * Posted with s_screen_lock held, as every request is, so frames reach the
+ * screen in the order their changes were noted.
+ *
+ * @param wait The waiter's word: a ticket over its slot, or KODE_WAIT_NONE.
+ * @return true when posted, the changes the screen's; false with them still noted.
+ */
+static bool frame_hand(uint32_t wait)
+{
+    send_t     s      = { KODE_SCREEN_OP_FRAME, 0U, 0U, { 0, 0, 0, (int32_t)wait }, "", NULL, s_frame };
+    const bool posted = kode_retry(&screen_send_attempt, &s, KODE_SCREEN_BUSY_MS);
+
+    if ( posted )
+    {
+        s_frame = NULL;
+    }
+    return posted;
+}
+
+/**
+ * @brief Hand over changes that have waited KODE_FRAME_HOLD_MS for a frame: what every screen call does first.
+ *
+ * A change a task that never waits made, a listener's, reaches the glass so.
+ */
+static void frame_due(void)
+{
+    if ( atomic_load(&s_frames) )
+    {
+        khal_mutex_lock(s_screen_lock);
+        if ( (NULL != s_frame) && ((khal_time_ms() - s_frame_since) >= KODE_FRAME_HOLD_MS) )
+        {
+            /* Refused, they stay noted, and the next call tries again. */
+            (void)frame_hand(KODE_WAIT_NONE);
+        }
+        khal_mutex_unlock(s_screen_lock);
+    }
+}
+
+/**
+ * @brief The change a property request makes, as a frame holds it.
+ * @param s   The request: KODE_SCREEN_OP_SET, _COLOR or _NODE.
+ * @param gen The generation of the widget's screen.
+ * @return The change; its text index is not set.
+ */
+static kode_frame_change_t frame_change(const send_t *s, uint32_t gen)
+{
+    kode_frame_change_t c = { kode_node_make(s->slot, gen, s->widget + 1U), KODE_NODE_PROP_TEXT, 0, 0, 0U };
+
+    if ( KODE_SCREEN_OP_COLOR == s->op )
+    {
+        c.prop = KODE_NODE_PROP_COLOR;
+        c.a    = s->num[0];
+    }
+    else if ( KODE_SCREEN_OP_NODE == s->op )
+    {
+        c.prop = (uint32_t)s->num[0];
+        c.a    = s->num[1];
+        c.b    = s->num[2];
+    }
+    else
+    {
+        /* KODE_SCREEN_OP_SET: a text */
+    }
+    return c;
+}
+
+/**
+ * @brief Where a frame holds a change of @p node's @p prop.
+ * @param f    The frame.
+ * @param node The widget.
+ * @param prop KODE_NODE_PROP_*.
+ * @return Its index; KODE_FRAME_CHANGES_MAX when the frame holds none.
+ */
+static uint32_t frame_find(const kode_frame_t *f, uint32_t node, uint32_t prop)
+{
+    uint32_t found = KODE_FRAME_CHANGES_MAX;
+
+    for ( uint32_t i = 0U; (i < f->count) && (KODE_FRAME_CHANGES_MAX == found); i++ )
+    {
+        if ( (node == f->change[i].node) && (prop == f->change[i].prop) )
+        {
+            found = i;
+        }
+    }
+    return found;
+}
+
+/**
+ * @brief Whether a change that is new to the frame finds room in it.
+ * @param f    The frame.
+ * @param text The change is a text.
+ * @return true when it has room for one more change, and a text when it is one.
+ */
+static bool frame_room(const kode_frame_t *f, bool text)
+{
+    return (KODE_FRAME_CHANGES_MAX > f->count) && ((!text) || (KODE_FRAME_TEXTS_MAX > f->texts));
+}
+
+/**
+ * @brief Note a property change in the frame; the caller holds s_screen_lock.
+ *
+ * A change of a property the frame holds already takes its place. A frame
+ * with no room for a new one is handed over first; with no memory for a
+ * frame the change is posted by itself.
+ *
+ * @param s   The request, already checked to fit.
+ * @param gen The generation of the widget's screen.
+ * @return true when noted or posted; false with the error set.
+ */
+static bool frame_note(send_t *s, uint32_t gen)
+{
+    kode_frame_change_t c    = frame_change(s, gen);
+    const bool          text = (KODE_NODE_PROP_TEXT == c.prop);
+    uint32_t            i    = KODE_FRAME_CHANGES_MAX;
+    bool                ok   = true;
+
+    if ( NULL != s_frame )
+    {
+        i = frame_find(s_frame, c.node, c.prop);
+        if ( (KODE_FRAME_CHANGES_MAX == i) && !frame_room(s_frame, text) )
+        {
+            ok = frame_hand(KODE_WAIT_NONE);
+            if ( !ok )
+            {
+                kode_err_set("the screen is busy");
+            }
+        }
+    }
+    if ( ok && (NULL == s_frame) )
+    {
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a frame */
+        s_frame = (kode_frame_t *)khal_alloc_psram(sizeof(void *), sizeof(kode_frame_t));
+        if ( NULL != s_frame )
+        {
+            /* Zeroed: no change yet. */
+            s_frame_since = khal_time_ms();
+        }
+    }
+    if ( !ok )
+    {
+        /* the error is set */
+    }
+    else if ( NULL == s_frame )
+    {
+        /* No memory for a frame: this change goes by itself. */
+        ok = screen_send(s);
+    }
+    else
+    {
+        if ( KODE_FRAME_CHANGES_MAX == i )
+        {
+            i = s_frame->count;
+            s_frame->count++;
+            if ( text )
+            {
+                c.text = s_frame->texts;
+                s_frame->texts++;
+            }
+        }
+        else
+        {
+            c.text = s_frame->change[i].text;
+        }
+        s_frame->change[i] = c;
+        if ( text )
+        {
+            const size_t n = strlen(s->text);
+
+            (void)memcpy(s_frame->text[c.text], s->text, n);
+            s_frame->text[c.text][n] = '\0';
+        }
+    }
+    return ok;
+}
+
+/**
+ * @brief Send a property change: posted by itself, or noted in the frame once the app has waited for one.
+ *
+ * The caller holds s_screen_lock.
+ *
+ * @param s   The request: KODE_SCREEN_OP_SET, _COLOR or _NODE, already checked.
+ * @param gen The generation of the widget's screen.
+ * @return true when posted or noted; false with the error set.
+ */
+static bool change_send(send_t *s, uint32_t gen)
+{
+    bool ok;
+
+    if ( atomic_load(&s_frames) )
+    {
+        ok = frame_note(s, gen);
+    }
+    else
+    {
+        ok = screen_send(s);
+    }
+    return ok;
 }
 
 /**
@@ -411,7 +644,7 @@ static bool screen_renew(const char *t)
     if ( ok )
     {
         const uint32_t gen = gen_next();
-        send_t         s   = { KODE_SCREEN_OP_NEW, slot, 0U, { (int32_t)gen, 0, 0, 0 }, t, NULL };
+        send_t         s   = { KODE_SCREEN_OP_NEW, slot, 0U, { (int32_t)gen, 0, 0, 0 }, t, NULL, NULL };
 
         ok = screen_send(&s);
         if ( ok )
@@ -460,7 +693,7 @@ kode_screen_t kode_screen_make(const char *title)
         if ( NULL != k )
         {
             const uint32_t gen = gen_next();
-            send_t         s   = { KODE_SCREEN_OP_MAKE, slot, 0U, { (int32_t)gen, 0, 0, 0 }, t, NULL };
+            send_t         s   = { KODE_SCREEN_OP_MAKE, slot, 0U, { (int32_t)gen, 0, 0, 0 }, t, NULL, NULL };
 
             if ( screen_send(&s) )
             {
@@ -533,7 +766,7 @@ bool kode_screen_show(kode_screen_t s)
         ok = (NULL != screen_named(s, &slot));
         if ( ok )
         {
-            send_t show = { KODE_SCREEN_OP_SHOW, slot, 0U, { 0, 0, 0, 0 }, "", NULL };
+            send_t show = { KODE_SCREEN_OP_SHOW, slot, 0U, { 0, 0, 0, 0 }, "", NULL, NULL };
 
             ok = screen_send(&show);
             if ( ok )
@@ -569,7 +802,7 @@ bool kode_screen_remove(kode_screen_t s)
         }
         else
         {
-            send_t gone = { KODE_SCREEN_OP_REMOVE, slot, 0U, { 0, 0, 0, 0 }, "", NULL };
+            send_t gone = { KODE_SCREEN_OP_REMOVE, slot, 0U, { 0, 0, 0, 0 }, "", NULL, NULL };
 
             ok = screen_send(&gone);
             if ( ok )
@@ -639,7 +872,7 @@ bool kode_screen_compass(const char *line, uint32_t pct)
 
     if ( ok )
     {
-        send_t s = { KODE_SCREEN_OP_COMPASS, 0U, 0U, { (int32_t)pct, 0, 0, 0 }, line, NULL };
+        send_t s = { KODE_SCREEN_OP_COMPASS, 0U, 0U, { (int32_t)pct, 0, 0, 0 }, line, NULL, NULL };
 
         khal_mutex_lock(s_screen_lock);
         ok = screen_send(&s);
@@ -740,7 +973,7 @@ static kode_widget_t screen_widget_add(uint8_t kind, const char *text, const cha
     else
     {
         const uint32_t place = k->count;
-        send_t         s     = { ops[kind], slot, place, { 0, 0, 0, 0 }, text, unit };
+        send_t         s     = { ops[kind], slot, place, { 0, 0, 0, 0 }, text, unit, NULL };
 
         /* The button's word is ready before the Active Object can hear of it. */
         atomic_store(&s_taps[slot][place], (uint_least32_t)(k->gen << TAP_GEN_SHIFT));
@@ -929,7 +1162,7 @@ static kode_canvas_t screen_canvas_add(uint32_t w, uint32_t h)
         }
         else
         {
-            send_t s = { KODE_SCREEN_OP_CANVAS, slot, place, { (int32_t)k->gen, 0, 0, 0 }, "", NULL };
+            send_t s = { KODE_SCREEN_OP_CANVAS, slot, place, { (int32_t)k->gen, 0, 0, 0 }, "", NULL, NULL };
 
             if ( screen_send(&s) )
             {
@@ -992,7 +1225,7 @@ kode_widget_t kode_screen_image_add(const char *path, kode_png_t *png)
         }
         else
         {
-            send_t s = { KODE_SCREEN_OP_IMAGE, slot, place, { (int32_t)k->gen, 0, 0, 0 }, "", NULL };
+            send_t s = { KODE_SCREEN_OP_IMAGE, slot, place, { (int32_t)k->gen, 0, 0, 0 }, "", NULL, NULL };
 
             /* The pixels are the screen's from here: a refused post gives them back with the buffer. */
             png->rgba = NULL;
@@ -1035,21 +1268,38 @@ kode_widget_t kode_screen_add_image(const char *path)
     return image;
 }
 
+/**
+ * @brief Answer the caller waiting with @p wait: a text drawn or dropped, or a frame.
+ * @param wait  The request's num[3]; a slot past the callers' is nobody's.
+ * @param done  true for a text drawn or a frame; false for a text dropped.
+ * @param at_us A frame's time; 0 for a text.
+ */
+static void answer_give(uint32_t wait, bool done, uint32_t at_us)
+{
+    const uint32_t slot = wait & KODE_WAIT_SLOT_MASK;
+
+    if ( KODE_WAIT_SLOTS > slot )
+    {
+        uint32_t answer = (wait >> WAIT_SLOT_BITS) << WAIT_ANSWER_BITS;
+
+        if ( done )
+        {
+            answer |= WAIT_ANSWER_DONE;
+        }
+        atomic_store(&s_wait_at[slot], at_us);
+        atomic_store(&s_wait_done[slot], answer);
+        khal_sem_signal(s_wait_sem[slot]);
+    }
+}
+
 void kode_widget_text_done(uint32_t wait, bool drawn)
 {
-    const uint32_t slot = wait & TEXT_SLOT_MASK;
+    answer_give(wait, drawn, 0U);
+}
 
-    if ( TEXT_SLOTS > slot )
-    {
-        uint32_t answer = (wait >> TEXT_SLOT_BITS) << TEXT_ANSWER_BITS;
-
-        if ( drawn )
-        {
-            answer |= TEXT_ANSWER_DRAWN;
-        }
-        atomic_store(&s_text_done[slot], answer);
-        khal_sem_signal(s_text_sem[slot]);
-    }
+void kode_widget_frame_done(uint32_t wait, uint32_t at_us)
+{
+    answer_give(wait, true, at_us);
 }
 
 /**
@@ -1063,11 +1313,11 @@ static bool slot_attempt(void *ctx)
     uint32_t *const slot = (uint32_t *)ctx;
     bool            got  = false;
 
-    for ( uint32_t i = 0U; (TEXT_SLOTS > i) && !got; i++ )
+    for ( uint32_t i = 0U; (KODE_WAIT_SLOTS > i) && !got; i++ )
     {
         bool idle = false;
 
-        got = atomic_compare_exchange_strong(&s_text_busy[i], &idle, true);
+        got = atomic_compare_exchange_strong(&s_wait_busy[i], &idle, true);
         if ( got )
         {
             *slot = i;
@@ -1077,17 +1327,18 @@ static bool slot_attempt(void *ctx)
 }
 
 /**
- * @brief Wait for the screen to answer a slot's text, up to KODE_SCREEN_BUSY_MS.
+ * @brief Wait for the screen to answer a slot's text or frame, up to KODE_SCREEN_BUSY_MS.
  *
- * A give left by an earlier text of the slot, one that timed out and was
- * answered late, wakes this wait too; the ticket tells it from this text's.
+ * A give left by an earlier request of the slot, one that timed out and was
+ * answered late, wakes this wait too; the ticket tells it from this one's.
  *
  * @param slot   The slot.
- * @param ticket The text's ticket.
- * @param drawn  Out: the screen drew the text, when it answered.
- * @return true when the screen answered (drawn or dropped).
+ * @param ticket The request's ticket.
+ * @param done   Out: the screen drew the text or came to the frame, when it answered.
+ * @param at_us  Out: the frame's time, when it answered.
+ * @return true when the screen answered (a text drawn or dropped, or a frame).
  */
-static bool text_wait(uint32_t slot, uint32_t ticket, bool *drawn)
+static bool answer_wait(uint32_t slot, uint32_t ticket, bool *done, uint32_t *at_us)
 {
     const uint32_t start    = khal_time_ms();
     bool           answered = false;
@@ -1100,13 +1351,14 @@ static bool text_wait(uint32_t slot, uint32_t ticket, bool *drawn)
         alive = (KODE_SCREEN_BUSY_MS > spent);
         if ( alive )
         {
-            alive = khal_sem_wait_timeout(s_text_sem[slot], KODE_SCREEN_BUSY_MS - spent);
+            alive = khal_sem_wait_timeout(s_wait_sem[slot], KODE_SCREEN_BUSY_MS - spent);
             if ( alive )
             {
-                const uint32_t answer = atomic_load(&s_text_done[slot]);
+                const uint32_t answer = atomic_load(&s_wait_done[slot]);
 
-                answered = ((answer >> TEXT_ANSWER_BITS) == ticket);
-                *drawn   = ((answer & TEXT_ANSWER_DRAWN) != 0U);
+                answered = ((answer >> WAIT_ANSWER_BITS) == ticket);
+                *done    = ((answer & WAIT_ANSWER_DONE) != 0U);
+                *at_us   = atomic_load(&s_wait_at[slot]);
             }
         }
     }
@@ -1155,14 +1407,14 @@ static bool text_send(kode_canvas_t c, int32_t x, int32_t y, const char *text, k
     }
     else
     {
-        const uint32_t next = (s_text_ticket + 1U) & TEXT_TICKET_MASK;
-        const uint32_t wait = (next << TEXT_SLOT_BITS) | slot;
-        send_t         s    = { KODE_SCREEN_OP_DRAW_TEXT, cslot, c, { x, y, (int32_t)shade, (int32_t)wait }, text, NULL };
+        const uint32_t next = (s_wait_ticket + 1U) & WAIT_TICKET_MASK;
+        const uint32_t wait = (next << WAIT_SLOT_BITS) | slot;
+        send_t         s    = { KODE_SCREEN_OP_DRAW_TEXT, cslot, c, { x, y, (int32_t)shade, (int32_t)wait }, text, NULL, NULL };
 
         ok = screen_send(&s);
         if ( ok )
         {
-            s_text_ticket = next;
+            s_wait_ticket = next;
             *ticket       = next;
         }
     }
@@ -1201,10 +1453,11 @@ bool kode_draw_text(kode_canvas_t c, int32_t x, int32_t y, const char *text, kod
     {
         /* No lock is held from here to the end of the wait. */
         uint32_t ticket = 0U;
+        uint32_t at_us  = 0U;
         bool     drawn  = false;
 
         ok = text_send(c, x, y, text, color, align, slot, &ticket);
-        if ( ok && !text_wait(slot, ticket, &drawn) )
+        if ( ok && !answer_wait(slot, ticket, &drawn, &at_us) )
         {
             kode_err_set("the screen is busy");
             ok = false;
@@ -1218,9 +1471,94 @@ bool kode_draw_text(kode_canvas_t c, int32_t x, int32_t y, const char *text, kod
         {
             /* drawn, or not posted: the error is set */
         }
-        atomic_store(&s_text_busy[slot], false);
+        atomic_store(&s_wait_busy[slot], false);
     }
     return ok;
+}
+
+/**
+ * @brief The seconds since the frame the last wait returned for; the caller holds s_screen_lock.
+ * @param at_us The frame this wait returns for.
+ * @return Them; one refresh for the app's first frame.
+ */
+static float frame_dt(uint32_t at_us)
+{
+    uint32_t us = KBSP_LCD_FRAME_US;
+
+    if ( s_frame_known )
+    {
+        us = at_us - s_frame_at;
+    }
+    s_frame_at    = at_us;
+    s_frame_known = true;
+    return (float)us / FRAME_US_PER_S;
+}
+
+float kode_screen_wait_frame(void)
+{
+    float    dt   = 0.0f;
+    uint32_t slot = 0U;
+    bool     ok   = screen_enter("kode_screen_wait_frame");
+
+    if ( ok && !kode_retry(&slot_attempt, &slot, KODE_SCREEN_BUSY_MS) )
+    {
+        kode_err_set("the screen is busy");
+        ok = false;
+    }
+    if ( ok )
+    {
+        uint32_t ticket = 0U;
+        uint32_t at_us  = 0U;
+        bool     came   = false;
+
+        khal_mutex_lock(s_screen_lock);
+        /* From the first wait on, the app's property changes wait for a frame. */
+        atomic_store(&s_frames, true);
+        ticket = (s_wait_ticket + 1U) & WAIT_TICKET_MASK;
+        ok     = frame_hand((ticket << WAIT_SLOT_BITS) | slot);
+        if ( ok )
+        {
+            s_wait_ticket = ticket;
+        }
+        khal_mutex_unlock(s_screen_lock);
+
+        /* No lock is held for the wait. */
+        if ( ok )
+        {
+            ok = answer_wait(slot, ticket, &came, &at_us);
+        }
+        if ( !ok )
+        {
+            kode_err_set("the screen is busy");
+        }
+        atomic_store(&s_wait_busy[slot], false);
+        if ( ok )
+        {
+            khal_mutex_lock(s_screen_lock);
+            dt = frame_dt(at_us);
+            khal_mutex_unlock(s_screen_lock);
+        }
+    }
+    return dt;
+}
+
+void kode_widget_frame_forget(void)
+{
+    if ( NULL != s_screen_lock )
+    {
+        khal_mutex_lock(s_screen_lock);
+    }
+    atomic_store(&s_frames, false);
+    if ( NULL != s_frame )
+    {
+        khal_free(s_frame);
+        s_frame = NULL;
+    }
+    s_frame_known = false;
+    if ( NULL != s_screen_lock )
+    {
+        khal_mutex_unlock(s_screen_lock);
+    }
 }
 
 /**
@@ -1298,9 +1636,9 @@ static bool widget_set(kode_widget_t p, const char *text)
     }
     else
     {
-        send_t s = { KODE_SCREEN_OP_SET, slot, place - 1U, { 0, 0, 0, 0 }, text, NULL };
+        send_t s = { KODE_SCREEN_OP_SET, slot, place - 1U, { 0, 0, 0, 0 }, text, NULL, NULL };
 
-        ok = screen_send(&s);
+        ok = change_send(&s, k->gen);
     }
     khal_mutex_unlock(s_screen_lock);
     return ok;
@@ -1378,9 +1716,9 @@ bool kode_widget_set_color(kode_widget_t p, kode_color_t color)
         else
         {
             send_t s = { KODE_SCREEN_OP_COLOR, slot, place - 1U,
-                         { (int32_t)(color & KODE_TEXT_RGB_MASK), 0, 0, 0 }, "", NULL };
+                         { (int32_t)(color & KODE_TEXT_RGB_MASK), 0, 0, 0 }, "", NULL, NULL };
 
-            ok = screen_send(&s);
+            ok = change_send(&s, k->gen);
         }
         khal_mutex_unlock(s_screen_lock);
     }
@@ -1480,9 +1818,9 @@ bool kode_node_post(kode_node_t n, uint32_t prop, int32_t a, int32_t b)
 
         if ( NULL != k )
         {
-            send_t s = { KODE_SCREEN_OP_NODE, slot, place - 1U, { (int32_t)prop, a, b, 0 }, "", NULL };
+            send_t s = { KODE_SCREEN_OP_NODE, slot, place - 1U, { (int32_t)prop, a, b, 0 }, "", NULL, NULL };
 
-            ok = screen_send(&s);
+            ok = change_send(&s, k->gen);
             if ( ok && (KODE_NODE_PROP_REMOVE == prop) )
             {
                 k->kind[place - 1U] = (uint8_t)KIND_GONE;
@@ -1682,9 +2020,9 @@ static bool node_place(kode_node_t n, uint32_t prop, float a, float b, bool rela
             else
             {
                 send_t s = { KODE_SCREEN_OP_NODE, slot, at, { (int32_t)prop, glass_px(va), glass_px(vb), 0 },
-                             "", NULL };
+                             "", NULL, NULL };
 
-                ok = screen_send(&s);
+                ok = change_send(&s, k->gen);
                 if ( ok && (KODE_NODE_PROP_POSITION == prop) )
                 {
                     k->placed |= ((uint32_t)1U << at);

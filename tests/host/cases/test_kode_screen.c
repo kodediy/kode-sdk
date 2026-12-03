@@ -24,6 +24,7 @@
 #include "kode.h"
 #include "kode_entry.h"
 #include "kaos.h"
+#include "kbsp_board.h"
 #include "kdrv_qmc5883p.h"
 #include "kode_look.h"
 #include "kode_screen_priv.h"
@@ -77,6 +78,9 @@ static kode_canvasbuf_t *s_canvas;        /**< The pixels of the last canvas req
 static atomic_bool       s_retired;       /**< A screen request has retired its canvases. */
 static atomic_bool       s_drop_text;     /**< The fake drops the texts it is handed.    */
 static _Atomic uint32_t  s_buttons[KODE_SCREENS_MAX]; /**< Each slot's buttons, a bit per place, as the fake was handed them. */
+static kode_frame_t      s_frame;         /**< A copy of the last frame's changes; count 0 for a frame that carried none. */
+static uint64_t          s_frame_at;      /**< The time the fake answered its last waiter with, us. */
+static bool              s_frame_once;    /**< The fake has answered a waiter: s_frame_at holds a time. */
 
 /**
  * @brief The fake's click on the button at @p place of the kept screen @p slot,
@@ -255,6 +259,16 @@ static bool fake_event(QEvt const *e)
         {
             s_canvas = kode_canvasbuf_get(s_last.slot, (uint32_t)s_last.num[0], s_last.widget);
         }
+        else if ( (uint8_t)KODE_SCREEN_OP_FRAME == s_last.op )
+        {
+            /* The block is the screen's from here, as the real table takes it. */
+            s_frame.count = 0U;
+            if ( NULL != s_last.frame )
+            {
+                s_frame = *s_last.frame;
+                khal_free(s_last.frame);
+            }
+        }
         else
         {
             /* nothing more for the fake to do */
@@ -265,6 +279,21 @@ static bool fake_event(QEvt const *e)
         {
             /* Last, as the real table does: the caller goes on from here. */
             kode_widget_text_done((uint32_t)s_last.num[3], !atomic_load(&s_drop_text));
+        }
+        if ( ((uint8_t)KODE_SCREEN_OP_FRAME == s_last.op)
+             && (KODE_WAIT_SLOTS > ((uint32_t)s_last.num[3] & KODE_WAIT_SLOT_MASK)) )
+        {
+            /* As the real table: a waiter is answered at most once a refresh,
+             * with the time of its frame. */
+            uint64_t at = khal_time_us();
+
+            if ( s_frame_once && (at < (s_frame_at + KBSP_LCD_FRAME_US)) )
+            {
+                at = s_frame_at + KBSP_LCD_FRAME_US;
+            }
+            s_frame_at   = at;
+            s_frame_once = true;
+            kode_widget_frame_done((uint32_t)s_last.num[3], (uint32_t)at);
         }
         handled = true;
     }
@@ -348,6 +377,8 @@ static void screen_case(void)
     atomic_store(&s_gated, false);
     atomic_store(&s_drop_text, false);
     atomic_store(&s_sheet_n, 0U);
+    /* Every case is an app that has not waited for a frame yet. */
+    kode_widget_frame_forget();
     while ( xSemaphoreTake(s_seen, 0U) == pdTRUE )
     {
     }
@@ -4093,4 +4124,278 @@ TEST_CASE("a disconnected signal is not called, and a connection is refused what
     TEST_ASSERT_TRUE(kode_screen_new("Base"));
     TEST_ASSERT_TRUE(seen_wait(1U));
     screen_drop(s);
+}
+
+/* ---- The wait for the next frame ----------------------------------------------- */
+
+/** @brief The panel's refresh, Hz, as the board's makers give it. */
+#define PANEL_HZ 59.4f
+
+/** @brief Microseconds in a second. */
+#define US_PER_S 1000000.0f
+
+/** @brief How far a frame's time may be from the one expected, s. */
+#define FRAME_TOL_S 0.001f
+
+/** @brief How long a case watches for a post that must not come, ms. */
+#define FRAME_QUIET_MS 20U
+
+/** @brief Screens the full-block case fills with widgets. */
+#define FULL_SCREENS 4U
+
+/** @brief Properties the full-block case changes on each widget: visibility, layer, position, colour. */
+#define FULL_PROPS 4U
+
+_Static_assert((FULL_SCREENS * KODE_WIDGETS_MAX * FULL_PROPS) == KODE_FRAME_CHANGES_MAX,
+               "the full-block case notes exactly a block's worth before the next");
+
+/** @brief Watch for a while: the fake is handed nothing more than @p before requests in all. */
+static void frame_quiet(uint32_t before)
+{
+    vTaskDelay(pdMS_TO_TICKS(FRAME_QUIET_MS));
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+}
+
+/** @brief Wait for a frame and see the fake handed its request, with the waiter in it. */
+static float frame_wait(void)
+{
+    const float dt = kode_screen_wait_frame();
+
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_FRAME, s_last.op);
+    TEST_ASSERT_LESS_THAN_UINT32(KODE_WAIT_SLOTS, (uint32_t)s_last.num[3] & KODE_WAIT_SLOT_MASK);
+    return dt;
+}
+
+/** @brief The text a change of the last frame carries. */
+static const char *frame_text(uint32_t i)
+{
+    TEST_ASSERT_EQUAL_UINT32(KODE_NODE_PROP_TEXT, s_frame.change[i].prop);
+    TEST_ASSERT_LESS_THAN_UINT32(KODE_FRAME_TEXTS_MAX, s_frame.change[i].text);
+    return s_frame.text[s_frame.change[i].text];
+}
+
+TEST_CASE("an app that never waits for a frame posts each change by itself", "[kode_frame]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+    const kode_widget_t t = kode_screen_add_text("t");
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    const uint32_t before = atomic_load(&s_req_n);
+
+    for ( uint32_t i = 0U; 3U > i; i++ )
+    {
+        char want[WANT_MAX];
+
+        (void)snprintf(want, sizeof(want), "%" PRIu32, i);
+        TEST_ASSERT_TRUE(kode_widget_set_text(t, "%s", want));
+        TEST_ASSERT_TRUE(seen_wait(1U));
+        TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_SET, s_last.op);
+        TEST_ASSERT_EQUAL_STRING(want, s_last.text);
+    }
+    TEST_ASSERT_EQUAL_UINT32(before + 3U, atomic_load(&s_req_n));
+    screen_drop(s);
+}
+
+TEST_CASE("after a first wait the changes of a frame travel together at the next", "[kode_frame]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+    const kode_widget_t a = kode_screen_add_text("a");
+    const kode_widget_t b = kode_screen_add_text("b");
+
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    (void)frame_wait();
+    TEST_ASSERT_EQUAL_UINT32(0U, s_frame.count);
+
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_TRUE(kode_widget_set_text(a, "%s", "one"));
+    TEST_ASSERT_TRUE(kode_widget_set_color(b, KODE_RED));
+    TEST_ASSERT_TRUE(kode_node_set_layer(a, 3));
+    frame_quiet(before);
+
+    (void)frame_wait();
+    TEST_ASSERT_EQUAL_UINT32(before + 1U, atomic_load(&s_req_n));
+    TEST_ASSERT_EQUAL_UINT32(3U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT32(a, s_frame.change[0].node);
+    TEST_ASSERT_EQUAL_STRING("one", frame_text(0U));
+    TEST_ASSERT_EQUAL_UINT32(b, s_frame.change[1].node);
+    TEST_ASSERT_EQUAL_UINT32(KODE_NODE_PROP_COLOR, s_frame.change[1].prop);
+    TEST_ASSERT_EQUAL_INT32((int32_t)(KODE_RED & KODE_TEXT_RGB_MASK), s_frame.change[1].a);
+    TEST_ASSERT_EQUAL_UINT32(a, s_frame.change[2].node);
+    TEST_ASSERT_EQUAL_UINT32(KODE_NODE_PROP_LAYER, s_frame.change[2].prop);
+    TEST_ASSERT_EQUAL_INT32(3, s_frame.change[2].a);
+    screen_drop(s);
+}
+
+TEST_CASE("a property changed twice in a frame keeps the last", "[kode_frame]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+    const kode_widget_t a = kode_screen_add_text("a");
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    (void)frame_wait();
+    TEST_ASSERT_TRUE(kode_widget_set_text(a, "%s", "first"));
+    TEST_ASSERT_TRUE(kode_node_set_layer(a, 1));
+    TEST_ASSERT_TRUE(kode_widget_set_text(a, "%s", "last"));
+    TEST_ASSERT_TRUE(kode_node_set_layer(a, 2));
+    (void)frame_wait();
+    TEST_ASSERT_EQUAL_UINT32(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_STRING("last", frame_text(0U));
+    TEST_ASSERT_EQUAL_UINT32(KODE_NODE_PROP_LAYER, s_frame.change[1].prop);
+    TEST_ASSERT_EQUAL_INT32(2, s_frame.change[1].a);
+    screen_drop(s);
+}
+
+/**
+ * @brief Note one of the full-block case's changes.
+ * @param w The widgets, screen by screen.
+ * @param n The change's number: the property, then the screen, then the widget.
+ */
+static void full_change(kode_widget_t w[FULL_SCREENS][KODE_WIDGETS_MAX], uint32_t n)
+{
+    const uint32_t per  = FULL_SCREENS * KODE_WIDGETS_MAX;
+    const uint32_t prop = n / per;
+    const uint32_t s    = (n % per) / KODE_WIDGETS_MAX;
+    const uint32_t i    = n % KODE_WIDGETS_MAX;
+
+    if ( 0U == prop )
+    {
+        TEST_ASSERT_TRUE(kode_node_set_visible(w[s][i], true));
+    }
+    else if ( 1U == prop )
+    {
+        TEST_ASSERT_TRUE(kode_node_set_layer(w[s][i], 1));
+    }
+    else if ( 2U == prop )
+    {
+        TEST_ASSERT_TRUE(kode_node_set_position(w[s][i], 1.0f, 1.0f));
+    }
+    else
+    {
+        TEST_ASSERT_TRUE(kode_widget_set_color(w[s][i], KODE_RED));
+    }
+}
+
+TEST_CASE("a change past a full block hands the block over first", "[kode_frame]")
+{
+    static kode_widget_t w[FULL_SCREENS][KODE_WIDGETS_MAX];
+    kode_screen_t        sc[FULL_SCREENS];
+
+    screens_case();
+    for ( uint32_t s = 0U; FULL_SCREENS > s; s++ )
+    {
+        sc[s] = kode_screen_make("S");
+        for ( uint32_t i = 0U; KODE_WIDGETS_MAX > i; i++ )
+        {
+            w[s][i] = kode_screen_add_text("w");
+        }
+        TEST_ASSERT_TRUE(seen_wait(1U + KODE_WIDGETS_MAX));
+    }
+    (void)frame_wait();
+
+    const uint32_t before = atomic_load(&s_req_n);
+
+    for ( uint32_t n = 0U; KODE_FRAME_CHANGES_MAX > n; n++ )
+    {
+        full_change(w, n);
+    }
+    frame_quiet(before);
+
+    /* Change 513: the full block goes first, with no waiter, and this one starts the next. */
+    TEST_ASSERT_TRUE(kode_node_set_size(w[0][0], 10.0f, 10.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_FRAME, s_last.op);
+    TEST_ASSERT_EQUAL_UINT32(KODE_FRAME_CHANGES_MAX, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT32(KODE_WAIT_NONE, (uint32_t)s_last.num[3] & KODE_WAIT_SLOT_MASK);
+    TEST_ASSERT_EQUAL_UINT32(w[FULL_SCREENS - 1U][KODE_WIDGETS_MAX - 1U],
+                             s_frame.change[KODE_FRAME_CHANGES_MAX - 1U].node);
+
+    (void)frame_wait();
+    TEST_ASSERT_EQUAL_UINT32(before + 2U, atomic_load(&s_req_n));
+    TEST_ASSERT_EQUAL_UINT32(1U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT32(KODE_NODE_PROP_SIZE, s_frame.change[0].prop);
+    TEST_ASSERT_EQUAL_INT32(10, s_frame.change[0].a);
+    for ( uint32_t s = 0U; FULL_SCREENS > s; s++ )
+    {
+        screen_drop(sc[s]);
+    }
+}
+
+static SemaphoreHandle_t s_noted;          /**< Given by the noting task on return. */
+static kode_widget_t     s_note_widget;    /**< The widget it changes.              */
+static atomic_bool       s_note_ok;        /**< What its change answered.           */
+
+/** @brief A task that changes a widget and never waits for a frame, as a listener does. */
+static void note_task(void *arg)
+{
+    (void)arg;
+    atomic_store(&s_note_ok, kode_widget_set_text(s_note_widget, "%s", "late"));
+    (void)xSemaphoreGive(s_noted);
+}
+
+TEST_CASE("a change no wait takes goes with the next screen call once it has waited KODE_FRAME_HOLD_MS",
+          "[kode_frame]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+
+    s_note_widget = kode_screen_add_text("t");
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    (void)frame_wait();
+    if ( NULL == s_noted )
+    {
+        s_noted = xSemaphoreCreateBinary();
+    }
+
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_EQUAL(KODE_OK, khal_task_start(&note_task, "t_note", TEST_STACK_BYTES, TEST_PRIO, NULL));
+    TEST_ASSERT_EQUAL_INT(pdTRUE, xSemaphoreTake(s_noted, pdMS_TO_TICKS(TEST_WAIT_MS)));
+    TEST_ASSERT_TRUE(atomic_load(&s_note_ok));
+
+    /* Held for less than the bound: a call of any task leaves it noted. */
+    fake_time_advance_ms(KODE_FRAME_HOLD_MS - 1U);
+    (void)kode_widget_was_pressed(s_note_widget);
+    frame_quiet(before);
+
+    /* Held for the bound: the next call hands it over, with no waiter. */
+    fake_time_advance_ms(1U);
+    (void)kode_widget_was_pressed(s_note_widget);
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_FRAME, s_last.op);
+    TEST_ASSERT_EQUAL_UINT32(KODE_WAIT_NONE, (uint32_t)s_last.num[3] & KODE_WAIT_SLOT_MASK);
+    TEST_ASSERT_EQUAL_UINT32(1U, s_frame.count);
+    TEST_ASSERT_EQUAL_STRING("late", frame_text(0U));
+    screen_drop(s);
+}
+
+TEST_CASE("a wait while the glass is parked answers within two refreshes, with a time", "[kode_frame]")
+{
+    static const DisplayParkEvt park = { QEVT_INITIALIZER(DISPLAY_PARK_SIG), TEST_PARK_SEQ };
+
+    screens_case();
+    (void)frame_wait();
+    QACTIVE_POST(AO_KodeStandard, &park.super, NULL);
+    TEST_ASSERT_TRUE(seen_wait(1U));
+
+    const TickType_t start = xTaskGetTickCount();
+    const float      dt    = frame_wait();
+    const TickType_t spent = xTaskGetTickCount() - start;
+
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(pdMS_TO_TICKS((2U * KBSP_LCD_FRAME_US) / 1000U), (uint32_t)spent);
+    TEST_ASSERT_TRUE(0.0f < dt);
+}
+
+TEST_CASE("two waits a refresh apart answer the refresh's time, and the first one refresh", "[kode_frame]")
+{
+    screens_case();
+    TEST_ASSERT_FLOAT_WITHIN(FRAME_TOL_S, 1.0f / PANEL_HZ, frame_wait());
+    fake_time_advance_us(KBSP_LCD_FRAME_US);
+    TEST_ASSERT_FLOAT_WITHIN(FRAME_TOL_S, 1.0f / PANEL_HZ, frame_wait());
+    TEST_ASSERT_FLOAT_WITHIN(FRAME_TOL_S, (float)KBSP_LCD_FRAME_US / US_PER_S, 1.0f / PANEL_HZ);
 }

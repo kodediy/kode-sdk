@@ -2811,6 +2811,29 @@ public:
     }
 
     /**
+     * @brief kode_screen_wait_frame(): Wait for the next frame; the time since the frame before.
+     *
+     * Call it once in the app's loop. From the app's first call on, a widget's
+     * property changes - its text, colour, visibility, layer, position, size and
+     * its removal - wait for the frame: those made between two waits reach the
+     * glass together, sent at the next wait, and a property changed twice keeps
+     * the last. Making, adding, showing and removing a screen, and drawing on a
+     * canvas, never wait. A change no wait sends, one a listener made, goes with
+     * the next screen call of any task once it has waited KODE_FRAME_HOLD_MS; the
+     * change past KODE_FRAME_CHANGES_MAX in one frame sends the ones before it
+     * ahead. The glass refreshes 59.4 times a second, and the wait answers at
+     * most that often, also while the glass sleeps.
+     *
+     * @return The seconds since the frame the last wait returned for; one refresh
+     *         for the app's first wait; 0 with Kode.error() saying why ("the
+     *         screen is busy").
+     */
+    float waitFrame(void) const
+    {
+        return kode_screen_wait_frame();
+    }
+
+    /**
      * @brief kode_screen_add_text(): Add a line of text under the last widget of the screen being built; a long one wraps.
      *
      * A number that stands by itself in the text is drawn in yellow; digits a

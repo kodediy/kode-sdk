@@ -426,6 +426,58 @@ void kode_png_swap_rb(kode_png_t *p);
  */
 void kode_widget_text_done(uint32_t wait, bool drawn);
 
+/* ---- The callers waiting for the screen's answer: a text drawn, or a frame ---- */
+
+#define KODE_WAIT_SLOTS     4U     /**< Callers waiting at once; each has a semaphore of its own. */
+#define KODE_WAIT_SLOT_MASK 0xFFU  /**< A wait word's low byte: the caller's slot.                 */
+#define KODE_WAIT_NONE      KODE_WAIT_SLOT_MASK /**< The slot of a request nobody waits for.      */
+
+/**
+ * @brief Say that the screen has answered a frame a caller is waiting for.
+ *
+ * Called by the screen's half on the Active Object's thread, after the render
+ * pass. Takes no lock. A word whose slot is KODE_WAIT_NONE is nobody's.
+ *
+ * @param wait  The request's num[3], as the caller made it.
+ * @param at_us The frame's time: khal_time_us() when it was answered, cut to 32 bits.
+ */
+void kode_widget_frame_done(uint32_t wait, uint32_t at_us);
+
+/**
+ * @brief Forget the frames: the app's changes post one at a time again, as before its first wait.
+ *
+ * Changes noted and not yet handed over are dropped. For a host case's setup,
+ * which is an app that has not waited yet.
+ */
+void kode_widget_frame_forget(void);
+
+/* ---- A frame's changes, handed to the Active Object whole ---- */
+
+/** @brief Texts one frame holds: a whole screen's; a text past them sends the frame's changes ahead. */
+#define KODE_FRAME_TEXTS_MAX KODE_WIDGETS_MAX
+
+/** @brief One property change of a frame. */
+typedef struct {
+    uint32_t node;  /**< The widget: kode_node_make() of its screen, generation and place. */
+    uint32_t prop;  /**< KODE_NODE_PROP_*.                                                 */
+    int32_t  a;     /**< The property's first value.                                       */
+    int32_t  b;     /**< Its second value.                                                 */
+    uint32_t text;  /**< KODE_NODE_PROP_TEXT: the index of its text in the block.          */
+} kode_frame_change_t;
+
+/** @brief A frame's changes: from khal_alloc_psram() on the app's side, freed by the Active Object. */
+struct kode_frame {
+    uint32_t            count;                                      /**< Changes held.                 */
+    uint32_t            texts;                                      /**< Texts held.                   */
+    kode_frame_change_t change[KODE_FRAME_CHANGES_MAX];             /**< The changes, in the order noted. */
+    char                text[KODE_FRAME_TEXTS_MAX][KODE_SCREEN_TEXT_MAX]; /**< The texts the changes name. */
+};
+
+/** @brief A frame's changes; the request carries the pointer (KodeScreenReqEvt.frame). */
+typedef struct kode_frame kode_frame_t;
+
+_Static_assert(KODE_FRAME_TEXTS_MAX <= KODE_FRAME_CHANGES_MAX, "every text a frame holds is a change's");
+
 /**
  * @brief Add a decoded picture to the screen as an image widget.
  *

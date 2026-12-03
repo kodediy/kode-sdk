@@ -818,6 +818,7 @@ static QState KodeStandard_running(KodeStandard * const me, QEvt const * const e
         case DISPLAY_PARK_SIG:
         case POWER_CRITICAL_SIG:
         case KODE_SCREEN_TICK_SIG:
+        case KODE_SCREEN_FRAME_SIG:
         case KODE_SCREEN_REQ_SIG: {
             status = screen_forward(me, e);
             break;

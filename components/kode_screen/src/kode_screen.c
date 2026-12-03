@@ -14,6 +14,7 @@
 #include "kode_look.h"
 #include "kode_log.h"
 #include "khal_system.h"
+#include "khal_time.h"
 #include "kqp.h"
 #include "kbsp_board.h"
 #include "kscreen.h"
@@ -114,6 +115,9 @@ _Static_assert(KODE_LOOK_BODY_H >= KODE_CANVAS_BODY_H_TITLE, "a canvas fits the 
 /** @brief Bytes of the progress in words: a uint32_t's digits and the NUL. */
 #define COMPASS_PCT_BYTES 11U
 
+/** @brief Microseconds in a millisecond: a frame's wait in the timer's terms. */
+#define FRAME_US_PER_MS 1000U
+
 /** @brief One button's press, from the landing to the release. */
 typedef struct {
     uint32_t      slot;     /**< The kept screen the button is on.          */
@@ -169,6 +173,12 @@ typedef struct {
     char      marked[LOOK_MARKED_MAX];                       /**< A text with its numbers marked, on its way to a label. */
     char      part[KODE_SCREEN_TEXT_MAX];                    /**< A name or a number cut out of a text, likewise. */
     compass_t compass;                                       /**< The calibration's page.       */
+    QTimeEvt  frame;                                         /**< One-shot: a frame is due to its waiters. */
+    bool      frame_armed;                                   /**< The one-shot is armed.        */
+    bool      frame_once;                                    /**< A frame has been answered: frame_at holds its time. */
+    uint32_t  frame_at;                                      /**< When the last frame was answered, khal_time_us() cut to 32 bits. */
+    uint32_t  waiters;                                       /**< Callers waiting for the next frame. */
+    uint32_t  waiter[KODE_WAIT_SLOTS];                       /**< Their wait words, as their requests carried them. */
 } glass_t;
 
 /** @brief The glass; taken by prepare(), then the Active Object's thread alone touches it. */
@@ -1891,16 +1901,15 @@ static void screen_remove(glass_t *g, uint32_t slot)
 }
 
 /**
- * @brief Apply a KODE_SCREEN_OP_NODE: hide or show a widget, set its layer, place or size it, or remove it.
+ * @brief Keep what a KODE_SCREEN_OP_NODE asks: a widget hidden or shown, its layer, its place or size, or its removal.
  *
- * The page is laid out again from what is kept, so what is seen counts for
- * the look and the layers are in front of one another. A removed widget's
- * object goes with the page, then its pixels.
+ * Nothing is drawn: node_settle() lays the page out again.
  *
  * @param s The kept screen.
  * @param r The request: the widget's place in widget, KODE_NODE_PROP_* in num[0], the value in num[1].
+ * @return true when the screen changed; false when the request was dropped.
  */
-static void node_request(screen_t *s, KodeScreenReqEvt const *r)
+static bool node_set(screen_t *s, KodeScreenReqEvt const *r)
 {
     const uint32_t i       = r->widget;
     const uint32_t prop    = (uint32_t)r->num[0];
@@ -1946,15 +1955,42 @@ static void node_request(screen_t *s, KodeScreenReqEvt const *r)
         KLOG_W(TAG, "unknown node property %" PRIu32 "; dropped", prop);
         applied = false;
     }
-    if ( applied && (NULL != s->body) )
+    return applied;
+}
+
+/**
+ * @brief Lay a screen out again after node_set(), so what is seen counts for
+ *        the look and the layers are in front of one another; a removed
+ *        widget's object goes with the page, then its pixels.
+ * @param s The kept screen.
+ */
+static void node_settle(screen_t *s)
+{
+    if ( NULL != s->body )
     {
         screen_build(s);
     }
-    if ( applied && (KODE_NODE_PROP_REMOVE == prop) && (NULL != s->buf[i]) )
+    for ( uint32_t i = 0U; i < s->count; i++ )
     {
-        /* Its object went with the page: the pixels can go. */
-        s->buf[i] = NULL;
-        kode_canvasbuf_retire_one(s->slot, s->gen, i);
+        if ( (0U != (s->flag[i] & KODE_LOOK_WIDGET_GONE)) && (NULL != s->buf[i]) )
+        {
+            /* Its object went with the page: the pixels can go. */
+            s->buf[i] = NULL;
+            kode_canvasbuf_retire_one(s->slot, s->gen, i);
+        }
+    }
+}
+
+/**
+ * @brief Apply a KODE_SCREEN_OP_NODE: hide or show a widget, set its layer, place or size it, or remove it.
+ * @param s The kept screen.
+ * @param r The request.
+ */
+static void node_request(screen_t *s, KodeScreenReqEvt const *r)
+{
+    if ( node_set(s, r) )
+    {
+        node_settle(s);
     }
 }
 
@@ -2049,6 +2085,185 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
 }
 
 /**
+ * @brief Apply one change of a frame through the request it stands for.
+ *
+ * A change for a screen that is no longer kept, or for an older screen of the
+ * slot, is dropped; a widget's removal is dropped by node_set()'s own check.
+ *
+ * @param g       The glass.
+ * @param f       The frame.
+ * @param c       The change.
+ * @param settled Out: a bit per slot whose page node_settle() must lay out again.
+ */
+static void change_apply(glass_t *g, const kode_frame_t *f, const kode_frame_change_t *c, uint32_t *settled)
+{
+    uint32_t         slot  = KODE_SLOT_NONE;
+    uint32_t         gen   = 0U;
+    uint32_t         place = KODE_NODE_PLACE_ROOT;
+    screen_t        *s     = NULL;
+    KodeScreenReqEvt r;
+
+    if ( kode_node_split(c->node, &slot, &gen, &place) )
+    {
+        s = screen_at(g, slot);
+    }
+    if ( (NULL == s) || (gen != s->gen) || (KODE_NODE_PLACE_ROOT == place) )
+    {
+        KLOG_D(TAG, "a frame's change for node %" PRIu32 " finds no screen of it; dropped", c->node);
+    }
+    else
+    {
+        (void)memset(&r, 0, sizeof(r));
+        r.slot   = (uint8_t)slot;
+        r.widget = place - 1U;
+        if ( KODE_NODE_PROP_TEXT == c->prop )
+        {
+            r.op = KODE_SCREEN_OP_SET;
+            if ( KODE_FRAME_TEXTS_MAX > c->text )
+            {
+                (void)memcpy(r.text, f->text[c->text], sizeof(r.text));
+                r.text[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
+            }
+            widget_request(s, &r);
+        }
+        else if ( KODE_NODE_PROP_COLOR == c->prop )
+        {
+            r.op     = KODE_SCREEN_OP_COLOR;
+            r.num[0] = c->a;
+            widget_request(s, &r);
+        }
+        else
+        {
+            r.op     = KODE_SCREEN_OP_NODE;
+            r.num[0] = (int32_t)c->prop;
+            r.num[1] = c->a;
+            r.num[2] = c->b;
+            if ( node_set(s, &r) )
+            {
+                *settled |= ((uint32_t)1U << slot);
+            }
+        }
+    }
+}
+
+/**
+ * @brief Arm the frame's one-shot for when the next frame is due: one refresh after the last, or at once.
+ * @param g The glass.
+ */
+static void frame_arm(glass_t *g)
+{
+    uint32_t wait_us = 0U;
+
+    if ( !g->frame_armed )
+    {
+        const uint32_t since = (uint32_t)khal_time_us() - g->frame_at;
+
+        if ( g->frame_once && (KBSP_LCD_FRAME_US > since) )
+        {
+            wait_us = KBSP_LCD_FRAME_US - since;
+        }
+        /* One tick more than asked: a one-shot of N ticks can fire up to a tick early. */
+        QTimeEvt_armX(&g->frame, KQP_TICKS_PER_MS((wait_us + FRAME_US_PER_MS - 1U) / FRAME_US_PER_MS) + 1U, 0U);
+        g->frame_armed = true;
+    }
+}
+
+/**
+ * @brief Answer every caller waiting for a frame with the frame's time.
+ * @param g The glass.
+ */
+static void frame_answer(glass_t *g)
+{
+    const uint32_t at = (uint32_t)khal_time_us();
+
+    for ( uint32_t i = 0U; i < g->waiters; i++ )
+    {
+        kode_widget_frame_done(g->waiter[i], at);
+    }
+    g->waiters    = 0U;
+    g->frame_at   = at;
+    g->frame_once = true;
+}
+
+/**
+ * @brief Apply a KODE_SCREEN_OP_FRAME: its changes in order, each page laid
+ *        out once, the block freed, and its waiter kept for the next frame.
+ * @param g The glass.
+ * @param r The request.
+ */
+static void frame_request(glass_t *g, KodeScreenReqEvt const *r)
+{
+    kode_frame_t *const f    = r->frame;
+    const uint32_t      wait = (uint32_t)r->num[3];
+    uint32_t            settled = 0U;
+
+    if ( NULL != f )
+    {
+        for ( uint32_t i = 0U; (i < f->count) && (KODE_FRAME_CHANGES_MAX > i); i++ )
+        {
+            change_apply(g, f, &f->change[i], &settled);
+        }
+        khal_free(f);
+    }
+    for ( uint32_t slot = 0U; KODE_SCREENS_MAX > slot; slot++ )
+    {
+        if ( 0U != ((settled >> slot) & 1U) )
+        {
+            node_settle(g->kept[slot]);
+        }
+    }
+    if ( KODE_WAIT_SLOTS > (wait & KODE_WAIT_SLOT_MASK) )
+    {
+        uint32_t at = g->waiters;
+
+        /* A word of the same slot is a caller that gave up: this one takes its place. */
+        for ( uint32_t i = 0U; i < g->waiters; i++ )
+        {
+            if ( (g->waiter[i] & KODE_WAIT_SLOT_MASK) == (wait & KODE_WAIT_SLOT_MASK) )
+            {
+                at = i;
+            }
+        }
+        if ( at == g->waiters )
+        {
+            g->waiters++;
+        }
+        g->waiter[at] = wait;
+        frame_arm(g);
+    }
+}
+
+/**
+ * @brief The render pass: the canvases drawn on since the last marked, then kscreen's pass.
+ *
+ * kscreen_tick() draws nothing before the glass is open or while it is parked.
+ *
+ * @param g The glass.
+ */
+static void render_pass(glass_t *g)
+{
+    const screen_t *const shown = screen_at(g, g->shown);
+
+    if ( NULL != shown )
+    {
+        canvases_invalidate(shown);
+    }
+    kscreen_tick(&g->screen);
+}
+
+/**
+ * @brief The frame's one-shot: a render pass, then the waiters answered, also
+ *        while the glass draws nothing.
+ * @param g The glass.
+ */
+static void frame_fired(glass_t *g)
+{
+    g->frame_armed = false;
+    render_pass(g);
+    frame_answer(g);
+}
+
+/**
  * @brief Apply one request: to the glass, or to the kept screen at its slot.
  * @param g The glass.
  * @param r The request.
@@ -2071,6 +2286,10 @@ static void request_apply(glass_t *g, KodeScreenReqEvt const *r)
         }
         case KODE_SCREEN_OP_REMOVE: {
             screen_remove(g, r->slot);
+            break;
+        }
+        case KODE_SCREEN_OP_FRAME: {
+            frame_request(g, r);
             break;
         }
         case KODE_SCREEN_OP_COMPASS: {
@@ -2121,6 +2340,7 @@ static bool screen_prepare(void)
 static void screen_attach(QActive *ao)
 {
     kscreen_ctor(&s_glass->screen, ao, (enum_t)KODE_SCREEN_TICK_SIG);
+    QTimeEvt_ctorX(&s_glass->frame, ao, (enum_t)KODE_SCREEN_FRAME_SIG, 0U);
     kscreen_start(&s_glass->screen);
 }
 
@@ -2171,13 +2391,11 @@ static bool screen_event(QEvt const *e)
                 break;
             }
             case KODE_SCREEN_TICK_SIG: {
-                const screen_t *const shown = screen_at(g, g->shown);
-
-                if ( NULL != shown )
-                {
-                    canvases_invalidate(shown);
-                }
-                kscreen_tick(&g->screen);
+                render_pass(g);
+                break;
+            }
+            case KODE_SCREEN_FRAME_SIG: {
+                frame_fired(g);
                 break;
             }
             case KODE_SCREEN_REQ_SIG: {
