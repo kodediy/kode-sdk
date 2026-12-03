@@ -262,7 +262,9 @@ public:
      *                                 chosen row, held between -1 (none) and its last.
      *
      * The screen shows it as widget.setText() changes go, waiting for the
-     * frame when the app waits for frames. It sends no signal.
+     * frame when the app waits for frames. It sends no signal. The glass shows
+     * the last value the screen applied, the app's or a finger's, and
+     * widget.getValue() follows the glass.
      *
      * @param value The value.
      * @return true when the change is on its way; false with Kode.error() saying
@@ -277,8 +279,9 @@ public:
      * @brief kode_widget_get_value(): A widget's value: a switch's 1 for on and 0 for off; a slider's or a progress bar's
      *                                 number; a list's chosen row, from 0, or -1 before any.
      *
-     * It is the last of the app's widget.setValue() and a finger's change,
-     * whichever came last to the app.
+     * It is the value on the glass: the last one the screen applied, the app's
+     * widget.setValue() or a finger's change. A set still waiting for its
+     * frame is not in it yet.
      *
      * @return The value; 0 with Kode.error() saying why ("no such widget", or
      *         "this widget has no value").

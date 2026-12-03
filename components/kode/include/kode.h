@@ -278,7 +278,10 @@ kode_buttons_t kode_button_read_all(void);
  * a node of a kept screen sent a signal; the node is the event's node, the
  * value the signal's number (0 for a press, a shown and a hidden screen). A
  * tap on a button is node_pressed; a finger that flips a switch is
- * node_changed with its new 0 or 1; a value the app sets sends nothing. A
+ * node_changed with its new 0 or 1, one that moves a slider node_changed with
+ * its new number; a list sends node_selected with the row on every tap of a
+ * row, the chosen one included, and among many (the one row with chevrons)
+ * only when the row changes; a value the app sets sends nothing. A
  * screen put on the glass in place of
  * another sends screen_hidden for the one it covers, then screen_shown.
  * A listener of the event hears every node's; kode_node_connect() hears one
@@ -3380,7 +3383,9 @@ bool kode_widget_add_row(kode_widget_t list, const char *text);
  *        chosen row, held between -1 (none) and its last.
  *
  * The screen shows it as kode_widget_set_text() changes go, waiting for the
- * frame when the app waits for frames. It sends no signal.
+ * frame when the app waits for frames. It sends no signal. The glass shows
+ * the last value the screen applied, the app's or a finger's, and
+ * kode_widget_get_value() follows the glass.
  *
  * @param w     A switch, a slider, a progress bar or a list of a kept screen.
  * @param value The value.
@@ -3393,8 +3398,9 @@ bool kode_widget_set_value(kode_widget_t w, int32_t value);
  * @brief A widget's value: a switch's 1 for on and 0 for off; a slider's or a progress bar's
  *        number; a list's chosen row, from 0, or -1 before any.
  *
- * It is the last of the app's kode_widget_set_value() and a finger's change,
- * whichever came last to the app.
+ * It is the value on the glass: the last one the screen applied, the app's
+ * kode_widget_set_value() or a finger's change. A set still waiting for its
+ * frame is not in it yet.
  *
  * @param w A switch, a slider, a progress bar or a list of a kept screen.
  * @return The value; 0 with kode_error() saying why ("no such widget", or

@@ -38,6 +38,7 @@ _Static_assert((KODE_CANVAS_BODY_W + (2U * (uint32_t)KUI_SCREEN_SIDE)) == KBSP_L
 _Static_assert(KODE_CANVAS_BODY_H_BARE == (KBSP_LCD_V_RES - (uint32_t)KUI_SCREEN_TOP - (uint32_t)KUI_SCREEN_BOTTOM),
                "a canvas fits the body of a screen with no header");
 _Static_assert(KODE_SCREEN_GAP_H == (uint32_t)KUI_SPACE_LG, "the body's widgets are KUI_SPACE_LG apart");
+_Static_assert((uint32_t)KODE_LOOK_SLIDER_TRACK_W == KODE_CANVAS_BODY_W, "a stacked slider's track is the body's width");
 _Static_assert(KODE_LOOK_ROW_GAP == (uint32_t)KUI_SPACE_MD, "rows are KUI_SPACE_MD apart");
 _Static_assert(KODE_LOOK_BODY_H == (KBSP_LCD_V_RES - KODE_LOOK_BODY_Y - (uint32_t)KUI_SCREEN_BOTTOM),
                "under a title the body runs down to KUI_SCREEN_BOTTOM");
@@ -72,8 +73,6 @@ _Static_assert(KODE_LOOK_BODY_H >= KODE_CANVAS_BODY_H_TITLE, "a canvas fits the 
 #define WIDGET_PROGRESS 7U  /**< A progress bar. */
 #define WIDGET_LIST   8U  /**< A list.         */
 
-/** @brief Half a chevron glyph's width: the glyph stands with its middle at the look's distance. */
-#define LIST_CHEVRON_HALF 15
 
 /** @brief A step back or forward along a list's rows. */
 #define LIST_STEP_BACK (-1)
@@ -1191,12 +1190,18 @@ static void progress_create(screen_t *s, uint32_t i)
  * @param row  The row.
  * @param src  The glyph.
  * @param side LV_ALIGN_LEFT_MID or LV_ALIGN_RIGHT_MID.
- * @param x    Its offset from that side.
+ * @param at   From that side to the glyph's middle; negative from the right.
  */
-static void list_chevron(lv_obj_t *row, const lv_image_dsc_t *src, lv_align_t side, int32_t x)
+static void list_chevron(lv_obj_t *row, const lv_image_dsc_t *src, lv_align_t side, int32_t at)
 {
-    lv_obj_t *const img = lv_image_create(row);
+    lv_obj_t *const img  = lv_image_create(row);
+    const int32_t   half = (int32_t)src->header.w / 2;
+    int32_t         x    = at - half;
 
+    if ( 0 > at )
+    {
+        x = at + half;
+    }
     lv_image_set_src(img, src);
     lv_obj_set_style_image_recolor(img, KUI_COLOR_ON_ACCENT, LV_PART_MAIN);
     lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, LV_PART_MAIN);
@@ -1237,8 +1242,8 @@ static void list_create(screen_t *s, uint32_t i)
         lv_obj_set_scrollable(box, false);
         lv_obj_set_clickable(box, true);
         (void)lv_obj_add_event_cb(box, &list_cb, LV_EVENT_ALL, &s->press[i]);
-        list_chevron(box, &kui_glyph_chev_l_30, LV_ALIGN_LEFT_MID, w.chevron_at - LIST_CHEVRON_HALF);
-        list_chevron(box, &kui_glyph_chev_r_30, LV_ALIGN_RIGHT_MID, LIST_CHEVRON_HALF - w.chevron_at);
+        list_chevron(box, &kui_glyph_chev_l_30, LV_ALIGN_LEFT_MID, w.chevron_at);
+        list_chevron(box, &kui_glyph_chev_r_30, LV_ALIGN_RIGHT_MID, -w.chevron_at);
 
         lv_obj_set_name(word, "word");
         lv_obj_set_style_text_font(word, &kui_font_name, LV_PART_MAIN);
@@ -1284,6 +1289,35 @@ static void list_create(screen_t *s, uint32_t i)
 }
 
 /**
+ * @brief Let a stacked slider's knob stand past its track's ends: the box and
+ *        the body draw that far outside themselves.
+ * @param e LV_EVENT_REFR_EXT_DRAW_SIZE; its user data is the screen.
+ */
+static void slider_overhang_cb(lv_event_t *e)
+{
+    const screen_t *const s = (const screen_t *)lv_event_get_user_data(e);
+    kode_look_slider_t    w;
+
+    kode_look_slider(s->mode, &w);
+    lv_event_set_ext_draw_size(e, w.overhang);
+}
+
+/**
+ * @brief Let @p obj draw a stacked slider's knob past its own sides, once.
+ * @param s   The screen.
+ * @param obj The slider's box or the body.
+ */
+static void slider_overhang(screen_t *s, lv_obj_t *obj)
+{
+    if ( !lv_obj_is_overflow_visible(obj) )
+    {
+        lv_obj_set_overflow_visible(obj, true);
+        (void)lv_obj_add_event_cb(obj, &slider_overhang_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, s);
+        lv_obj_refresh_ext_draw_size(obj);
+    }
+}
+
+/**
  * @brief Put a slider on the glass as its mode draws it: alone or among few,
  *        its number over a level as wide as the body; else a row with the
  *        number at its left and the level filling the rest.
@@ -1315,8 +1349,9 @@ static void slider_create(screen_t *s, uint32_t i)
     lv_obj_set_scrollable(box, false);
     if ( w.stacked )
     {
-        /* The knob at either end stays inside the box: half of it stands past the track's end. */
-        lv_obj_set_style_pad_hor(box, (w.track / 2) + w.knob_pad, LV_PART_MAIN);
+        /* The track is the body's width; the knob at either end stands past it. */
+        slider_overhang(s, box);
+        slider_overhang(s, s->body);
     }
     if ( KODE_LOOK_ONE == s->mode )
     {
@@ -1326,13 +1361,15 @@ static void slider_create(screen_t *s, uint32_t i)
     else
     {
         num = lv_label_create(box);
-        lv_obj_set_style_text_font(num, &kui_font_name, LV_PART_MAIN);
-        lv_obj_set_style_text_color(num, LOOK_ACCENT, LV_PART_MAIN);
         if ( w.stacked )
         {
             lv_obj_add_style(num, &l->few, LV_PART_MAIN);
-            lv_obj_set_style_text_color(num, LOOK_ACCENT, LV_PART_MAIN);
         }
+        else
+        {
+            lv_obj_set_style_text_font(num, &kui_font_name, LV_PART_MAIN);
+        }
+        lv_obj_set_style_text_color(num, LOOK_ACCENT, LV_PART_MAIN);
     }
     lv_obj_set_name(num, "number");
 
@@ -1344,7 +1381,7 @@ static void slider_create(screen_t *s, uint32_t i)
     lv_obj_set_style_pad_all(level, w.knob_pad, LV_PART_KNOB);
     if ( w.stacked )
     {
-        lv_obj_set_width(level, lv_pct(100));
+        lv_obj_set_width(level, w.track_w);
     }
     else
     {
@@ -2042,9 +2079,10 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
         s->value[i] = 0;
         s->lo[i]    = 0;
         s->hi[i]    = 0;
-        if ( ((uint8_t)WIDGET_SWITCH == kind) && (0 != r->num[0]) )
+        if ( (uint8_t)WIDGET_SWITCH == kind )
         {
-            s->value[i] = 1;
+            /* The app's side sent 0 or 1. */
+            s->value[i] = r->num[0];
         }
         else if ( ((uint8_t)WIDGET_SLIDER == kind) || ((uint8_t)WIDGET_PROGRESS == kind) )
         {
@@ -2805,9 +2843,9 @@ static void row_request(screen_t *s, KodeScreenReqEvt const *r)
 /**
  * @brief Apply a KODE_SCREEN_OP_VALUE_SET: give a widget with a value the one the app set.
  *
- * A switch takes 1 for any number but 0; a slider and a progress bar the
- * number, which the app's side held between its ends; a list the row, held
- * between -1 and its last. Nothing is sent: the app knows what it set.
+ * The app's side sent the value as the widget takes it: a switch's 0 or 1, a
+ * slider's or a progress bar's number between its ends, a list's row between
+ * -1 and its last. The app's copy is set to it too, and nothing is sent.
  *
  * @param s The kept screen.
  * @param r The request: the widget's place in widget, the value in num[0].
@@ -2821,10 +2859,10 @@ static void value_request(screen_t *s, KodeScreenReqEvt const *r)
              || ((uint8_t)WIDGET_PROGRESS == s->kind[i]) || ((uint8_t)WIDGET_LIST == s->kind[i])) )
     {
         s->value[i] = r->num[0];
-        if ( ((uint8_t)WIDGET_SWITCH == s->kind[i]) && (0 != r->num[0]) )
-        {
-            s->value[i] = 1;
-        }
+        /* The app's copy follows the value the glass shows, in the one order
+         * the Active Object applies them: a finger's change that came between
+         * the set and its arrival is overtaken here, on both sides. */
+        kode_widget_value_changed(s->slot, s->gen, i, s->value[i]);
         if ( NULL != s->body )
         {
             widget_changed(s, i);

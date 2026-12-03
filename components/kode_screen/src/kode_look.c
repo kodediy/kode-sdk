@@ -545,6 +545,8 @@ void kode_look_slider(kode_look_mode_t mode, kode_look_slider_t *out)
 {
     out->end      = 0;
     out->number_h = 0;
+    out->track_w  = 0;
+    out->overhang = 0;
     out->stacked  = false;
     out->row      = false;
     out->track    = KODE_LOOK_LEVEL_TRACK;
@@ -572,7 +574,9 @@ void kode_look_slider(kode_look_mode_t mode, kode_look_slider_t *out)
     }
     if ( out->stacked )
     {
-        out->h = out->number_h + out->gap + out->track + (2 * out->knob_pad);
+        out->h        = out->number_h + out->gap + out->track + (2 * out->knob_pad);
+        out->track_w  = KODE_LOOK_SLIDER_TRACK_W;
+        out->overhang = (out->track / 2) + out->knob_pad;
     }
     else
     {

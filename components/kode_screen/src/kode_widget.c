@@ -1017,11 +1017,16 @@ static kode_widget_t screen_widget_put(uint8_t kind, const send_t *add, int32_t 
         atomic_store(&s_taps[slot][place], (uint_least32_t)(k->gen << TAP_GEN_SHIFT));
         if ( screen_send(&s) )
         {
-            /* A slider's or a progress bar's ends travel in its request's first two numbers. */
-            k->lo[place]   = add->num[0];
-            k->hi[place]   = add->num[1];
+            k->lo[place]   = 0;
+            k->hi[place]   = 0;
             k->rows[place] = 0U;
-            widget       = screen_widget_keep(k, slot, kind, text, value);
+            if ( ((uint8_t)KIND_SLIDER == kind) || ((uint8_t)KIND_PROGRESS == kind) )
+            {
+                /* Its ends travel in its request's first two numbers. */
+                k->lo[place] = add->num[0];
+                k->hi[place] = add->num[1];
+            }
+            widget = screen_widget_keep(k, slot, kind, text, value);
         }
         else
         {

@@ -624,6 +624,8 @@ TEST_CASE("a slider is its number over a big level alone, a smaller one among fe
     TEST_ASSERT_EQUAL_INT32(36, sl.gap);
     TEST_ASSERT_EQUAL_INT32(16, sl.track);
     TEST_ASSERT_EQUAL_INT32(12, sl.knob_pad);
+    TEST_ASSERT_EQUAL_INT32(346, sl.track_w);
+    TEST_ASSERT_EQUAL_INT32(20, sl.overhang);
     TEST_ASSERT_TRUE(sl.stacked);
     TEST_ASSERT_FALSE(sl.row);
 
@@ -633,6 +635,8 @@ TEST_CASE("a slider is its number over a big level alone, a smaller one among fe
     TEST_ASSERT_EQUAL_INT32(14, sl.gap);
     TEST_ASSERT_EQUAL_INT32(12, sl.track);
     TEST_ASSERT_EQUAL_INT32(8, sl.knob_pad);
+    TEST_ASSERT_EQUAL_INT32(346, sl.track_w);
+    TEST_ASSERT_EQUAL_INT32(14, sl.overhang);
     TEST_ASSERT_TRUE(sl.stacked);
 
     kode_look_slider(KODE_LOOK_MANY, &sl);
@@ -641,6 +645,8 @@ TEST_CASE("a slider is its number over a big level alone, a smaller one among fe
     TEST_ASSERT_EQUAL_INT32(8, sl.knob_pad);
     TEST_ASSERT_EQUAL_INT32(14, sl.gap);
     TEST_ASSERT_EQUAL_INT32(20, sl.end);
+    TEST_ASSERT_EQUAL_INT32(0, sl.track_w);
+    TEST_ASSERT_EQUAL_INT32(0, sl.overhang);
     TEST_ASSERT_FALSE(sl.stacked);
     TEST_ASSERT_TRUE(sl.row);
 

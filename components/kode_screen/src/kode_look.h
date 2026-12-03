@@ -229,6 +229,7 @@ void kode_look_switch(kode_look_mode_t mode, kode_look_switch_t *out);
 #define KODE_LOOK_SLIDER_FEW_GAP     14   /**< Among two or three: between the number and the level.                */
 #define KODE_LOOK_SLIDER_ROW_GAP     14   /**< In a row: between the number and the level.                          */
 #define KODE_LOOK_SLIDER_ROW_END     20   /**< In a row: from the level to the row's right edge.                    */
+#define KODE_LOOK_SLIDER_TRACK_W     346  /**< Alone and among few: the track's width, the body's.                  */
 
 /** @brief How a slider is drawn in a mode. */
 typedef struct {
@@ -238,6 +239,8 @@ typedef struct {
     int32_t track;     /**< The level's track.                                                  */
     int32_t knob_pad;  /**< How far the round knob stands out of the track.                    */
     int32_t end;       /**< In a row: from the level to the row's right edge; 0 otherwise.       */
+    int32_t track_w;   /**< Stacked: the track's width; 0 in a row, where it fills the rest.     */
+    int32_t overhang;  /**< Stacked: how far the knob stands past each end of the track; 0 in a row. */
     bool    stacked;   /**< The number over the level, both as wide as the body.               */
     bool    row;       /**< In a row's box: the number at its left, the level filling the rest. */
 } kode_look_slider_t;
@@ -279,6 +282,10 @@ bool kode_look_value_take(int32_t *shown, int32_t now);
 #define KODE_LOOK_PROGRESS_ROW_GAP   3   /**< In a row: between the number and the bar, at the row's y + 46. */
 #define KODE_LOOK_PROGRESS_ROW_BAR   8   /**< In a row: the bar.                                         */
 #define KODE_LOOK_PROGRESS_ROW_FOOT  10  /**< In a row: under the bar.                                   */
+
+_Static_assert((KODE_LOOK_PROGRESS_ROW_TOP + KODE_LOOK_PROGRESS_ROW_LINE + KODE_LOOK_PROGRESS_ROW_GAP
+                + KODE_LOOK_PROGRESS_ROW_BAR + KODE_LOOK_PROGRESS_ROW_FOOT) == KODE_LOOK_PROGRESS_ROW_H,
+               "a progress bar's row is its parts");
 
 /** @brief The whole of a per cent. */
 #define KODE_LOOK_PERCENT_FULL 100

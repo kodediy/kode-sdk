@@ -107,6 +107,33 @@ static void fake_switch_flip(uint32_t slot, uint32_t gen, uint32_t place)
 }
 
 /**
+ * @brief What the real table does with a value the app set: it shows it, and
+ *        the app's copy follows it.
+ */
+static void fake_value_set(uint32_t slot, uint32_t gen, uint32_t place, int32_t value)
+{
+    s_wval[slot][place] = value;
+    kode_widget_value_changed(slot, gen, place, value);
+}
+
+/** @brief What the real table does with a frame's value changes: each one as a value set. */
+static void fake_frame_values(const kode_frame_t *f)
+{
+    for ( uint32_t i = 0U; i < f->count; i++ )
+    {
+        uint32_t slot  = 0U;
+        uint32_t gen   = 0U;
+        uint32_t place = 0U;
+
+        if ( (KODE_NODE_PROP_VALUE == f->change[i].prop) && kode_node_split(f->change[i].node, &slot, &gen, &place)
+             && (KODE_SCREENS_MAX > slot) && (0U < place) && (KODE_WIDGETS_MAX >= place) )
+        {
+            fake_value_set(slot, gen, place - 1U, f->change[i].a);
+        }
+    }
+}
+
+/**
  * @brief What the real table does when a finger drags a slider of the screen
  *        it shows to @p value: only a change of its whole number is kept and sent.
  */
@@ -332,7 +359,7 @@ static bool fake_event(QEvt const *e)
         }
         else if ( ((uint8_t)KODE_SCREEN_OP_VALUE_SET == s_last.op) && (KODE_WIDGETS_MAX > s_last.widget) )
         {
-            s_wval[s_last.slot][s_last.widget] = s_last.num[0];
+            fake_value_set(s_last.slot, s_slot_gen[s_last.slot], s_last.widget, s_last.num[0]);
         }
         else if ( (uint8_t)KODE_SCREEN_OP_BUTTON == s_last.op )
         {
@@ -370,6 +397,7 @@ static bool fake_event(QEvt const *e)
                 s_frame = *s_last.frame;
                 khal_free(s_last.frame);
             }
+            fake_frame_values(&s_frame);
         }
         else
         {
@@ -4990,6 +5018,33 @@ TEST_CASE("a tap on a list's row chooses it and sends node_selected; a drag over
     TEST_ASSERT_EQUAL_INT32(4, kode_widget_get_value(li));
     sig_settle();
     TEST_ASSERT_EQUAL_UINT32(1U, atomic_load(&s_sig_n));
+
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(s);
+}
+
+TEST_CASE("a value set in a frame overtakes a finger's change made before the frame, on the glass and in get_value", "[kode_frame]")
+{
+    signals_case();
+    const kode_screen_t s  = kode_screen_make("S");
+    const kode_widget_t sl = kode_screen_add_slider(0, 10, 0);
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_TRUE(kode_screen_show(s));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    (void)frame_wait();
+    const uint32_t before = atomic_load(&s_req_n);
+
+    /* The set waits in the frame; a finger moves the knob first. */
+    TEST_ASSERT_TRUE(kode_widget_set_value(sl, 7));
+    frame_quiet(before);
+    drag(0U, 3);
+    TEST_ASSERT_EQUAL_INT32(3, kode_widget_get_value(sl));
+
+    (void)frame_wait();
+    TEST_ASSERT_EQUAL_INT32(7, s_wval[slot_of(s)][0]);
+    TEST_ASSERT_EQUAL_INT32(7, kode_widget_get_value(sl));
 
     TEST_ASSERT_TRUE(kode_screen_new("Base"));
     TEST_ASSERT_TRUE(seen_wait(1U));
