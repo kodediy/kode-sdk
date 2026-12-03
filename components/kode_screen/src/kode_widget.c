@@ -18,6 +18,7 @@
 #include "khal_system.h"
 #include "khal_time.h"
 #include "kbsp_board.h"
+#include "kode_look.h"
 #include "kode_screen_priv.h"
 #include "kqp.h"
 
@@ -155,14 +156,23 @@ static atomic_bool s_frames;
 /** @brief The changes noted since the last hand-over, from khal_alloc_psram(); NULL for none. Guarded by s_screen_lock. */
 static kode_frame_t *s_frame;
 
-/** @brief khal_time_ms() when the first change of s_frame was noted; guarded by s_screen_lock. */
-static uint32_t s_frame_since;
+/** @brief The task whose wait returned last, khal_task_self(); NULL before the first. Guarded by s_screen_lock. */
+static void *s_waiter;
 
-/** @brief The time of the frame the last wait returned for, us; guarded by s_screen_lock. */
+/** @brief khal_time_ms() when the last wait returned; guarded by s_screen_lock. */
+static uint32_t s_waited_ms;
+
+/** @brief The newest frame a wait has returned for, us; guarded by s_screen_lock. */
 static uint32_t s_frame_at;
+
+/** @brief The frame before s_frame_at, us; guarded by s_screen_lock. */
+static uint32_t s_frame_before;
 
 /** @brief s_frame_at holds a frame: a wait has returned since the first. Guarded by s_screen_lock. */
 static bool s_frame_known;
+
+/** @brief s_frame_before holds a frame. Guarded by s_screen_lock. */
+static bool s_frame_two;
 
 /**
  * @brief Make the lock, take the screen's memory and attach it: what the first call runs.
@@ -225,11 +235,8 @@ static bool screen_start(void)
     return ok;
 }
 
-static void frame_due(void);
-
 /**
- * @brief The prologue of a public call: kode_enter(), the screen attached, then
- *        the changes noted too long ago handed over.
+ * @brief The prologue of a public call: kode_enter(), then the screen attached.
  * @param name The public name of the call.
  * @return true when the call may go on; false with the error set.
  */
@@ -241,10 +248,6 @@ static bool screen_enter(const char *name)
     if ( ok )
     {
         ok = khal_once_try(&once, &screen_start);
-    }
-    if ( ok )
-    {
-        frame_due();
     }
     return ok;
 }
@@ -296,15 +299,29 @@ static bool screen_send_attempt(void *ctx)
     return posted;
 }
 
+static bool frame_hand(uint32_t wait);
+
 /**
  * @brief Post a request, waiting its turn; the caller holds s_screen_lock.
+ *
+ * The changes noted for a frame go first, with no waiter, so requests reach
+ * the screen in the order they were made.
+ *
  * @param s What to post, already checked to fit.
  * @return true when posted; false with the error set.
  */
 static bool screen_send(send_t *s)
 {
-    const bool posted = kode_retry(&screen_send_attempt, s, KODE_SCREEN_BUSY_MS);
+    bool posted = true;
 
+    if ( NULL != s_frame )
+    {
+        posted = frame_hand(KODE_WAIT_NONE);
+    }
+    if ( posted )
+    {
+        posted = kode_retry(&screen_send_attempt, s, KODE_SCREEN_BUSY_MS);
+    }
     if ( !posted )
     {
         kode_err_set("the screen is busy");
@@ -336,25 +353,6 @@ static bool frame_hand(uint32_t wait)
         s_frame = NULL;
     }
     return posted;
-}
-
-/**
- * @brief Hand over changes that have waited KODE_FRAME_HOLD_MS for a frame: what every screen call does first.
- *
- * A change a task that never waits made, a listener's, reaches the glass so.
- */
-static void frame_due(void)
-{
-    if ( atomic_load(&s_frames) )
-    {
-        khal_mutex_lock(s_screen_lock);
-        if ( (NULL != s_frame) && ((khal_time_ms() - s_frame_since) >= KODE_FRAME_HOLD_MS) )
-        {
-            /* Refused, they stay noted, and the next call tries again. */
-            (void)frame_hand(KODE_WAIT_NONE);
-        }
-        khal_mutex_unlock(s_screen_lock);
-    }
 }
 
 /**
@@ -451,11 +449,6 @@ static bool frame_note(send_t *s, uint32_t gen)
     {
         /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a frame */
         s_frame = (kode_frame_t *)khal_alloc_psram(sizeof(void *), sizeof(kode_frame_t));
-        if ( NULL != s_frame )
-        {
-            /* Zeroed: no change yet. */
-            s_frame_since = khal_time_ms();
-        }
     }
     if ( !ok )
     {
@@ -495,8 +488,26 @@ static bool frame_note(send_t *s, uint32_t gen)
 }
 
 /**
+ * @brief Whether a change made now waits for the next frame: the task whose
+ *        wait returned last makes it, within KODE_FRAME_HOLD_MS of that return.
+ *
+ * The caller holds s_screen_lock.
+ *
+ * @return true when the change waits for the waiter's next frame.
+ */
+static bool frame_holds(void)
+{
+    const bool     waiter = (khal_task_self() == s_waiter);
+    const uint32_t since  = khal_time_ms() - s_waited_ms;
+
+    return waiter && (KODE_FRAME_HOLD_MS > since);
+}
+
+/**
  * @brief Send a property change: posted by itself, or noted in the frame once the app has waited for one.
  *
+ * A change the frame's loop does not hold (another task's, or one made long
+ * after the last wait) is noted and the frame handed over with it at once.
  * The caller holds s_screen_lock.
  *
  * @param s   The request: KODE_SCREEN_OP_SET, _COLOR or _NODE, already checked.
@@ -510,6 +521,14 @@ static bool change_send(send_t *s, uint32_t gen)
     if ( atomic_load(&s_frames) )
     {
         ok = frame_note(s, gen);
+        if ( ok && (NULL != s_frame) && !frame_holds() )
+        {
+            ok = frame_hand(KODE_WAIT_NONE);
+            if ( !ok )
+            {
+                kode_err_set("the screen is busy");
+            }
+        }
     }
     else
     {
@@ -1477,7 +1496,13 @@ bool kode_draw_text(kode_canvas_t c, int32_t x, int32_t y, const char *text, kod
 }
 
 /**
- * @brief The seconds since the frame the last wait returned for; the caller holds s_screen_lock.
+ * @brief The seconds since the frame before the one a wait returns for; the caller holds s_screen_lock.
+ *
+ * Two tasks may wait for the same frame, and their answers may come in
+ * either order: a frame already returned for counts from the one before it,
+ * and an older one than that counts as one refresh. The answer is never 0
+ * and never negative.
+ *
  * @param at_us The frame this wait returns for.
  * @return Them; one refresh for the app's first frame.
  */
@@ -1485,12 +1510,31 @@ static float frame_dt(uint32_t at_us)
 {
     uint32_t us = KBSP_LCD_FRAME_US;
 
-    if ( s_frame_known )
+    if ( !s_frame_known )
     {
-        us = at_us - s_frame_at;
+        s_frame_at    = at_us;
+        s_frame_known = true;
     }
-    s_frame_at    = at_us;
-    s_frame_known = true;
+    else if ( at_us == s_frame_at )
+    {
+        if ( s_frame_two && (s_frame_at != s_frame_before) )
+        {
+            us = s_frame_at - s_frame_before;
+        }
+    }
+    else if ( KODE_LOOK_TIME_HALF > (at_us - s_frame_at) )
+    {
+        us             = at_us - s_frame_at;
+        s_frame_before = s_frame_at;
+        s_frame_two    = true;
+        s_frame_at     = at_us;
+    }
+    else
+    {
+        /* An older frame than the newest returned for: one refresh. */
+    }
+    s_waiter    = khal_task_self();
+    s_waited_ms = khal_time_ms();
     return (float)us / FRAME_US_PER_S;
 }
 
@@ -1555,6 +1599,8 @@ void kode_widget_frame_forget(void)
         s_frame = NULL;
     }
     s_frame_known = false;
+    s_frame_two   = false;
+    s_waiter      = NULL;
     if ( NULL != s_screen_lock )
     {
         khal_mutex_unlock(s_screen_lock);
@@ -1820,7 +1866,15 @@ bool kode_node_post(kode_node_t n, uint32_t prop, int32_t a, int32_t b)
         {
             send_t s = { KODE_SCREEN_OP_NODE, slot, place - 1U, { (int32_t)prop, a, b, 0 }, "", NULL, NULL };
 
-            ok = change_send(&s, k->gen);
+            if ( KODE_NODE_PROP_REMOVE == prop )
+            {
+                /* Removing never waits for a frame: the changes noted go first. */
+                ok = screen_send(&s);
+            }
+            else
+            {
+                ok = change_send(&s, k->gen);
+            }
             if ( ok && (KODE_NODE_PROP_REMOVE == prop) )
             {
                 k->kind[place - 1U] = (uint8_t)KIND_GONE;

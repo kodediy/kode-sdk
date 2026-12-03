@@ -115,8 +115,8 @@ _Static_assert(KODE_LOOK_BODY_H >= KODE_CANVAS_BODY_H_TITLE, "a canvas fits the 
 /** @brief Bytes of the progress in words: a uint32_t's digits and the NUL. */
 #define COMPASS_PCT_BYTES 11U
 
-/** @brief Microseconds in a millisecond: a frame's wait in the timer's terms. */
-#define FRAME_US_PER_MS 1000U
+/** @brief One QP tick, us: a frame's wait in the timer's terms. */
+#define FRAME_US_PER_TICK (1000000U / KQP_TICKS_PER_SEC)
 
 /** @brief One button's press, from the landing to the release. */
 typedef struct {
@@ -175,8 +175,9 @@ typedef struct {
     compass_t compass;                                       /**< The calibration's page.       */
     QTimeEvt  frame;                                         /**< One-shot: a frame is due to its waiters. */
     bool      frame_armed;                                   /**< The one-shot is armed.        */
-    bool      frame_once;                                    /**< A frame has been answered: frame_at holds its time. */
-    uint32_t  frame_at;                                      /**< When the last frame was answered, khal_time_us() cut to 32 bits. */
+    bool      frame_once;                                    /**< A frame has been answered: frame_last holds its due time. */
+    uint32_t  frame_last;                                    /**< When the last frame answered was due, khal_time_us() cut to 32 bits. */
+    uint32_t  frame_due;                                     /**< While armed: when the next frame is due, the same way. */
     uint32_t  waiters;                                       /**< Callers waiting for the next frame. */
     uint32_t  waiter[KODE_WAIT_SLOTS];                       /**< Their wait words, as their requests carried them. */
 } glass_t;
@@ -2116,14 +2117,15 @@ static void change_apply(glass_t *g, const kode_frame_t *f, const kode_frame_cha
         (void)memset(&r, 0, sizeof(r));
         r.slot   = (uint8_t)slot;
         r.widget = place - 1U;
-        if ( KODE_NODE_PROP_TEXT == c->prop )
+        if ( (KODE_NODE_PROP_TEXT == c->prop) && (KODE_FRAME_TEXTS_MAX <= c->text) )
+        {
+            KLOG_W(TAG, "a frame's text for node %" PRIu32 " names no text of the frame; dropped", c->node);
+        }
+        else if ( KODE_NODE_PROP_TEXT == c->prop )
         {
             r.op = KODE_SCREEN_OP_SET;
-            if ( KODE_FRAME_TEXTS_MAX > c->text )
-            {
-                (void)memcpy(r.text, f->text[c->text], sizeof(r.text));
-                r.text[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
-            }
+            (void)memcpy(r.text, f->text[c->text], sizeof(r.text));
+            r.text[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
             widget_request(s, &r);
         }
         else if ( KODE_NODE_PROP_COLOR == c->prop )
@@ -2146,30 +2148,26 @@ static void change_apply(glass_t *g, const kode_frame_t *f, const kode_frame_cha
     }
 }
 
+static void frame_fired(glass_t *g);
+
 /**
- * @brief Arm the frame's one-shot for when the next frame is due: one refresh after the last, or at once.
+ * @brief Arm the frame's one-shot for the next frame's due time on the
+ *        frames' grid (kode_look_frame_due()); one already due is run now.
  * @param g The glass.
  */
 static void frame_arm(glass_t *g)
 {
-    uint32_t wait_us = 0U;
-
     if ( !g->frame_armed )
     {
-        const uint32_t since = (uint32_t)khal_time_us() - g->frame_at;
-
-        if ( g->frame_once && (KBSP_LCD_FRAME_US > since) )
-        {
-            wait_us = KBSP_LCD_FRAME_US - since;
-        }
-        /* One tick more than asked: a one-shot of N ticks can fire up to a tick early. */
-        QTimeEvt_armX(&g->frame, KQP_TICKS_PER_MS((wait_us + FRAME_US_PER_MS - 1U) / FRAME_US_PER_MS) + 1U, 0U);
+        g->frame_due   = kode_look_frame_due(g->frame_last, (uint32_t)khal_time_us(), g->frame_once,
+                                             KBSP_LCD_FRAME_US);
         g->frame_armed = true;
+        frame_fired(g);
     }
 }
 
 /**
- * @brief Answer every caller waiting for a frame with the frame's time.
+ * @brief Answer every caller waiting for a frame with the time it is answered at.
  * @param g The glass.
  */
 static void frame_answer(glass_t *g)
@@ -2180,9 +2178,7 @@ static void frame_answer(glass_t *g)
     {
         kode_widget_frame_done(g->waiter[i], at);
     }
-    g->waiters    = 0U;
-    g->frame_at   = at;
-    g->frame_once = true;
+    g->waiters = 0U;
 }
 
 /**
@@ -2252,15 +2248,28 @@ static void render_pass(glass_t *g)
 }
 
 /**
- * @brief The frame's one-shot: a render pass, then the waiters answered, also
- *        while the glass draws nothing.
+ * @brief The frame's one-shot, or a frame due when it was asked for: before
+ *        its due time, armed again for it; at or past it, a render pass, then
+ *        the waiters answered once the pass returns, also while the glass
+ *        draws nothing.
  * @param g The glass.
  */
 static void frame_fired(glass_t *g)
 {
-    g->frame_armed = false;
-    render_pass(g);
-    frame_answer(g);
+    const uint32_t ticks = kode_look_frame_ticks(g->frame_due, (uint32_t)khal_time_us(), FRAME_US_PER_TICK);
+
+    if ( 0U != ticks )
+    {
+        QTimeEvt_armX(&g->frame, ticks, 0U);
+    }
+    else
+    {
+        g->frame_armed = false;
+        g->frame_last  = g->frame_due;
+        g->frame_once  = true;
+        render_pass(g);
+        frame_answer(g);
+    }
 }
 
 /**

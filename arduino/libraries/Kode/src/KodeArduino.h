@@ -2814,19 +2814,27 @@ public:
      * @brief kode_screen_wait_frame(): Wait for the next frame; the time since the frame before.
      *
      * Call it once in the app's loop. From the app's first call on, a widget's
-     * property changes - its text, colour, visibility, layer, position, size and
-     * its removal - wait for the frame: those made between two waits reach the
-     * glass together, sent at the next wait, and a property changed twice keeps
-     * the last. Making, adding, showing and removing a screen, and drawing on a
-     * canvas, never wait. A change no wait sends, one a listener made, goes with
-     * the next screen call of any task once it has waited KODE_FRAME_HOLD_MS; the
-     * change past KODE_FRAME_CHANGES_MAX in one frame sends the ones before it
-     * ahead. The glass refreshes 59.4 times a second, and the wait answers at
-     * most that often, also while the glass sleeps.
+     * property changes - its text, colour, visibility, layer, position and size -
+     * that the loop's task makes within KODE_FRAME_HOLD_MS of its last wait
+     * wait for the frame: those made between two waits reach the glass
+     * together, sent at the next wait, and a property changed twice keeps the
+     * last. A change another task makes, a listener's, or one the loop's task
+     * makes KODE_FRAME_HOLD_MS or more after its last wait, goes at once with
+     * the ones waiting. Making, adding, showing and removing a screen or a
+     * widget, and drawing on a canvas, never wait, and the changes waiting go
+     * ahead of them. The change past KODE_FRAME_CHANGES_MAX in one frame sends
+     * the ones before it ahead. A loop that makes a change within
+     * KODE_FRAME_HOLD_MS of its wait and never waits again has stopped: that
+     * change waits for the next request that goes at once.
      *
-     * @return The seconds since the frame the last wait returned for; one refresh
-     *         for the app's first wait; 0 with Kode.error() saying why ("the
-     *         screen is busy").
+     * Frames fall one refresh apart, 59.4 a second, on a fixed grid: a loop that
+     * keeps up is answered at that rate, and one that falls more than a refresh
+     * behind is answered at once and starts the grid again. The answer comes
+     * after the frame's render pass, also while the glass sleeps.
+     *
+     * @return The seconds since the frame before the one this wait returns for,
+     *         never 0 for a frame; one refresh for the app's first wait; 0 with
+     *         Kode.error() saying why ("the screen is busy").
      */
     float waitFrame(void) const
     {
@@ -2970,6 +2978,7 @@ public:
      * A widget's handle names nothing afterwards and its place is not used
      * again on that screen; the other widgets keep theirs. A canvas's or an
      * image's pixels go with it. Given a screen, this is screen.remove().
+     * It never waits for a frame (see Kode.screen.waitFrame()).
      *
      * @param n A widget of a kept screen, or a kept screen not on the glass.
      * @return true when it is on its way out; false with Kode.error() saying why

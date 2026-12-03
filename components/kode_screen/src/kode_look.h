@@ -177,4 +177,34 @@ bool kode_look_face_has(kode_look_face_t face, const char *number, size_t len);
  */
 size_t kode_look_mark(const char *text, uint32_t rgb, char *out, size_t cap);
 
+/** @brief Half the range of a time in microseconds cut to 32 bits: a difference past it is a time before, not after. */
+#define KODE_LOOK_TIME_HALF 0x80000000U
+
+/**
+ * @brief When the next frame is due to its waiters, us.
+ *
+ * Frames fall on a fixed grid, one @p period apart. The next is due one
+ * period after the last. When the loop is more than a period past that, it
+ * has fallen behind, and the grid starts again at @p now. The grid is the
+ * same whether a pass draws or the glass is parked.
+ *
+ * @param last_due When the last frame was due, khal_time_us() cut to 32 bits.
+ * @param now      Now, the same way.
+ * @param known    A frame has been answered: @p last_due holds one.
+ * @param period   One refresh of the panel, us.
+ * @return When the next frame is due: @p now for the first, or when the
+ *         loop fell behind.
+ */
+uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, uint32_t period);
+
+/**
+ * @brief The ticks a one-shot is armed for so that it fires no earlier than a frame's due time.
+ * @param due         When the frame is due, us.
+ * @param now         Now, us.
+ * @param us_per_tick One tick of the timer, us.
+ * @return 0 when the frame is due now or already was; else the ticks to its
+ *         due time, rounded up.
+ */
+uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick);
+
 #endif /* KODE_LOOK_H_ */

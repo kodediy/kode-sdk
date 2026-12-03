@@ -356,3 +356,163 @@ TEST_CASE("a colour is written as six hex digits", "[kode_look]")
     (void)kode_look_mark("7", 0xDED7CDU, out, sizeof(out));
     TEST_ASSERT_EQUAL_STRING("#DED7CD 7#", out);
 }
+
+/* ---- When a frame is due ------------------------------------------------- */
+
+/** @brief One tick of the timer the cases arm, us: the QP tick of the board. */
+#define TICK_US 1000U
+
+/** @brief One refresh of the panel the cases schedule, us: KBSP_LCD_FRAME_US. */
+#define PERIOD_US 16835U
+
+/** @brief The panel's refresh, Hz, as the board's makers give it. */
+#define PANEL_HZ 59.4f
+
+/** @brief How far the rate the cases measure may be from the panel's, Hz. */
+#define PANEL_HZ_TOL 0.01f
+
+/** @brief Microseconds in a second. */
+#define US_PER_S 1000000.0f
+
+/** @brief Frames a steady loop is followed for. */
+#define FRAMES 600U
+
+/** @brief What a steady loop does between two waits, us. */
+#define WORK_US 5000U
+
+/** @brief What a loop that falls behind does between two waits, us: more than two refreshes. */
+#define LATE_US 40000U
+
+/** @brief What a loop a little late does between two waits, us: one refresh and a bit. */
+#define SLOW_US 20000U
+
+/** @brief Where the cases' clock starts, us: not on a tick. */
+#define START_US 7123U
+
+/**
+ * @brief When a one-shot armed for @p due at @p now fires, ticks falling on
+ *        multiples of TICK_US, armed again while early.
+ * @param due When the frame is due.
+ * @param now When it is armed.
+ * @return When the frame is answered.
+ */
+static uint32_t timer_fire(uint32_t due, uint32_t now)
+{
+    uint32_t t     = now;
+    uint32_t ticks = kode_look_frame_ticks(due, t, TICK_US);
+
+    while ( 0U != ticks )
+    {
+        /* The first tick after arming may come at once: the earliest it fires. */
+        t     = ((t / TICK_US) + ticks) * TICK_US;
+        ticks = kode_look_frame_ticks(due, t, TICK_US);
+    }
+    return t;
+}
+
+/** @brief A loop of waits: the time each was due and answered at. */
+typedef struct {
+    uint32_t last_due;  /**< When the last frame was due.  */
+    bool     known;     /**< A frame has been answered.     */
+    uint32_t due;       /**< When this one was due.          */
+    uint32_t at;        /**< When this one was answered.     */
+} loop_t;
+
+/**
+ * @brief One wait of a loop, asked at @p now.
+ * @param l   The loop.
+ * @param now When the wait is asked.
+ */
+static void loop_wait(loop_t *l, uint32_t now)
+{
+    l->due      = kode_look_frame_due(l->last_due, now, l->known, PERIOD_US);
+    l->at       = timer_fire(l->due, now);
+    l->last_due = l->due;
+    l->known    = true;
+}
+
+TEST_CASE("a one-shot fires no earlier than a frame's due time", "[kode_look]")
+{
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(100U, 100U, TICK_US));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(100U, 200U, TICK_US));
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(101U, 100U, TICK_US));
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(100U + TICK_US, 100U, TICK_US));
+    TEST_ASSERT_EQUAL_UINT32(2U, kode_look_frame_ticks(101U + TICK_US, 100U, TICK_US));
+    /* Across the clock's wrap. */
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(10U, 0xFFFFFF00U, TICK_US));
+}
+
+TEST_CASE("a steady loop is answered at 59.4 Hz, each frame within a tick of its place", "[kode_look]")
+{
+    loop_t   l     = { 0U, false, 0U, 0U };
+    uint32_t first = 0U;
+
+    loop_wait(&l, START_US);
+    TEST_ASSERT_EQUAL_UINT32(START_US, l.due);
+    first = l.at;
+    for ( uint32_t k = 1U; FRAMES > k; k++ )
+    {
+        loop_wait(&l, l.at + WORK_US);
+        TEST_ASSERT_EQUAL_UINT32(START_US + (k * PERIOD_US), l.due);
+        TEST_ASSERT_TRUE(l.at >= l.due);
+        TEST_ASSERT_LESS_THAN_UINT32(TICK_US, l.at - l.due);
+    }
+
+    const float hz = ((float)(FRAMES - 1U) * US_PER_S) / (float)(l.at - first);
+
+    TEST_ASSERT_FLOAT_WITHIN(PANEL_HZ_TOL, PANEL_HZ, hz);
+}
+
+TEST_CASE("a loop that asks again at once, as one with nothing to draw, is answered a refresh apart", "[kode_look]")
+{
+    loop_t   l    = { 0U, false, 0U, 0U };
+    uint32_t last = 0U;
+
+    loop_wait(&l, START_US);
+    last = l.due;
+    for ( uint32_t k = 1U; FRAMES > k; k++ )
+    {
+        loop_wait(&l, l.at);
+        TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, l.due);
+        last = l.due;
+    }
+}
+
+TEST_CASE("a loop that falls more than a refresh behind starts the grid again at its wait", "[kode_look]")
+{
+    loop_t l = { 0U, false, 0U, 0U };
+
+    loop_wait(&l, START_US);
+    loop_wait(&l, l.at + WORK_US);
+
+    const uint32_t late = l.at + LATE_US;
+
+    loop_wait(&l, late);
+    TEST_ASSERT_EQUAL_UINT32(late, l.due);
+    TEST_ASSERT_EQUAL_UINT32(late, l.at);
+    loop_wait(&l, l.at + WORK_US);
+    TEST_ASSERT_EQUAL_UINT32(late + PERIOD_US, l.due);
+}
+
+TEST_CASE("a loop less than a refresh late keeps the grid", "[kode_look]")
+{
+    loop_t l = { 0U, false, 0U, 0U };
+
+    loop_wait(&l, START_US);
+
+    const uint32_t slow = l.at + SLOW_US;
+
+    loop_wait(&l, slow);
+    TEST_ASSERT_EQUAL_UINT32(START_US + PERIOD_US, l.due);
+    TEST_ASSERT_EQUAL_UINT32(slow, l.at);
+    loop_wait(&l, l.at + WORK_US);
+    TEST_ASSERT_EQUAL_UINT32(START_US + (2U * PERIOD_US), l.due);
+}
+
+TEST_CASE("the grid runs on across the clock's wrap", "[kode_look]")
+{
+    const uint32_t last = 0xFFFFFFFFU - (PERIOD_US / 2U);
+
+    TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last + WORK_US, true, PERIOD_US));
+    TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last, true, PERIOD_US));
+}
