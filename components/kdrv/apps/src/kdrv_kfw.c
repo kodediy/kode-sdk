@@ -144,7 +144,7 @@ const kfw_sink_t *kfw_buf_sink(void)
 
 uint32_t kfw_crc32(const void *data, size_t len)
 {
-    return esp_rom_crc32_le(UINT32_MAX, (const uint8_t *)data, len);
+    return esp_rom_crc32_le(KFW_CRC_SEED, (const uint8_t *)data, len);
 }
 
 /* PSA Crypto rather than mbedtls/sha256.h: in IDF v6 mbedTLS moved under
@@ -688,6 +688,7 @@ static bool fl_table_ok(void)
     for ( uint8_t i = 0U; ok && (s_kfw.fl_hdr.count > i); ++i )
     {
         kfw_fl_entry_t e;
+        /* cppcheck-suppress misra-c2012-21.15 ; the table is bytes; kfw_fl_entry_t's size and offsets are asserted */
         (void)memcpy(&e, &s_fl.buf[(uint32_t)KFW_FL_ENTRY_LEN * (uint32_t)i],
                      sizeof(e));
         if ( !fl_name_ok(e.name) )
@@ -1240,6 +1241,7 @@ kode_status_t kfw_feed(const void *data, size_t len)
                 }
                 /* The header was judged first, so this is at most
                  * KFW_FL_BYTES_MAX. */
+                /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is bytes */
                 s_fl.buf = (uint8_t *)khal_alloc_psram(
                     KFW_FL_ALIGN,
                     (size_t)s_kfw.fl_hdr.total_len - (size_t)KFW_FL_HDR_LEN);

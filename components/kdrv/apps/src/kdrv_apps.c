@@ -1482,7 +1482,7 @@ kode_status_t kdrv_apps_pending_files(uint32_t *files_len, uint8_t *files_count,
     {
         return KODE_IO_ERROR;
     }
-    if ( ESP_IMAGE_HEADER_MAGIC == raw[0] )
+    if ( KFW_ESP_MAGIC == raw[0] )
     {
         return KODE_OK;                  /* a bare image brings no files */
     }

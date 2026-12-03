@@ -431,6 +431,10 @@ void kfw_sha256_feed(const void *data, size_t len);
  */
 bool kfw_sha256_end(uint8_t *out);
 
+/** @brief kfw_crc32()'s seed: khal_crc32() chained from it over a file's
+ *         chunks gives the CRC kfw_crc32() gives over the whole file. */
+#define KFW_CRC_SEED  UINT32_MAX
+
 /** @brief CRC32 over @p len bytes - the one the header seals itself with. */
 uint32_t kfw_crc32(const void *data, size_t len);
 
@@ -486,7 +490,19 @@ typedef kode_status_t (*kfw_hdr_cb_t)(void *ctx, uint32_t img_len,
 kode_status_t kfw_begin(const kfw_sink_t *sink, void *ctx, kfw_target_t want,
                         uint32_t src_len, kfw_hdr_cb_t on_hdr, void *hdr_ctx);
 
-/** @brief Push the next chunk of the source stream. */
+/**
+ * @brief Push the next chunk of the source stream.
+ *
+ * KODE_NO_RESOURCES from the sink means "drain, then offer the chunk again".
+ * KODE_NO_RESOURCES because there is no PSRAM for the inflate dictionary or
+ * for a files block is final: the session is dead, and only kfw_end() or
+ * kfw_abort() follows.
+ *
+ * @param data The chunk.
+ * @param len  Its bytes.
+ * @return KODE_OK, KODE_NO_RESOURCES as above, or KODE_ERROR for a stream the
+ *         session refuses.
+ */
 kode_status_t kfw_feed(const void *data, size_t len);
 
 /** @brief Close: verify the digest, then close the sink. */
