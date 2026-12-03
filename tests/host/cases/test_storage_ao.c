@@ -7819,6 +7819,37 @@ TEST_CASE("an info refused while the card is busy still says why it is not "
     ao_spy_drain();
 }
 
+/* A card job in flight with the deferred requests full: the delete is
+ * refused at once, and the refusal names the project, so the asker matches
+ * it to the delete it waits for and asks again. */
+TEST_CASE("a delete refused while the card is busy names its project",
+          "[storage_ao][appfiles][appdata]")
+{
+    storage_fresh();
+    card_out();
+    fake_sdmmc_set_no_volume(true);
+    mount_through_worker();
+
+    ask_mount_job();
+    for ( unsigned i = 0U; KODE_STORAGE_DEFER_DEPTH > i; ++i )
+    {
+        storage_path_request(ao_spy(), (uint8_t)STORAGE_PATH_STAT, "/sdcard/x");
+    }
+    (void)qf_support_pump(AO_Storage, 16U);
+    ao_spy_drain();
+
+    ask_folders_rm("demo");
+    (void)qf_support_pump(AO_Storage, 4U);
+
+    const QEvt * const e = ao_spy_take();
+    TEST_ASSERT_NOT_NULL_MESSAGE(e, "the delete was not answered");
+    TEST_ASSERT_EQUAL_INT(APPDATA_RM_RSP_SIG, (int)e->sig);
+    TEST_ASSERT_EQUAL_UINT8(KODE_DENIED, ((const AppDataRmRspEvt *)e)->status);
+    TEST_ASSERT_EQUAL_STRING("demo", ((const AppDataRmRspEvt *)e)->project);
+    settle_card();
+    ao_spy_drain();
+}
+
 TEST_CASE("an unmount the worker cannot take leaves the card mounted",
           "[storage_ao][worker]")
 {

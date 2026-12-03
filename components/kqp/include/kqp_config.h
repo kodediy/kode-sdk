@@ -1869,9 +1869,14 @@ _Static_assert(KODE_RESET_FIND_MS > KODE_APPMGR_OPEN_MS,
                                          *   folder in hand and every files
                                          *   folder after it stay, said as
                                          *   left, and the log counts them.   */
+#define KODE_RESET_FILES_CUT_STEPS 1U   /**< The step of a clear that says
+                                         *   the files folder in hand cut,
+                                         *   once the shared passes are
+                                         *   spent.                           */
 #define KODE_RESET_FILES_STEPS  ((KODE_RESET_FILES_WALKS * 6U \
                                   * KODE_APP_LIST_MAX) \
-                                 + KODE_RESET_FILES_PASSES) /**< The files
+                                 + KODE_RESET_FILES_PASSES \
+                                 + KODE_RESET_FILES_CUT_STEPS) /**< The files
                                          *   step's steps at most: a walk
                                          *   keeps KODE_APP_LIST_MAX images of
                                          *   each root and as many folders of
@@ -1879,7 +1884,8 @@ _Static_assert(KODE_RESET_FIND_MS > KODE_APPMGR_OPEN_MS,
                                          *   step (a files folder's first
                                          *   pass among them), and the
                                          *   KODE_RESET_FILES_PASSES the
-                                         *   files folders share.             */
+                                         *   files folders share, and the
+                                         *   step that cuts the one in hand.  */
 #define KODE_RESET_FILES_STEP_MS 100U   /**< What one image, one folder or
                                          *   one pass of a files folder is
                                          *   allowed on average: the 10 ms

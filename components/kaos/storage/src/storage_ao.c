@@ -134,11 +134,11 @@ _Static_assert(sizeof(APPDATA_ICON_TMP) <= KAPP_DATA_ICON_MAX,
  * of every files folder, which share KODE_RESET_FILES_PASSES - and a clear
  * counts its images in AppWipeMedium's bytes. */
 _Static_assert(((WIPE_WALKS_MAX * 2U * (WIPE_FILES_MAX + (2U * WIPE_DIRS_MAX)))
-                + KODE_RESET_FILES_PASSES)
+                + KODE_RESET_FILES_PASSES + KODE_RESET_FILES_CUT_STEPS)
                <= KODE_RESET_FILES_STEPS,
                "the files step's budget counts every step of a clear: one a "
-               "name a walk keeps, and the passes past each files folder's "
-               "first, shared");
+               "name a walk keeps, the passes past each files folder's "
+               "first, shared, and the step that cuts the one in hand");
 _Static_assert(KODE_RESET_FILES_PASSES <= UINT16_MAX,
                "a clear counts its shared passes in 16 bits");
 _Static_assert((WIPE_WALKS_MAX * WIPE_FILES_MAX) <= UINT8_MAX,
@@ -11229,6 +11229,10 @@ static bool card_refuse(Storage * const me, QEvt const * const e)
                    req->project);
             if ( NULL != rsp )
             {
+                /* Named, as every answer is: the asker takes only the one
+                 * for the delete it has in flight. */
+                (void)snprintf(rsp->project, sizeof(rsp->project), "%s",
+                               req->project);
                 rsp->status = (uint8_t)KODE_DENIED;
                 QACTIVE_POST(req->who, &rsp->super, &me->super);
             }

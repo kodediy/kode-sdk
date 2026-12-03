@@ -9904,14 +9904,17 @@ static QState AppMgr_tidying(AppMgr * const me, QEvt const * const e)
                 break;
             }
             tidy_answered(me);
-            if ( ((uint8_t)TIDY_STEP_RM_VICTIM == me->tidy_step)
-                && ((uint8_t)KODE_DENIED == rsp->status)
-                && tidy_rm_later(me) )
+            /* A busy victim's delete is asked again, except in the one
+             * bounded wait before a boot (tidy_late), which stays one. */
+            bool const again = ((uint8_t)TIDY_STEP_RM_VICTIM == me->tidy_step)
+                && ((uint8_t)KODE_DENIED == rsp->status) && (!me->tidy_late);
+            if ( again && tidy_rm_later(me) )
             {
                 break;
             }
-            /* KODE_ERROR says there was no folder: what a delete is for. */
-            if ( ((uint8_t)KODE_OK != rsp->status)
+            /* KODE_ERROR says there was no folder: what a delete is for. A
+             * delete whose tries ran out is said by tidy_rm_later(). */
+            if ( (!again) && ((uint8_t)KODE_OK != rsp->status)
                 && ((uint8_t)KODE_ERROR != rsp->status) )
             {
                 KLOG_W(TAG, "the data folder of '%s' was not deleted (code "

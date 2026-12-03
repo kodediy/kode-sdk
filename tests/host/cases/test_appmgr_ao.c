@@ -8289,19 +8289,26 @@ static unsigned klog_lines_with(const char *needle)
     return n;
 }
 
-/** @brief Install "fresh" over "old" and answer its own put: the delete of
- *         the evicted app's folders is the request out. */
-static void evict_old_to_delete(void)
+/** @brief Install "fresh" over "old", launching it when @p launch says so,
+ *         and answer its own put: the delete of the evicted app's folders is
+ *         the request out. */
+static void evict_old_to_delete_as(bool launch)
 {
     region_full_of_old();
     uint32_t const len = container_named("fresh", true, false);
 
-    install_container(len, false);
+    install_container(len, launch);
     stage_write();
     const QEvt * const put = storage_take(APPDATA_PUT_REQ_SIG);
     TEST_ASSERT_NOT_NULL_MESSAGE(put, "the new app's folder was never asked for");
     put_done(put);
     put_rsp("fresh", KODE_OK);
+}
+
+/** @brief evict_old_to_delete_as() for an install that does not launch. */
+static void evict_old_to_delete(void)
+{
+    evict_old_to_delete_as(false);
 }
 
 /** @brief The pause before a refused delete is asked again, and a step more. */
@@ -8353,7 +8360,37 @@ TEST_CASE("an evicted app's delete still refused after its tries is left and "
     TEST_ASSERT_EQUAL_UINT(0U, spy_ends().flash_done);
     rm_rsp("old", KODE_DENIED);
     TEST_ASSERT_EQUAL_UINT(1U, spy_ends().flash_done);
-    TEST_ASSERT_TRUE(klog_has("stayed busy for the folders of 'old'"));
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U,
+        klog_lines_with("the data folder of 'old' was not deleted"),
+        "the delete that ran out of tries is said twice");
+    TEST_ASSERT_EQUAL_UINT(1U,
+        klog_lines_with("stayed busy for the folders of 'old'"));
+    tidy_end_case();
+}
+
+/* The wait before a boot is one bounded wait for the last request's answer:
+ * a busy answer there ends it, and nothing is asked again. */
+TEST_CASE("a busy answer in the last wait before a boot is not asked again",
+          "[appmgr_ao][tidy][appfiles]")
+{
+    uint32_t         off  = 0U;
+    uint32_t         size = 0U;
+    kboot_run_mode_t mode = KBOOT_RUN_STICKY;
+
+    tidy_begin_case();
+    (void)boot_run_request(&off, &size, &mode);
+    evict_old_to_delete_as(true);
+    TEST_ASSERT_EQUAL_INT(1, rm_files_for("old"));
+
+    run_ticks(QF_SUPPORT_STEPS(APPMGR_RM_MS) + 5U);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, spy_ends().flash_done,
+        "the install did not wait once more before its boot");
+    rm_rsp("old", KODE_DENIED);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, spy_ends().flash_done,
+        "a busy answer started the retries in the last wait");
+    run_ticks(RM_AGAIN_TICKS);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(-1, rm_files_for("old"),
+        "the delete was asked again after the last wait");
     tidy_end_case();
 }
 
