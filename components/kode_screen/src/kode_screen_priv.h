@@ -151,7 +151,7 @@ void kode_widget_tapped(uint32_t slot, uint32_t gen, uint32_t place);
  * @param slot  The kept screen.
  * @param gen   The screen's generation, as the screen request carried it.
  * @param place The widget's place on the screen, from 0.
- * @param value Its value: a switch's 0 or 1.
+ * @param value Its value: a switch's 0 or 1, a slider's number.
  */
 void kode_widget_value_changed(uint32_t slot, uint32_t gen, uint32_t place, int32_t value);
 

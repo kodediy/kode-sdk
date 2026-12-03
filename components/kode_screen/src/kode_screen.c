@@ -68,6 +68,13 @@ _Static_assert(KODE_LOOK_BODY_H >= KODE_CANVAS_BODY_H_TITLE, "a canvas fits the 
 #define WIDGET_CANVAS 3U  /**< A canvas.       */
 #define WIDGET_IMAGE  4U  /**< An image.       */
 #define WIDGET_SWITCH 5U  /**< A switch.       */
+#define WIDGET_SLIDER 6U  /**< A slider.       */
+
+/** @brief Bytes of a slider's number in words: an int32_t's sign and digits, and the NUL. */
+#define SLIDER_NUMBER_BYTES 12U
+
+_Static_assert(KODE_LOOK_LEVEL_TRACK == KUI_LEVEL_H, "a slider among few and in a row is the kit's level");
+_Static_assert(KODE_LOOK_LEVEL_KNOB_PAD == KUI_LEVEL_KNOB_PAD, "a slider among few and in a row is the kit's level");
 
 /** @brief A widget's colour while it keeps the kit's: no 0xRRGGBB reaches it. */
 #define WIDGET_COLOR_KIT UINT32_MAX
@@ -156,7 +163,9 @@ typedef struct {
     int32_t   place_y[KODE_WIDGETS_MAX];                      /**< A placed widget's top edge, glass pixels.  */
     int32_t   size_w[KODE_WIDGETS_MAX];                       /**< A placed widget's width; 0 for the room its content needs. */
     int32_t   size_h[KODE_WIDGETS_MAX];                       /**< A placed widget's height; 0 likewise.      */
-    int32_t   value[KODE_WIDGETS_MAX];                        /**< A switch's 0 or 1; 0 for a widget with no value. */
+    int32_t   value[KODE_WIDGETS_MAX];                        /**< A switch's 0 or 1, a slider's number; 0 for a widget with no value. */
+    int32_t   lo[KODE_WIDGETS_MAX];                           /**< A slider's lowest value.     */
+    int32_t   hi[KODE_WIDGETS_MAX];                           /**< A slider's highest value.    */
     press_t   press[KODE_WIDGETS_MAX];                     /**< Each button's press.         */
     kode_canvasbuf_t *buf[KODE_WIDGETS_MAX];                  /**< A canvas's or an image's pixels, from its request until its screen is left. */
     kode_look_mode_t  mode;                                  /**< How big the widgets on the glass are drawn. */
@@ -207,6 +216,8 @@ typedef struct {
 } look_t;
 
 static uint32_t utf8_next(const char *t, size_t end, size_t *i);
+static void value_say(lv_obj_t *num, lv_obj_t *unit, kode_look_mode_t mode, const char *number,
+                      const char *words);
 
 /**
  * @brief A style of text: its face, when it has one of its own, its colour and where it stands.
@@ -425,6 +436,63 @@ static void switch_flip(screen_t *s, uint32_t i)
     kode_widget_value_changed(s->slot, s->gen, i, on);
     switch_say(s, i);
     (void)kode_event_push_node(KODE_EVENT_NODE_CHANGED, kode_node_make(s->slot, s->gen, i + 1U), on);
+}
+
+/**
+ * @brief Make slider @p i say its number and stand its knob there.
+ * @param s The screen; the slider is on the glass.
+ * @param i The slider's place.
+ */
+static void slider_say(screen_t *s, uint32_t i)
+{
+    lv_obj_t *const level = lv_obj_find_by_name(s->widget[i], "level");
+    lv_obj_t *const num   = lv_obj_find_by_name(s->widget[i], "number");
+    char            words[SLIDER_NUMBER_BYTES];
+
+    (void)snprintf(words, sizeof(words), "%" PRId32, s->value[i]);
+    if ( NULL != level )
+    {
+        lv_slider_set_value(level, s->value[i], LV_ANIM_OFF);
+    }
+    if ( (NULL != num) && (NULL != s->unit_obj[i]) )
+    {
+        value_say(num, s->unit_obj[i], s->mode, words, "");
+    }
+    else if ( NULL != num )
+    {
+        lv_label_set_text(num, words);
+    }
+    else
+    {
+        /* no number to say */
+    }
+}
+
+/**
+ * @brief A finger moved a slider's knob: when its whole number changed, keep
+ *        it for the app, say it and send the slider's signal.
+ * @param e The event; its user data is the slider's press_t.
+ */
+static void slider_cb(lv_event_t *e)
+{
+    /* cppcheck-suppress misra-c2012-11.5 ; the user data is the press_t slider_create() passed */
+    const press_t *const b     = (const press_t *)lv_event_get_user_data(e);
+    lv_obj_t *const      level = lv_event_get_target_obj(e);
+
+    /* A finger on a screen since replaced on the glass moves nothing. */
+    if ( (NULL != s_glass) && (s_glass->shown == b->slot) && (NULL != s_glass->kept[b->slot]) )
+    {
+        screen_t *const s = s_glass->kept[b->slot];
+        const uint32_t  i = b->place;
+
+        if ( kode_look_value_take(&s->value[i], lv_slider_get_value(level)) )
+        {
+            kode_widget_value_changed(s->slot, s->gen, i, s->value[i]);
+            slider_say(s, i);
+            (void)kode_event_push_node(KODE_EVENT_NODE_CHANGED, kode_node_make(s->slot, s->gen, i + 1U),
+                                       s->value[i]);
+        }
+    }
 }
 
 /**
@@ -805,6 +873,79 @@ static void switch_create(screen_t *s, uint32_t i)
 }
 
 /**
+ * @brief Put a slider on the glass as its mode draws it: alone or among few,
+ *        its number over a level as wide as the body; else a row with the
+ *        number at its left and the level filling the rest.
+ * @param s The screen; s->body exists.
+ * @param i The slider's place.
+ */
+static void slider_create(screen_t *s, uint32_t i)
+{
+    const look_t *const l   = look();
+    kode_look_slider_t  w;
+    lv_obj_t           *box = NULL;
+    lv_obj_t           *num = NULL;
+
+    kode_look_slider(s->mode, &w);
+    if ( w.stacked )
+    {
+        box = kui_flex_create(s->body, LV_FLEX_FLOW_COLUMN, w.gap, 0U, LV_FLEX_ALIGN_START,
+                              LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    }
+    else
+    {
+        box = kui_flex_create(s->body, LV_FLEX_FLOW_ROW, w.gap, 0U, LV_FLEX_ALIGN_START,
+                              LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_add_style(box, &l->row, LV_PART_MAIN);
+        lv_obj_set_style_pad_right(box, w.end, LV_PART_MAIN);
+        lv_obj_set_height(box, w.h);
+    }
+    lv_obj_set_width(box, lv_pct(100));
+    lv_obj_set_scrollable(box, false);
+    if ( w.stacked )
+    {
+        /* The knob at either end stays inside the box: half of it stands past the track's end. */
+        lv_obj_set_style_pad_hor(box, (w.track / 2) + w.knob_pad, LV_PART_MAIN);
+    }
+    if ( KODE_LOOK_ONE == s->mode )
+    {
+        /* The number in the biggest face that fits, as a value alone. */
+        num = value_create(box, false, &s->unit_obj[i]);
+    }
+    else
+    {
+        num = lv_label_create(box);
+        lv_obj_set_style_text_font(num, &kui_font_name, LV_PART_MAIN);
+        lv_obj_set_style_text_color(num, LOOK_ACCENT, LV_PART_MAIN);
+        if ( w.stacked )
+        {
+            lv_obj_add_style(num, &l->few, LV_PART_MAIN);
+            lv_obj_set_style_text_color(num, LOOK_ACCENT, LV_PART_MAIN);
+        }
+    }
+    lv_obj_set_name(num, "number");
+
+    lv_obj_t *const level = kui_level_create(box, KUI_COLOR_LEVEL);
+
+    lv_obj_set_name(level, "level");
+    lv_slider_set_range(level, s->lo[i], s->hi[i]);
+    lv_obj_set_height(level, w.track);
+    lv_obj_set_style_pad_all(level, w.knob_pad, LV_PART_KNOB);
+    if ( w.stacked )
+    {
+        lv_obj_set_width(level, lv_pct(100));
+    }
+    else
+    {
+        lv_obj_set_flex_grow(level, 1U);
+    }
+    s->press[i].slot  = s->slot;
+    s->press[i].place = i;
+    (void)lv_obj_add_event_cb(level, &slider_cb, LV_EVENT_VALUE_CHANGED, &s->press[i]);
+    s->widget[i] = box;
+}
+
+/**
  * @brief Give widget @p i the colour kept for it, if it has one.
  *
  * Set on the default state, so the kit's held style still greys a button
@@ -1016,6 +1157,10 @@ static void widget_say_in(screen_t *s, uint32_t i)
     {
         switch_say(s, i);
     }
+    else if ( (uint8_t)WIDGET_SLIDER == s->kind[i] )
+    {
+        slider_say(s, i);
+    }
     else
     {
         /* a button keeps its label, a canvas its pixels */
@@ -1066,9 +1211,9 @@ static void widget_stand(const screen_t *s, uint32_t i)
         {
             lv_obj_set_size(top, s->size_w[i], s->size_h[i]);
         }
-        else if ( (uint8_t)WIDGET_SWITCH == s->kind[i] )
+        else if ( ((uint8_t)WIDGET_SWITCH == s->kind[i]) || ((uint8_t)WIDGET_SLIDER == s->kind[i]) )
         {
-            /* a row holds its label at the left and its toggle at the right */
+            /* a row holds its label or number at the left and its control at the right */
             lv_obj_set_width(top, (int32_t)KODE_CANVAS_BODY_W);
         }
         else if ( ((uint8_t)WIDGET_CANVAS != s->kind[i]) && ((uint8_t)WIDGET_IMAGE != s->kind[i]) )
@@ -1112,6 +1257,10 @@ static void widget_create(screen_t *s, uint32_t i)
     else if ( (uint8_t)WIDGET_SWITCH == s->kind[i] )
     {
         switch_create(s, i);
+    }
+    else if ( (uint8_t)WIDGET_SLIDER == s->kind[i] )
+    {
+        slider_create(s, i);
     }
     else if ( ((uint8_t)WIDGET_CANVAS == s->kind[i]) || ((uint8_t)WIDGET_IMAGE == s->kind[i]) )
     {
@@ -1447,9 +1596,22 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
             }
         }
         s->value[i] = 0;
+        s->lo[i]    = 0;
+        s->hi[i]    = 0;
         if ( ((uint8_t)WIDGET_SWITCH == kind) && (0 != r->num[0]) )
         {
             s->value[i] = 1;
+        }
+        else if ( (uint8_t)WIDGET_SLIDER == kind )
+        {
+            /* The app's side held the value between the ends. */
+            s->lo[i]    = r->num[0];
+            s->hi[i]    = r->num[1];
+            s->value[i] = r->num[2];
+        }
+        else
+        {
+            /* no value */
         }
         s->kind[i]  = kind;
         s->color[i] = WIDGET_COLOR_KIT;
@@ -2158,7 +2320,8 @@ static void node_request(screen_t *s, KodeScreenReqEvt const *r)
 /**
  * @brief Apply a KODE_SCREEN_OP_VALUE_SET: give a widget with a value the one the app set.
  *
- * A switch takes 1 for any number but 0. Nothing is sent: the app knows what it set.
+ * A switch takes 1 for any number but 0; a slider the number, which the app's
+ * side held between its ends. Nothing is sent: the app knows what it set.
  *
  * @param s The kept screen.
  * @param r The request: the widget's place in widget, the value in num[0].
@@ -2167,10 +2330,11 @@ static void value_request(screen_t *s, KodeScreenReqEvt const *r)
 {
     const uint32_t i = r->widget;
 
-    if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE)) && ((uint8_t)WIDGET_SWITCH == s->kind[i]) )
+    if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE))
+         && (((uint8_t)WIDGET_SWITCH == s->kind[i]) || ((uint8_t)WIDGET_SLIDER == s->kind[i])) )
     {
-        s->value[i] = 0;
-        if ( 0 != r->num[0] )
+        s->value[i] = r->num[0];
+        if ( ((uint8_t)WIDGET_SWITCH == s->kind[i]) && (0 != r->num[0]) )
         {
             s->value[i] = 1;
         }
@@ -2224,6 +2388,10 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
                 widget_keep(s, r, (uint8_t)WIDGET_SWITCH);
                 break;
             }
+            case KODE_SCREEN_OP_SLIDER: {
+                widget_keep(s, r, (uint8_t)WIDGET_SLIDER);
+                break;
+            }
             case KODE_SCREEN_OP_VALUE_SET: {
                 value_request(s, r);
                 break;
@@ -2257,7 +2425,7 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
             case KODE_SCREEN_OP_COLOR: {
                 if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE))
                     && ((uint8_t)WIDGET_CANVAS != s->kind[i]) && ((uint8_t)WIDGET_IMAGE != s->kind[i])
-                    && ((uint8_t)WIDGET_SWITCH != s->kind[i]) )
+                    && ((uint8_t)WIDGET_SWITCH != s->kind[i]) && ((uint8_t)WIDGET_SLIDER != s->kind[i]) )
                 {
                     s->color[i] = (uint32_t)r->num[0] & KODE_TEXT_RGB_MASK;
                     if ( (NULL != s->body) && widget_live(s, i) )

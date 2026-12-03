@@ -106,6 +106,30 @@ static void fake_switch_flip(uint32_t slot, uint32_t gen, uint32_t place)
 }
 
 /**
+ * @brief What the real table does when a finger drags a slider of the screen
+ *        it shows to @p value: only a change of its whole number is kept and sent.
+ */
+static void fake_slide(uint32_t slot, uint32_t gen, uint32_t place, int32_t value)
+{
+    if ( (atomic_load(&s_shown_slot) == slot) && (KODE_SCREENS_MAX > slot) && (KODE_WIDGETS_MAX > place)
+         && ((uint8_t)KODE_SCREEN_OP_SLIDER == s_wop[slot][place])
+         && kode_look_value_take(&s_wval[slot][place], value) )
+    {
+        kode_widget_value_changed(slot, gen, place, value);
+        (void)kode_event_push_node(KODE_EVENT_NODE_CHANGED, kode_node_make(slot, gen, place + 1U), value);
+    }
+}
+
+/** @brief Whether the widget at @p place of the screen on the glass is a slider, as the fake was handed it. */
+static bool fake_is_slider(uint32_t place)
+{
+    const uint32_t slot = atomic_load(&s_shown_slot);
+
+    return (KODE_SCREENS_MAX > slot) && (KODE_WIDGETS_MAX > place)
+           && ((uint8_t)KODE_SCREEN_OP_SLIDER == s_wop[slot][place]);
+}
+
+/**
  * @brief The fake's click on the button at @p place of the kept screen @p slot,
  *        @p gen: as the real table's button callback, it hands over only a
  *        click on the screen it shows.
@@ -267,6 +291,11 @@ static bool fake_event(QEvt const *e)
             s_wop[s_last.slot][s_last.widget]  = s_last.op;
             s_wval[s_last.slot][s_last.widget] = s_last.num[0];
         }
+        else if ( ((uint8_t)KODE_SCREEN_OP_SLIDER == s_last.op) && (KODE_WIDGETS_MAX > s_last.widget) )
+        {
+            s_wop[s_last.slot][s_last.widget]  = s_last.op;
+            s_wval[s_last.slot][s_last.widget] = s_last.num[2];
+        }
         else if ( ((uint8_t)KODE_SCREEN_OP_VALUE_SET == s_last.op) && (KODE_WIDGETS_MAX > s_last.widget) )
         {
             s_wval[s_last.slot][s_last.widget] = s_last.num[0];
@@ -337,6 +366,14 @@ static bool fake_event(QEvt const *e)
             s_frame_once = true;
             kode_widget_frame_done((uint32_t)s_last.num[3], at);
         }
+        handled = true;
+    }
+    else if ( ((QSignal)TOUCH_EVT_SIG == e->sig) && ((const TouchEvt *)e)->pressed
+              && fake_is_slider((uint32_t)((const TouchEvt *)e)->x) )
+    {
+        /* A finger held down on a slider: the fake's drag of it to the value y. */
+        fake_slide(atomic_load(&s_shown_slot), atomic_load(&s_shown_gen),
+                   (uint32_t)((const TouchEvt *)e)->x, (int32_t)((const TouchEvt *)e)->y);
         handled = true;
     }
     else if ( (QSignal)TOUCH_EVT_SIG == e->sig )
@@ -756,6 +793,16 @@ static void click(uint32_t place)
     TouchEvt t = { QEVT_INITIALIZER(TOUCH_EVT_SIG), 0, 0, false, 0U, false, false };
 
     t.x = (int16_t)place;
+    TEST_ASSERT_TRUE(kode_screen_ops.event(&t.super));
+}
+
+/** @brief A finger dragging the slider at @p place to @p value, as the fake takes it. */
+static void drag(uint32_t place, int16_t value)
+{
+    TouchEvt t = { QEVT_INITIALIZER(TOUCH_EVT_SIG), 0, 0, true, 0U, false, false };
+
+    t.x = (int16_t)place;
+    t.y = value;
     TEST_ASSERT_TRUE(kode_screen_ops.event(&t.super));
 }
 
@@ -4654,5 +4701,87 @@ TEST_CASE("a switch refuses what it cannot be, and a widget with no value has no
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_EQUAL_INT32(0, kode_widget_get_value(sw));
     TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
+    screen_drop(s);
+}
+
+/* ---- A slider ------------------------------------------------------------------ */
+
+TEST_CASE("a slider posts its ends and a value held between them", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s  = kode_screen_make("S");
+    const kode_widget_t sl = kode_screen_add_slider(0, 100, 150);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, sl);
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_SLIDER, s_last.op);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_last.widget);
+    TEST_ASSERT_EQUAL_INT32(0, s_last.num[0]);
+    TEST_ASSERT_EQUAL_INT32(100, s_last.num[1]);
+    TEST_ASSERT_EQUAL_INT32(100, s_last.num[2]);
+    TEST_ASSERT_EQUAL_INT32(100, kode_widget_get_value(sl));
+
+    TEST_ASSERT_TRUE(kode_widget_set_value(sl, -7));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_VALUE_SET, s_last.op);
+    TEST_ASSERT_EQUAL_INT32(0, s_last.num[0]);
+    TEST_ASSERT_EQUAL_INT32(0, kode_widget_get_value(sl));
+    screen_drop(s);
+}
+
+TEST_CASE("a slider dragged sends node_changed only when its whole number changes", "[kode_screen]")
+{
+    signals_case();
+    const kode_screen_t s  = kode_screen_make("S");
+    const kode_widget_t sl = kode_screen_add_slider(-10, 10, 0);
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_TRUE(kode_screen_show(s));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_node_connect(sl, KODE_EVENT_NODE_CHANGED, &sig_a));
+    sig_settle();
+    atomic_store(&s_sig_n, 0U);
+
+    /* The knob moves under the finger: the same number twice, then two new ones. */
+    drag(0U, 0);
+    drag(0U, 3);
+    drag(0U, 3);
+    drag(0U, -4);
+    TEST_ASSERT_TRUE(sig_wait(2U));
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(2U, atomic_load(&s_sig_n));
+    TEST_ASSERT_EQUAL_STRING(KODE_EVENT_NODE_CHANGED, s_sig[0].name);
+    TEST_ASSERT_EQUAL_UINT32(sl, s_sig[0].node);
+    TEST_ASSERT_EQUAL_INT32(3, s_sig[0].value);
+    TEST_ASSERT_EQUAL_INT32(-4, s_sig[1].value);
+    TEST_ASSERT_EQUAL_INT32(-4, kode_widget_get_value(sl));
+
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(s);
+}
+
+TEST_CASE("a slider refuses ends that hold no range, and has no text or colour", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_slider(5, 5, 5));
+    TEST_ASSERT_EQUAL_STRING("min must be less than max", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_slider(9, 1, 5));
+    TEST_ASSERT_EQUAL_STRING("min must be less than max", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+
+    const kode_widget_t sl = kode_screen_add_slider(0, 10, 5);
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_FALSE(kode_widget_set_text(sl, "%s", "x"));
+    TEST_ASSERT_EQUAL_STRING("a slider has no text", kode_error());
+    TEST_ASSERT_FALSE(kode_widget_set_color(sl, KODE_RED));
+    TEST_ASSERT_EQUAL_STRING("a slider has no colour of its own", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before + 1U, atomic_load(&s_req_n));
     screen_drop(s);
 }

@@ -243,7 +243,8 @@ public:
     }
 
     /**
-     * @brief kode_widget_set_value(): Set a widget's value: a switch's on (any number but 0) or off (0).
+     * @brief kode_widget_set_value(): Set a widget's value: a switch's on (any number but 0) or off (0); a
+     *                                 slider's number, held between its ends.
      *
      * The screen shows it as widget.setText() changes go, waiting for the
      * frame when the app waits for frames. It sends no signal.
@@ -258,7 +259,7 @@ public:
     }
 
     /**
-     * @brief kode_widget_get_value(): A widget's value: a switch's 1 for on and 0 for off.
+     * @brief kode_widget_get_value(): A widget's value: a switch's 1 for on and 0 for off; a slider's number.
      *
      * It is the last of the app's widget.setValue() and a finger's change,
      * whichever came last to the app.
@@ -2950,6 +2951,28 @@ public:
     KodeWidget addSwitch(const char *label, bool on) const
     {
         return KodeWidget(kode_screen_add_switch(label, on));
+    }
+
+    /**
+     * @brief kode_screen_add_slider(): Add a slider: its number and a level a finger drags between two ends.
+     *
+     * Alone on its screen the number stands big over a big level; with one or two
+     * other widgets both are smaller; among more, and on a screen with a canvas or
+     * an image, it is a row with the number at its left. A drag sends
+     * KODE_EVENT_NODE_CHANGED each time the whole number under the finger
+     * changes, with that number; widget.getValue() reads it. The slider
+     * keeps the kit's colours and has no text of its own.
+     *
+     * @param min   The lowest value.
+     * @param max   The highest; more than @p min.
+     * @param value The first value; one past an end starts at that end.
+     * @return The widget; 0 with Kode.error() saying why ("min must be less than
+     *         max"), also when the screen already holds KODE_WIDGETS_MAX.
+     *         A KodeWidget here, which tests false for 0.
+     */
+    KodeWidget addSlider(int32_t min, int32_t max, int32_t value) const
+    {
+        return KodeWidget(kode_screen_add_slider(min, max, value));
     }
 
     /**

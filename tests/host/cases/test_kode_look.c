@@ -613,3 +613,57 @@ TEST_CASE("a switch is a label over a big toggle alone, a line among few and a r
     TEST_ASSERT_EQUAL_INT32(sw.pad, plain.pad);
     TEST_ASSERT_TRUE(plain.row);
 }
+
+TEST_CASE("a slider is its number over a big level alone, a smaller one among few and a row among many", "[kode_look]")
+{
+    kode_look_slider_t sl;
+
+    kode_look_slider(KODE_LOOK_ONE, &sl);
+    TEST_ASSERT_EQUAL_INT32(193, sl.h);
+    TEST_ASSERT_EQUAL_INT32(117, sl.number_h);
+    TEST_ASSERT_EQUAL_INT32(36, sl.gap);
+    TEST_ASSERT_EQUAL_INT32(16, sl.track);
+    TEST_ASSERT_EQUAL_INT32(12, sl.knob_pad);
+    TEST_ASSERT_TRUE(sl.stacked);
+    TEST_ASSERT_FALSE(sl.row);
+
+    kode_look_slider(KODE_LOOK_FEW, &sl);
+    TEST_ASSERT_EQUAL_INT32(83, sl.h);
+    TEST_ASSERT_EQUAL_INT32(41, sl.number_h);
+    TEST_ASSERT_EQUAL_INT32(14, sl.gap);
+    TEST_ASSERT_EQUAL_INT32(12, sl.track);
+    TEST_ASSERT_EQUAL_INT32(8, sl.knob_pad);
+    TEST_ASSERT_TRUE(sl.stacked);
+
+    kode_look_slider(KODE_LOOK_MANY, &sl);
+    TEST_ASSERT_EQUAL_INT32(56, sl.h);
+    TEST_ASSERT_EQUAL_INT32(12, sl.track);
+    TEST_ASSERT_EQUAL_INT32(8, sl.knob_pad);
+    TEST_ASSERT_EQUAL_INT32(14, sl.gap);
+    TEST_ASSERT_EQUAL_INT32(20, sl.end);
+    TEST_ASSERT_FALSE(sl.stacked);
+    TEST_ASSERT_TRUE(sl.row);
+
+    kode_look_slider_t plain;
+
+    kode_look_slider(KODE_LOOK_PLAIN, &plain);
+    TEST_ASSERT_EQUAL_INT32(sl.h, plain.h);
+    TEST_ASSERT_TRUE(plain.row);
+}
+
+TEST_CASE("a value is held between its ends, and a drag counts only when its whole number moves", "[kode_look]")
+{
+    TEST_ASSERT_EQUAL_INT32(100, kode_look_value_clamp(0, 100, 150));
+    TEST_ASSERT_EQUAL_INT32(0, kode_look_value_clamp(0, 100, -5));
+    TEST_ASSERT_EQUAL_INT32(42, kode_look_value_clamp(0, 100, 42));
+    TEST_ASSERT_EQUAL_INT32(INT32_MIN, kode_look_value_clamp(INT32_MIN, INT32_MAX, INT32_MIN));
+    TEST_ASSERT_EQUAL_INT32(-3, kode_look_value_clamp(-10, -3, 7));
+
+    int32_t shown = 40;
+
+    TEST_ASSERT_FALSE(kode_look_value_take(&shown, 40));
+    TEST_ASSERT_EQUAL_INT32(40, shown);
+    TEST_ASSERT_TRUE(kode_look_value_take(&shown, 41));
+    TEST_ASSERT_EQUAL_INT32(41, shown);
+    TEST_ASSERT_FALSE(kode_look_value_take(&shown, 41));
+}

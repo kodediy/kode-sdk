@@ -217,6 +217,58 @@ typedef struct {
  */
 void kode_look_switch(kode_look_mode_t mode, kode_look_switch_t *out);
 
+/* ---- A slider, px ---- */
+
+#define KODE_LOOK_LEVEL_TRACK        12   /**< A level's track among few and in a row: the kit's KUI_LEVEL_H.        */
+#define KODE_LOOK_LEVEL_KNOB_PAD     8    /**< How far its knob stands out of the track: the kit's KUI_LEVEL_KNOB_PAD. */
+#define KODE_LOOK_SLIDER_ONE_NUMBER  117  /**< Alone: its number's line, the 160 px face's.                         */
+#define KODE_LOOK_SLIDER_ONE_GAP     36   /**< Alone: between the number and the level.                             */
+#define KODE_LOOK_SLIDER_ONE_TRACK   16   /**< Alone: the level's track.                                             */
+#define KODE_LOOK_SLIDER_ONE_KNOB_PAD 12  /**< Alone: how far the knob stands out of it; the knob is 40.            */
+#define KODE_LOOK_SLIDER_FEW_NUMBER  41   /**< Among two or three: its number's line, the title face's.             */
+#define KODE_LOOK_SLIDER_FEW_GAP     14   /**< Among two or three: between the number and the level.                */
+#define KODE_LOOK_SLIDER_ROW_GAP     14   /**< In a row: between the number and the level.                          */
+#define KODE_LOOK_SLIDER_ROW_END     20   /**< In a row: from the level to the row's right edge.                    */
+
+/** @brief How a slider is drawn in a mode. */
+typedef struct {
+    int32_t h;         /**< The widget's height.                                                */
+    int32_t number_h;  /**< Stacked: the number's line; 0 in a row.                             */
+    int32_t gap;       /**< Stacked: between the number and the level; in a row, between them side by side. */
+    int32_t track;     /**< The level's track.                                                  */
+    int32_t knob_pad;  /**< How far the round knob stands out of the track.                    */
+    int32_t end;       /**< In a row: from the level to the row's right edge; 0 otherwise.       */
+    bool    stacked;   /**< The number over the level, both as wide as the body.               */
+    bool    row;       /**< In a row's box: the number at its left, the level filling the rest. */
+} kode_look_slider_t;
+
+/**
+ * @brief How a slider is drawn in a mode.
+ *
+ * A screen with a canvas or an image, and a placed slider, draw it as a row.
+ *
+ * @param mode The screen's mode.
+ * @param out  Its room and its parts.
+ */
+void kode_look_slider(kode_look_mode_t mode, kode_look_slider_t *out);
+
+/**
+ * @brief A value held between its ends.
+ * @param min The lowest; less than @p max.
+ * @param max The highest.
+ * @param v   The value asked for.
+ * @return @p v, or the end it is past.
+ */
+int32_t kode_look_value_clamp(int32_t min, int32_t max, int32_t v);
+
+/**
+ * @brief Take a finger's value when its whole number differs from the one shown.
+ * @param shown The value shown; set to @p now when it changes.
+ * @param now   The value under the finger.
+ * @return true when it changed: the widget's signal is due.
+ */
+bool kode_look_value_take(int32_t *shown, int32_t now);
+
 /** @brief Half the range of a time in microseconds cut to 32 bits: a difference past it is a time before, not after. */
 #define KODE_LOOK_TIME_HALF 0x80000000U
 

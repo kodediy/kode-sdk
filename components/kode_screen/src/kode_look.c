@@ -540,3 +540,72 @@ void kode_look_switch(kode_look_mode_t mode, kode_look_switch_t *out)
         out->h        = KODE_LOOK_LINE_ROW_H;
     }
 }
+
+void kode_look_slider(kode_look_mode_t mode, kode_look_slider_t *out)
+{
+    out->end      = 0;
+    out->number_h = 0;
+    out->stacked  = false;
+    out->row      = false;
+    out->track    = KODE_LOOK_LEVEL_TRACK;
+    out->knob_pad = KODE_LOOK_LEVEL_KNOB_PAD;
+    if ( KODE_LOOK_ONE == mode )
+    {
+        out->number_h = KODE_LOOK_SLIDER_ONE_NUMBER;
+        out->gap      = KODE_LOOK_SLIDER_ONE_GAP;
+        out->track    = KODE_LOOK_SLIDER_ONE_TRACK;
+        out->knob_pad = KODE_LOOK_SLIDER_ONE_KNOB_PAD;
+        out->stacked  = true;
+    }
+    else if ( KODE_LOOK_FEW == mode )
+    {
+        out->number_h = KODE_LOOK_SLIDER_FEW_NUMBER;
+        out->gap      = KODE_LOOK_SLIDER_FEW_GAP;
+        out->stacked  = true;
+    }
+    else
+    {
+        /* rows, a screen with a canvas or an image, and a placed slider */
+        out->gap = KODE_LOOK_SLIDER_ROW_GAP;
+        out->end = KODE_LOOK_SLIDER_ROW_END;
+        out->row = true;
+    }
+    if ( out->stacked )
+    {
+        out->h = out->number_h + out->gap + out->track + (2 * out->knob_pad);
+    }
+    else
+    {
+        out->h = KODE_LOOK_LINE_ROW_H;
+    }
+}
+
+int32_t kode_look_value_clamp(int32_t min, int32_t max, int32_t v)
+{
+    int32_t held = v;
+
+    if ( v < min )
+    {
+        held = min;
+    }
+    else if ( v > max )
+    {
+        held = max;
+    }
+    else
+    {
+        /* between its ends */
+    }
+    return held;
+}
+
+bool kode_look_value_take(int32_t *shown, int32_t now)
+{
+    const bool moved = (*shown != now);
+
+    if ( moved )
+    {
+        *shown = now;
+    }
+    return moved;
+}
