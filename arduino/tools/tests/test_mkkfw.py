@@ -212,6 +212,119 @@ class FilesBlockTest(unittest.TestCase):
         _, files = parse_block(mkkfw.files_block(str(self.data), DEST_AUTO))
         self.assertEqual([n for n, *_ in files], ["keep.txt"])
 
+    def test_what_windows_and_macos_leave_in_folders_is_skipped(self):
+        self.put("keep.txt")
+        for litter in ("Thumbs.db", "desktop.ini", "__MACOSX/._keep.txt",
+                       "sub/Thumbs.db", ".gitkeep", "sub/__MACOSX/x"):
+            self.put(litter)
+        _, files = parse_block(mkkfw.files_block(str(self.data), DEST_AUTO))
+        self.assertEqual([n for n, *_ in files], ["keep.txt"])
+
+    def test_hidden_is_decided_by_one_rule(self):
+        for name in (".DS_Store", ".gitkeep", ".git", "Thumbs.db", "THUMBS.DB",
+                     "desktop.ini", "Desktop.INI", "__MACOSX", "__macosx"):
+            with self.subTest(name=name):
+                self.assertTrue(mkkfw.is_hidden(name))
+        for name in ("data.txt", "Thumbs.db.txt", "my.desktop.ini", "macosx", "a.b"):
+            with self.subTest(name=name):
+                self.assertFalse(mkkfw.is_hidden(name))
+
+    def test_a_folder_of_only_hidden_files_gives_no_block(self):
+        for litter in (".DS_Store", "Thumbs.db", "desktop.ini", "__MACOSX/._a.txt"):
+            self.put(litter)
+        self.assertEqual(mkkfw.files_block(str(self.data), DEST_AUTO), b"")
+
+    def test_without_files_the_bare_option_writes_the_image_as_it_is(self):
+        self.put("Thumbs.db")
+        self.put(".DS_Store")
+        missing = self.tmp / "nothing-here"
+        for folder in (self.data, missing):
+            with self.subTest(folder=folder.name):
+                run, out = self.pack("--files", str(folder), "--bare-without-files")
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(out.read_bytes(), self.image)
+
+    def test_with_files_the_bare_option_still_packs(self):
+        self.put("one.txt")
+        run, out = self.pack("--files", str(self.data), "--bare-without-files")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        pkg = out.read_bytes()
+        self.assertEqual(pkg[:4], b"KFW1")
+        (flags,) = struct.unpack_from("<H", pkg, FLAGS_AT)
+        self.assertEqual(flags, FLAG_FILES)
+
+    def test_the_bare_option_needs_files(self):
+        self.refused("--bare-without-files")
+
+    def test_the_ceiling_holds_for_a_bare_image_too(self):
+        err = self.refused("--files", str(self.tmp / "none"), "--bare-without-files",
+                           "--ceiling", str(len(self.image) - 3))
+        self.assertIn("3 bytes over", err)
+
+    def test_a_data_path_that_is_a_file_is_refused(self):
+        (self.tmp / "afile").write_bytes(b"x")
+        self.refused("--files", str(self.tmp / "afile"), "--bare-without-files")
+
+    def test_a_name_other_than_the_project_name_is_refused_with_files(self):
+        self.put("one.txt")
+        err = self.refused("--files", str(self.data), "--name", "other")
+        self.assertIn("other", err)
+        self.assertIn("scope", err)
+        run, out = self.pack("--files", str(self.data), "--name", "scope")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        pkg = out.read_bytes()
+        self.assertEqual(pkg[NAME_AT:NAME_AT + NAME_LEN], b"scope".ljust(NAME_LEN, b"\x00"))
+
+    def test_a_renamed_package_without_files_is_still_packed(self):
+        run, _ = self.pack("--name", "other")
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_refusals_a_sketch_can_meet_speak_plainly(self):
+        """What the IDE shows names no block, flag, header, FAT or ceiling."""
+        cases = {
+            "65 files": [f"f{n:02d}.txt" for n in range(FL_MAX_FILES + 1)],
+            "too deep": ["a/b/c.txt"],
+            "bad character": ["a:b.png"],
+            "trailing dot": ["trailing."],
+            "long name": ["sub/" + "n" * mkkfw.FL_NAME_MAX],
+        }
+        jargon = ("block", "flag", "header", "FAT", "ceiling", "descriptor")
+        for what, names in cases.items():
+            with self.subTest(what=what):
+                for old in sorted(self.data.rglob("*"), reverse=True):
+                    if old.is_dir():
+                        old.rmdir()
+                    else:
+                        old.unlink()
+                for name in names:
+                    self.put(name)
+                err = self.refused("--files", str(self.data), "--bare-without-files")
+                for word in jargon:
+                    self.assertNotIn(word, err)
+        for old in sorted(self.data.rglob("*"), reverse=True):
+            if old.is_dir():
+                old.rmdir()
+            else:
+                old.unlink()
+        self.put("big.bin", bytes(FL_MAX_BYTES))
+        for args in (["--files", str(self.data)],
+                     ["--files", str(self.tmp / "none"), "--bare-without-files",
+                      "--ceiling", "10"]):
+            with self.subTest(args=args[-1]):
+                err = self.refused(*args)
+                for word in jargon:
+                    self.assertNotIn(word, err)
+        err = self.refused("--files", str(self.data), image=image_named("p" * 16))
+        for word in jargon:
+            self.assertNotIn(word, err)
+        # Two names that differ only in case cannot both exist on this disk.
+        listed = [("a.txt", str(self.data / "big.bin")), ("A.txt", str(self.data / "big.bin"))]
+        with mock.patch.object(mkkfw, "_collect", return_value=listed):
+            with self.assertRaises(ValueError) as caught:
+                mkkfw.files_block(str(self.data), DEST_AUTO)
+        for word in jargon:
+            self.assertNotIn(word, str(caught.exception))
+
     def test_an_empty_folder_gives_no_block_and_no_flag(self):
         self.put(".DS_Store")
         self.assertEqual(mkkfw.files_block(str(self.data), DEST_AUTO), b"")
@@ -296,7 +409,7 @@ class FilesBlockTest(unittest.TestCase):
         image = image_named("p" * 16)
         err = self.refused("--files", str(self.data), image=image)
         self.assertIn("p" * 16, err)
-        self.assertIn(str(mkkfw.NAME_WITH_FILES_MAX), err)
+        self.assertIn("rename the sketch to 15 characters or fewer", err)
         run, out = self.pack(image=image)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertTrue(out.exists())

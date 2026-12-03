@@ -66,11 +66,17 @@ length:
     ...   the files' bytes, one after the other, in table order
 
 The table is sorted bytewise by name. A name has one subfolder at most and
-only characters FAT takes; files and folders whose name starts with a dot are
-left out. A folder with nothing to pack gives no block and no flag. With
-files the header's name is the image's project name unless `--name` says
-otherwise, and it is at most NAME_WITH_FILES_MAX characters. The sizes are
-KFW_FL_* in kdrv_kfw.h.
+only characters FAT takes; hidden files and folders (is_hidden(): a name
+starting with a dot, and what Windows and macOS leave in folders) are left
+out. A folder with nothing to pack gives no block and no flag; with
+`--bare-without-files` it gives the input image as it is instead, and so
+does a folder that is not there. With files the header's name is the image's
+project name, which `--name` may repeat and may not change, and it is at most
+NAME_WITH_FILES_MAX characters. The sizes are KFW_FL_* in kdrv_kfw.h.
+
+Every refusal is one line on stderr and exit status RC_REFUSED. A refusal a
+sketch's data folder can meet is worded for someone who knows only that
+folder: it names the file and what to change, not the container.
 """
 import argparse
 import hashlib
@@ -106,6 +112,8 @@ FL_MAX_DEPTH = 2            # a subfolder and its file, no deeper
 FL_FAT_REFUSED = '\\/:*?"<>|'   # characters a FAT name never holds
 FL_CTRL_END = 0x20          # characters below this are control characters
 FL_DEL = 0x7F               # and so is DEL
+HIDDEN_NAMES = ("thumbs.db", "desktop.ini", "__macosx")   # what Windows and
+                            # macOS leave in folders, compared case-folded
 DESTS = {"auto": 0, "sd": 1, "flash": 2}
 NAME_WITH_FILES_MAX = 15    # the longest project name whose files have a folder
 RC_REFUSED = 2              # the exit status of every refusal
@@ -206,48 +214,59 @@ def project_name(image: bytes) -> str:
         raise ValueError("the app descriptor's project name is not ASCII") from exc
 
 
+def is_hidden(name: str) -> bool:
+    """Return True for a file or folder name that is never packed.
+
+    A name starting with a dot (`.DS_Store`, `.gitkeep`, `.git`) and what
+    Windows and macOS leave in folders (`Thumbs.db`, `desktop.ini`,
+    `__MACOSX`, in any case) are hidden; a folder holding only hidden names
+    holds nothing to pack.
+    """
+    return name.startswith(".") or name.casefold() in HIDDEN_NAMES
+
+
 def _name_refusal(part: str) -> str:
     """Why FAT refuses one part of a name, or "" when it takes it."""
     if not part:
-        return "an empty part"
+        return "a part of it is empty"
     for ch in part:
         if ch in FL_FAT_REFUSED:
-            return f"the character {ch!r}"
+            return f"it holds the character {ch}"
         if ord(ch) < FL_CTRL_END or ord(ch) == FL_DEL:
-            return "a control character"
+            return "it holds a control character"
     if part[-1] in ". ":
-        return "a trailing dot or space"
+        return "it ends in a dot or a space"
     return ""
 
 
 def _collect(folder: str) -> list:
     """Return [(name, path)] for every file `folder` packs, unsorted.
 
-    Hidden files and folders are left out; a symlink, a folder two levels
-    deep and anything that is not a regular file raise ValueError naming
-    them.
+    Hidden files and folders (is_hidden()) are left out; a symlink, a
+    folder two levels deep and anything that is not a regular file raise
+    ValueError naming them.
     """
     found = []
     for root, dirs, names in os.walk(folder):
         rel_root = os.path.relpath(root, folder)
         parts = [] if rel_root == os.curdir else rel_root.split(os.sep)
-        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        dirs[:] = [d for d in dirs if not is_hidden(d)]
         for d in dirs:
             rel = "/".join(parts + [d])
             if os.path.islink(os.path.join(root, d)):
                 raise ValueError(f"{rel}: a symlink, not a folder")
             if len(parts) + 1 >= FL_MAX_DEPTH:
-                raise ValueError(f"{rel}: a folder two levels deep, only one "
-                                 "level of subfolders is packed")
+                raise ValueError(f"{rel}: a folder inside a folder; only files "
+                                 "and folders of files are sent, no deeper")
         for n in names:
-            if n.startswith("."):
+            if is_hidden(n):
                 continue
             rel = "/".join(parts + [n])
             path = os.path.join(root, n)
             if os.path.islink(path):
                 raise ValueError(f"{rel}: a symlink, not a file")
             if not os.path.isfile(path):
-                raise ValueError(f"{rel}: not a regular file")
+                raise ValueError(f"{rel}: not an ordinary file")
             found.append((rel, path))
     return found
 
@@ -295,30 +314,32 @@ def files_block(folder: str, dest: int) -> bytes:
     if not found:
         return b""
     if len(found) > FL_MAX_FILES:
-        raise ValueError(f"{folder}: {len(found)} files, at most "
-                         f"{FL_MAX_FILES} are packed")
+        raise ValueError(f"{folder} holds {len(found)} files, at most "
+                         f"{FL_MAX_FILES} can be sent")
     entries = []
     for rel, path in found:
         for part in rel.split("/"):
             why = _name_refusal(part)
             if why:
-                raise ValueError(f"{rel}: a name FAT refuses ({why})")
+                raise ValueError(f"{rel}: the board cannot store a file under "
+                                 f"this name: {why}")
         raw = rel.encode("utf-8")
         if len(raw) > FL_NAME_MAX:
-            raise ValueError(f"{rel}: {len(raw)} bytes of name, at most "
-                             f"{FL_NAME_MAX}")
+            raise ValueError(f"{rel}: the name is too long, {len(raw)} "
+                             f"bytes with its folder, at most {FL_NAME_MAX}")
         entries.append((raw, path))
     entries.sort(key=lambda e: e[0])
     clash = fat_collision(sorted(rel for rel, _ in found))
     if clash:
-        raise ValueError(f"{clash}: one name on FAT, which does not tell "
-                         "case apart")
+        raise ValueError(f"{clash}: the board does not tell capital letters "
+                         "apart, so these are one name: rename one of them")
 
     total = FL_HDR_LEN + FL_ENTRY_LEN * len(entries)
     total += sum(os.path.getsize(path) for _, path in entries)
     if total > FL_MAX_BYTES:
-        raise ValueError(f"{folder}: the files block would be {total} bytes, "
-                         f"{total - FL_MAX_BYTES} bytes over {FL_MAX_BYTES}")
+        raise ValueError(f"the files in {folder} take {total} bytes, "
+                         f"{total - FL_MAX_BYTES} bytes over the "
+                         f"{FL_MAX_BYTES} (4 MiB) that can be sent")
 
     table = b""
     data = b""
@@ -392,7 +413,7 @@ def main() -> int:
                     help="where the board is meant to write this")
     ap.add_argument("--name", default="",
                     help="app name, for --target app only; with --files it "
-                         "defaults to the image's project name")
+                         "is the image's project name, the default")
     ap.add_argument("--no-compress", action="store_true",
                     help="store the image as-is instead of deflating it")
     ap.add_argument("--appdata", metavar="DIR",
@@ -404,8 +425,11 @@ def main() -> int:
     ap.add_argument("--dest", default="auto", choices=list(DESTS),
                     help="where the board writes the files: the card, the "
                          "internal memory, or whichever has room (auto)")
+    ap.add_argument("--bare-without-files", action="store_true",
+                    help="with --files: when DIR is not there or holds "
+                         "nothing to pack, write the input image as it is")
     ap.add_argument("--ceiling", metavar="BYTES", type=int,
-                    help="refuse a container longer than BYTES")
+                    help="refuse an output longer than BYTES")
     ap.add_argument("input", help="the .bin to wrap")
     ap.add_argument("output", help="the .kfw to write")
     a = ap.parse_args()
@@ -429,6 +453,11 @@ def main() -> int:
         return refuse("only an app container carries --appdata")
     if a.files is not None and a.target != "app":
         return refuse("only an app container carries --files")
+    if a.bare_without_files and a.files is None:
+        return refuse("--bare-without-files needs --files")
+    if a.bare_without_files and a.appdata is not None:
+        return refuse("--bare-without-files and --appdata do not go "
+                      "together")
 
     appdata = None
     if a.appdata is not None:
@@ -450,9 +479,20 @@ def main() -> int:
                       f"image magic 0x{ESP_IMAGE_MAGIC:02x} - this is not a "
                       "firmware image")
 
+    if a.files is not None and a.name:
+        try:
+            own = project_name(image)
+        except ValueError as exc:
+            return refuse(f"{a.input}: {exc}")
+        if a.name != own:
+            return refuse(f"--name '{a.name}' is not the image's project "
+                          f"name '{own}': a package with files keeps the "
+                          "project's own name")
+
     files = b""
     name = a.name
-    if a.files is not None:
+    folder_there = a.files is not None and os.path.lexists(a.files)
+    if folder_there or (a.files is not None and not a.bare_without_files):
         try:
             files = files_block(a.files, DESTS[a.dest])
         except ValueError as exc:
@@ -464,19 +504,24 @@ def main() -> int:
             except ValueError as exc:
                 return refuse(f"{a.input}: {exc}")
         if len(name) > NAME_WITH_FILES_MAX:
-            return refuse(f"the project name '{name}' is {len(name)} "
-                          f"characters, at most {NAME_WITH_FILES_MAX} carry "
-                          "files")
+            return refuse(f"the sketch's name '{name}' has {len(name)} "
+                          "characters, too many to send a data folder with "
+                          f"it: rename the sketch to {NAME_WITH_FILES_MAX} "
+                          "characters or fewer")
 
-    try:
-        blob = build(image, TARGETS[a.target], name, not a.no_compress,
-                     appdata, files)
-    except ValueError as exc:
-        return refuse(exc)
+    bare = a.bare_without_files and not files
+    if bare:
+        blob = image
+    else:
+        try:
+            blob = build(image, TARGETS[a.target], name, not a.no_compress,
+                         appdata, files)
+        except ValueError as exc:
+            return refuse(exc)
     if a.ceiling is not None and len(blob) > a.ceiling:
-        return refuse(f"{a.output} would be {len(blob)} bytes, "
-                      f"{len(blob) - a.ceiling} bytes over the ceiling of "
-                      f"{a.ceiling}")
+        return refuse(f"the upload would be {len(blob)} bytes, "
+                      f"{len(blob) - a.ceiling} bytes over the {a.ceiling} "
+                      "that fit: make the data folder or the program smaller")
     try:
         with open(a.output, "wb") as fh:
             fh.write(blob)
@@ -487,6 +532,10 @@ def main() -> int:
             pass
         return refuse(f"cannot write {a.output}: {exc}")
 
+    if bare:
+        print(f"{a.output}: {len(image)} bytes of image as it is, no files "
+              "to pack")
+        return 0
     block_len = len(files)
     extra = ""
     if appdata is not None:
