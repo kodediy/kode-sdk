@@ -315,6 +315,17 @@ class FilesBlockTest(unittest.TestCase):
         self.assertIn(b"a/b", run.stderr)
         self.assertEqual(self.list_run().returncode, REFUSED)
 
+    def test_list_refuses_names_that_split_a_build_list(self):
+        for ch in ";[]":
+            with self.subTest(ch=ch):
+                name = f"a{ch}b.txt"
+                self.put(name)
+                run = self.list_run("--files", str(self.data))
+                self.assertEqual(run.returncode, REFUSED)
+                self.assertIn(f"{name}: the build cannot carry a name that "
+                              f"holds {ch}: rename it", run.stderr.decode("utf-8"))
+                (self.data / name).unlink()
+
     def test_without_list_an_input_and_an_output_are_needed(self):
         run = subprocess.run([sys.executable, str(TOOLS / "mkkfw.py"), "--target", "app"],
                              capture_output=True, text=True)

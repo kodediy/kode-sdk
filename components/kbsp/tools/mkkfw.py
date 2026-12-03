@@ -253,8 +253,8 @@ def _collect(folder: str) -> list:
     """Return [(name, path)] for every file `folder` packs, unsorted.
 
     Hidden files and folders (is_hidden()) are left out; a symlink, a
-    folder two levels deep and anything that is not a regular file raise
-    ValueError naming them.
+    folder two levels deep, anything that is not a regular file and a name
+    holding a FL_LIST_REFUSED character raise ValueError naming them.
     """
     found = []
     for root, dirs, names in os.walk(folder):
@@ -277,6 +277,10 @@ def _collect(folder: str) -> list:
                 raise ValueError(f"{rel}: a symlink, not a file")
             if not os.path.isfile(path):
                 raise ValueError(f"{rel}: not an ordinary file")
+            for ch in FL_LIST_REFUSED:
+                if ch in rel:
+                    raise ValueError(f"{rel}: the build cannot carry a name "
+                                     f"that holds {ch}: rename it")
             found.append((rel, path))
     return found
 
@@ -389,10 +393,6 @@ def files_block(folder: str, dest: int) -> bytes:
                          f"{FL_MAX_FILES} can be sent")
     entries = []
     for rel, path in found:
-        for ch in FL_LIST_REFUSED:
-            if ch in rel:
-                raise ValueError(f"{rel}: the build cannot carry a name that "
-                                 f"holds {ch}: rename it")
         for part in rel.split("/"):
             why = _name_refusal(part)
             if why:
