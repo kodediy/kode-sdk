@@ -2513,7 +2513,7 @@ typedef enum {
                        *   folder is how an app looks, never what lets it
                        *   install.                                           */
     KFAIL_FILES_ROOM,  /**< The package's files fit on no medium they may go
-                        *   to. No app was installed or evicted.             */
+                        *   to. No app was installed.                        */
     KFAIL_FILES_WRITE, /**< The medium the package's files go to would not
                         *   take them. No app was installed.                 */
     KFAIL_FILES_DAMAGED, /**< The package's files are not sound: a file's
