@@ -92,6 +92,7 @@ typedef struct {
     int32_t  lo[KODE_WIDGETS_MAX];                          /**< A slider's or a progress bar's lowest value.  */
     int32_t  hi[KODE_WIDGETS_MAX];                          /**< A slider's or a progress bar's highest value. */
     uint8_t  rows[KODE_WIDGETS_MAX];                        /**< A list's rows.                  */
+    uint8_t  bg;                                            /**< The place the background picture is kept under, 0 for none. */
     kode_listener_t conn[NODE_PLACES][SIGNALS];             /**< Each node's listener per signal, by place; NULL for none. */
 } kept_t;
 
@@ -636,6 +637,7 @@ static kode_screen_t screen_keep(kept_t *k, uint32_t slot, uint32_t gen, const c
 {
     k->count    = 0U;
     k->placed   = 0U;
+    k->bg       = 0U;
     (void)memset(k->x, 0, sizeof(k->x));
     (void)memset(k->y, 0, sizeof(k->y));
     k->titled   = ('\0' != t[0]);
@@ -1470,6 +1472,111 @@ kode_widget_t kode_screen_add_image(const char *path)
         image = kode_screen_image_add(path, &png);
     }
     return image;
+}
+
+bool kode_screen_set_background(kode_color_t color)
+{
+    bool ok = screen_enter("kode_screen_set_background");
+
+    if ( ok )
+    {
+        uint32_t slot = KODE_SLOT_NONE;
+
+        khal_mutex_lock(s_screen_lock);
+        kept_t *const k = screen_built(&slot);
+
+        ok = (NULL != k);
+        if ( ok )
+        {
+            send_t s = { KODE_SCREEN_OP_BACKGROUND, slot, 0U,
+                         { (int32_t)k->gen, (int32_t)(color & KODE_TEXT_RGB_MASK), 0, 0 }, "", NULL, NULL, NULL };
+
+            ok = screen_send(&s);
+            if ( ok )
+            {
+                k->bg = 0U;
+            }
+        }
+        khal_mutex_unlock(s_screen_lock);
+    }
+    return ok;
+}
+
+bool kode_screen_background_image_add(const char *path, kode_png_t *png)
+{
+    bool     ok   = false;
+    uint32_t slot = KODE_SLOT_NONE;
+
+    khal_mutex_lock(s_screen_lock);
+    kept_t *const k = screen_built(&slot);
+
+    if ( NULL == k )
+    {
+        /* screen_built() said why */
+    }
+    else if ( !size_fits(png->w, png->h) )
+    {
+        kode_err_set("%s is %" PRIu32 " x %" PRIu32 ": a background picture is 1 to %" PRIu32 " wide and 1 to %"
+                     PRIu32 " high", path, png->w, png->h, (uint32_t)KODE_CANVAS_WIDTH_MAX,
+                     (uint32_t)KODE_CANVAS_HEIGHT_MAX);
+    }
+    else
+    {
+        /* The new picture takes the place the old one does not hold. */
+        uint32_t place = KODE_BG_PLACE_A;
+
+        if ( KODE_BG_PLACE_A == k->bg )
+        {
+            place = KODE_BG_PLACE_B;
+        }
+        kode_png_swap_rb(png);
+        kode_canvasbuf_t *const buf = kode_canvasbuf_adopt(kode_node_make(slot, k->gen, place + 1U),
+                                                           png->rgba, png->w, png->h);
+
+        if ( NULL == buf )
+        {
+            kode_err_set("%s: out of memory", path);
+        }
+        else
+        {
+            send_t s = { KODE_SCREEN_OP_BACKGROUND, slot, 0U, { (int32_t)k->gen, 0, (int32_t)place, 0 }, "",
+                         NULL, NULL, NULL };
+
+            /* The pixels are the screen's from here: a refused post gives them back with the buffer. */
+            png->rgba = NULL;
+            ok        = screen_send(&s);
+            if ( ok )
+            {
+                k->bg = (uint8_t)place;
+            }
+            else
+            {
+                kode_canvasbuf_drop(buf);
+            }
+        }
+    }
+    khal_mutex_unlock(s_screen_lock);
+    kode_png_free(png);
+    return ok;
+}
+
+bool kode_screen_set_background_image(const char *path)
+{
+    kode_png_t png = { 0U, 0U, NULL };
+    bool       ok  = screen_enter("kode_screen_set_background_image");
+
+    if ( ok && (NULL == path) )
+    {
+        kode_err_set("path is NULL");
+        ok = false;
+    }
+    /* The file is read and decoded before the screen's lock is taken. */
+    ok = ok && kode_png_load("kode_screen_set_background_image", path, &png);
+    if ( ok )
+    {
+        ok = kode_screen_background_image_add(path, &png);
+    }
+    return ok;
 }
 
 /**

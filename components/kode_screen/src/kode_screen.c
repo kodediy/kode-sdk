@@ -197,6 +197,11 @@ typedef struct {
                                                                *   the kit's rodata; NULL for any other widget. */
     press_t   press[KODE_WIDGETS_MAX];                     /**< Each button's press.         */
     kode_canvasbuf_t *buf[KODE_WIDGETS_MAX];                  /**< A canvas's or an image's pixels, from its request until its screen is left. */
+    uint32_t  bg_color;                                      /**< The background colour, 0xRRGGBB; meaningful when bg_color_set. */
+    bool      bg_color_set;                                  /**< A colour was set; else the kit's black shows.   */
+    kode_canvasbuf_t *bg;                                    /**< The background picture's pixels; NULL for none.  */
+    uint32_t  bg_place;                                      /**< The place they are kept under, 0 for none.     */
+    lv_obj_t *bg_obj;                                        /**< The picture's lv_canvas, behind the page; NULL for none. */
     kode_look_mode_t  mode;                                  /**< How big the widgets on the glass are drawn. */
     kode_look_shape_t shape;                                 /**< What the text alone on the glass was read as. */
     lv_obj_t *scr;                                           /**< Its LVGL screen; NULL until it is first shown. */
@@ -2618,6 +2623,115 @@ static void text_request(screen_t *s, KodeScreenReqEvt const *r)
 }
 
 /**
+ * @brief Draw a screen's background on its LVGL screen: the colour, and the
+ *        picture in the middle over it, behind the page.
+ * @param s The screen; its LVGL screen exists.
+ */
+static void background_show(screen_t *s)
+{
+    if ( NULL != s->bg_obj )
+    {
+        lv_obj_delete(s->bg_obj);
+        s->bg_obj = NULL;
+    }
+    if ( s->bg_color_set )
+    {
+        lv_obj_set_style_bg_color(s->scr, lv_color_hex(s->bg_color), LV_PART_MAIN);
+    }
+    else
+    {
+        (void)lv_obj_remove_local_style_prop(s->scr, LV_STYLE_BG_COLOR, LV_PART_MAIN);
+    }
+    if ( NULL != s->bg )
+    {
+        uint32_t       w      = 0U;
+        uint32_t       h      = 0U;
+        void *const    pixels = kode_canvasbuf_image_view(s->bg, &w, &h);
+
+        if ( NULL != pixels )
+        {
+            lv_obj_t *const cv = lv_canvas_create(s->scr);
+
+            lv_canvas_set_buffer(cv, pixels, (int32_t)w, (int32_t)h, LV_COLOR_FORMAT_ARGB8888);
+            lv_obj_set_scrollable(cv, false);
+            lv_obj_set_clickable(cv, false);
+            lv_obj_align(cv, LV_ALIGN_CENTER, 0, 0);
+            lv_obj_move_to_index(cv, 0);
+            s->bg_obj = cv;
+        }
+    }
+}
+
+/**
+ * @brief Take a screen's background away: the picture's object, and the colour.
+ *
+ * The picture's pixels are not freed here: their screen retires them.
+ *
+ * @param s The screen.
+ */
+static void background_reset(screen_t *s)
+{
+    s->bg           = NULL;
+    s->bg_place     = 0U;
+    s->bg_color_set = false;
+    s->bg_color     = 0U;
+    if ( NULL != s->scr )
+    {
+        background_show(s);
+    }
+}
+
+/**
+ * @brief Apply a KODE_SCREEN_OP_BACKGROUND: a colour, which takes the picture away, or a picture, which goes over the colour.
+ *
+ * The picture it replaces is let go once the page no longer draws it.
+ *
+ * @param s The kept screen.
+ * @param r The request: its generation in num[0], the colour in num[1], the picture's place in num[2] or 0.
+ */
+static void background_request(screen_t *s, KodeScreenReqEvt const *r)
+{
+    const uint32_t at  = (uint32_t)r->num[2];
+    const uint32_t old = s->bg_place;
+    bool           ok  = true;
+
+    if ( 0U == at )
+    {
+        s->bg_color     = (uint32_t)r->num[1] & KODE_TEXT_RGB_MASK;
+        s->bg_color_set = true;
+        s->bg           = NULL;
+        s->bg_place     = 0U;
+    }
+    else
+    {
+        kode_canvasbuf_t *const b = kode_canvasbuf_get(s->slot, (uint32_t)r->num[0], at);
+
+        ok = (NULL != b);
+        if ( ok )
+        {
+            s->bg       = b;
+            s->bg_place = at;
+        }
+        else
+        {
+            KLOG_W(TAG, "the background has no pixels; dropped");
+        }
+    }
+    if ( ok )
+    {
+        if ( NULL != s->scr )
+        {
+            background_show(s);
+        }
+        if ( (0U != old) && (old != s->bg_place) )
+        {
+            /* The page no longer draws it: the pixels can go. */
+            kode_canvasbuf_retire_one(s->slot, s->gen, old);
+        }
+    }
+}
+
+/**
  * @brief The kept screen at @p slot, taken from PSRAM when the slot keeps none yet.
  * @param g    The glass.
  * @param slot The slot.
@@ -2653,6 +2767,7 @@ static screen_t *screen_take(glass_t *g, uint32_t slot)
 static void screen_start(screen_t *s, KodeScreenReqEvt const *r)
 {
     rows_free(s);
+    background_reset(s);
     (void)memcpy(s->title, r->text, sizeof(s->title));
     s->title[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
     s->gen   = (uint32_t)r->num[0];
@@ -2673,6 +2788,7 @@ static void screen_glass(glass_t *g, screen_t *s)
     {
         s->scr = lv_obj_create(NULL);
         lv_obj_add_style(s->scr, &kui_style_screen, LV_PART_MAIN);
+        background_show(s);
         screen_build(s);
     }
     lv_obj_set_hidden(s->root, NULL != sheet);
@@ -3044,6 +3160,10 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
             }
             case KODE_SCREEN_OP_ICON: {
                 widget_keep(s, r, (uint8_t)WIDGET_ICON);
+                break;
+            }
+            case KODE_SCREEN_OP_BACKGROUND: {
+                background_request(s, r);
                 break;
             }
             case KODE_SCREEN_OP_VALUE_SET: {

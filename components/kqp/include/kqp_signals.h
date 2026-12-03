@@ -7790,6 +7790,12 @@ typedef struct {
                                    *   @c num[0], from 0.                               */
 #define KODE_SCREEN_OP_ICON   22U /**< An icon at @c widget: @c glyphs its glyph's images,
                                    *   @c text the glyph's name.                        */
+#define KODE_SCREEN_OP_BACKGROUND 23U /**< The background of the screen at @c slot, behind every widget;
+                                   *   @c num[0] is its generation. @c num[2] 0: a colour, @c num[1]
+                                   *   its 0xRRGGBB, and a picture it had is let go. Else: a picture,
+                                   *   centred, whose pixels are the ones kode_screen keeps for the
+                                   *   place @c num[2] (they replace the picture it had, which is let
+                                   *   go) and the colour stays under it.            */
 
 /** @brief Which property a KODE_SCREEN_OP_NODE changes. */
 #define KODE_NODE_PROP_VISIBLE 1U /**< @c num[1] is 1 to show the node, 0 to hide it.  */

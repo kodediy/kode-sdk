@@ -34,6 +34,9 @@
 #define kode_draw_text               kode_draw_text_os
 #define kode_screen_add_image              kode_screen_add_image_os
 #define kode_screen_image_add          kode_screen_image_add_os
+#define kode_screen_set_background     kode_screen_set_background_os
+#define kode_screen_set_background_image kode_screen_set_background_image_os
+#define kode_screen_background_image_add kode_screen_background_image_add_os
 #define kode_widget_text_done          kode_widget_text_done_os
 #define kode_screen_compass            kode_screen_compass_os
 #define kode_node_post                 kode_node_post_os

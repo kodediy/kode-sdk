@@ -3096,6 +3096,41 @@ public:
     {
         return KodeWidget(kode_screen_add_image(path));
     }
+
+    /**
+     * @brief kode_screen_set_background(): Set the colour behind the screen being built.
+     *
+     * It is behind every widget and is no widget: the widgets keep their colours
+     * and the layout does not count it. A picture the screen had is taken away.
+     * Each screen keeps its own.
+     *
+     * @param color The colour, such as KODE_BLUE or Kode.rgb(r, g, b); the top byte is ignored.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no screen is being built" once it was removed).
+     */
+    bool setBackground(kode_color_t color) const
+    {
+        return kode_screen_set_background(color);
+    }
+
+    /**
+     * @brief kode_screen_set_background_image(): Set a PNG file as the picture behind the screen being built.
+     *
+     * Reads and decodes the file in the caller's task, which waits for it. The
+     * picture is the glass's size (KODE_CANVAS_WIDTH_MAX by KODE_CANVAS_HEIGHT_MAX)
+     * or smaller, drawn in the middle over the screen's colour, which shows around
+     * a smaller one; transparency shows the colour. A picture the screen had is let
+     * go. The same PNGs as canvas.drawPng().
+     *
+     * @param path "sd/..." or "flash/...".
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why, as canvas.drawPng() does for the file, also when the picture is
+     *         bigger than the glass or no screen is being built.
+     */
+    bool setBackgroundImage(const char *path) const
+    {
+        return kode_screen_set_background_image(path);
+    }
 };
 
 /** @brief Kode.node: the kode_node_*() calls. */

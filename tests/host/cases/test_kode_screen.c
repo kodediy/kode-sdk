@@ -89,6 +89,7 @@ static bool              s_frame_once;    /**< The fake has answered a waiter: s
 static _Atomic uint8_t   s_ops[OPS_LOG_MAX]; /**< Each request's op, by its number s_req_n, in a ring. */
 static uint8_t           s_wop[KODE_SCREENS_MAX][KODE_WIDGETS_MAX];  /**< The op that added each widget, as the fake was handed it. */
 static int32_t           s_wval[KODE_SCREENS_MAX][KODE_WIDGETS_MAX]; /**< Each widget's value, as the fake keeps it.            */
+static uint32_t          s_bg_place[KODE_SCREENS_MAX]; /**< The place of each screen's background picture as the fake was handed it, 0 for none. */
 
 /**
  * @brief What the real table does when a finger flips a switch of the screen it
@@ -327,6 +328,7 @@ static bool fake_event(QEvt const *e)
             atomic_store(&s_gen, (uint32_t)s_last.num[0]);
             atomic_store(&s_buttons[s_last.slot], 0U);
             (void)memset(s_wop[s_last.slot], 0, sizeof(s_wop[s_last.slot]));
+            s_bg_place[s_last.slot] = 0U;
             fake_glass_turn((uint32_t)s_last.slot, (uint32_t)s_last.num[0]);
             kode_canvasbuf_retire(s_last.slot, left);
             atomic_store(&s_retired, true);
@@ -338,6 +340,22 @@ static bool fake_event(QEvt const *e)
             atomic_store(&s_gen, (uint32_t)s_last.num[0]);
             atomic_store(&s_buttons[s_last.slot], 0U);
             (void)memset(s_wop[s_last.slot], 0, sizeof(s_wop[s_last.slot]));
+            s_bg_place[s_last.slot] = 0U;
+        }
+        else if ( (uint8_t)KODE_SCREEN_OP_BACKGROUND == s_last.op )
+        {
+            /* What the real table does: the new picture is the screen's, the one it replaces is retired. */
+            const uint32_t at = (uint32_t)s_last.num[2];
+
+            if ( (0U != s_bg_place[s_last.slot]) && (at != s_bg_place[s_last.slot]) )
+            {
+                kode_canvasbuf_retire_one(s_last.slot, (uint32_t)s_last.num[0], s_bg_place[s_last.slot]);
+            }
+            s_bg_place[s_last.slot] = at;
+            if ( 0U != at )
+            {
+                s_canvas = kode_canvasbuf_get(s_last.slot, (uint32_t)s_last.num[0], at);
+            }
         }
         else if ( (uint8_t)KODE_SCREEN_OP_SHOW == s_last.op )
         {
@@ -5114,5 +5132,134 @@ TEST_CASE("an icon posts the kit's glyph by its name, and refuses a name the kit
     TEST_ASSERT_FALSE(kode_widget_set_value(ic, 1));
     TEST_ASSERT_EQUAL_STRING("this widget has no value", kode_error());
     TEST_ASSERT_EQUAL_UINT32(before + 1U, atomic_load(&s_req_n));
+    screen_drop(s);
+}
+
+/* ---- A background -------------------------------------------------------------- */
+
+TEST_CASE("a background colour goes to the screen being built and is kept per screen", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t a = kode_screen_make("A");
+    const kode_screen_t b = kode_screen_make("B");
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_TRUE(kode_screen_set_background(KODE_RED));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_BACKGROUND, s_last.op);
+    TEST_ASSERT_EQUAL_UINT32(slot_of(b), s_last.slot);
+    TEST_ASSERT_EQUAL_INT32(0xFF0000, s_last.num[1]);
+    TEST_ASSERT_EQUAL_INT32(0, s_last.num[2]);
+
+    TEST_ASSERT_TRUE(kode_screen_edit(a));
+    TEST_ASSERT_TRUE(kode_screen_set_background(0xAB00FF00U));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT32(slot_of(a), s_last.slot);
+    TEST_ASSERT_EQUAL_INT32(0x00FF00, s_last.num[1]);
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_text("x"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_TEXT, s_last.op);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_last.widget);
+    screen_drop(b);
+    TEST_ASSERT_TRUE(kode_screen_set_background(KODE_BLUE));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT32(slot_of(a), s_last.slot);
+    screen_drop(a);
+    TEST_ASSERT_FALSE(kode_screen_set_background(KODE_RED));
+    TEST_ASSERT_EQUAL_STRING("no screen is being built", kode_error());
+    kode_png_t png = picture(4U, 4U);
+    const uint32_t kept = held() - 1U;
+
+    TEST_ASSERT_FALSE(kode_screen_background_image_add("flash/a.png", &png));
+    TEST_ASSERT_EQUAL_STRING("no screen is being built", kode_error());
+    TEST_ASSERT_NULL(png.rgba);
+    TEST_ASSERT_EQUAL_UINT32(kept, held());
+}
+
+TEST_CASE("a background picture of a missing, bad or null file answers false with the file's error", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_FALSE(kode_screen_set_background_image(NULL));
+    TEST_ASSERT_EQUAL_STRING("path is NULL", kode_error());
+    TEST_ASSERT_FALSE(kode_screen_set_background_image("flash/nope.png"));
+    /* The reader's own words: the file's name, then what went wrong with it. */
+    TEST_ASSERT_EQUAL_INT(0, strncmp("flash/nope.png: ", kode_error(), strlen("flash/nope.png: ")));
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+    screen_drop(s);
+}
+
+TEST_CASE("a background picture bigger than the glass is refused and its pixels go back", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const uint32_t before = atomic_load(&s_req_n);
+    const uint32_t kept   = held();
+    kode_png_t     png    = picture(KODE_CANVAS_WIDTH_MAX + 1U, 10U);
+
+    TEST_ASSERT_FALSE(kode_screen_background_image_add("flash/a.png", &png));
+    TEST_ASSERT_NULL(png.rgba);
+    TEST_ASSERT_EQUAL_STRING("flash/a.png is 411 x 10: a background picture is 1 to 410 wide and 1 to 502 high",
+                             kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+    TEST_ASSERT_EQUAL_UINT32(kept, held());
+    screen_drop(s);
+}
+
+TEST_CASE("a second background picture frees the first's pixels, and a colour frees the picture", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s    = kode_screen_make("S");
+    const uint32_t      slot = slot_of(s);
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    kode_png_t first = picture(10U, 8U);
+
+    TEST_ASSERT_TRUE(kode_screen_background_image_add("flash/a.png", &first));
+    TEST_ASSERT_NULL(first.rgba);
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_BACKGROUND, s_last.op);
+    TEST_ASSERT_EQUAL_UINT32(slot, s_last.slot);
+    TEST_ASSERT_NOT_EQUAL_INT32(0, s_last.num[2]);
+    const uint32_t gen   = (uint32_t)s_last.num[0];
+    const uint32_t at_a  = (uint32_t)s_last.num[2];
+    uint32_t       w     = 0U;
+    uint32_t       h     = 0U;
+
+    TEST_ASSERT_NOT_NULL(kode_canvasbuf_image_view(s_canvas, &w, &h));
+    TEST_ASSERT_EQUAL_UINT32(10U, w);
+    TEST_ASSERT_EQUAL_UINT32(8U, h);
+    TEST_ASSERT_NOT_NULL(kode_canvasbuf_get(slot, gen, at_a));
+
+    const uint32_t kept   = held();
+    kode_png_t     second = picture(20U, 6U);
+
+    TEST_ASSERT_TRUE(kode_screen_background_image_add("flash/b.png", &second));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_NOT_EQUAL_INT32((int32_t)at_a, s_last.num[2]);
+    TEST_ASSERT_NULL(kode_canvasbuf_get(slot, gen, at_a));
+    TEST_ASSERT_NOT_NULL(kode_canvasbuf_get(slot, gen, (uint32_t)s_last.num[2]));
+    TEST_ASSERT_EQUAL_UINT32(kept, held());               /* the first one's record and pixels went */
+
+    /* A third goes back to the place the first left. */
+    kode_png_t third = picture(4U, 4U);
+
+    TEST_ASSERT_TRUE(kode_screen_background_image_add("flash/c.png", &third));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_INT32((int32_t)at_a, s_last.num[2]);
+    TEST_ASSERT_EQUAL_UINT32(kept, held());
+
+    /* A colour takes the picture away. */
+    TEST_ASSERT_TRUE(kode_screen_set_background(KODE_RED));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_INT32(0, s_last.num[2]);
+    TEST_ASSERT_NULL(kode_canvasbuf_get(slot, gen, at_a));
+    TEST_ASSERT_EQUAL_UINT32(kept - 2U, held());
     screen_drop(s);
 }

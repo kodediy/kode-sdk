@@ -171,6 +171,8 @@ sendFile	KEYWORD2
 sendRaw	KEYWORD2
 serviceSelect	KEYWORD2
 set	KEYWORD2
+setBackground	KEYWORD2
+setBackgroundImage	KEYWORD2
 setBrightness	KEYWORD2
 setChargeCurrent	KEYWORD2
 setCharging	KEYWORD2
