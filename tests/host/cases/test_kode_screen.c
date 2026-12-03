@@ -5102,7 +5102,9 @@ TEST_CASE("an icon posts the kit's glyph by its name, and refuses a name the kit
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_ICON, s_last.op);
     TEST_ASSERT_EQUAL_STRING("wifi", s_last.text);
-    TEST_ASSERT_EQUAL_INT32((int32_t)g, s_last.num[0]);
+    TEST_ASSERT_TRUE(g < KUI_GLYPH_COUNT);
+    TEST_ASSERT_NOT_NULL(s_last.glyphs);
+    TEST_ASSERT_EQUAL_PTR(kui_glyph_row(g), s_last.glyphs);
     TEST_ASSERT_EQUAL_STRING("", kode_error());
 
     TEST_ASSERT_FALSE(kode_widget_set_text(ic, "%s", "x"));

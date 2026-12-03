@@ -3394,10 +3394,9 @@ bool kode_widget_add_row(kode_widget_t list, const char *text);
  * height. It takes no touch, sends no signal and has no text, colour or
  * value of its own.
  *
- * @param name The glyph's name, one of the kit's: wifi, bt, torch, cup, power,
- *             more, spk0, vib, spk1, spk2, spk3, clock, moon, watch, scene,
- *             chip, info, lock, check, sd, phone, x, games, tool, talk, brush,
- *             maker, spark, chev_l, chev_r, share, apps, sun0, sun1, sun2, sun3.
+ * @param name The glyph's name, one of the kit's glyph names
+ *             (components/kui/core/src/kui_glyph_names.c, written by the kit's
+ *             tools/glyphgen.py), such as "wifi", "bt" or "power".
  * @return The widget; 0 with kode_error() saying why ("no such icon: <name>"),
  *         also when the screen already holds KODE_WIDGETS_MAX.
  */
@@ -3425,8 +3424,9 @@ bool kode_widget_set_value(kode_widget_t w, int32_t value);
  *        number; a list's chosen row, from 0, or -1 before any.
  *
  * It is the value the app set with kode_widget_set_value() until the screen
- * applies another, a finger's change; the copy follows the screen's order, so
- * once the screen has applied everything sent it is the value on the glass.
+ * applies another value, the app's or a finger's; the copy follows the
+ * screen's order, so once the screen has applied everything sent it is the
+ * value on the glass.
  *
  * @param w A switch, a slider, a progress bar or a list of a kept screen.
  * @return The value; 0 with kode_error() saying why ("no such widget", or

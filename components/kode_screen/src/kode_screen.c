@@ -193,6 +193,8 @@ typedef struct {
     int32_t   lo[KODE_WIDGETS_MAX];                           /**< A slider's or a progress bar's lowest value.  */
     int32_t   hi[KODE_WIDGETS_MAX];                           /**< A slider's or a progress bar's highest value. */
     list_rows_t *rows[KODE_WIDGETS_MAX];                      /**< A list's rows; NULL for any other widget. */
+    const lv_image_dsc_t *const *icon[KODE_WIDGETS_MAX];      /**< An icon's glyph, one image per kui_glyph_sizes,
+                                                               *   the kit's rodata; NULL for any other widget. */
     press_t   press[KODE_WIDGETS_MAX];                     /**< Each button's press.         */
     kode_canvasbuf_t *buf[KODE_WIDGETS_MAX];                  /**< A canvas's or an image's pixels, from its request until its screen is left. */
     kode_look_mode_t  mode;                                  /**< How big the widgets on the glass are drawn. */
@@ -1269,7 +1271,7 @@ static void progress_create(screen_t *s, uint32_t i)
 
     lv_obj_remove_style_all(bar);
     lv_obj_set_name(bar, "bar");
-    lv_obj_set_size(bar, w.bar_w, w.bar);
+    lv_obj_set_size(bar, lv_pct(100), w.bar);
     lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(bar, KUI_COLOR_REST, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
@@ -1300,7 +1302,6 @@ static void list_chevron(lv_obj_t *row, const lv_image_dsc_t *src, lv_align_t si
         x = at + half;
     }
     lv_image_set_src(img, src);
-    lv_obj_set_style_image_recolor(img, KUI_COLOR_ON_ACCENT, LV_PART_MAIN);
     lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_align(img, side, x, 0);
     lv_obj_set_clickable(img, false);
@@ -1312,30 +1313,37 @@ static void list_chevron(lv_obj_t *row, const lv_image_dsc_t *src, lv_align_t si
  *        room its mode gives it, at the largest size the kit draws it up to
  *        that room. It takes no touch.
  * @param s The screen; s->body exists.
- * @param i The icon's place; its value is its glyph in the kit's table.
+ * @param i The icon's place; s->icon[i] is its glyph's row of images.
  */
 static void icon_create(screen_t *s, uint32_t i)
 {
-    kode_look_icon_t w;
-    lv_obj_t *const  box = lv_obj_create(s->body);
-    int32_t          at  = -1;
+    const lv_image_dsc_t *const *const row = s->icon[i];
+    kode_look_icon_t                   w;
+    lv_obj_t *const                    box   = lv_obj_create(s->body);
+    int32_t                            at    = -1;
+    uint8_t                            drawn = 0U;
 
     kode_look_icon(s->mode, &w);
     lv_obj_remove_style_all(box);
     lv_obj_set_size(box, lv_pct(100), w.h);
     lv_obj_set_scrollable(box, false);
     lv_obj_set_clickable(box, false);
-    if ( (0 <= s->value[i]) && ((uint32_t)s->value[i] < KUI_GLYPH_COUNT) )
+    if ( NULL != row )
     {
-        const uint32_t g = (uint32_t)s->value[i];
-
-        at = kode_look_icon_pick(kui_glyph_names[g].drawn, kui_glyph_sizes, KUI_GLYPH_SIZE_COUNT, w.at_most);
+        for ( uint32_t z = 0U; z < KUI_GLYPH_SIZE_COUNT; z++ )
+        {
+            if ( NULL != row[z] )
+            {
+                drawn |= (uint8_t)(1U << z);
+            }
+        }
+        at = kode_look_icon_pick(drawn, kui_glyph_sizes, KUI_GLYPH_SIZE_COUNT, w.at_most);
         if ( 0 <= at )
         {
             lv_obj_t *const img = lv_image_create(box);
 
             lv_obj_set_name(img, "glyph");
-            lv_image_set_src(img, kui_glyph_images[g][at]);
+            lv_image_set_src(img, row[at]);
             lv_obj_set_style_image_recolor(img, KUI_COLOR_TEXT_ON_BG, LV_PART_MAIN);
             lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, LV_PART_MAIN);
             lv_obj_set_align(img, LV_ALIGN_CENTER);
@@ -1376,8 +1384,8 @@ static void list_create(screen_t *s, uint32_t i)
     {
         lv_obj_t *const word = lv_label_create(box);
 
+        /* Its colours are list_step_say()'s: chosen or not. */
         lv_obj_set_style_radius(box, w.h / 2, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(box, KUI_COLOR_ACTION, LV_PART_MAIN);
         lv_obj_set_style_bg_opa(box, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_scrollable(box, false);
         lv_obj_set_clickable(box, true);
@@ -1387,7 +1395,6 @@ static void list_create(screen_t *s, uint32_t i)
 
         lv_obj_set_name(word, "word");
         lv_obj_set_style_text_font(word, &kui_font_name, LV_PART_MAIN);
-        lv_obj_set_style_text_color(word, KUI_COLOR_ON_ACCENT, LV_PART_MAIN);
         lv_obj_set_style_text_align(word, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
         lv_obj_set_width(word, lv_pct(100));
         lv_obj_set_style_pad_hor(word, 2 * w.chevron_at, LV_PART_MAIN);
@@ -2178,6 +2185,7 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
         s->value[i] = 0;
         s->lo[i]    = 0;
         s->hi[i]    = 0;
+        s->icon[i]  = NULL;
         if ( (uint8_t)WIDGET_SWITCH == kind )
         {
             /* The app's side sent 0 or 1. */
@@ -2192,8 +2200,9 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
         }
         else if ( (uint8_t)WIDGET_ICON == kind )
         {
-            /* Its glyph in the kit's table: the app's side found it there. */
-            s->value[i] = r->num[0];
+            /* The kit's const row of images, not the app's state: the app's side found it by name. */
+            /* cppcheck-suppress misra-c2012-11.5 ; the request carries kui_glyph_row(), an array of image pointers */
+            s->icon[i] = (const lv_image_dsc_t *const *)r->glyphs;
         }
         else if ( (uint8_t)WIDGET_LIST == kind )
         {

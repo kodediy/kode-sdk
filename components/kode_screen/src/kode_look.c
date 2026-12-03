@@ -641,7 +641,6 @@ void kode_look_progress(kode_look_mode_t mode, kode_look_progress_t *out)
     out->side     = 0;
     out->name_h   = 0;
     out->name_gap = 0;
-    out->bar_w    = KODE_LOOK_BODY_W;
     out->row      = false;
     if ( KODE_LOOK_ONE == mode )
     {
@@ -666,7 +665,6 @@ void kode_look_progress(kode_look_mode_t mode, kode_look_progress_t *out)
         out->top      = KODE_LOOK_PROGRESS_ROW_TOP;
         out->foot     = KODE_LOOK_PROGRESS_ROW_FOOT;
         out->side     = KODE_LOOK_WIDGET_ROW_SIDE;
-        out->bar_w    = KODE_LOOK_BODY_W - (2 * KODE_LOOK_WIDGET_ROW_SIDE);
         out->row      = true;
     }
     out->h = out->top + out->name_h + out->name_gap + out->number_h + out->gap + out->bar + out->foot;

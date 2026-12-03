@@ -715,7 +715,6 @@ TEST_CASE("a progress bar is its name and per cent over a bar alone or among few
     TEST_ASSERT_EQUAL_INT32(207, pb.h);
     TEST_ASSERT_EQUAL_INT32(34, pb.name_h);
     TEST_ASSERT_EQUAL_INT32(4, pb.name_gap);
-    TEST_ASSERT_EQUAL_INT32(346, pb.bar_w);
     TEST_ASSERT_EQUAL_INT32(117, pb.number_h);
     TEST_ASSERT_EQUAL_INT32(36, pb.gap);
     TEST_ASSERT_EQUAL_INT32(16, pb.bar);
@@ -724,7 +723,6 @@ TEST_CASE("a progress bar is its name and per cent over a bar alone or among few
     kode_look_progress(KODE_LOOK_FEW, &pb);
     TEST_ASSERT_EQUAL_INT32(67, pb.h);
     TEST_ASSERT_EQUAL_INT32(0, pb.name_h);
-    TEST_ASSERT_EQUAL_INT32(346, pb.bar_w);
     TEST_ASSERT_EQUAL_INT32(41, pb.number_h);
     TEST_ASSERT_EQUAL_INT32(14, pb.gap);
     TEST_ASSERT_EQUAL_INT32(12, pb.bar);
@@ -737,7 +735,8 @@ TEST_CASE("a progress bar is its name and per cent over a bar alone or among few
     TEST_ASSERT_EQUAL_INT32(9, pb.top);
     TEST_ASSERT_EQUAL_INT32(10, pb.foot);
     TEST_ASSERT_EQUAL_INT32(26, pb.side);
-    TEST_ASSERT_EQUAL_INT32(294, pb.bar_w);
+    /* The bar fills the row inside its sides: 294 in a row of 346. */
+    TEST_ASSERT_EQUAL_INT32(294, KODE_LOOK_BODY_W - (2 * pb.side));
     /* The bar stands at the row's y + 46. */
     TEST_ASSERT_EQUAL_INT32(46, pb.top + pb.number_h + pb.gap);
     TEST_ASSERT_TRUE(pb.row);

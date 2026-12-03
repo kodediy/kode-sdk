@@ -27,8 +27,21 @@ typedef struct {
 /** @brief The sizes the glyphs are drawn at, px, smallest first. */
 extern const uint16_t kui_glyph_sizes[KUI_GLYPH_SIZE_COUNT];
 
-/** @brief Every glyph, by name; kui_glyph_images is in the same order. */
+/** @brief Every glyph, by name; kui_glyph_row() takes the same index. */
 extern const kui_glyph_name_t kui_glyph_names[KUI_GLYPH_COUNT];
+
+/**
+ * @brief A glyph's images, one per size.
+ *
+ * The row is the kit's rodata: an array of KUI_GLYPH_SIZE_COUNT
+ * `const lv_image_dsc_t *`, in the order of kui_glyph_sizes, NULL where
+ * the glyph is not drawn. It is handed out as `const void *` so a caller
+ * with no LVGL can pass it on; naming this function links every glyph.
+ *
+ * @param g The glyph's index in kui_glyph_names.
+ * @return Its row; NULL past the last glyph.
+ */
+const void *kui_glyph_row(uint32_t g);
 
 #ifdef __cplusplus
 }

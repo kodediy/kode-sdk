@@ -7779,15 +7779,17 @@ typedef struct {
                                    *   checked it: a switch's 0 or 1, a slider's or a
                                    *   progress bar's number between its ends, a list's
                                    *   chosen row or -1.                                */
-#define KODE_SCREEN_OP_SLIDER 18U /**< A slider at @c widget: @c num[0] its lowest value, @c num[1]
-                                   *   its highest, @c num[2] its first, between them.  */
-#define KODE_SCREEN_OP_PROGRESS 19U /**< A progress bar at @c widget: @c num[0] its lowest value, @c num[1]
-                                   *   its highest, @c num[2] its first, the lowest.     */
+#define KODE_SCREEN_OP_SLIDER 18U /**< A slider at @c widget: @c text its label, "" for none; @c num[0]
+                                   *   its lowest value, @c num[1] its highest, @c num[2] its
+                                   *   first, between them.                             */
+#define KODE_SCREEN_OP_PROGRESS 19U /**< A progress bar at @c widget: @c text its label, "" for none;
+                                   *   @c num[0] its lowest value, @c num[1] its highest,
+                                   *   @c num[2] its first, the lowest.                 */
 #define KODE_SCREEN_OP_LIST   20U /**< A list at @c widget, with no rows and none chosen. */
 #define KODE_SCREEN_OP_ROW    21U /**< A row at the end of the list at @c widget: @c text, its number
                                    *   @c num[0], from 0.                               */
-#define KODE_SCREEN_OP_ICON   22U /**< An icon at @c widget: @c num[0] its glyph in the kit's
-                                   *   kui_glyph_names, @c text the glyph's name.       */
+#define KODE_SCREEN_OP_ICON   22U /**< An icon at @c widget: @c glyphs its glyph's images,
+                                   *   @c text the glyph's name.                        */
 
 /** @brief Which property a KODE_SCREEN_OP_NODE changes. */
 #define KODE_NODE_PROP_VISIBLE 1U /**< @c num[1] is 1 to show the node, 0 to hide it.  */
@@ -7819,6 +7821,10 @@ typedef struct {
     int32_t  num[KODE_SCREEN_REQ_NUMS];         /**< The op's numbers.       */
     struct kode_frame *frame;                   /**< KODE_SCREEN_OP_FRAME: its changes, which the
                                                  *   screen frees; NULL for none and every other op. */
+    const void *glyphs;                         /**< KODE_SCREEN_OP_ICON: the kit's row of the glyph's
+                                                 *   images, kui_glyph_row(); NULL for every other op.
+                                                 *   It is the kit's const rodata, not the app's state,
+                                                 *   so the screen reads nothing of the app's side. */
 } KodeScreenReqEvt;
 
 /** @brief One line of console input (CONSOLE_LINE_SIG): published by AO_Log

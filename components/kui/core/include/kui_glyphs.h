@@ -75,9 +75,6 @@ extern const lv_image_dsc_t kui_glyph_chip_96; /**< A chip: the board. */
 extern const lv_image_dsc_t kui_glyph_power_96; /**< Power off. */
 extern const lv_image_dsc_t kui_glyph_share_96; /**< Share: the tray with the arrow leaving it. */
 
-/** @brief Every glyph by name, as kui_glyph_names, and size, as kui_glyph_sizes; NULL where not drawn. */
-extern const lv_image_dsc_t *const kui_glyph_images[KUI_GLYPH_COUNT][KUI_GLYPH_SIZE_COUNT];
-
 #ifdef __cplusplus
 }
 #endif

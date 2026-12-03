@@ -331,7 +331,6 @@ typedef struct {
     int32_t top;       /**< In a row: over the number; 0 otherwise.                  */
     int32_t foot;      /**< In a row: under the bar; 0 otherwise.                    */
     int32_t side;      /**< In a row: from its sides to its words and its bar; 0 otherwise. */
-    int32_t bar_w;     /**< The bar's width.                                         */
     bool    row;       /**< In a row's box.                                          */
 } kode_look_progress_t;
 

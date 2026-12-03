@@ -109,6 +109,7 @@ typedef struct {
     const char *text;   /**< Its text.                    */
     const char *unit;   /**< Sent after the text's NUL, or NULL. */
     kode_frame_t *frame; /**< KODE_SCREEN_OP_FRAME's changes, or NULL; the screen's once posted. */
+    const void   *glyphs; /**< KODE_SCREEN_OP_ICON: the kit's row of the glyph's images, or NULL. */
 } send_t;
 
 /** @brief The kept screens by slot, each from khal_alloc_psram(); NULL for a free slot. Guarded by s_screen_lock. */
@@ -305,6 +306,7 @@ static bool screen_send_attempt(void *ctx)
         e->slot   = (uint8_t)s->slot;
         e->widget  = s->widget;
         e->frame  = s->frame;
+        e->glyphs = s->glyphs;
         posted   = kode_standard_ao_screen_post(&e->super);
     }
     return posted;
@@ -356,7 +358,7 @@ static bool screen_send(send_t *s)
  */
 static bool frame_hand(uint32_t wait)
 {
-    send_t     s      = { KODE_SCREEN_OP_FRAME, 0U, 0U, { 0, 0, 0, (int32_t)wait }, "", NULL, s_frame };
+    send_t     s      = { KODE_SCREEN_OP_FRAME, 0U, 0U, { 0, 0, 0, (int32_t)wait }, "", NULL, s_frame, NULL };
     const bool posted = kode_retry(&screen_send_attempt, &s, KODE_SCREEN_BUSY_MS);
 
     if ( posted )
@@ -676,7 +678,7 @@ static bool screen_renew(const char *t)
     if ( ok )
     {
         const uint32_t gen = gen_next();
-        send_t         s   = { KODE_SCREEN_OP_NEW, slot, 0U, { (int32_t)gen, 0, 0, 0 }, t, NULL, NULL };
+        send_t         s   = { KODE_SCREEN_OP_NEW, slot, 0U, { (int32_t)gen, 0, 0, 0 }, t, NULL, NULL, NULL };
 
         ok = screen_send(&s);
         if ( ok )
@@ -725,7 +727,7 @@ kode_screen_t kode_screen_make(const char *title)
         if ( NULL != k )
         {
             const uint32_t gen = gen_next();
-            send_t         s   = { KODE_SCREEN_OP_MAKE, slot, 0U, { (int32_t)gen, 0, 0, 0 }, t, NULL, NULL };
+            send_t         s   = { KODE_SCREEN_OP_MAKE, slot, 0U, { (int32_t)gen, 0, 0, 0 }, t, NULL, NULL, NULL };
 
             if ( screen_send(&s) )
             {
@@ -798,7 +800,7 @@ bool kode_screen_show(kode_screen_t s)
         ok = (NULL != screen_named(s, &slot));
         if ( ok )
         {
-            send_t show = { KODE_SCREEN_OP_SHOW, slot, 0U, { 0, 0, 0, 0 }, "", NULL, NULL };
+            send_t show = { KODE_SCREEN_OP_SHOW, slot, 0U, { 0, 0, 0, 0 }, "", NULL, NULL, NULL };
 
             ok = screen_send(&show);
             if ( ok )
@@ -834,7 +836,7 @@ bool kode_screen_remove(kode_screen_t s)
         }
         else
         {
-            send_t gone = { KODE_SCREEN_OP_REMOVE, slot, 0U, { 0, 0, 0, 0 }, "", NULL, NULL };
+            send_t gone = { KODE_SCREEN_OP_REMOVE, slot, 0U, { 0, 0, 0, 0 }, "", NULL, NULL, NULL };
 
             ok = screen_send(&gone);
             if ( ok )
@@ -904,7 +906,7 @@ bool kode_screen_compass(const char *line, uint32_t pct)
 
     if ( ok )
     {
-        send_t s = { KODE_SCREEN_OP_COMPASS, 0U, 0U, { (int32_t)pct, 0, 0, 0 }, line, NULL, NULL };
+        send_t s = { KODE_SCREEN_OP_COMPASS, 0U, 0U, { (int32_t)pct, 0, 0, 0 }, line, NULL, NULL, NULL };
 
         khal_mutex_lock(s_screen_lock);
         ok = screen_send(&s);
@@ -1049,7 +1051,7 @@ static kode_widget_t screen_widget_put(uint8_t kind, const send_t *add, int32_t 
 static kode_widget_t screen_widget_add(uint8_t kind, const char *text, const char *unit)
 {
     static const uint8_t ops[] = { KODE_SCREEN_OP_TEXT, KODE_SCREEN_OP_VALUE, KODE_SCREEN_OP_BUTTON };
-    const send_t         add   = { ops[kind], 0U, 0U, { 0, 0, 0, 0 }, text, unit, NULL };
+    const send_t         add   = { ops[kind], 0U, 0U, { 0, 0, 0, 0 }, text, unit, NULL, NULL };
 
     return screen_widget_put(kind, &add, 0);
 }
@@ -1126,7 +1128,7 @@ kode_widget_t kode_screen_add_switch(const char *label, bool on)
     if ( ok )
     {
         const int32_t value = (int32_t)on;
-        const send_t  add   = { KODE_SCREEN_OP_SWITCH, 0U, 0U, { value, 0, 0, 0 }, label, NULL, NULL };
+        const send_t  add   = { KODE_SCREEN_OP_SWITCH, 0U, 0U, { value, 0, 0, 0 }, label, NULL, NULL, NULL };
 
         widget = screen_widget_put((uint8_t)KIND_SWITCH, &add, value);
     }
@@ -1172,7 +1174,7 @@ kode_widget_t kode_screen_add_slider(const char *label, int32_t min, int32_t max
     if ( ok )
     {
         const int32_t v   = kode_look_value_clamp(min, max, value);
-        const send_t  add = { KODE_SCREEN_OP_SLIDER, 0U, 0U, { min, max, v, 0 }, name, NULL, NULL };
+        const send_t  add = { KODE_SCREEN_OP_SLIDER, 0U, 0U, { min, max, v, 0 }, name, NULL, NULL, NULL };
 
         widget = screen_widget_put((uint8_t)KIND_SLIDER, &add, v);
     }
@@ -1193,7 +1195,7 @@ kode_widget_t kode_screen_add_progress(const char *label, int32_t min, int32_t m
     ok = ranged_label(label, ok, &name);
     if ( ok )
     {
-        const send_t add = { KODE_SCREEN_OP_PROGRESS, 0U, 0U, { min, max, min, 0 }, name, NULL, NULL };
+        const send_t add = { KODE_SCREEN_OP_PROGRESS, 0U, 0U, { min, max, min, 0 }, name, NULL, NULL, NULL };
 
         widget = screen_widget_put((uint8_t)KIND_PROGRESS, &add, min);
     }
@@ -1206,7 +1208,7 @@ kode_widget_t kode_screen_add_list(void)
 
     if ( screen_enter("kode_screen_add_list") )
     {
-        const send_t add = { KODE_SCREEN_OP_LIST, 0U, 0U, { 0, 0, 0, 0 }, "", NULL, NULL };
+        const send_t add = { KODE_SCREEN_OP_LIST, 0U, 0U, { 0, 0, 0, 0 }, "", NULL, NULL, NULL };
 
         widget = screen_widget_put((uint8_t)KIND_LIST, &add, -1);
     }
@@ -1238,8 +1240,8 @@ kode_widget_t kode_screen_add_icon(const char *name)
     }
     if ( ok )
     {
-        const send_t add = { KODE_SCREEN_OP_ICON, 0U, 0U, { (int32_t)g, 0, 0, 0 }, kui_glyph_names[g].name,
-                             NULL, NULL };
+        const send_t add = { KODE_SCREEN_OP_ICON, 0U, 0U, { 0, 0, 0, 0 }, kui_glyph_names[g].name,
+                             NULL, NULL, kui_glyph_row(g) };
 
         widget = screen_widget_put((uint8_t)KIND_ICON, &add, 0);
     }
@@ -1364,7 +1366,7 @@ static kode_canvas_t screen_canvas_add(uint32_t w, uint32_t h)
         }
         else
         {
-            send_t s = { KODE_SCREEN_OP_CANVAS, slot, place, { (int32_t)k->gen, 0, 0, 0 }, "", NULL, NULL };
+            send_t s = { KODE_SCREEN_OP_CANVAS, slot, place, { (int32_t)k->gen, 0, 0, 0 }, "", NULL, NULL, NULL };
 
             if ( screen_send(&s) )
             {
@@ -1427,7 +1429,7 @@ kode_widget_t kode_screen_image_add(const char *path, kode_png_t *png)
         }
         else
         {
-            send_t s = { KODE_SCREEN_OP_IMAGE, slot, place, { (int32_t)k->gen, 0, 0, 0 }, "", NULL, NULL };
+            send_t s = { KODE_SCREEN_OP_IMAGE, slot, place, { (int32_t)k->gen, 0, 0, 0 }, "", NULL, NULL, NULL };
 
             /* The pixels are the screen's from here: a refused post gives them back with the buffer. */
             png->rgba = NULL;
@@ -1611,7 +1613,7 @@ static bool text_send(kode_canvas_t c, int32_t x, int32_t y, const char *text, k
     {
         const uint32_t next = (s_wait_ticket + 1U) & WAIT_TICKET_MASK;
         const uint32_t wait = (next << WAIT_SLOT_BITS) | slot;
-        send_t         s    = { KODE_SCREEN_OP_DRAW_TEXT, cslot, c, { x, y, (int32_t)shade, (int32_t)wait }, text, NULL, NULL };
+        send_t         s    = { KODE_SCREEN_OP_DRAW_TEXT, cslot, c, { x, y, (int32_t)shade, (int32_t)wait }, text, NULL, NULL, NULL };
 
         ok = screen_send(&s);
         if ( ok )
@@ -1890,7 +1892,7 @@ static bool widget_set(kode_widget_t p, const char *text)
     }
     else
     {
-        send_t s = { KODE_SCREEN_OP_SET, slot, place - 1U, { 0, 0, 0, 0 }, text, NULL, NULL };
+        send_t s = { KODE_SCREEN_OP_SET, slot, place - 1U, { 0, 0, 0, 0 }, text, NULL, NULL, NULL };
 
         ok = change_send(&s, k->gen);
     }
@@ -1939,7 +1941,7 @@ bool kode_widget_add_row(kode_widget_t list, const char *text)
         {
             /* A row is the list's shape, not a property: it goes in order with the widgets. */
             send_t s = { KODE_SCREEN_OP_ROW, slot, place - 1U, { (int32_t)k->rows[place - 1U], 0, 0, 0 },
-                         text, NULL, NULL };
+                         text, NULL, NULL, NULL };
 
             ok = screen_send(&s);
             if ( ok )
@@ -2049,7 +2051,7 @@ bool kode_widget_set_color(kode_widget_t p, kode_color_t color)
         else
         {
             send_t s = { KODE_SCREEN_OP_COLOR, slot, place - 1U,
-                         { (int32_t)(color & KODE_TEXT_RGB_MASK), 0, 0, 0 }, "", NULL, NULL };
+                         { (int32_t)(color & KODE_TEXT_RGB_MASK), 0, 0, 0 }, "", NULL, NULL, NULL };
 
             ok = change_send(&s, k->gen);
         }
@@ -2203,7 +2205,7 @@ bool kode_widget_set_value(kode_widget_t w, int32_t value)
         else
         {
             const int32_t v = value_shown(k, place - 1U, value);
-            send_t        s = { KODE_SCREEN_OP_VALUE_SET, slot, place - 1U, { v, 0, 0, 0 }, "", NULL, NULL };
+            send_t        s = { KODE_SCREEN_OP_VALUE_SET, slot, place - 1U, { v, 0, 0, 0 }, "", NULL, NULL, NULL };
 
             ok = change_send(&s, k->gen);
             if ( ok )
@@ -2282,7 +2284,7 @@ bool kode_node_post(kode_node_t n, uint32_t prop, int32_t a, int32_t b)
 
         if ( NULL != k )
         {
-            send_t s = { KODE_SCREEN_OP_NODE, slot, place - 1U, { (int32_t)prop, a, b, 0 }, "", NULL, NULL };
+            send_t s = { KODE_SCREEN_OP_NODE, slot, place - 1U, { (int32_t)prop, a, b, 0 }, "", NULL, NULL, NULL };
 
             if ( KODE_NODE_PROP_REMOVE == prop )
             {
@@ -2492,7 +2494,7 @@ static bool node_place(kode_node_t n, uint32_t prop, float a, float b, bool rela
             else
             {
                 send_t s = { KODE_SCREEN_OP_NODE, slot, at, { (int32_t)prop, glass_px(va), glass_px(vb), 0 },
-                             "", NULL, NULL };
+                             "", NULL, NULL, NULL };
 
                 ok = change_send(&s, k->gen);
                 if ( ok && (KODE_NODE_PROP_POSITION == prop) )
