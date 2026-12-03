@@ -3360,7 +3360,9 @@ kode_widget_t kode_screen_add_progress(const char *label, int32_t min, int32_t m
  * Alone on its screen the list fills it and scrolls; with one or two other
  * widgets three rows show at a time; among more, and on a screen with a
  * canvas or an image, it is one row with the chosen row's text between two
- * chevrons that step to the row before or after. The chosen row is yellow.
+ * chevrons that step to the row before or after; until a row is chosen it
+ * shows the first row's text dimmed, and a chevron then chooses. The chosen
+ * row is yellow.
  * A tap on a row chooses it and sends KODE_EVENT_NODE_SELECTED with its
  * number, the first row being 0; a finger that travels more than 16 px
  * scrolls the list and chooses nothing. kode_widget_get_value() reads the

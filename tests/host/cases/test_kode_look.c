@@ -806,3 +806,20 @@ TEST_CASE("a list's chevrons step its chosen row and stop at either end", "[kode
     TEST_ASSERT_EQUAL_INT32(0, kode_look_list_step(0, 4, -1));
     TEST_ASSERT_EQUAL_INT32(-1, kode_look_list_step(-1, 0, 1));
 }
+
+TEST_CASE("a stepping list shows its chosen row, its first one dimmed before any, and nothing with no rows", "[kode_look]")
+{
+    bool dim = false;
+
+    TEST_ASSERT_EQUAL_INT32(2, kode_look_list_shown(2, 4, &dim));
+    TEST_ASSERT_FALSE(dim);
+    TEST_ASSERT_EQUAL_INT32(0, kode_look_list_shown(-1, 4, &dim));
+    TEST_ASSERT_TRUE(dim);
+    TEST_ASSERT_EQUAL_INT32(0, kode_look_list_shown(0, 4, &dim));
+    TEST_ASSERT_FALSE(dim);
+    TEST_ASSERT_EQUAL_INT32(-1, kode_look_list_shown(-1, 0, &dim));
+    TEST_ASSERT_FALSE(dim);
+    /* A chosen row past the last, as a row removed would leave it, shows the first dimmed. */
+    TEST_ASSERT_EQUAL_INT32(0, kode_look_list_shown(7, 4, &dim));
+    TEST_ASSERT_TRUE(dim);
+}

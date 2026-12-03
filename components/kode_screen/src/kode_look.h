@@ -401,6 +401,17 @@ void kode_look_list(kode_look_mode_t mode, int32_t room, kode_look_list_t *out);
  */
 int32_t kode_look_list_step(int32_t chosen, uint32_t rows, int32_t dir);
 
+/**
+ * @brief The row a stepping list shows.
+ * @param chosen The chosen row, -1 for none.
+ * @param rows   The list's rows.
+ * @param dim    Out: true when the row shown is not chosen, the first shown
+ *               until one is.
+ * @return The chosen row; the first, dimmed, when none among its rows is
+ *         chosen; -1 for a list with no rows.
+ */
+int32_t kode_look_list_shown(int32_t chosen, uint32_t rows, bool *dim);
+
 /** @brief Half the range of a time in microseconds cut to 32 bits: a difference past it is a time before, not after. */
 #define KODE_LOOK_TIME_HALF 0x80000000U
 

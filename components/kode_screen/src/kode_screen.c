@@ -587,6 +587,50 @@ static void list_paint(const screen_t *s, uint32_t i)
 }
 
 /**
+ * @brief Make a list's stepping row say its row: the chosen one dark on yellow
+ *        between dark chevrons; before any is chosen, its first row muted on
+ *        the row's colour between muted chevrons; with no rows, nothing.
+ * @param s The screen; the list is on the glass, a stepping row, its rows kept.
+ * @param i The list's place.
+ */
+static void list_step_say(const screen_t *s, uint32_t i)
+{
+    lv_obj_t *const box    = s->widget[i];
+    lv_obj_t *const word   = lv_obj_find_by_name(box, "word");
+    lv_obj_t *const before = lv_obj_find_by_name(box, "before");
+    lv_obj_t *const after  = lv_obj_find_by_name(box, "after");
+    bool            dim    = false;
+    const int32_t   shown  = kode_look_list_shown(s->value[i], s->rows[i]->count, &dim);
+    lv_color_t      fill   = KUI_COLOR_ACTION;
+    lv_color_t      ink    = KUI_COLOR_ON_ACCENT;
+    const char     *text   = "";
+
+    if ( dim || (0 > shown) )
+    {
+        fill = KUI_COLOR_SURFACE;
+        ink  = KUI_COLOR_TEXT_MUTED;
+    }
+    if ( 0 <= shown )
+    {
+        text = s->rows[i]->text[shown];
+    }
+    lv_obj_set_style_bg_color(box, fill, LV_PART_MAIN);
+    if ( NULL != word )
+    {
+        lv_obj_set_style_text_color(word, ink, LV_PART_MAIN);
+        lv_label_set_text(word, text);
+    }
+    if ( NULL != before )
+    {
+        lv_obj_set_style_image_recolor(before, ink, LV_PART_MAIN);
+    }
+    if ( NULL != after )
+    {
+        lv_obj_set_style_image_recolor(after, ink, LV_PART_MAIN);
+    }
+}
+
+/**
  * @brief A finger chose row @p row of list @p i: keep it for the app, paint it and send the list's signal.
  * @param s   The screen on the glass.
  * @param i   The list's place.
@@ -600,7 +644,7 @@ static void list_choose(screen_t *s, uint32_t i, int32_t row)
     kode_widget_value_changed(s->slot, s->gen, i, row);
     if ( NULL != word )
     {
-        lv_label_set_text(word, s->rows[i]->text[row]);
+        list_step_say(s, i);
     }
     else
     {
@@ -693,13 +737,7 @@ static void list_say(screen_t *s, uint32_t i)
     }
     else if ( NULL != word )
     {
-        const char *text = "";
-
-        if ( (0 <= s->value[i]) && ((uint32_t)s->value[i] < s->rows[i]->count) )
-        {
-            text = s->rows[i]->text[s->value[i]];
-        }
-        lv_label_set_text(word, text);
+        list_step_say(s, i);
     }
     else if ( NULL != box )
     {
@@ -1242,13 +1280,14 @@ static void progress_create(screen_t *s, uint32_t i)
 }
 
 /**
- * @brief A chevron of a list's stepping row, dark on its yellow, its middle @p at from the row's end.
+ * @brief A chevron of a list's stepping row, its middle @p at from the row's end; list_step_say() colours it.
  * @param row  The row.
  * @param src  The glyph.
  * @param side LV_ALIGN_LEFT_MID or LV_ALIGN_RIGHT_MID.
  * @param at   From that side to the glyph's middle; negative from the right.
+ * @param name Its name, for list_step_say() to find it.
  */
-static void list_chevron(lv_obj_t *row, const lv_image_dsc_t *src, lv_align_t side, int32_t at)
+static void list_chevron(lv_obj_t *row, const lv_image_dsc_t *src, lv_align_t side, int32_t at, const char *name)
 {
     lv_obj_t *const img  = lv_image_create(row);
     const int32_t   half = (int32_t)src->header.w / 2;
@@ -1263,6 +1302,7 @@ static void list_chevron(lv_obj_t *row, const lv_image_dsc_t *src, lv_align_t si
     lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_align(img, side, x, 0);
     lv_obj_set_clickable(img, false);
+    lv_obj_set_name(img, name);
 }
 
 /**
@@ -1298,8 +1338,8 @@ static void list_create(screen_t *s, uint32_t i)
         lv_obj_set_scrollable(box, false);
         lv_obj_set_clickable(box, true);
         (void)lv_obj_add_event_cb(box, &list_cb, LV_EVENT_ALL, &s->press[i]);
-        list_chevron(box, &kui_glyph_chev_l_30, LV_ALIGN_LEFT_MID, w.chevron_at);
-        list_chevron(box, &kui_glyph_chev_r_30, LV_ALIGN_RIGHT_MID, -w.chevron_at);
+        list_chevron(box, &kui_glyph_chev_l_30, LV_ALIGN_LEFT_MID, w.chevron_at, "before");
+        list_chevron(box, &kui_glyph_chev_r_30, LV_ALIGN_RIGHT_MID, -w.chevron_at, "after");
 
         lv_obj_set_name(word, "word");
         lv_obj_set_style_text_font(word, &kui_font_name, LV_PART_MAIN);

@@ -732,3 +732,24 @@ int32_t kode_look_list_step(int32_t chosen, uint32_t rows, int32_t dir)
     }
     return next;
 }
+
+int32_t kode_look_list_shown(int32_t chosen, uint32_t rows, bool *dim)
+{
+    int32_t shown = -1;
+
+    *dim = false;
+    if ( (0 <= chosen) && ((uint32_t)chosen < rows) )
+    {
+        shown = chosen;
+    }
+    else if ( 0U < rows )
+    {
+        shown = 0;
+        *dim  = true;
+    }
+    else
+    {
+        /* no rows: nothing to show */
+    }
+    return shown;
+}
