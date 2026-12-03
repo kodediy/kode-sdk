@@ -4601,10 +4601,15 @@ kode_status_t appfiles_put_request(const char *project, kfw_files_t *files,
  *         recursive delete. */
 #define APPMGR_TIDY_MS      (5000U)
 
+/** @brief Files folders one app may have: one on each medium. */
+#define APPMGR_FILES_FOLDERS (2U)
+
 /** @brief How long AO_AppMgr waits for AO_Storage to delete an evicted app's
  *         folders (app_folders_rm_request()), in ms: the data folder's
- *         APPMGR_TIDY_MS, and a files folder taken one pass a step. */
-#define APPMGR_RM_MS        (APPMGR_TIDY_MS + KODE_APPFILES_RM_MS)
+ *         APPMGR_TIDY_MS, and a files folder on each medium taken one pass a
+ *         step. */
+#define APPMGR_RM_MS        (APPMGR_TIDY_MS \
+                             + (APPMGR_FILES_FOLDERS * KODE_APPFILES_RM_MS))
 
 /** @brief How much longer an install that ends in a boot waits, in ms, for the
  *         answer to the last data-folder request that went unanswered for
@@ -4914,10 +4919,18 @@ void appmgr_cancel_request(void);
 void appmgr_erase_request(const char *name);
 
 /** @brief How long AO_AppMgr waits for AO_Storage to take an erased app's
- *         files off both media, in ms: one descriptor read per image file
- *         there is, and the deletes (20 s), then a files folder taken one
- *         pass a step (KODE_APPFILES_RM_MS). */
-#define APPMGR_WIPE_MS      (20000U + KODE_APPFILES_RM_MS)
+ *         images and data folders off both media, in ms: one descriptor read
+ *         per image file there is, and the deletes. */
+#define APPMGR_WIPE_FILES_MS (20000U)
+
+/** @brief How long AO_AppMgr waits for AO_Storage to take an erased app's
+ *         files off both media, in ms: APPMGR_WIPE_FILES_MS, then one files
+ *         folder taken one pass a step (KODE_APPFILES_RM_MS). One folder, not
+ *         one on each medium: `app_erase` waits this and its margin, and a
+ *         line from the Kode channel is answered within
+ *         KODE_CHAN_LINE_BOUND_MS. A second large folder outlasts it, and
+ *         the erase ends while AO_Storage goes on removing it. */
+#define APPMGR_WIPE_MS      (APPMGR_WIPE_FILES_MS + KODE_APPFILES_RM_MS)
 
 /**
  * @brief Ask AO_AppMgr to assign or drop an app's categories.

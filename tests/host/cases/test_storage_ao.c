@@ -5847,6 +5847,40 @@ TEST_CASE("a files folder of 64 files in subfolders is removed over several "
     TEST_ASSERT_EQUAL_UINT8(KODE_OK, take_folders_rm()->status);
 }
 
+/* An evicted app may hold a full files folder on each medium: both go, one
+ * pass a step, within the time AO_AppMgr waits for the delete. */
+TEST_CASE("a victim with a files folder on each medium is removed inside the "
+          "budget", "[storage_ao][appfiles][appdata]")
+{
+    char     rel[32];
+    unsigned steps = 0U;
+
+    storage_fresh();
+    fake_media_set_sd_present(true);
+    fake_media_put_fs_path(".kode/appsdata/demo/app.json", JSON_OK,
+                           sizeof(JSON_OK) - 1U);
+    for ( unsigned i = 0U; FR_SUBS > i; ++i )
+    {
+        (void)snprintf(rel, sizeof(rel), "s%02u/f.txt", i);
+        fr_put(false, "demo", rel);
+        fr_put(true, "demo", rel);
+    }
+
+    ask_folders_rm("demo");
+    for ( ; ((2U * FR_STEPS_MAX) > steps) && (0U == ao_spy_count()); ++steps )
+    {
+        (void)qf_support_pump(AO_Storage, 1U);
+    }
+
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, take_folders_rm()->status);
+    TEST_ASSERT_FALSE(fr_there(false, "demo", ""));
+    TEST_ASSERT_FALSE(fr_there(true, "demo", ""));
+    TEST_ASSERT_TRUE_MESSAGE((APPMGR_TIDY_MS
+                              + (steps * KODE_APPFILES_RM_PASS_MS))
+                             <= APPMGR_RM_MS,
+                             "two folders take longer than AO_AppMgr waits");
+}
+
 /* An app may write deeper than the format goes. The removal takes what it
  * reaches, ends, and names the folder that stayed. */
 TEST_CASE("a folder deeper than the removal goes ends and says what stayed",

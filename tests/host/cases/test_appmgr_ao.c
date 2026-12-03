@@ -8273,6 +8273,90 @@ TEST_CASE("an evicted app that was not kept loses its files folder too, under "
     tidy_end_case();
 }
 
+/** @brief Lines of the log that hold @p needle. */
+static unsigned klog_lines_with(const char *needle)
+{
+    unsigned n = 0U;
+
+    for ( unsigned i = 0U; fake_klog_count() > i; ++i )
+    {
+        const char * const line = fake_klog_line(i);
+        if ( (NULL != line) && (strstr(line, needle) != NULL) )
+        {
+            ++n;
+        }
+    }
+    return n;
+}
+
+/** @brief Install "fresh" over "old" and answer its own put: the delete of
+ *         the evicted app's folders is the request out. */
+static void evict_old_to_delete(void)
+{
+    region_full_of_old();
+    uint32_t const len = container_named("fresh", true, false);
+
+    install_container(len, false);
+    stage_write();
+    const QEvt * const put = storage_take(APPDATA_PUT_REQ_SIG);
+    TEST_ASSERT_NOT_NULL_MESSAGE(put, "the new app's folder was never asked for");
+    put_done(put);
+    put_rsp("fresh", KODE_OK);
+}
+
+/** @brief The pause before a refused delete is asked again, and a step more. */
+#define RM_AGAIN_TICKS  (QF_SUPPORT_STEPS(KODE_APPMGR_RM_RETRY_MS) + 2U)
+
+/* An evicted app before this one may outlast its deadline: AO_Storage, still
+ * removing it, refuses the next delete as busy, and that delete is asked
+ * again until it is served, its folders with it. */
+TEST_CASE("a busy refusal of the next victim's delete is asked again and its "
+          "folders go", "[appmgr_ao][tidy][appfiles]")
+{
+    tidy_begin_case();
+    fake_klog_reset();
+    evict_old_to_delete();
+    TEST_ASSERT_EQUAL_INT(1, rm_files_for("old"));
+
+    rm_rsp("old", KODE_DENIED);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(-1, rm_files_for("old"),
+        "the refused delete was asked again with no pause");
+    run_ticks(RM_AGAIN_TICKS);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, rm_files_for("old"),
+        "the refused delete was not asked again");
+    rm_rsp("old", KODE_DENIED);
+    run_ticks(RM_AGAIN_TICKS);
+    TEST_ASSERT_EQUAL_INT(1, rm_files_for("old"));
+    TEST_ASSERT_EQUAL_UINT(0U, spy_ends().flash_done);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, klog_lines_with("asked for again every"),
+        "the wait is not said once");
+
+    rm_rsp("old", KODE_OK);
+    TEST_ASSERT_EQUAL_UINT(1U, spy_ends().flash_done);
+    tidy_end_case();
+}
+
+TEST_CASE("an evicted app's delete still refused after its tries is left and "
+          "the install ends", "[appmgr_ao][tidy][appfiles]")
+{
+    tidy_begin_case();
+    fake_klog_reset();
+    evict_old_to_delete();
+    TEST_ASSERT_EQUAL_INT(1, rm_files_for("old"));
+
+    for ( unsigned i = 0U; KODE_APPMGR_RM_TRIES > i; ++i )
+    {
+        rm_rsp("old", KODE_DENIED);
+        run_ticks(RM_AGAIN_TICKS);
+        TEST_ASSERT_EQUAL_INT(1, rm_files_for("old"));
+    }
+    TEST_ASSERT_EQUAL_UINT(0U, spy_ends().flash_done);
+    rm_rsp("old", KODE_DENIED);
+    TEST_ASSERT_EQUAL_UINT(1U, spy_ends().flash_done);
+    TEST_ASSERT_TRUE(klog_has("stayed busy for the folders of 'old'"));
+    tidy_end_case();
+}
+
 /* The installed app's own delete (a container with no app-data block) comes
  * after the put of its files: it takes the data folder alone. */
 TEST_CASE("a container without a block keeps the app's own files folder",
@@ -9259,7 +9343,7 @@ TEST_CASE("test_keep_only_a_failed_folder_does_not_change_the_status",
     TEST_ASSERT_TRUE(appmgr_keep_only_request("welcome", ao_spy()));
     (void)qf_support_pump(AO_AppMgr, 8U);
     path_rm_expect("other");
-    rm_rsp("other", KODE_DENIED);                         /* the folder stays */
+    rm_rsp("other", KODE_IO_ERROR);                       /* the folder stays */
 
     TEST_ASSERT_TRUE(keep_only_answer(&rsp));
     TEST_ASSERT_EQUAL_UINT8((uint8_t)KODE_OK, rsp.status);

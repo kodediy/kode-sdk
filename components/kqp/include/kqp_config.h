@@ -1811,6 +1811,16 @@ _Static_assert(KODE_MAG_TEST_WAIT_MS < KODE_MAG_TEST_BUDGET_MS,
 #define KODE_APPMGR_PUT_TRIES   3U
 /** @brief The pause before each of those tries, in ms. */
 #define KODE_APPMGR_PUT_RETRY_MS 500U
+/** @brief The pause before AO_AppMgr asks again for an evicted app's folders
+ *         that AO_Storage refused as busy, in ms: it is still removing the
+ *         folders of the app before, whose deadline ran out. */
+#define KODE_APPMGR_RM_RETRY_MS  500U
+/** @brief How many times AO_AppMgr asks again for those folders before it
+ *         leaves them: enough tries, each a turn's wait in AO_Storage and the
+ *         pause, to outlast the removal of one more files folder. */
+#define KODE_APPMGR_RM_TRIES  ((KODE_APPFILES_RM_MS \
+                                + (KODE_STORAGE_TURN_MS + KODE_APPMGR_RM_RETRY_MS) - 1U) \
+                               / (KODE_STORAGE_TURN_MS + KODE_APPMGR_RM_RETRY_MS))
 /** @brief How long the card of a fetch that announced an install
  *         (`appdata_get`, unless it says `install=off`) waits for that
  *         install to begin, in ms: a whole number of seconds, counted on the

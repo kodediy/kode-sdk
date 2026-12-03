@@ -197,6 +197,9 @@ _Static_assert((KAPPS_MAX_ENTRIES + 1U) <= UINT8_MAX,
 #define APPMGR_TIDY_TICKS   KQP_TICKS_PER_MS(APPMGR_TIDY_MS)   /**< APPMGR_TIDY_MS (kaos.h) in ticks. */
 #define APPMGR_WIPE_TICKS   KQP_TICKS_PER_MS(APPMGR_WIPE_MS)   /**< APPMGR_WIPE_MS (kaos.h) in ticks. */
 #define APPMGR_RM_TICKS     KQP_TICKS_PER_MS(APPMGR_RM_MS)     /**< APPMGR_RM_MS (kaos.h) in ticks. */
+#define APPMGR_RM_RETRY_TICKS KQP_TICKS_PER_MS(KODE_APPMGR_RM_RETRY_MS) /**< The pause before an evicted app's folders are asked again, in ticks. */
+_Static_assert(UINT8_MAX > KODE_APPMGR_RM_TRIES,
+               "the busy answers of an evicted app's delete are counted in a byte");
 #define APPMGR_PUT_RETRY_TICKS KQP_TICKS_PER_MS(KODE_APPMGR_PUT_RETRY_MS) /**< The pause before a fetched folder's put is asked again, in ticks. */
 #define APPMGR_TIDY_LATE_TICKS KQP_TICKS_PER_MS(APPMGR_TIDY_LATE_MS) /**< APPMGR_TIDY_LATE_MS (kaos.h) in ticks. */
 
@@ -294,6 +297,8 @@ enum {
     TIDY_STEP_PUT,           /**< The installed app's folder is being written. */
     TIDY_STEP_RM_OWN,        /**< The installed app's folder is being deleted. */
     TIDY_STEP_RM_VICTIM,     /**< An evicted app's folder is being deleted.   */
+    TIDY_STEP_RM_AGAIN,      /**< AO_Storage refused that delete as busy: it
+                              *   is asked again when `tidy` fires.           */
     TIDY_STEP_WIPE           /**< An erased app's files are being taken off
                               *   both media.                                 */
 };
@@ -660,6 +665,7 @@ typedef struct {
     bool          tidy_swallow;    /**< A deadline already queued is stale: swallow it. */
     bool          tidy_late;       /**< The last request went unanswered and the install ends in a
                                     *   boot: its answer gets APPMGR_TIDY_LATE_MS more. */
+    uint8_t       tidy_tries;      /**< Busy refusals of the evicted app's delete in flight. */
     /* The evicted apps whose folders go, by project name: they are read off
      * the images before the install overwrites them. PSRAM, taken when the
      * first one is recorded (rule 8: KAPPS_MAX_ENTRIES names would be 2 KB of
@@ -2938,7 +2944,9 @@ static void erase_take_wipe(AppMgr * const me, StorageAppWipeRspEvt const * cons
 /** @brief The project the request in flight is about, for the log. */
 static const char *tidy_who(const AppMgr * const me)
 {
-    if ( ((uint8_t)TIDY_STEP_RM_VICTIM == me->tidy_step) && (0U < me->victim_next) )
+    if ( (((uint8_t)TIDY_STEP_RM_VICTIM == me->tidy_step)
+          || ((uint8_t)TIDY_STEP_RM_AGAIN == me->tidy_step))
+        && (0U < me->victim_next) )
     {
         return me->victims[me->victim_next - 1U];
     }
@@ -3060,7 +3068,8 @@ static bool tidy_advance(AppMgr * const me)
         }
         if ( app_folders_rm_request(victim, &me->super) == KODE_OK )
         {
-            me->tidy_step = (uint8_t)TIDY_STEP_RM_VICTIM;
+            me->tidy_step  = (uint8_t)TIDY_STEP_RM_VICTIM;
+            me->tidy_tries = 0U;
             (void)QTimeEvt_rearm(&me->tidy, APPMGR_RM_TICKS);
             return true;
         }
@@ -3068,6 +3077,58 @@ static bool tidy_advance(AppMgr * const me)
                     "rest goes on", victim);
     }
     return false;
+}
+
+/**
+ * @brief Hold an evicted app's delete that AO_Storage refused as busy, to ask
+ *        for it again after KODE_APPMGR_RM_RETRY_MS.
+ *
+ * AO_Storage refuses a delete it could not serve within its turn; it is still
+ * removing the folders of an app before, whose deadline ran out here. Asked
+ * again KODE_APPMGR_RM_TRIES times at most, said once in the log.
+ *
+ * @param me The AO, with the delete's answer taken.
+ * @return true when it is asked again later; false when the tries are spent.
+ */
+static bool tidy_rm_later(AppMgr * const me)
+{
+    if ( KODE_APPMGR_RM_TRIES <= me->tidy_tries )
+    {
+        KLOG_W(TAG, "AO_Storage stayed busy for the folders of '%s' after %u "
+                    "tries; they stay, and the rest goes on", tidy_who(me),
+               (unsigned)KODE_APPMGR_RM_TRIES);
+        return false;
+    }
+    if ( 0U == me->tidy_tries )
+    {
+        KLOG_N(TAG, "AO_Storage is busy; the folders of '%s' are asked for "
+                    "again every %u ms, %u times at most", tidy_who(me),
+               (unsigned)KODE_APPMGR_RM_RETRY_MS,
+               (unsigned)KODE_APPMGR_RM_TRIES);
+    }
+    ++me->tidy_tries;
+    me->tidy_step = (uint8_t)TIDY_STEP_RM_AGAIN;
+    (void)QTimeEvt_rearm(&me->tidy, APPMGR_RM_RETRY_TICKS);
+    return true;
+}
+
+/**
+ * @brief Ask again for the evicted app's delete tidy_rm_later() held.
+ *
+ * @param me The AO, its pause over.
+ * @return true when the request is out and its answer is awaited.
+ */
+static bool tidy_rm_again(AppMgr * const me)
+{
+    if ( app_folders_rm_request(tidy_who(me), &me->super) != KODE_OK )
+    {
+        KLOG_W(TAG, "the folders of '%s' could not be asked for again; the "
+                    "rest goes on", tidy_who(me));
+        return false;
+    }
+    me->tidy_step = (uint8_t)TIDY_STEP_RM_VICTIM;
+    (void)QTimeEvt_rearm(&me->tidy, APPMGR_RM_TICKS);
+    return true;
 }
 
 /**
@@ -4554,6 +4615,7 @@ void AppMgr_ctor(void)
     me->tidy_ad.json_len = 0U;
     me->tidy_ad.icon_len = 0U;
     me->tidy_swallow     = false;
+    me->tidy_tries       = 0U;
     me->victims          = NULL;     /* a used AO's table is the heap's now */
     me->undo             = NULL;     /* and so is the one an install gives back from */
     me->undo_count       = 0U;
@@ -9763,7 +9825,9 @@ static QState AppMgr_scrubbing(AppMgr * const me, QEvt const * const e)
  *
  * One request at a time, each under its deadline (APPMGR_TIDY_MS, an evicted
  * app's folders APPMGR_RM_MS, an erase APPMGR_WIPE_MS); a refused or timed-out
- * folder is a warning, never a failure. Other requests are refused, except a
+ * folder is a warning, never a failure. An evicted app's delete refused as
+ * busy, behind a removal whose deadline ran out, is asked again
+ * (tidy_rm_later()). Other requests are refused, except a
  * listing, which the committed directory answers.
  */
 static QState AppMgr_tidying(AppMgr * const me, QEvt const * const e)
@@ -9807,6 +9871,12 @@ static QState AppMgr_tidying(AppMgr * const me, QEvt const * const e)
                 break;
             }
             tidy_answered(me);
+            if ( ((uint8_t)TIDY_STEP_RM_VICTIM == me->tidy_step)
+                && ((uint8_t)KODE_DENIED == rsp->status)
+                && tidy_rm_later(me) )
+            {
+                break;
+            }
             /* KODE_ERROR says there was no folder: what a delete is for. */
             if ( ((uint8_t)KODE_OK != rsp->status)
                 && ((uint8_t)KODE_ERROR != rsp->status) )
@@ -9843,6 +9913,20 @@ static QState AppMgr_tidying(AppMgr * const me, QEvt const * const e)
             if ( me->tidy_swallow )
             {
                 me->tidy_swallow = false;   /* the deadline of an answered request */
+                break;
+            }
+            if ( ((uint8_t)TIDY_STEP_RM_AGAIN == me->tidy_step)
+                && tidy_rm_again(me) )
+            {
+                break;
+            }
+            if ( (uint8_t)TIDY_STEP_RM_AGAIN == me->tidy_step )
+            {
+                if ( !tidy_advance(me) )
+                {
+                    tidy_finish(me);
+                    status = tidy_state(me);
+                }
                 break;
             }
             if ( me->tidy_late )
