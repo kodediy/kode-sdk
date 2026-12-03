@@ -620,6 +620,7 @@ typedef struct {
     char           f_failed[KFW_FL_NAME_BYTES]; /**< The file it failed on.   */
     bool           f_damaged;      /**< It failed on bytes that do not match
                                     *   their CRC.                             */
+    uint16_t       f_tag;          /**< The put's tag, echoed in its answer.  */
     char           f_sub[KAPP_DATA_ICON_MAX];   /**< The subfolder the removal
                                     *   empties; "" for the folder itself.     */
 } Storage;
@@ -1491,7 +1492,7 @@ kode_status_t appdata_put_request(const char *project, uint8_t *buf,
 
 kode_status_t appfiles_plan_request(const char *project, uint32_t files_len,
                                     uint8_t count, kfw_fl_dest_t dest,
-                                    QActive *who)
+                                    QActive *who, uint16_t tag)
 {
     AppFilesPlanEvt *e;
 
@@ -1513,6 +1514,7 @@ kode_status_t appfiles_plan_request(const char *project, uint32_t files_len,
     e->count     = count;
     e->dest      = dest;
     e->who       = who;
+    e->tag       = tag;
     /* A card put in since the last listing is mounted before the plan weighs
      * it: posted first, so the plan waits behind the call to the card. */
     storage_request(KDRV_MEDIUM_SD, STORAGE_OP_MOUNT);
@@ -1527,7 +1529,8 @@ kode_status_t appfiles_plan_request(const char *project, uint32_t files_len,
 }
 
 kode_status_t appfiles_put_request(const char *project, kfw_files_t *files,
-                                   AppDataMedium medium, QActive *who)
+                                   AppDataMedium medium, QActive *who,
+                                   uint16_t tag)
 {
     AppFilesPutEvt *e;
 
@@ -1547,6 +1550,7 @@ kode_status_t appfiles_put_request(const char *project, kfw_files_t *files,
     e->files  = *files;
     e->medium = medium;
     e->who    = who;
+    e->tag    = tag;
     /* A card put in since the last listing is mounted before the put writes
      * on it: posted first, so the put waits behind the call to the card. */
     storage_request(KDRV_MEDIUM_SD, STORAGE_OP_MOUNT);
@@ -4529,10 +4533,11 @@ static bool appdata_plan(const char *project, const AppLoad *load,
  * @param medium  With KODE_OK, where the folder goes.
  * @param no_turn The plan got no turn within KODE_STORAGE_TURN_MS: the answer
  *                is KODE_DENIED and the same plan may be asked again.
+ * @param tag     The question's tag, echoed.
  */
 static void appfiles_plan_answer(QActive *who, const char *project,
                                  kode_status_t rc, AppDataMedium medium,
-                                 bool no_turn)
+                                 bool no_turn, uint16_t tag)
 {
     AppFilesPlanRspEvt *rsp = Q_NEW_X(AppFilesPlanRspEvt, 0U,
                                       APPFILES_PLAN_RSP_SIG);
@@ -4550,6 +4555,7 @@ static void appfiles_plan_answer(QActive *who, const char *project,
         rsp->medium = medium;
     }
     rsp->busy = no_turn;
+    rsp->tag  = tag;
     if ( !QACTIVE_POST_X(who, &rsp->super, 0U, AO_Storage) )
     {
         KLOG_E(TAG, "the asker's queue is full; the plan of '%s' goes "
@@ -4612,7 +4618,8 @@ static void appfiles_plan_begin(Storage * const me,
         KLOG_D(TAG, "the files of '%s' go on the %s", req->project,
                appdata_medium_name(plan.medium));
     }
-    appfiles_plan_answer(req->who, req->project, rc, plan.medium, no_turn);
+    appfiles_plan_answer(req->who, req->project, rc, plan.medium, no_turn,
+                         req->tag);
 }
 
 /* ---- Writing one app's files folder -------------------------------------------
@@ -4690,11 +4697,12 @@ static bool appfiles_sub_of(char *out, const char *name)
  * @param no_turn The put got no turn within KODE_STORAGE_TURN_MS: the answer
  *                is KODE_DENIED and the same put may be asked again.
  * @param damaged The put failed on bytes that do not match their CRC.
+ * @param tag     The put's tag, echoed.
  */
 static void appfiles_put_answer(QActive *who, const char *project,
                                 kode_status_t rc, uint8_t written,
                                 const char *failed, bool no_turn,
-                                bool damaged)
+                                bool damaged, uint16_t tag)
 {
     AppFilesPutRspEvt *rsp = Q_NEW_X(AppFilesPutRspEvt, 0U,
                                      APPFILES_PUT_RSP_SIG);
@@ -4710,6 +4718,7 @@ static void appfiles_put_answer(QActive *who, const char *project,
     (void)snprintf(rsp->failed, sizeof(rsp->failed), "%s", failed);
     rsp->busy    = no_turn;
     rsp->damaged = damaged;
+    rsp->tag     = tag;
     if ( !QACTIVE_POST_X(who, &rsp->super, 0U, AO_Storage) )
     {
         KLOG_E(TAG, "the asker's queue is full; the files put of '%s' goes "
@@ -4825,12 +4834,14 @@ static void appfiles_put_begin(Storage * const me,
     if ( KODE_OK != rc )
     {
         kfw_files_release(&files);
-        appfiles_put_answer(req->who, req->project, rc, 0U, "", no_turn, false);
+        appfiles_put_answer(req->who, req->project, rc, 0U, "", no_turn, false,
+                            req->tag);
         return;
     }
 
     /* From here the put owns the AO. */
     me->f_who      = req->who;
+    me->f_tag      = req->tag;
     (void)snprintf(me->f_project, sizeof(me->f_project), "%s", req->project);
     me->f_files    = files;
     me->f_medium   = req->medium;
@@ -5038,6 +5049,7 @@ static void appfiles_put_finish(Storage * const me)
     kode_status_t const rc      = me->f_rc;
     uint8_t const       written = me->f_written;
     bool const          damaged = me->f_damaged;
+    uint16_t const      tag     = me->f_tag;
     char                project[KDRV_SLOT_PROJECT_MAX];
     char                failed[KFW_FL_NAME_BYTES];
 
@@ -5055,7 +5067,7 @@ static void appfiles_put_finish(Storage * const me)
         KLOG_N(TAG, "the files of '%s' stopped at '%s' (%d) with %u in place",
                project, failed, (int)rc, (unsigned)written);
     }
-    appfiles_put_answer(who, project, rc, written, failed, false, damaged);
+    appfiles_put_answer(who, project, rc, written, failed, false, damaged, tag);
     card_remount_owed(me);
 }
 
@@ -10671,7 +10683,7 @@ static bool card_refuse(Storage * const me, QEvt const * const e)
             KLOG_W(TAG, "the card is busy; where the files of '%s' go is not "
                         "weighed", req->project);
             appfiles_plan_answer(req->who, req->project, KODE_DENIED,
-                                 APPDATA_MEDIUM_NONE, true);
+                                 APPDATA_MEDIUM_NONE, true, req->tag);
             break;
         }
         case APPFILES_PUT_REQ_SIG: {
@@ -10684,7 +10696,7 @@ static bool card_refuse(Storage * const me, QEvt const * const e)
                    req->project);
             kfw_files_release(&files);
             appfiles_put_answer(req->who, req->project, KODE_DENIED, 0U, "",
-                                true, false);
+                                true, false, req->tag);
             break;
         }
         case STORAGE_APP_WIPE_REQ_SIG: {

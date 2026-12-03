@@ -4788,6 +4788,7 @@ TEST_CASE("appdata_rm removes a folder that is only on the card",
  * for each of /.kode and /.kode/appsfiles that is missing. */
 #define FL_LEN     10000U                    /**< The files' bytes together.  */
 #define FL_COUNT   3U                        /**< How many files.             */
+#define FL_TAG     ((uint16_t)0xA51CU)       /**< The asker's tag, any value: every answer echoes it. */
 #define FL_GROW    (2U * CL)                 /**< The directory past its first cluster. */
 #define FL_OLD     (5U * CL + FL_COUNT * CL + FL_GROW) /**< 40960: a folder that is there. */
 #define FL_NEW     (FL_OLD + 2U * CL)        /**< 49152: a new folder in a tree that is there. */
@@ -4805,7 +4806,7 @@ static void ask_files_plan(const char *project, kfw_fl_dest_t dest)
 {
     TEST_ASSERT_EQUAL_INT(KODE_OK, appfiles_plan_request(project, FL_LEN,
                                                          (uint8_t)FL_COUNT,
-                                                         dest, ao_spy()));
+                                                         dest, ao_spy(), FL_TAG));
     settle_card();
 }
 
@@ -4819,6 +4820,8 @@ static const AppFilesPlanRspEvt *take_files_plan(void)
         ev = ao_spy_take();
     }
     TEST_ASSERT_NOT_NULL_MESSAGE(ev, "the plan went unanswered");
+    TEST_ASSERT_EQUAL_HEX16_MESSAGE(FL_TAG, ((const AppFilesPlanRspEvt *)ev)->tag,
+                                    "the answer does not carry its question's tag");
     return (const AppFilesPlanRspEvt *)ev;
 }
 
@@ -5004,11 +5007,11 @@ TEST_CASE("the files plan's door refuses a name too long, or nothing to answer",
     long_name[KDRV_SLOT_PROJECT_MAX] = '\0';
 
     TEST_ASSERT_EQUAL_INT(KODE_DENIED, appfiles_plan_request(long_name, FL_LEN,
-        (uint8_t)FL_COUNT, KFW_FL_DEST_AUTO, ao_spy()));
+        (uint8_t)FL_COUNT, KFW_FL_DEST_AUTO, ao_spy(), FL_TAG));
     TEST_ASSERT_EQUAL_INT(KODE_DENIED, appfiles_plan_request(NULL, FL_LEN,
-        (uint8_t)FL_COUNT, KFW_FL_DEST_AUTO, ao_spy()));
+        (uint8_t)FL_COUNT, KFW_FL_DEST_AUTO, ao_spy(), FL_TAG));
     TEST_ASSERT_EQUAL_INT(KODE_DENIED, appfiles_plan_request("demo", FL_LEN,
-        (uint8_t)FL_COUNT, KFW_FL_DEST_AUTO, NULL));
+        (uint8_t)FL_COUNT, KFW_FL_DEST_AUTO, NULL, FL_TAG));
     settle_card();
     TEST_ASSERT_NULL_MESSAGE(ao_spy_take(), "a refused ask was answered");
 
@@ -5099,6 +5102,7 @@ static void post_files_put(const char *project, const FpFile *f, uint8_t n,
     e->files  = fp_block(f, n);
     e->medium = medium;
     e->who    = ao_spy();
+    e->tag    = FL_TAG;
     QACTIVE_POST_LIFO(AO_Storage, &e->super);
     (void)qf_support_pump(AO_Storage, 1U);
 }
@@ -5113,6 +5117,8 @@ static const AppFilesPutRspEvt *take_files_put(void)
         ev = ao_spy_take();
     }
     TEST_ASSERT_NOT_NULL_MESSAGE(ev, "the files put went unanswered");
+    TEST_ASSERT_EQUAL_HEX16_MESSAGE(FL_TAG, ((const AppFilesPutRspEvt *)ev)->tag,
+                                    "the answer does not carry its put's tag");
     return (const AppFilesPutRspEvt *)ev;
 }
 
@@ -5225,7 +5231,7 @@ TEST_CASE("two files and one in a subfolder land with their bytes",
 
     TEST_ASSERT_EQUAL_INT(KODE_OK, appfiles_put_request("demo", &fl,
                                                         APPDATA_MEDIUM_FS,
-                                                        ao_spy()));
+                                                        ao_spy(), FL_TAG));
     TEST_ASSERT_NULL_MESSAGE(fl.buf, "the block is still the caller's");
     settle_card();
     drain_write();

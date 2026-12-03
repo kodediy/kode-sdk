@@ -4416,6 +4416,8 @@ typedef struct {
     uint8_t       count;     /**< How many files: 1..KFW_FL_FILES_MAX.          */
     kfw_fl_dest_t dest;      /**< Where the block asks its files to go.         */
     QActive      *who;       /**< Where APPFILES_PLAN_RSP_SIG is posted.        */
+    uint16_t      tag;       /**< The asker's own number for this question,
+                              *   echoed in the answer.                         */
 } AppFilesPlanEvt;
 
 /** @brief Where one app's files folder goes (APPFILES_PLAN_RSP_SIG). */
@@ -4430,6 +4432,8 @@ typedef struct {
                             *   AO_Storage had no turn for it within
                             *   KODE_STORAGE_TURN_MS, and it may be asked again.
                             *   False for every other answer.                   */
+    uint16_t      tag;     /**< The question's tag: the answer finds its own
+                            *   question by it, not by the project.             */
 } AppFilesPlanRspEvt;
 
 /**
@@ -4475,6 +4479,8 @@ typedef struct {
  * @param count     How many files, 1..KFW_FL_FILES_MAX.
  * @param dest      Where the block asks its files to go.
  * @param who       Where APPFILES_PLAN_RSP_SIG is posted. Never NULL.
+ * @param tag       The asker's number for this question, any value; the
+ *                  answer carries it back (AppFilesPlanRspEvt.tag).
  * @return KODE_OK when the request is posted and an answer is owed;
  *         KODE_DENIED for a bad argument and KODE_NO_RESOURCES when the event
  *         pool or AO_Storage's queue is full: nothing was posted and no
@@ -4482,7 +4488,7 @@ typedef struct {
  */
 kode_status_t appfiles_plan_request(const char *project, uint32_t files_len,
                                     uint8_t count, kfw_fl_dest_t dest,
-                                    QActive *who);
+                                    QActive *who, uint16_t tag);
 
 /** @brief Write the files a package carried into one app's files folder
  *         (APPFILES_PUT_REQ_SIG). */
@@ -4494,6 +4500,8 @@ typedef struct {
     AppDataMedium medium;  /**< Where the folder goes: what the plan answered,
                             *   APPDATA_MEDIUM_FS or APPDATA_MEDIUM_SD.         */
     QActive      *who;     /**< Where APPFILES_PUT_RSP_SIG is posted.          */
+    uint16_t      tag;     /**< The asker's own number for this put, echoed in
+                            *   the answer.                                     */
 } AppFilesPutEvt;
 
 /** @brief How the put of one app's files ended (APPFILES_PUT_RSP_SIG). */
@@ -4514,6 +4522,8 @@ typedef struct {
     bool          damaged; /**< With KODE_ERROR: the bytes of `failed` do not
                             *   match its CRC, so the package is at fault, not
                             *   the medium. False for every other answer.       */
+    uint16_t      tag;     /**< The put's tag: the answer finds its own put by
+                            *   it, not by the project.                         */
 } AppFilesPutRspEvt;
 
 /**
@@ -4551,13 +4561,16 @@ typedef struct {
  * @param files   The block kfw_files_take() gave.
  * @param medium  Where the plan put the folder.
  * @param who     Where APPFILES_PUT_RSP_SIG is posted. Never NULL.
+ * @param tag     The asker's number for this put, any value; the answer
+ *                carries it back (AppFilesPutRspEvt.tag).
  * @return KODE_OK when the request is posted: the buffer is AO_Storage's and
  *         an answer is owed. KODE_DENIED for a NULL argument or a @p project of
  *         KDRV_SLOT_PROJECT_MAX characters or more, and KODE_NO_RESOURCES when
  *         the event pool or AO_Storage's queue is full.
  */
 kode_status_t appfiles_put_request(const char *project, kfw_files_t *files,
-                                   AppDataMedium medium, QActive *who);
+                                   AppDataMedium medium, QActive *who,
+                                   uint16_t tag);
 
 /** @brief How long AO_AppMgr waits for AO_Storage's answer to one data-folder
  *         request of an install, in ms: a put of 13 KB onto the FAT, or one

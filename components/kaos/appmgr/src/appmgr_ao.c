@@ -212,6 +212,7 @@ _Static_assert(UINT8_MAX > APPMGR_FILES_PLAN_TRIES,
  * the directory is committed (AppMgr_putting). */
 #define APPMGR_FILES_PUT_TICKS   KQP_TICKS_PER_MS(KODE_APPFILES_PUT_MS) /**< The longest the put's answer is waited for, in ticks. */
 #define APPMGR_PUT_PHRASE_MAX    128U   /**< Bytes of the log's phrase for a put that ended the install. */
+#define APPMGR_TAG_NONE          (0U) /**< No question about the files: never handed out as a tag. */
 #define APPMGR_MISNAMED_SAID     "the package's files are named for another app" /**< The refusal of such a package, said once. */
 #define APPMGR_GATE_HEAD_LEN     ((uint32_t)KAPP_DESC_OFF) /**< Bytes of an image that hold IDF's descriptor: it ends where the manifest begins. */
 
@@ -501,8 +502,10 @@ typedef struct {
     uint8_t     files_count;                   /**< The block's count, as asked.               */
     kfw_fl_dest_t files_dest;                  /**< Where the block asks its files to go.      */
     uint8_t     files_tries;                   /**< Busy answers of the question in hand.      */
-    char        files_stale[KDRV_SLOT_PROJECT_MAX]; /**< The project of a question given up on,
-                                                *   whose answer may still come; "" for none.   */
+    uint16_t    files_tag;                     /**< The tag of the question out.               */
+    uint16_t    files_stale;                   /**< The tag of a question given up on, whose
+                                                *   answer may still come; APPMGR_TAG_NONE
+                                                *   for none.                                   */
     uint32_t    files_len;                     /**< The block's total_len, as asked.           */
     char        files_project[KDRV_SLOT_PROJECT_MAX]; /**< The name asked with: the package's own. */
 
@@ -515,8 +518,10 @@ typedef struct {
     bool        put_out;                       /**< The put is posted and its answer not yet in. */
     uint8_t     put_after;                     /**< TIDY_AFTER_FLASH or TIDY_AFTER_ADOPT: how the
                                                 *   commit ends once the files are in.          */
-    char        put_stale[KDRV_SLOT_PROJECT_MAX]; /**< The project of a put given up on, whose
-                                                *   answer may still come; "" for none.         */
+    uint16_t    put_tag;                       /**< The tag of the put out.                    */
+    uint16_t    put_stale;                     /**< The tag of a put given up on, whose answer
+                                                *   may still come; APPMGR_TAG_NONE for none.   */
+    uint16_t    tag_last;                      /**< The last tag handed out, plan or put.      */
 
     /* ---- The image's own name, against the name its files go by --------
      * Every decode session of an app goes through the gate (gate_sink()):
@@ -5929,8 +5934,9 @@ static void install_again(AppMgr * const me)
 /**
  * @brief Spend an answer owed to a question about the files given up on.
  *
- * Only an answer that names the question given up on is spent: one AO_Storage
- * never sent leaves the next install's own answer alone.
+ * Only an answer that carries the tag of the question given up on is spent:
+ * one AO_Storage never sent leaves the next install's own answer alone, the
+ * same app's included.
  *
  * @param me  The AO.
  * @param rsp An APPFILES_PLAN_RSP_SIG just in.
@@ -5940,12 +5946,28 @@ static bool files_owed_answer(AppMgr * const me, AppFilesPlanRspEvt const * cons
 {
     bool spent = false;
 
-    if ( ('\0' != me->files_stale[0]) && (strcmp(rsp->project, me->files_stale) == 0) )
+    if ( ((uint16_t)APPMGR_TAG_NONE != me->files_stale) && (rsp->tag == me->files_stale) )
     {
-        me->files_stale[0] = '\0';
+        me->files_stale = (uint16_t)APPMGR_TAG_NONE;
         spent = true;
     }
     return spent;
+}
+
+/**
+ * @brief The next tag for a question about the files, plan or put; never
+ *        APPMGR_TAG_NONE.
+ * @param me The AO.
+ * @return The tag.
+ */
+static uint16_t tag_next(AppMgr * const me)
+{
+    ++me->tag_last;
+    if ( (uint16_t)APPMGR_TAG_NONE == me->tag_last )
+    {
+        ++me->tag_last;
+    }
+    return me->tag_last;
 }
 
 /**
@@ -5955,9 +5977,11 @@ static bool files_owed_answer(AppMgr * const me, AppFilesPlanRspEvt const * cons
  */
 static kode_status_t files_post(AppMgr * const me)
 {
+    me->files_tag = tag_next(me);
+
     kode_status_t const st = appfiles_plan_request(me->files_project, me->files_len,
                                                    me->files_count, me->files_dest,
-                                                   &me->super);
+                                                   &me->super, me->files_tag);
 
     me->files_out = (KODE_OK == st);
     return st;
@@ -6165,7 +6189,7 @@ static QState AppMgr_planning(AppMgr * const me, QEvt const * const e)
             {
                 /* the answer of a question given up on */
             }
-            else if ( me->files_out && (strcmp(rsp->project, me->files_project) == 0) )
+            else if ( me->files_out && (rsp->tag == me->files_tag) )
             {
                 me->files_out = false;
                 status = files_judge(me, rsp);
@@ -6180,8 +6204,7 @@ static QState AppMgr_planning(AppMgr * const me, QEvt const * const e)
         case APP_RECV_IDLE_SIG: {
             if ( me->files_out )
             {
-                (void)snprintf(me->files_stale, sizeof(me->files_stale), "%s",
-                               me->files_project);    /* its answer may still come */
+                me->files_stale = me->files_tag;    /* its answer may still come */
                 me->files_out = false;
                 status = files_fail(me, APPMGR_WHY_OTHER, "AO_Storage did not say "
                                                           "where the app's files go",
@@ -6217,8 +6240,7 @@ static QState AppMgr_planning(AppMgr * const me, QEvt const * const e)
             }
             if ( me->files_out )
             {
-                (void)snprintf(me->files_stale, sizeof(me->files_stale), "%s",
-                               me->files_project);
+                me->files_stale = me->files_tag;
                 me->files_out = false;
             }
             status = files_fail(me, APPMGR_WHY_CANCELLED, "the person went back",
@@ -6259,15 +6281,16 @@ static QState AppMgr_planning(AppMgr * const me, QEvt const * const e)
  * @brief Spend an answer owed to a put of files given up on.
  * @param me  The AO.
  * @param rsp An APPFILES_PUT_RSP_SIG just in.
- * @return true when @p rsp names the put given up on, and is now spent.
+ * @return true when @p rsp carries the tag of the put given up on, and is now
+ *         spent.
  */
 static bool put_owed_answer(AppMgr * const me, AppFilesPutRspEvt const * const rsp)
 {
     bool spent = false;
 
-    if ( ('\0' != me->put_stale[0]) && (strcmp(rsp->project, me->put_stale) == 0) )
+    if ( ((uint16_t)APPMGR_TAG_NONE != me->put_stale) && (rsp->tag == me->put_stale) )
     {
-        me->put_stale[0] = '\0';
+        me->put_stale = (uint16_t)APPMGR_TAG_NONE;
         spent = true;
     }
     return spent;
@@ -6337,8 +6360,11 @@ static bool files_put_first(AppMgr * const me, uint8_t after)
         return true;
     }
     uint8_t const       count = fl.count;
+    me->put_tag = tag_next(me);
+
     kode_status_t const st    = appfiles_put_request(me->files_project, &fl,
-                                                     me->files_medium, &me->super);
+                                                     me->files_medium, &me->super,
+                                                     me->put_tag);
     if ( KODE_OK != st )
     {
         kfw_files_release(&fl);       /* a refusing door leaves the block here */
@@ -6458,7 +6484,7 @@ static QState put_judge(AppMgr * const me, AppFilesPutRspEvt const * const rsp)
  * The answer has APPMGR_FILES_PUT_TICKS: KODE_OK commits the install as an
  * install with no files is committed, anything else or the budget running out
  * ends it with nothing committed. A put given up on is remembered by its
- * project (put_stale) and its answer spent wherever it arrives. Every other
+ * tag (put_stale) and its answer spent wherever it arrives. Every other
  * request is refused as busy; a cancel is not taken, the files being already
  * AO_Storage's.
  *
@@ -6489,7 +6515,7 @@ static QState AppMgr_putting(AppMgr * const me, QEvt const * const e)
             {
                 /* the answer of a put given up on */
             }
-            else if ( me->put_out && (strcmp(rsp->project, me->files_project) == 0) )
+            else if ( me->put_out && (rsp->tag == me->put_tag) )
             {
                 me->put_out = false;
                 status = put_judge(me, rsp);
@@ -6504,8 +6530,7 @@ static QState AppMgr_putting(AppMgr * const me, QEvt const * const e)
         case APP_RECV_IDLE_SIG: {
             char phrase[APPMGR_PUT_PHRASE_MAX];
 
-            (void)snprintf(me->put_stale, sizeof(me->put_stale), "%s",
-                           me->files_project);    /* its answer may still come */
+            me->put_stale = me->put_tag;    /* its answer may still come */
             (void)snprintf(phrase, sizeof(phrase), "AO_Storage did not answer the "
                            "put of the files of '%s'", me->files_project);
             put_fail(me, APPMGR_WHY_FILES_WRITE, phrase, KFAIL_WRITE);

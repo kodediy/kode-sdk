@@ -7366,6 +7366,12 @@ static uint32_t container_deflated(void)
     return (uint32_t)KFW_HDR_LEN + TIDY_ZIP_LEN;
 }
 
+/** @brief The tag of the last question about the files AO_Storage read; its
+ *         answer carries it back. */
+static uint16_t s_plan_tag;
+/** @brief The tag of the last put of files AO_Storage read. */
+static uint16_t s_put_tag;
+
 /**
  * @brief AO_Storage's side of a put it has read: it owns the buffer and gives
  *        it back, and the event goes back to the pool.
@@ -7383,6 +7389,7 @@ static void put_done(const QEvt *e)
         {
             kfw_files_t fl = ((AppFilesPutEvt const *)e)->files;
 
+            s_put_tag = ((AppFilesPutEvt const *)e)->tag;
             kfw_files_release(&fl);
         }
         QF_gc(e);
@@ -7410,10 +7417,11 @@ static void put_rsp(const char *project, kode_status_t rc)
     QASM_DISPATCH(AO_AppMgr, &r.super, 0U);
 }
 
-/** @brief Answer AppMgr's put of @p project's files; @p damaged as AO_Storage
- *         says it of a CRC that does not match. */
-static void fput_rsp(const char *project, kode_status_t rc, uint8_t written,
-                     const char *failed, bool busy, bool damaged)
+/** @brief Answer AppMgr's put of @p project's files with @p tag; @p damaged
+ *         as AO_Storage says it of a CRC that does not match. */
+static void fput_rsp_tag(const char *project, uint16_t tag, kode_status_t rc,
+                         uint8_t written, const char *failed, bool busy,
+                         bool damaged)
 {
     AppFilesPutRspEvt r;
 
@@ -7425,7 +7433,15 @@ static void fput_rsp(const char *project, kode_status_t rc, uint8_t written,
     (void)snprintf(r.failed, sizeof(r.failed), "%s", failed);
     r.busy    = busy;
     r.damaged = damaged;
+    r.tag     = tag;
     QASM_DISPATCH(AO_AppMgr, &r.super, 0U);
+}
+
+/** @brief Answer the last put AO_Storage read, by its tag. */
+static void fput_rsp(const char *project, kode_status_t rc, uint8_t written,
+                     const char *failed, bool busy, bool damaged)
+{
+    fput_rsp_tag(project, s_put_tag, rc, written, failed, busy, damaged);
 }
 
 /** @brief Answer AppMgr's delete of @p project's data folder. */
@@ -14809,10 +14825,12 @@ static files_seen_t files_seen(void)
         if ( (enum_t)e->sig == APPFILES_PLAN_REQ_SIG )
         {
             ++seen.asks;
-            seen.last = *(AppFilesPlanEvt const *)e;
+            seen.last  = *(AppFilesPlanEvt const *)e;
+            s_plan_tag = seen.last.tag;
         }
         if ( (enum_t)e->sig == APPFILES_PUT_REQ_SIG )
         {
+            s_put_tag = ((AppFilesPutEvt const *)e)->tag;
             (void)xQueueSendToBack(AO_Storage->eQueue, (void const *)&e, 0U);
         }
         else
@@ -14823,9 +14841,10 @@ static files_seen_t files_seen(void)
     return seen;
 }
 
-/** @brief AO_Storage's answer to the question about @p project's files. */
-static void plan_rsp(const char *project, kode_status_t rc, AppDataMedium medium,
-                     bool busy)
+/** @brief AO_Storage's answer, tagged @p tag, to the question about
+ *         @p project's files. */
+static void plan_rsp_tag(const char *project, uint16_t tag, kode_status_t rc,
+                         AppDataMedium medium, bool busy)
 {
     AppFilesPlanRspEvt r;
 
@@ -14835,7 +14854,15 @@ static void plan_rsp(const char *project, kode_status_t rc, AppDataMedium medium
     r.rc     = rc;
     r.medium = medium;
     r.busy   = busy;
+    r.tag    = tag;
     QASM_DISPATCH(AO_AppMgr, &r.super, 0U);
+}
+
+/** @brief AO_Storage's answer to the last question it read, by its tag. */
+static void plan_rsp(const char *project, kode_status_t rc, AppDataMedium medium,
+                     bool busy)
+{
+    plan_rsp_tag(project, s_plan_tag, rc, medium, busy);
 }
 
 /** @brief Put s_fcont's @p len bytes in the mailbox. */
@@ -15580,5 +15607,79 @@ TEST_CASE("a busy answer to a mailbox package's put consumes the mailbox",
     run_ticks(8U);
     TEST_ASSERT_FALSE(named_installed("mailbusy"));
     TEST_ASSERT_FALSE(kdrv_apps_pending_present(NULL, NULL));
+    files_end();
+}
+
+/* The same app asked again after its question was given up on: the retry's
+ * own answer goes on though the old one is still owed, and the old one,
+ * coming late, is spent and does nothing. */
+TEST_CASE("a late answer about the same app's files is not the retry's",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    uint32_t const len = container_files("again", KFW_FL_DEST_AUTO);
+
+    ask_flash_dst("again.kfw", (uint8_t)KFW_TARGET_APP);
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    TEST_ASSERT_EQUAL_UINT(1U, files_seen().asks);
+    uint16_t const old = s_plan_tag;
+    run_ticks(APPMGR_OPEN_DEADLINE_TICKS + 50U);
+    TEST_ASSERT_EQUAL_UINT(1U, files_fails());
+    (void)storage_requests();
+
+    ask_flash_dst("again.kfw", (uint8_t)KFW_TARGET_APP);
+    storage_expect(STORAGE_OPEN_REQ_SIG, "the retry never asked for its file");
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    TEST_ASSERT_EQUAL_UINT(1U, files_seen().asks);
+    TEST_ASSERT_NOT_EQUAL_UINT16(old, s_plan_tag);
+
+    plan_rsp("again", KODE_OK, APPDATA_MEDIUM_FS, false);
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    storage_expect(STORAGE_OPEN_REQ_SIG,
+        "the retry's own answer was spent as the one given up on");
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    answer_eof();
+    tidy_settle();
+    TEST_ASSERT_TRUE(named_installed("again"));
+
+    plan_rsp_tag("again", old, KODE_OK, APPDATA_MEDIUM_FS, false);
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    TEST_ASSERT_EQUAL_UINT(0U, storage_requests());
+    TEST_ASSERT_EQUAL_UINT(0U, files_fails());
+    TEST_ASSERT_FALSE(klog_has("nobody asked for"));
+    files_end();
+}
+
+TEST_CASE("a late answer to the same app's put is not the retry's",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    uint32_t const len = container_files("putagain", KFW_FL_DEST_FS);
+
+    files_written("putagain", len);
+    TEST_ASSERT_EQUAL_UINT(1U, files_puts().puts);
+    uint16_t const old = s_put_tag;
+    run_ticks(QF_SUPPORT_STEPS(KODE_APPFILES_PUT_MS) + 50U);
+    tidy_settle();
+    TEST_ASSERT_EQUAL_UINT(1U, files_fails());
+    TEST_ASSERT_FALSE(named_installed("putagain"));
+
+    files_written("putagain", len);
+    TEST_ASSERT_EQUAL_UINT(1U, files_puts().puts);
+    TEST_ASSERT_NOT_EQUAL_UINT16(old, s_put_tag);
+
+    fput_rsp("putagain", KODE_OK, (uint8_t)FILES_N, "", false, false);
+    TEST_ASSERT_TRUE_MESSAGE(named_installed("putagain"),
+        "the retry's own answer was spent as the one given up on");
+    tidy_settle();
+
+    fput_rsp_tag("putagain", old, KODE_OK, (uint8_t)FILES_N, "", false, false);
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    TEST_ASSERT_EQUAL_UINT(0U, storage_requests());
+    TEST_ASSERT_EQUAL_UINT(0U, files_fails());
+    TEST_ASSERT_FALSE(klog_has("nobody put"));
     files_end();
 }
