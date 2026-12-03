@@ -5158,7 +5158,11 @@ bool appmgr_find_request(const char *project, QActive *who);
 /**
  * @brief Ask AO_AppMgr to remove every installed app but @p project.
  *
- * One directory commit, then each image header erased and data folder deleted.
+ * One directory commit, then each image header erased and data folder deleted
+ * (appdata_rm_request(), under APPMGR_TIDY_MS each). The files folders are not
+ * this request's: in the factory reset, the one caller, AO_Boot's next step,
+ * the clear (storage_apps_clear_request()), takes every files folder but the
+ * kept app's under its one shared pass budget.
  * One APP_KEEP_ONLY_RSP_SIG to @p who: `status` KODE_OK; KODE_DENIED busy or not
  * installed, KODE_ERROR commit failed (nothing erased either way); `erased` counts
  * removals. A folder not deleted is only logged. Any task or AO; keep a deadline.

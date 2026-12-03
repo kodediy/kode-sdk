@@ -5604,11 +5604,14 @@ TEST_CASE("a failed put that made a folder of many files removes it over "
 #define FR_WAIT_SUBS  20U   /**< Subfolders of the folder an erase waits for. */
 #define FR_STEPS_MAX  (KODE_APPFILES_RM_PASSES_MAX + 16U) /**< Steps a case
                              *   allows a removal before it calls it silent.  */
+#define FR_PATH_MAX   256U  /**< A test path under a files tree.            */
+#define FR_REL_MAX    32U   /**< A path inside one files folder.             */
+#define FR_SAY_MAX    48U   /**< Words a case looks for in the log.          */
 
 /** @brief Put a one-byte file at @p rel inside @p project's files folder. */
 static void fr_put(bool card, const char *project, const char *rel)
 {
-    char path[256];
+    char path[FR_PATH_MAX];
 
     (void)snprintf(path, sizeof(path), ".kode/appsfiles/%s/%s", project, rel);
     if ( card )
@@ -5625,7 +5628,7 @@ static void fr_put(bool card, const char *project, const char *rel)
  *         folder. */
 static bool fr_there(bool card, const char *project, const char *rel)
 {
-    char        path[256];
+    char        path[FR_PATH_MAX];
     const char *dir = fake_media_fs_dir();
 
     if ( card )
@@ -5648,7 +5651,7 @@ static bool fr_there(bool card, const char *project, const char *rel)
  *         in each. */
 static void fr_put_subs(unsigned subs)
 {
-    char rel[32];
+    char rel[FR_REL_MAX];
 
     for ( unsigned i = 0U; subs > i; ++i )
     {
@@ -5852,7 +5855,7 @@ TEST_CASE("a files folder of 64 files in subfolders is removed over several "
 TEST_CASE("a victim with a files folder on each medium is removed inside the "
           "budget", "[storage_ao][appfiles][appdata]")
 {
-    char     rel[32];
+    char     rel[FR_REL_MAX];
     unsigned steps = 0U;
 
     storage_fresh();
@@ -5914,7 +5917,7 @@ TEST_CASE("a folder deeper than the removal goes ends and says what stayed",
 TEST_CASE("a folder past the passes a removal makes ends and says what stayed",
           "[storage_ao][appfiles][appdata]")
 {
-    char said[48];
+    char said[FR_SAY_MAX];
 
     storage_fresh();
     fr_put_subs(FR_PAST_CAP);
@@ -5944,8 +5947,8 @@ TEST_CASE("a reset over several large files folders ends inside its budget "
           "and counts what stayed", "[storage_ao][appfiles][wipe][clear]")
 {
     static const char *const app[FR_RESET_APPS] = { "a1", "a2", "a3" };
-    char     rel[32];
-    char     first[48];
+    char     rel[FR_REL_MAX];
+    char     first[FR_SAY_MAX];
     unsigned steps  = 0U;
     unsigned stayed = 0U;
     unsigned named  = 0U;
@@ -5995,6 +5998,50 @@ TEST_CASE("a reset over several large files folders ends inside its budget "
                              "the log does not count what stayed");
     TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, named,
                                    "the log does not name a folder that stayed");
+}
+
+#define FR_RESET_SUBS  20U  /**< Subfolders of each folder the reset's clear
+                             *   takes whole: three of them fit the passes
+                             *   the clear shares.                            */
+
+/* The apps step leaves every files folder to the clear (test_appmgr_ao.c's
+ * half of the case): the clear that follows takes them all, the data
+ * folders the apps step did not reach with them, and keeps the kept app's. */
+TEST_CASE("after a reset over three apps with files folders the clear removes "
+          "the folders", "[storage_ao][appfiles][wipe][clear]")
+{
+    static const char *const app[FR_RESET_APPS] = { "a1", "a2", "a3" };
+    char rel[FR_REL_MAX];
+
+    storage_fresh();
+    TEST_ASSERT_TRUE_MESSAGE((FR_RESET_APPS * 2U * FR_RESET_SUBS)
+                             <= KODE_RESET_FILES_PASSES,
+                             "the folders do not fit the shared passes");
+    for ( unsigned a = 0U; FR_RESET_APPS > a; ++a )
+    {
+        for ( unsigned i = 0U; FR_RESET_SUBS > i; ++i )
+        {
+            (void)snprintf(rel, sizeof(rel), "s%02u/f.txt", i);
+            fr_put(false, app[a], rel);
+        }
+    }
+    fr_put(false, "welcome", "a.txt");
+
+    ask_clear("welcome");
+    for ( unsigned i = 0U; (CLEAR_STEPS_MAX > i) && (0U == ao_spy_count()); ++i )
+    {
+        (void)qf_support_pump(AO_Storage, 1U);
+    }
+    const StorageAppWipeRspEvt * const r = take_wipe();
+
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, r->status);
+    TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_REMOVED, r->fs.folder);
+    for ( unsigned a = 0U; FR_RESET_APPS > a; ++a )
+    {
+        TEST_ASSERT_FALSE_MESSAGE(fr_there(false, app[a], ""),
+                                  "a files folder stayed");
+    }
+    TEST_ASSERT_TRUE(fr_there(false, "welcome", "a.txt"));
 }
 
 TEST_CASE("an erase asked while a files folder is being removed waits its turn",

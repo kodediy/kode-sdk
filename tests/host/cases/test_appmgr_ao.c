@@ -9352,6 +9352,68 @@ TEST_CASE("test_keep_only_a_failed_folder_does_not_change_the_status",
     keep_end();
 }
 
+/* In the factory reset files folders have one remover, the clear that
+ * follows the apps step: the keep-only asks for each data folder alone. */
+TEST_CASE("the reset's apps step asks for data folders only",
+          "[appmgr_ao][find][appfiles]")
+{
+    static const char *const names[] = { "other", "welcome" };
+    AppKeepOnlyRspEvt        rsp;
+
+    Mockkdrv_slot_Init();
+    keep_fresh();
+    small_apps(2U, names);
+
+    TEST_ASSERT_TRUE(appmgr_keep_only_request("welcome", ao_spy()));
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, rm_files_for("other"),
+        "the reset's apps step asked for a files folder");
+    rm_rsp("other", KODE_OK);
+
+    TEST_ASSERT_TRUE(keep_only_answer(&rsp));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)KODE_OK, rsp.status);
+    keep_end();
+}
+
+/** @brief Apps of a reset whose files folders are full. */
+#define KEEP_FULL_APPS  3U
+
+/* Each delete is a data folder's, under APPMGR_TIDY_MS: three apps, however
+ * full their files folders, end the apps step inside AO_Boot's budget, and
+ * the clear takes the folders (test_storage_ao.c's half of the case). */
+TEST_CASE("after a reset over three apps with full files folders the apps "
+          "step ends inside KODE_RESET_APPS_MS",
+          "[appmgr_ao][find][appfiles]")
+{
+    static const char *const names[] = { "a1", "a2", "a3", "welcome" };
+    AppKeepOnlyRspEvt        rsp;
+    unsigned                 asked = 0U;
+
+    Mockkdrv_slot_Init();
+    keep_fresh();
+    small_apps(KEEP_FULL_APPS + 1U, names);
+
+    TEST_ASSERT_TRUE(appmgr_keep_only_request("welcome", ao_spy()));
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    for ( unsigned i = 0U; KEEP_FULL_APPS > i; ++i )
+    {
+        /* AO_Storage stays silent: each delete runs out its deadline. */
+        if ( 0 == rm_files_for(names[i]) )
+        {
+            ++asked;
+        }
+        run_ticks(APPMGR_TIDY_DEADLINE_TICKS + 2U);
+    }
+
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(KEEP_FULL_APPS, asked,
+        "a delete was not a data folder's alone");
+    TEST_ASSERT_TRUE_MESSAGE(keep_only_answer(&rsp),
+        "the apps step did not end after each delete's deadline");
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)KODE_OK, rsp.status);
+    TEST_ASSERT_TRUE((KEEP_FULL_APPS * APPMGR_TIDY_MS) < KODE_RESET_APPS_MS);
+    keep_end();
+}
+
 TEST_CASE("test_keep_only_without_the_kept_app_erases_nothing", "[appmgr_ao][find]")
 {
     static const char *const names[] = { "other", "third" };

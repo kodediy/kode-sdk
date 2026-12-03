@@ -287,8 +287,9 @@ enum {
     TIDY_AFTER_ADOPT,        /**< From the mailbox: the boot request.        */
     TIDY_AFTER_ERASE,        /**< An app erased: its files and its folder go
                               *   with it, on both media.                    */
-    TIDY_AFTER_KEEP          /**< Every app but one erased: the folders go,
-                              *   then the asker is answered.                 */
+    TIDY_AFTER_KEEP          /**< Every app but one erased: the data folders
+                              *   go (the reset's clear takes the files
+                              *   folders), then the asker is answered.       */
 };
 
 /* Which folder request is out, and so which answer settles it. */
@@ -3019,6 +3020,42 @@ static bool tidy_ask_own(AppMgr * const me)
 }
 
 /**
+ * @brief Ask AO_Storage to delete an evicted app's folders, under their
+ *        deadline.
+ *
+ * An install's victim loses its data folder and its files folders (APPMGR_RM_MS).
+ * A keep-only's, the factory reset's apps step, loses its data folder alone
+ * (APPMGR_TIDY_MS): the clear AO_Boot asks for next takes every files folder
+ * but the kept app's, under the one pass budget the reset's files step has.
+ *
+ * @param me     The AO, in its tidy step.
+ * @param victim The evicted app's project.
+ * @return true when the request is out and its answer is awaited.
+ */
+static bool tidy_rm_victim(AppMgr * const me, const char *victim)
+{
+    kode_status_t rc;
+    QTimeEvtCtr   ticks = APPMGR_RM_TICKS;
+
+    if ( (uint8_t)TIDY_AFTER_KEEP == me->tidy_after )
+    {
+        rc    = appdata_rm_request(victim, &me->super);
+        ticks = APPMGR_TIDY_TICKS;
+    }
+    else
+    {
+        rc = app_folders_rm_request(victim, &me->super);
+    }
+    if ( KODE_OK != rc )
+    {
+        return false;
+    }
+    me->tidy_step = (uint8_t)TIDY_STEP_RM_VICTIM;
+    (void)QTimeEvt_rearm(&me->tidy, ticks);
+    return true;
+}
+
+/**
  * @brief Send the next folder request there is, under its deadline.
  *
  * The installed app's own first, then one delete per evicted app. A victim
@@ -3066,11 +3103,9 @@ static bool tidy_advance(AppMgr * const me)
         {
             continue;
         }
-        if ( app_folders_rm_request(victim, &me->super) == KODE_OK )
+        if ( tidy_rm_victim(me, victim) )
         {
-            me->tidy_step  = (uint8_t)TIDY_STEP_RM_VICTIM;
             me->tidy_tries = 0U;
-            (void)QTimeEvt_rearm(&me->tidy, APPMGR_RM_TICKS);
             return true;
         }
         KLOG_W(TAG, "the data folder of '%s' could not be asked for; the "
@@ -3120,14 +3155,12 @@ static bool tidy_rm_later(AppMgr * const me)
  */
 static bool tidy_rm_again(AppMgr * const me)
 {
-    if ( app_folders_rm_request(tidy_who(me), &me->super) != KODE_OK )
+    if ( !tidy_rm_victim(me, tidy_who(me)) )
     {
         KLOG_W(TAG, "the folders of '%s' could not be asked for again; the "
                     "rest goes on", tidy_who(me));
         return false;
     }
-    me->tidy_step = (uint8_t)TIDY_STEP_RM_VICTIM;
-    (void)QTimeEvt_rearm(&me->tidy, APPMGR_RM_TICKS);
     return true;
 }
 
