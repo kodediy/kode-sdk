@@ -146,6 +146,10 @@ _Static_assert(sizeof(AppDataPutEvt) <= sizeof(ConsoleLineEvt),
                "AppDataPutEvt must fit the medium pool");
 _Static_assert(sizeof(AppDataPutRspEvt) <= sizeof(ConsoleLineEvt),
                "AppDataPutRspEvt must fit the medium pool");
+_Static_assert(sizeof(AppFilesPlanEvt) <= sizeof(ConsoleLineEvt),
+               "AppFilesPlanEvt must fit the medium pool");
+_Static_assert(sizeof(AppFilesPlanRspEvt) <= sizeof(ConsoleLineEvt),
+               "AppFilesPlanRspEvt must fit the medium pool");
 
 /* kqp_config.h cannot see the icon's own size either: the pieces an icon
  * travels in are the whole block this AO reads the file into, and the folder
@@ -1424,6 +1428,35 @@ kode_status_t appdata_put_request(const char *project, uint8_t *buf,
      * it: posted first, so the put waits behind the call to the card. */
     storage_request(KDRV_MEDIUM_SD, STORAGE_OP_MOUNT);
     QACTIVE_POST(AO_Storage, &e->super, (void *)0);
+    return KODE_OK;
+}
+
+kode_status_t appfiles_plan_request(const char *project, uint32_t files_len,
+                                    uint8_t count, kfw_fl_dest_t dest,
+                                    QActive *who)
+{
+    AppFilesPlanEvt *e = Q_NEW_X(AppFilesPlanEvt, 0U, APPFILES_PLAN_REQ_SIG);
+    if ( NULL == e )
+    {
+        KLOG_E(TAG, "out of events; where the files of '%s' go is not asked",
+               project);
+        return KODE_NO_RESOURCES;
+    }
+    (void)snprintf(e->project, sizeof(e->project), "%s", project);
+    e->files_len = files_len;
+    e->count     = count;
+    e->dest      = dest;
+    e->who       = who;
+    /* A card put in since the last listing is mounted before the plan weighs
+     * it: posted first, so the plan waits behind the call to the card. */
+    storage_request(KDRV_MEDIUM_SD, STORAGE_OP_MOUNT);
+    if ( !QACTIVE_POST_X(AO_Storage, &e->super, KQP_STORAGE_CMD_MARGIN,
+                         (void *)0) )
+    {
+        KLOG_E(TAG, "queue full; where the files of '%s' go is not asked",
+               project);
+        return KODE_NO_RESOURCES;
+    }
     return KODE_OK;
 }
 
@@ -3929,6 +3962,18 @@ typedef struct {
     bool          held;    /**< A medium held the folder's app.json.            */
 } AppDataPlan;
 
+/** @brief What a put brings to one of an app's folders, and where it asks to
+ *         go. */
+typedef struct {
+    AppTree       tree;  /**< Which of the app's two folders.                   */
+    uint32_t      len;   /**< APP_TREE_DATA: app.json's bytes. APP_TREE_FILES:
+                          *   the files' bytes together.                        */
+    uint32_t      more;  /**< APP_TREE_DATA: the icon's bytes, 0 for none.
+                          *   APP_TREE_FILES: how many files.                   */
+    kfw_fl_dest_t dest;  /**< Where a new folder may go; KFW_FL_DEST_AUTO for
+                          *   a data folder.                                    */
+} AppLoad;
+
 /**
  * @brief Round a size up to whole clusters: what a file of that size takes.
  *
@@ -3939,6 +3984,59 @@ typedef struct {
 static uint32_t appdata_clusters(uint32_t len, uint32_t cluster)
 {
     return ((len + (cluster - 1U)) / cluster) * cluster;
+}
+
+/**
+ * @brief A data folder's load: app.json and its icon.
+ *
+ * @param json_len Bytes of the app.json.
+ * @param icon_len Bytes of the icon: 0 for none.
+ * @return The load, asking for no medium.
+ */
+static AppLoad appdata_load(uint32_t json_len, uint32_t icon_len)
+{
+    AppLoad const load = { APP_TREE_DATA, json_len, icon_len,
+                           KFW_FL_DEST_AUTO };
+
+    return load;
+}
+
+/**
+ * @brief The bytes a load's files take on a volume, the folder's own cluster
+ *        left out.
+ *
+ * A data folder: app.json and the icon, each rounded up to the cluster. A
+ * files folder, whose files are not each known here: the files' bytes and
+ * (cluster - 1) for each file, down to a whole cluster, which is no less than
+ * every file rounded up on its own; and one cluster for each file, the most
+ * subfolders there can be. Held at UINT32_MAX, which no volume has free.
+ *
+ * @param load    The load.
+ * @param cluster The volume's allocation unit, not 0.
+ * @return The bytes the load takes.
+ */
+static uint32_t app_load_need(const AppLoad *load, uint32_t cluster)
+{
+    uint64_t need = 0U;
+
+    if ( APP_TREE_FILES == load->tree )
+    {
+        uint64_t const c = (uint64_t)cluster;
+        uint64_t const n = (uint64_t)load->more;
+
+        need = (((uint64_t)load->len + (n * (c - 1U))) / c) * c;
+        need += n * c;
+    }
+    else
+    {
+        need = (uint64_t)appdata_clusters(load->len, cluster)
+             + (uint64_t)appdata_clusters(load->more, cluster);
+    }
+    if ( (uint64_t)UINT32_MAX < need )
+    {
+        need = (uint64_t)UINT32_MAX;
+    }
+    return (uint32_t)need;
 }
 
 /**
@@ -3955,15 +4053,17 @@ static uint32_t appdata_clusters(uint32_t len, uint32_t cluster)
  * says it has less free than the charge. A volume that cannot say lets the
  * write decide.
  *
+ * A files folder is charged the same way, its files as app_load_need()
+ * bounds them.
+ *
  * @param medium   The medium: the internal partition or the card, mounted.
  * @param folder   The folder's path on it.
- * @param json_len Bytes of the app.json the put carries.
- * @param icon_len Bytes of the icon.k64 it carries: 0 for none.
+ * @param load     What the put brings.
  * @param[out] r   What the put weighs and what is free.
  * @return false when the medium cannot take the put.
  */
 static bool appdata_room(AppDataMedium medium, const char *folder,
-                         uint32_t json_len, uint32_t icon_len, AppDataRoom *r)
+                         const AppLoad *load, AppDataRoom *r)
 {
     kdrv_medium_t const km = appdata_kdrv_medium(medium);
     kdrv_stat_t    st;
@@ -3977,12 +4077,18 @@ static bool appdata_room(AppDataMedium medium, const char *folder,
         cluster = KODE_APPDATA_CLUSTER_BYTES;
     }
     r->there = (kdrv_storage_stat(folder, &st) == KODE_OK) && st.exists;
-    r->need  = appdata_clusters(json_len, cluster)
-             + appdata_clusters(icon_len, cluster);
+    r->need  = app_load_need(load, cluster);
     r->keep  = 0U;
     if ( !r->there )
     {
-        r->need += cluster;
+        if ( (UINT32_MAX - cluster) < r->need )
+        {
+            r->need = UINT32_MAX;
+        }
+        else
+        {
+            r->need += cluster;
+        }
         if ( APPDATA_MEDIUM_FS == medium )
         {
             r->keep = KODE_APPDATA_FREE_MIN_BYTES;
@@ -4000,18 +4106,54 @@ static bool appdata_room(AppDataMedium medium, const char *folder,
 }
 
 /**
- * @brief Which medium holds @p project's data folder, by the rule the reader
- *        uses: the first, the internal partition before the card, that has
- *        its app.json.
+ * @brief Whether @p project's folder in @p tree is there on a mounted medium:
+ *        a data folder by its app.json, a files folder by the folder itself.
+ *
+ * @param m       The medium.
+ * @param tree    Which of the app's two folders.
+ * @param project The app's project name.
+ * @return true when the folder is there.
+ */
+static bool app_folder_there(AppDataMedium m, AppTree tree,
+                             const char *project)
+{
+    char        folder[APPDATA_FOLDER_MAX];
+    char        path[APPDATA_PATH_MAX];
+    kdrv_stat_t st;
+    bool        there = false;
+
+    if ( kdrv_storage_mounted(appdata_kdrv_medium(m))
+        && app_folder_path(folder, sizeof(folder), m, tree, project) )
+    {
+        if ( APP_TREE_FILES == tree )
+        {
+            there = (kdrv_storage_stat(folder, &st) == KODE_OK) && st.exists
+                 && st.is_dir;
+        }
+        else
+        {
+            there = appdata_file_path(path, folder, APPDATA_JSON_NAME)
+                 && (kdrv_storage_stat(path, &st) == KODE_OK) && st.exists
+                 && !st.is_dir;
+        }
+    }
+    return there;
+}
+
+/**
+ * @brief Which medium holds @p project's folder in @p tree, by the rule the
+ *        reader uses: the first, the internal partition before the card,
+ *        where app_folder_there() finds it.
  *
  * A folder on both media is the internal one's: a put replaces it, and the
  * card's is left as it is. Reading inside first keeps a folder inside the one
  * that is found and replaced, whatever the card holds.
  *
+ * @param tree    Which of the app's two folders.
  * @param project The app's project name.
  * @return APPDATA_MEDIUM_FS, APPDATA_MEDIUM_SD, or APPDATA_MEDIUM_NONE.
  */
-static AppDataMedium appdata_holder(const char *project)
+static AppDataMedium app_holder(AppTree tree, const char *project)
 {
     static const AppDataMedium ORDER[2] = { APPDATA_MEDIUM_FS,
                                             APPDATA_MEDIUM_SD };
@@ -4019,16 +4161,7 @@ static AppDataMedium appdata_holder(const char *project)
 
     for ( uint8_t i = 0U; (2U > i) && (APPDATA_MEDIUM_NONE == found); ++i )
     {
-        kdrv_medium_t const km = appdata_kdrv_medium(ORDER[i]);
-        char                folder[APPDATA_FOLDER_MAX];
-        char                path[APPDATA_PATH_MAX];
-        kdrv_stat_t         st;
-
-        if ( kdrv_storage_mounted(km)
-            && appdata_folder_path(folder, sizeof(folder), ORDER[i], project)
-            && appdata_file_path(path, folder, APPDATA_JSON_NAME)
-            && (kdrv_storage_stat(path, &st) == KODE_OK) && st.exists
-            && !st.is_dir )
+        if ( app_folder_there(ORDER[i], tree, project) )
         {
             found = ORDER[i];
         }
@@ -4123,30 +4256,34 @@ static void card_full_words(char *why, size_t cap, uint64_t avail,
 /**
  * @brief Decide where a put goes, or say why it goes nowhere.
  *
- * A folder that is there is replaced where it is, whichever medium holds its
- * app.json. A replacement that does not fit inside goes to a card that took a
- * write at mount and has room for it, and the folder inside goes once the new
- * one is whole (appdata_put_unshadow()); any other replacement that does not
- * fit is refused, and a folder on the card is never moved inside. A new
- * folder goes to a card that took a write at mount and has room for it; with
- * no such card it goes inside, and @p why says why not the card. When the
- * internal partition has no room either and a card is mounted that has not
- * proved it takes a write but has room, the folder goes there.
+ * A folder that is there is replaced where it is, whichever medium holds it
+ * (app_holder()), whatever the load asks. A data folder's replacement that
+ * does not fit inside goes to a card that took a write at mount and has room
+ * for it, and the folder inside goes once the new one is whole
+ * (appdata_put_unshadow()); any other replacement that does not fit is
+ * refused, and a folder on the card is never moved inside. A new folder goes
+ * to a card that took a write at mount and has room for it; with no such card
+ * it goes inside, and @p why says why not the card. When the internal
+ * partition has no room either and a card is mounted that has not proved it
+ * takes a write but has room, a data folder goes there. A files folder's
+ * KFW_FL_DEST_SD weighs the card alone, any card mounted, and its
+ * KFW_FL_DEST_FS the internal partition alone.
  *
- * @param project  The app's project name.
- * @param json_len Bytes of the app.json the put carries.
- * @param icon_len Bytes of the icon it carries: 0 for none.
+ * @param project   The app's project name.
+ * @param load      What the put brings, and where it asks to go.
  * @param[out] plan Where it goes, when it goes anywhere.
  * @param[out] why  Why it goes nowhere; with a place, why it is not on the
  *                  other medium, or empty when it is on its first.
  * @param cap       The size of @p why.
  * @return true when the put has a place.
  */
-static bool appdata_plan(const char *project, uint32_t json_len,
-                         uint32_t icon_len, AppDataPlan *plan, char *why,
-                         size_t cap)
+static bool appdata_plan(const char *project, const AppLoad *load,
+                         AppDataPlan *plan, char *why, size_t cap)
 {
-    AppDataMedium const holder  = appdata_holder(project);
+    AppDataMedium const holder  = app_holder(load->tree, project);
+    bool const          spill   = (APP_TREE_DATA == load->tree);
+    bool const          card_ok = (KFW_FL_DEST_FS != load->dest);
+    bool const          fs_ok   = (KFW_FL_DEST_SD != load->dest);
     char                folder[APPDATA_FOLDER_MAX];
     AppDataRoom         card;
     bool                weighed = false;
@@ -4162,20 +4299,20 @@ static bool appdata_plan(const char *project, uint32_t json_len,
         char not_card[APPDATA_WHY_MAX];
 
         plan->medium = holder;
-        if ( appdata_folder_path(folder, sizeof(folder), holder, project)
-            && appdata_room(holder, folder, json_len, icon_len, &plan->weight) )
+        if ( app_folder_path(folder, sizeof(folder), holder, load->tree,
+                             project)
+            && appdata_room(holder, folder, load, &plan->weight) )
         {
             return true;
         }
         appdata_room_words(why, cap, holder, &plan->weight);
-        if ( (APPDATA_MEDIUM_FS == holder)
+        if ( spill && (APPDATA_MEDIUM_FS == holder)
             && card_takes_writes(not_card, sizeof(not_card))
-            && appdata_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_SD,
-                                   project) )
+            && app_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_SD,
+                               load->tree, project) )
         {
             /* No room inside for the replacement: a folder on the card. */
-            if ( appdata_room(APPDATA_MEDIUM_SD, folder, json_len, icon_len,
-                              &card) )
+            if ( appdata_room(APPDATA_MEDIUM_SD, folder, load, &card) )
             {
                 plan->medium = APPDATA_MEDIUM_SD;
                 plan->weight = card;
@@ -4190,12 +4327,12 @@ static bool appdata_plan(const char *project, uint32_t json_len,
     }
 
     /* A new folder: the card first, when it took a write and has room. */
-    if ( card_takes_writes(why, cap)
-        && appdata_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_SD,
-                               project) )
+    if ( card_ok && card_takes_writes(why, cap)
+        && app_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_SD,
+                           load->tree, project) )
     {
         weighed = true;
-        if ( appdata_room(APPDATA_MEDIUM_SD, folder, json_len, icon_len, &card) )
+        if ( appdata_room(APPDATA_MEDIUM_SD, folder, load, &card) )
         {
             plan->medium = APPDATA_MEDIUM_SD;
             plan->weight = card;
@@ -4203,29 +4340,37 @@ static bool appdata_plan(const char *project, uint32_t json_len,
         }
         card_full_words(why, cap, card.avail, (uint64_t)card.need);
     }
-    if ( appdata_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_FS, project)
-        && appdata_room(APPDATA_MEDIUM_FS, folder, json_len, icon_len,
-                        &plan->weight) )
+    if ( fs_ok )
     {
-        return true;   /* inside; @p why says why not the card */
+        if ( app_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_FS,
+                             load->tree, project)
+            && appdata_room(APPDATA_MEDIUM_FS, folder, load, &plan->weight) )
+        {
+            return true;   /* inside; @p why says why not the card */
+        }
+        appdata_room_words(why, cap, APPDATA_MEDIUM_FS, &plan->weight);
     }
-    appdata_room_words(why, cap, APPDATA_MEDIUM_FS, &plan->weight);
-    if ( (!weighed) && kdrv_storage_mounted(KDRV_MEDIUM_SD)
-        && appdata_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_SD,
-                               project) )
+    if ( (spill || !fs_ok) && (!weighed)
+        && kdrv_storage_mounted(KDRV_MEDIUM_SD)
+        && app_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_SD,
+                           load->tree, project) )
     {
-        /* A card that has not proved it takes a write, for a folder that has
-         * no room inside. */
+        /* A card that has not proved it takes a write: for a data folder
+         * that has no room inside, or for files asked onto the card alone. */
         weighed = true;
-        if ( appdata_room(APPDATA_MEDIUM_SD, folder, json_len, icon_len, &card) )
+        if ( appdata_room(APPDATA_MEDIUM_SD, folder, load, &card) )
         {
             plan->medium = APPDATA_MEDIUM_SD;
             plan->weight = card;
             plan->spill  = true;
             return true;
         }
+        if ( !fs_ok )
+        {
+            card_full_words(why, cap, card.avail, (uint64_t)card.need);
+        }
     }
-    if ( weighed )
+    if ( weighed && fs_ok )
     {
         /* The card says it has less free than the folder takes. */
         (void)snprintf(&why[strlen(why)], cap - strlen(why),
@@ -4233,6 +4378,101 @@ static bool appdata_plan(const char *project, uint32_t json_len,
                        (unsigned long)(card.avail / APPDATA_KB));
     }
     return false;
+}
+
+/**
+ * @brief Answer a files plan to its asker. Bounded, never asserts: an asker
+ *        whose queue is full loses the answer, and the log says so.
+ * @param who     The asker.
+ * @param project The project the plan was for.
+ * @param rc      The outcome.
+ * @param medium  With KODE_OK, where the folder goes.
+ * @param no_turn The plan got no turn within KODE_STORAGE_TURN_MS: the answer
+ *                is KODE_DENIED and the same plan may be asked again.
+ */
+static void appfiles_plan_answer(QActive *who, const char *project,
+                                 kode_status_t rc, AppDataMedium medium,
+                                 bool no_turn)
+{
+    AppFilesPlanRspEvt *rsp = Q_NEW_X(AppFilesPlanRspEvt, 0U,
+                                      APPFILES_PLAN_RSP_SIG);
+    if ( NULL == rsp )
+    {
+        KLOG_E(TAG, "out of events; the plan of '%s' goes unanswered",
+               project);
+        return;
+    }
+    (void)snprintf(rsp->project, sizeof(rsp->project), "%s", project);
+    rsp->rc     = rc;
+    rsp->medium = APPDATA_MEDIUM_NONE;
+    if ( KODE_OK == rc )
+    {
+        rsp->medium = medium;
+    }
+    rsp->busy = no_turn;
+    if ( !QACTIVE_POST_X(who, &rsp->super, 0U, AO_Storage) )
+    {
+        KLOG_E(TAG, "the asker's queue is full; the plan of '%s' goes "
+                    "unanswered", project);
+    }
+}
+
+/**
+ * @brief Say where an app's files folder would go, and write nothing.
+ *
+ * The folder is weighed by appdata_plan() for APP_TREE_FILES; the charge is
+ * app_load_need()'s bound, and appdata_room() adds the folder's own cluster
+ * and the internal partition's floor for a new folder.
+ *
+ * @param me  The AO.
+ * @param req The request.
+ */
+static void appfiles_plan_begin(Storage * const me,
+                                AppFilesPlanEvt const * const req)
+{
+    char          folder[APPDATA_FOLDER_MAX];
+    char          room[APPDATA_WHY_MAX];
+    kode_status_t rc      = KODE_DENIED;
+    bool          no_turn = false;
+    AppDataPlan   plan    = { APPDATA_MEDIUM_FS, { false, 0U, 0U, 0U }, false,
+                              false };
+    AppLoad const load    = { APP_TREE_FILES, req->files_len,
+                              (uint32_t)req->count, req->dest };
+
+    room[0] = '\0';
+    if ( busy(me) )
+    {
+        no_turn = true;
+        KLOG_W(TAG, "a transfer is in flight; where the files of '%s' go is "
+                    "not weighed", req->project);
+    }
+    else if ( !app_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_FS,
+                               APP_TREE_FILES, req->project)
+             || (KFW_FL_BYTES_MAX < req->files_len) || (0U == req->count)
+             || (KFW_FL_FILES_MAX < req->count)
+             || (KFW_FL_DEST_COUNT <= req->dest) )
+    {
+        KLOG_W(TAG, "the files of '%s' are not a name, a size or a place a "
+                    "files folder takes", req->project);
+    }
+    else if ( kdrv_storage_mount(KDRV_MEDIUM_FS) == NULL )
+    {
+        rc = KODE_ERROR;
+        KLOG_W(TAG, "the internal partition would not mount; where the files "
+                    "of '%s' go is not weighed", req->project);
+    }
+    else if ( !appdata_plan(req->project, &load, &plan, room, sizeof(room)) )
+    {
+        rc = KODE_NO_RESOURCES;
+        KLOG_N(TAG, "the files of '%s' fit nowhere: %s", req->project, room);
+    }
+    else
+    {
+        rc = KODE_OK;
+        KLOG_D(TAG, "the files of '%s' go on the %s", req->project,
+               appdata_medium_name(plan.medium));
+    }
+    appfiles_plan_answer(req->who, req->project, rc, plan.medium, no_turn);
 }
 
 /**
@@ -4255,6 +4495,7 @@ static void appdata_put_begin(Storage * const me, AppDataPutEvt const * const re
     bool          no_turn = false;
     AppDataPlan   plan    = { APPDATA_MEDIUM_FS, { false, 0U, 0U, 0U }, false,
                               false };
+    AppLoad const data    = appdata_load(req->json_len, req->icon_len);
 
     if ( busy(me) )
     {
@@ -4274,8 +4515,7 @@ static void appdata_put_begin(Storage * const me, AppDataPutEvt const * const re
         why = "the internal partition would not mount";
         rc  = KODE_ERROR;
     }
-    else if ( !appdata_plan(req->project, req->json_len, req->icon_len, &plan,
-                            room, sizeof(room)) )
+    else if ( !appdata_plan(req->project, &data, &plan, room, sizeof(room)) )
     {
         why = room;
         rc  = KODE_NO_RESOURCES;
@@ -4378,9 +4618,10 @@ static kode_status_t appdata_put_start(Storage * const me)
 static bool appdata_put_inside(Storage * const me, kode_status_t *rc,
                                const char **why)
 {
-    char        folder[APPDATA_FOLDER_MAX];
-    AppDataRoom room;
-    bool        goes = false;
+    char          folder[APPDATA_FOLDER_MAX];
+    AppDataRoom   room;
+    bool          goes = false;
+    AppLoad const data = appdata_load(me->g_json_len, me->g_icon_len);
 
     if ( (APPDATA_MEDIUM_SD != me->g_medium) || me->g_spill || !me->g_new )
     {
@@ -4399,8 +4640,7 @@ static bool appdata_put_inside(Storage * const me, kode_status_t *rc,
     me->g_spill = true;
     if ( appdata_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_FS,
                              me->g_project)
-        && appdata_room(APPDATA_MEDIUM_FS, folder, me->g_json_len,
-                        me->g_icon_len, &room) )
+        && appdata_room(APPDATA_MEDIUM_FS, folder, &data, &room) )
     {
         me->g_medium = APPDATA_MEDIUM_FS;
         me->g_fresh  = !room.there;
@@ -9228,6 +9468,11 @@ static QState Storage_serve(Storage * const me, QEvt const * const e)
             status = Q_HANDLED();
             break;
         }
+        case APPFILES_PLAN_REQ_SIG: {
+            appfiles_plan_begin(me, Q_EVT_CAST(AppFilesPlanEvt));
+            status = Q_HANDLED();
+            break;
+        }
         case STORAGE_READ_REQ_SIG: {
             serve_read(me);
             status = Q_HANDLED();
@@ -9452,6 +9697,7 @@ static bool needs_card(const Storage * const me, QEvt const * const e)
         case STORAGE_DESC_REQ_SIG:
         case APPDATA_REQ_SIG:
         case APPDATA_PUT_REQ_SIG:
+        case APPFILES_PLAN_REQ_SIG:
         case APPDATA_RM_REQ_SIG:
         case STORAGE_APP_WIPE_REQ_SIG:
         case STORAGE_FIELD_REQ_SIG:
@@ -9652,6 +9898,15 @@ static bool card_refuse(Storage * const me, QEvt const * const e)
             appdata_put_answer(req->who, req->project, KODE_DENIED, true);
             break;
         }
+        case APPFILES_PLAN_REQ_SIG: {
+            AppFilesPlanEvt const * const req = Q_EVT_CAST(AppFilesPlanEvt);
+
+            KLOG_W(TAG, "the card is busy; where the files of '%s' go is not "
+                        "weighed", req->project);
+            appfiles_plan_answer(req->who, req->project, KODE_DENIED,
+                                 APPDATA_MEDIUM_NONE, true);
+            break;
+        }
         case STORAGE_APP_WIPE_REQ_SIG: {
             AppDataReqEvt const * const req = Q_EVT_CAST(AppDataReqEvt);
 
@@ -9842,6 +10097,7 @@ static bool turn_wanted(QEvt const * const e)
     {
         case STORAGE_RECV_REQ_SIG:
         case APPDATA_PUT_REQ_SIG:
+        case APPFILES_PLAN_REQ_SIG:
         case APPDATA_RM_REQ_SIG:
         case STORAGE_APP_WIPE_REQ_SIG:
         case STORAGE_TEXT_REQ_SIG: {

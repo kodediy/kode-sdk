@@ -736,6 +736,12 @@ enum KodeSignals {
                                  *   step of a put in progress.               */
     APPDATA_PUT_RSP_SIG,        /**< To the asker: how that put ended
                                  *   (AppDataPutRspEvt).                      */
+    APPFILES_PLAN_REQ_SIG,      /**< AO_Storage: say where one app's files
+                                 *   folder would go, writing nothing
+                                 *   (AppFilesPlanEvt). Posted directly,
+                                 *   never published.                         */
+    APPFILES_PLAN_RSP_SIG,      /**< To the asker: where that folder goes,
+                                 *   or why nowhere (AppFilesPlanRspEvt).     */
     STORAGE_APP_WIPE_REQ_SIG,   /**< AO_Storage: take every file of one app
                                  *   off both media (AppDataReqEvt again): the
                                  *   images at a medium's root whose descriptor

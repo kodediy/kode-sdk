@@ -17,6 +17,7 @@
 #include "kdrv_qmc5883p.h"
 #include "kdrv_radio.h"
 #include "kdrv_storage.h"
+#include "kdrv_kfw.h"        /* kfw_fl_dest_t: where a files block asks to go */
 #include "knfc_emulate.h"
 #include "kode_functions.h"  /* function_ticket() and the rest of a function that answers */
 #include "kode_config.h"     /* kode_config_post(), kode_config_answer() */
@@ -4406,6 +4407,71 @@ typedef struct {
 kode_status_t appdata_put_request(const char *project, uint8_t *buf,
                                   uint16_t json_len, uint16_t icon_len,
                                   QActive *who);
+
+/** @brief Ask where one app's files folder would go (APPFILES_PLAN_REQ_SIG). */
+typedef struct {
+    QEvt          super;
+    char          project[KDRV_SLOT_PROJECT_MAX]; /**< The app's project name. */
+    uint32_t      files_len; /**< The files' bytes together, 0..KFW_FL_BYTES_MAX. */
+    uint8_t       count;     /**< How many files: 1..KFW_FL_FILES_MAX.          */
+    kfw_fl_dest_t dest;      /**< Where the block asks its files to go.         */
+    QActive      *who;       /**< Where APPFILES_PLAN_RSP_SIG is posted.        */
+} AppFilesPlanEvt;
+
+/** @brief Where one app's files folder goes (APPFILES_PLAN_RSP_SIG). */
+typedef struct {
+    QEvt          super;
+    char          project[KDRV_SLOT_PROJECT_MAX]; /**< Echoed: answers can cross. */
+    kode_status_t rc;      /**< KODE_OK, KODE_DENIED, KODE_ERROR, or
+                            *   KODE_NO_RESOURCES: the files fit nowhere asked. */
+    AppDataMedium medium;  /**< With KODE_OK, the medium the folder goes on;
+                            *   APPDATA_MEDIUM_NONE with any other answer.      */
+    bool          busy;    /**< With KODE_DENIED: the request was good but
+                            *   AO_Storage had no turn for it within
+                            *   KODE_STORAGE_TURN_MS, and it may be asked again.
+                            *   False for every other answer.                   */
+} AppFilesPlanRspEvt;
+
+/**
+ * @brief Say where @p project's files folder, `/.kode/appsfiles/<project>/`,
+ *        would go, before anything is written. Nothing is written, made or
+ *        removed.
+ *
+ * A card put in since the last listing is mounted first. A folder that is
+ * there keeps its medium, the internal partition before the card as the
+ * reader chooses, whatever @p dest says, and is answered KODE_NO_RESOURCES
+ * when the files do not fit there. A new folder: KFW_FL_DEST_AUTO goes to a
+ * card that took the write check (kdrv_sd_took_write()) and has room, else to
+ * the internal partition when it keeps KODE_APPDATA_FREE_MIN_BYTES free
+ * besides, else nowhere; KFW_FL_DEST_SD and KFW_FL_DEST_FS weigh that medium
+ * alone, and the card alone is any card mounted.
+ *
+ * The charge is a bound taken without the table of files: the files'
+ * @p files_len bytes and (cluster - 1) for each of the @p count files, down to
+ * a whole cluster, which is no less than each file rounded up to the volume's
+ * cluster (kdrv_storage_cluster_bytes()); one cluster for each file, the most
+ * subfolders there can be; and one cluster more for a new folder. A file is
+ * written under a temporary name that replaces the old one, so a file adds no
+ * more than its own clusters to what is there: the temporary is not charged
+ * again.
+ *
+ * Always answered with an AppFilesPlanRspEvt: KODE_OK and the medium;
+ * KODE_DENIED for a bad name, length, count or destination, or busy
+ * (AppFilesPlanRspEvt.busy); KODE_ERROR when the internal partition will not
+ * mount; KODE_NO_RESOURCES when the files fit nowhere asked.
+ *
+ * @param project   The app's project name, as the binary declares it.
+ * @param files_len The files' bytes together, 0..KFW_FL_BYTES_MAX.
+ * @param count     How many files, 1..KFW_FL_FILES_MAX.
+ * @param dest      Where the block asks its files to go.
+ * @param who       Where APPFILES_PLAN_RSP_SIG is posted. Never NULL.
+ * @return KODE_OK when the request is posted and an answer is owed;
+ *         KODE_NO_RESOURCES when the event pool is dry: nothing was posted and
+ *         no answer will come.
+ */
+kode_status_t appfiles_plan_request(const char *project, uint32_t files_len,
+                                    uint8_t count, kfw_fl_dest_t dest,
+                                    QActive *who);
 
 /** @brief How long AO_AppMgr waits for AO_Storage's answer to one data-folder
  *         request of an install, in ms: a put of 13 KB onto the FAT, or one

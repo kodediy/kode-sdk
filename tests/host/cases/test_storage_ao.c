@@ -4775,6 +4775,183 @@ TEST_CASE("appdata_rm removes a folder that is only on the card",
         "the card's folder was left behind");
 }
 
+/* ---- Where an app's files would go ------------------------------------------
+ * A package's files block asks where its folder would be before a byte is
+ * written. A folder that is there keeps its medium; a new one goes to a card
+ * that took a write and has room, else inside with the floor left free. The
+ * charge on the fake volumes' 4096-byte cluster for 10000 bytes in 3 files:
+ * the files 20480 (10000 + 3 x 4095, down to a whole cluster), 3 clusters for
+ * subfolders, and one for a new folder. */
+#define FL_LEN     10000U                    /**< The files' bytes together.  */
+#define FL_COUNT   3U                        /**< How many files.             */
+#define FL_OLD     (5U * CL + FL_COUNT * CL) /**< 32768: a folder that is there. */
+#define FL_NEW     (FL_OLD + CL)             /**< 36864: a new folder.        */
+
+/** @brief Ask where @p project's files would go, through the door, and settle. */
+static void ask_files_plan(const char *project, kfw_fl_dest_t dest)
+{
+    TEST_ASSERT_EQUAL_INT(KODE_OK, appfiles_plan_request(project, FL_LEN,
+                                                         (uint8_t)FL_COUNT,
+                                                         dest, ao_spy()));
+    settle_card();
+}
+
+/** @brief Take the plan's answer; every request is answered. */
+static const AppFilesPlanRspEvt *take_files_plan(void)
+{
+    const QEvt *ev = ao_spy_take();
+
+    while ( (NULL != ev) && ((enum_t)ev->sig != APPFILES_PLAN_RSP_SIG) )
+    {
+        ev = ao_spy_take();
+    }
+    TEST_ASSERT_NOT_NULL_MESSAGE(ev, "the plan went unanswered");
+    return (const AppFilesPlanRspEvt *)ev;
+}
+
+/** @brief A plan writes nothing: no files tree on either medium. */
+static void assert_no_files_tree(void)
+{
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(),
+                                             ".kode/appsfiles"));
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_sd_dir(),
+                                             ".kode/appsfiles"));
+}
+
+TEST_CASE("auto picks the card when it takes writes", "[storage_ao][appfiles]")
+{
+    storage_fresh();
+    TEST_ASSERT_TRUE(kdrv_sd_took_write());
+
+    ask_files_plan("demo", KFW_FL_DEST_AUTO);
+
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_STRING("demo", r->project);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_SD, r->medium);
+    TEST_ASSERT_FALSE(r->busy);
+    assert_no_files_tree();
+}
+
+TEST_CASE("auto picks the internal memory with no card", "[storage_ao][appfiles]")
+{
+    storage_fresh();
+    fake_media_set_sd_present(false);
+
+    ask_files_plan("demo", KFW_FL_DEST_AUTO);
+
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_FS, r->medium);
+    assert_no_files_tree();
+}
+
+TEST_CASE("auto picks the internal memory when the card refuses writes",
+          "[storage_ao][appfiles]")
+{
+    storage_fresh();
+    card_takes_no_write();
+
+    ask_files_plan("demo", KFW_FL_DEST_AUTO);
+
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_FS, r->medium);
+    assert_no_files_tree();
+}
+
+TEST_CASE("auto fails when neither has room", "[storage_ao][appfiles]")
+{
+    storage_fresh();
+    card_full();
+    fake_media_set_fs_free(0U);
+
+    ask_files_plan("demo", KFW_FL_DEST_AUTO);
+
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT(KODE_NO_RESOURCES, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_NONE, r->medium);
+    TEST_ASSERT_FALSE(r->busy);
+}
+
+TEST_CASE("internal keeps 128 KiB free", "[storage_ao][appfiles][room]")
+{
+    storage_fresh();
+    fake_media_set_sd_present(false);
+    fake_media_set_fs_free(FLOOR_B + (uint64_t)FL_NEW - 1U);
+
+    ask_files_plan("demo", KFW_FL_DEST_FS);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(KODE_NO_RESOURCES, take_files_plan()->rc,
+        "a new folder was let under the floor");
+
+    fake_media_set_fs_free(FLOOR_B + (uint64_t)FL_NEW);
+    ask_files_plan("demo", KFW_FL_DEST_FS);
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_FS, r->medium);
+}
+
+TEST_CASE("card alone fails with no card", "[storage_ao][appfiles]")
+{
+    storage_fresh();
+    fake_media_set_sd_present(false);
+
+    ask_files_plan("demo", KFW_FL_DEST_SD);
+
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT(KODE_NO_RESOURCES, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_NONE, r->medium);
+    assert_no_files_tree();
+}
+
+TEST_CASE("a folder on the internal memory stays there when the card is asked for",
+          "[storage_ao][appfiles]")
+{
+    storage_fresh();
+    TEST_ASSERT_TRUE(kdrv_sd_took_write());
+    fake_media_put_fs_path(".kode/appsfiles/demo/a.txt", "a", 1U);
+
+    ask_files_plan("demo", KFW_FL_DEST_SD);
+
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_FS, r->medium);
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_sd_dir(),
+                                             ".kode/appsfiles"));
+}
+
+TEST_CASE("an existing folder with no room for the files fails",
+          "[storage_ao][appfiles][room]")
+{
+    storage_fresh();
+    TEST_ASSERT_TRUE(kdrv_sd_took_write());
+    fake_media_put_fs_path(".kode/appsfiles/demo/a.txt", "a", 1U);
+    fake_media_set_fs_free((uint64_t)FL_OLD - 1U);
+
+    ask_files_plan("demo", KFW_FL_DEST_AUTO);
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT_MESSAGE(KODE_NO_RESOURCES, r->rc,
+        "a folder that is there moved to the card");
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_NONE, r->medium);
+
+    /* No floor for a folder that is there: the charge alone. */
+    fake_media_set_fs_free((uint64_t)FL_OLD);
+    ask_files_plan("demo", KFW_FL_DEST_AUTO);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_files_plan()->rc);
+}
+
+TEST_CASE("a bad project name is denied", "[storage_ao][appfiles]")
+{
+    storage_fresh();
+
+    ask_files_plan("bad/name", KFW_FL_DEST_AUTO);
+
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT(KODE_DENIED, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_NONE, r->medium);
+    TEST_ASSERT_FALSE(r->busy);
+}
+
 /* ---- A folder read during a transfer waits for it ---------------------------
  * The launcher saves its list to the card right after an install, and the
  * console and the launcher ask for folders in that same moment: a read that
