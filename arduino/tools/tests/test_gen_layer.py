@@ -525,6 +525,128 @@ class Body(unittest.TestCase):
         self.assertIn("        return KodeWidget(kode_screen_add_text(text));", lines)
 
 
+# A header with the node's calls, a screen's own, every signal's constant and a widget's.
+NODE_HEADER = briefed("""
+#define KODE_EVENT_NODE_PRESSED  "node_pressed"
+#define KODE_EVENT_NODE_CHANGED  "node_changed"
+#define KODE_EVENT_NODE_SELECTED "node_selected"
+#define KODE_EVENT_SCREEN_SHOWN  "screen_shown"
+#define KODE_EVENT_SCREEN_HIDDEN "screen_hidden"
+bool kode_screen_show(kode_screen_t s);
+bool kode_screen_remove(kode_screen_t s);
+bool kode_node_connect(kode_node_t n, const char *signal, kode_listener_t fn);
+bool kode_node_disconnect(kode_node_t n, const char *signal);
+bool kode_node_remove(kode_node_t n);
+bool kode_node_move(kode_node_t n, float dx, float dy);
+bool kode_widget_set_value(kode_widget_t w, int32_t value);
+bool kode_draw_dot(kode_canvas_t c, uint8_t size);
+""")
+
+
+def node_owners(text=NODE_HEADER):
+    """The layout of a header with node calls, as the layer places them on every class."""
+    with tables(left_out={}, groups={}, defaults={}):
+        return gen_layer.expand(gen_layer.layout(gen_layer.layer_functions(text)))
+
+
+def method_names(owners, owner):
+    """The names of one owner's methods."""
+    return [method.name for method in owners[owner]]
+
+
+class Node(unittest.TestCase):
+    """The node's calls are methods of the handle classes, and a signal is one on<Signal>() method."""
+
+    def refusal(self, text):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as stopped:
+                node_owners(text)
+        return str(stopped.exception.code)
+
+    def test_a_node_is_a_class_and_there_is_no_node_group(self):
+        owners = node_owners()
+        self.assertEqual(gen_layer.HANDLES["kode_node_t"], "KodeNode")
+        self.assertEqual(gen_layer.HANDLES["kode_screen_t"], "KodeScreen")
+        self.assertNotIn("node", owners)
+        self.assertIn("move", method_names(owners, "kode_node_t"))
+
+    def test_a_widget_and_a_canvas_take_every_node_call(self):
+        owners = node_owners()
+        for handle in ("kode_widget_t", "kode_canvas_t"):
+            names = method_names(owners, handle)
+            for name in ("move", "remove", "disconnect", "onPressed", "onChanged", "onSelected"):
+                self.assertIn(name, names, handle)
+            self.assertNotIn("onShown", names)
+            self.assertEqual(len(names), len(set(names)))
+
+    def test_a_screen_takes_only_its_signals_and_disconnect_beside_its_own_calls(self):
+        names = method_names(node_owners(), "kode_screen_t")
+        self.assertEqual(sorted(names), ["disconnect", "onHidden", "onShown", "remove", "show"])
+        remove = [m for m in node_owners()["kode_screen_t"] if m.name == "remove"][0]
+        self.assertEqual(remove.fn.name, "kode_screen_remove")
+
+    def test_there_is_no_connect_method_but_the_signals(self):
+        for methods in node_owners().values():
+            self.assertNotIn("connect", [method.name for method in methods])
+
+    def test_a_signal_method_connects_its_constant(self):
+        owners = node_owners()
+        pressed = [m for m in owners["kode_widget_t"] if m.name == "onPressed"][0]
+        lines = gen_layer.signal_lines(pressed, "kode_widget_t", gen_layer.spellings(owners))
+        self.assertIn("    bool onPressed(kode_listener_t fn) const", lines)
+        self.assertIn("        return kode_node_connect(handle, KODE_EVENT_NODE_PRESSED, fn);", lines)
+        shown = [m for m in owners["kode_screen_t"] if m.name == "onShown"][0]
+        lines = gen_layer.signal_lines(shown, "kode_screen_t", gen_layer.spellings(owners))
+        self.assertIn("        return kode_node_connect(handle, KODE_EVENT_SCREEN_SHOWN, fn);", lines)
+
+    def test_a_node_method_the_table_does_not_give_a_class_is_not_there(self):
+        owners = node_owners()
+        for name in ("move", "setPosition", "onPressed", "onChanged", "onSelected"):
+            self.assertNotIn(name, method_names(owners, "kode_screen_t"))
+
+    def test_a_table_line_that_names_no_node_call(self):
+        with mock.patch.dict(gen_layer.NODE_CALLS, {"kode_screen_t": ("connect", "disconnect", "fly")}):
+            said = self.refusal(NODE_HEADER)
+        self.assertIn("fly", said)
+
+    def test_a_table_line_that_names_no_handle(self):
+        with mock.patch.dict(gen_layer.NODE_CALLS, {"kode_nothing_t": None}):
+            said = self.refusal(NODE_HEADER)
+        self.assertIn("kode_nothing_t", said)
+
+    def test_a_signal_with_no_method_stops_the_run(self):
+        said = self.refusal(NODE_HEADER + '\n#define KODE_EVENT_NODE_TOUCHED "node_touched"\n')
+        self.assertIn("KODE_EVENT_NODE_TOUCHED", said)
+        self.assertIn("SIGNALS", said)
+
+    def test_a_signal_line_whose_constant_is_not_in_the_header(self):
+        with mock.patch.object(gen_layer, "SIGNALS", gen_layer.SIGNALS + (("onGone", "KODE_EVENT_NODE_GONE",
+                                                                           ("kode_node_t",)),)):
+            said = self.refusal(NODE_HEADER)
+        self.assertIn("KODE_EVENT_NODE_GONE", said)
+
+    def test_a_signal_line_for_a_class_that_cannot_connect(self):
+        with mock.patch.object(gen_layer, "SIGNALS", gen_layer.SIGNALS[1:] + (
+                ("onPressed", "KODE_EVENT_NODE_PRESSED", ("kode_nothing_t",)),)):
+            said = self.refusal(NODE_HEADER)
+        self.assertIn("kode_nothing_t", said)
+
+    def test_a_clash_between_a_nodes_call_and_a_classs_own_is_refused(self):
+        said = self.refusal(NODE_HEADER + "bool kode_widget_move(kode_widget_t w);\n")
+        self.assertIn("would both be 'move'", said)
+
+    def test_the_real_layer_gives_a_screen_no_position(self):
+        text = (gen_layer.LIBRARY / gen_layer.OUT_HEADER).read_text(encoding="utf-8")
+        screen = text[text.index("\nclass KodeScreen\n"):text.index("\nclass KodeWidget\n")]
+        self.assertIn("bool onShown(kode_listener_t fn) const", screen)
+        self.assertIn("bool onHidden(kode_listener_t fn) const", screen)
+        self.assertIn("bool disconnect(const char *signal) const", screen)
+        for name in ("setPosition", " move(", "setVisible", "onPressed", "bool connect("):
+            self.assertNotIn(name, screen)
+        self.assertNotIn("class Kode_node", text)
+        self.assertNotIn("Kode.node.", gen_layer.all_calls("AllCalls.ino"))
+
+
 class Refused(unittest.TestCase):
     def refusal(self, text):
         with contextlib.redirect_stderr(io.StringIO()):
@@ -1081,8 +1203,11 @@ class Generated(unittest.TestCase):
         methods = METHOD_BRIEF.findall((gen_layer.LIBRARY / gen_layer.OUT_HEADER).read_text(encoding="utf-8"))
         formats = {fn.name for fn in gen_layer.functions(text) if fn.variadic}
         self.assertEqual(len(names), len(set(names)))
+        # A node's call is a method of each class that takes it, and kode_node_connect() one on<Signal>() of each.
+        owners = gen_layer.owners_of_the_sdk()
+        given = [method.fn.name for listed in owners.values() for method in listed]
         for name in set(methods):
-            self.assertEqual(methods.count(name), 3 if name in formats else 1, name)
+            self.assertEqual(methods.count(name), 3 * given.count(name) if name in formats else given.count(name), name)
         self.assertTrue(out)
         self.assertEqual(sorted(set(methods) & set(out)), [])
         self.assertEqual(set(names), set(methods) | set(out))
@@ -1175,9 +1300,9 @@ class Generated(unittest.TestCase):
         self.assertNotIn("Kode.i2c.", sketch)
         self.assertNotIn("Kode.event.wifiConnected(", sketch)
         self.assertIn("Kode.event.wait(", sketch)
-        calls = re.findall(r"^    (?:\(void\))?(?:Kode|screen|widget|canvas)\.", sketch, re.M)
-        fns = gen_layer.functions(text)
-        self.assertEqual(len(calls), len(fns) - len(gen_layer.left_out(fns, text)))
+        calls = re.findall(r"^    (?:\(void\))?(?:Kode|node|screen|widget|canvas)\.", sketch, re.M)
+        owners = gen_layer.owners_of_the_sdk()
+        self.assertEqual(len(calls), sum(len(listed) for listed in owners.values()))
 
     def test_all_calls_sketch_compiles_as_cpp(self):
         with tempfile.TemporaryDirectory() as tmp:

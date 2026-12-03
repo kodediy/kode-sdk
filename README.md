@@ -70,6 +70,7 @@ To start an app of your own, use the [app template](https://github.com/kodediy/k
 | `network` / `mqtt` | ping, HTTP and MQTT over Wi-Fi |
 | `ble_peripheral` | a Bluetooth service of your own |
 | `display_lvgl` | LVGL on the screen |
+| `screens` | two screens kept at once, a button on each that switches to the other |
 
 The Arduino sketches are the examples of the package's library, in `arduino/libraries/Kode/examples/`.
 

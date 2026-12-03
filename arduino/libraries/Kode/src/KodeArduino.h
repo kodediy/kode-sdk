@@ -150,7 +150,6 @@ using KodeListener = kode_listener_t;                     /**< kode_listener_t. 
 using KodeMag = kode_mag_t;                               /**< kode_mag_t. */
 using KodeNetPing = kode_net_ping_t;                      /**< kode_net_ping_t. */
 using KodeNfcRecord = kode_nfc_record_t;                  /**< kode_nfc_record_t. */
-using KodeNode = kode_node_t;                             /**< kode_node_t. */
 using KodeRestPart = kode_rest_part_t;                    /**< kode_rest_part_t. */
 using KodeRestWake = kode_rest_wake_t;                    /**< kode_rest_wake_t. */
 using KodeTag = kode_tag_t;                               /**< kode_tag_t. */
@@ -158,6 +157,231 @@ using KodeTime = kode_time_t;                             /**< kode_time_t. */
 using KodeWifiNetwork = kode_wifi_network_t;              /**< kode_wifi_network_t. */
 
 /* ---- Handles ---- */
+
+/** @brief Any node of a kept screen: the calls of kode.h that take a kode_node_t. */
+class KodeNode
+{
+public:
+    /** @brief None yet. */
+    KodeNode(void) : handle(KODE_ARDUINO_NO_HANDLE)
+    {
+    }
+
+    /** @brief The one kode.h answered, by name: a number is no handle. */
+    explicit KodeNode(kode_node_t from) : handle(from)
+    {
+    }
+
+    /** @brief Whether kode.h made it: false for none yet and for one it could not make. */
+    explicit operator bool(void) const
+    {
+        return KODE_ARDUINO_NO_HANDLE != handle;
+    }
+
+    /**
+     * @brief kode_node_set_visible(): Show or hide a widget.
+     *
+     * A hidden widget takes no room and is not drawn; the screen is laid out
+     * again with the widgets that are seen. It keeps what it says and its
+     * handle, and a hidden button cannot be tapped.
+     *
+     * @param visible true to show it, false to hide it.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", or "a screen has no visibility").
+     */
+    bool setVisible(bool visible) const
+    {
+        return kode_node_set_visible(handle, visible);
+    }
+
+    /**
+     * @brief kode_node_set_layer(): Put a widget in front of or behind the others.
+     *
+     * A higher layer is in front; widgets of one layer stand in the order they
+     * were added. The first layer of every widget is 0. A layer orders the placed
+     * widgets among themselves and the laid-out widgets among themselves: a placed
+     * widget (see node.setPosition()) draws over the laid-out ones.
+     *
+     * @param layer Its layer, any value.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", or "a screen has no layer").
+     */
+    bool setLayer(int32_t layer) const
+    {
+        return kode_node_set_layer(handle, layer);
+    }
+
+    /**
+     * @brief kode_node_remove(): Take a node off its screen for good.
+     *
+     * A widget's handle names nothing afterwards and its place is not used
+     * again on that screen; the other widgets keep theirs. A canvas's or an
+     * image's pixels go with it. Given a screen, this is screen.remove().
+     * It never waits for a frame (see Kode.screen.waitFrame()).
+     *
+     * @return true when it is on its way out; false with Kode.error() saying why
+     *         ("no such widget", "no such screen" or "the screen is on the glass").
+     */
+    bool remove(void) const
+    {
+        return kode_node_remove(handle);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this node sends KODE_EVENT_NODE_PRESSED.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "listener is NULL", "signal is NULL",
+     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
+     *         or "a screen does not send '<signal>'").
+     */
+    bool onPressed(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_NODE_PRESSED, fn);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this node sends KODE_EVENT_NODE_CHANGED.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "listener is NULL", "signal is NULL",
+     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
+     *         or "a screen does not send '<signal>'").
+     */
+    bool onChanged(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_NODE_CHANGED, fn);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this node sends KODE_EVENT_NODE_SELECTED.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "listener is NULL", "signal is NULL",
+     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
+     *         or "a screen does not send '<signal>'").
+     */
+    bool onSelected(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_NODE_SELECTED, fn);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this node sends KODE_EVENT_SCREEN_SHOWN.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "listener is NULL", "signal is NULL",
+     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
+     *         or "a screen does not send '<signal>'").
+     */
+    bool onShown(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_SCREEN_SHOWN, fn);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this node sends KODE_EVENT_SCREEN_HIDDEN.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "listener is NULL", "signal is NULL",
+     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
+     *         or "a screen does not send '<signal>'").
+     */
+    bool onHidden(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_SCREEN_HIDDEN, fn);
+    }
+
+    /**
+     * @brief kode_node_disconnect(): Stop calling the listener connected to @p signal of the node; a call already running finishes.
+     *
+     * @param signal The signal's event name, as connected.
+     * @return true when it was connected; false with Kode.error() saying why
+     *         ("no listener is connected to '<signal>' of this node", or a
+     *         refusal of node.on<Signal>()).
+     */
+    bool disconnect(const char *signal) const
+    {
+        return kode_node_disconnect(handle, signal);
+    }
+
+    /**
+     * @brief kode_node_set_position(): Place a widget by hand.
+     *
+     * The widget leaves the layout and stays where it is put: its top-left
+     * corner at (@p x, @p y) in glass pixels, the glass being 410 by 502. The
+     * others are laid out as if it were not there and it does not count when the
+     * look picks their size. It is drawn at one size, the face a screen with a
+     * canvas or an image gives (see node.setSize()). The position is kept
+     * as a float and drawn rounded to the nearest pixel. A placed widget draws
+     * over the laid-out ones; node.setLayer() orders it among the placed ones.
+     *
+     * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX.
+     * @param y Top edge, likewise.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "a screen has no position",
+     *         "a position is a number" or "a position is within
+     *         KODE_NODE_POSITION_MAX pixels of the corner").
+     */
+    bool setPosition(float x, float y) const
+    {
+        return kode_node_set_position(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move(): Move a placed widget by a distance, so a speed times a step adds up.
+     *
+     * @param dx Pixels to the right; negative to the left.
+     * @param dy Pixels down; negative up.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out" before its first
+     *         node.setPosition(), or the reasons of that call).
+     */
+    bool move(float dx, float dy) const
+    {
+        return kode_node_move(handle, dx, dy);
+    }
+
+    /**
+     * @brief kode_node_get_x(): Where a placed widget stands: its left edge.
+     * @return The x last set, fractions included; 0 with Kode.error() saying why
+     *         when the widget is laid out or is not a widget.
+     */
+    float getX(void) const
+    {
+        return kode_node_get_x(handle);
+    }
+
+    /**
+     * @brief kode_node_get_y(): Where a placed widget stands: its top edge.
+     * @return The y last set, fractions included; 0 with Kode.error() saying why
+     *         when the widget is laid out or is not a widget.
+     */
+    float getY(void) const
+    {
+        return kode_node_get_y(handle);
+    }
+
+    /**
+     * @brief kode_node_set_size(): Give a placed widget a width and a height, in glass pixels, rounded.
+     *
+     * Without a call a placed widget takes the room its content needs.
+     *
+     * @param w Width, 1 to KODE_NODE_POSITION_MAX.
+     * @param h Height, likewise.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out", "no such widget",
+     *         "a screen has no size" or "a size is a number from 1 to
+     *         KODE_NODE_POSITION_MAX").
+     */
+    bool setSize(float w, float h) const
+    {
+        return kode_node_set_size(handle, w, h);
+    }
+
+private:
+    kode_node_t handle; /**< What kode.h knows it by. */
+};
 
 /** @brief A kept screen: the calls of kode.h that take a kode_screen_t. */
 class KodeScreen
@@ -216,6 +440,45 @@ public:
     bool remove(void) const
     {
         return kode_screen_remove(handle);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this screen sends KODE_EVENT_SCREEN_SHOWN.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "listener is NULL", "signal is NULL",
+     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
+     *         or "a screen does not send '<signal>'").
+     */
+    bool onShown(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_SCREEN_SHOWN, fn);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this screen sends KODE_EVENT_SCREEN_HIDDEN.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "listener is NULL", "signal is NULL",
+     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
+     *         or "a screen does not send '<signal>'").
+     */
+    bool onHidden(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_SCREEN_HIDDEN, fn);
+    }
+
+    /**
+     * @brief kode_node_disconnect(): Stop calling the listener connected to @p signal of the node; a call already running finishes.
+     *
+     * @param signal The signal's event name, as connected.
+     * @return true when it was connected; false with Kode.error() saying why
+     *         ("no listener is connected to '<signal>' of this node", or a
+     *         refusal of node.on<Signal>()).
+     */
+    bool disconnect(const char *signal) const
+    {
+        return kode_node_disconnect(handle, signal);
     }
 
 private:
@@ -381,6 +644,181 @@ public:
     bool wasPressed(void) const
     {
         return kode_widget_was_pressed(handle);
+    }
+
+    /**
+     * @brief kode_node_set_visible(): Show or hide a widget.
+     *
+     * A hidden widget takes no room and is not drawn; the screen is laid out
+     * again with the widgets that are seen. It keeps what it says and its
+     * handle, and a hidden button cannot be tapped.
+     *
+     * @param visible true to show it, false to hide it.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", or "a screen has no visibility").
+     */
+    bool setVisible(bool visible) const
+    {
+        return kode_node_set_visible(handle, visible);
+    }
+
+    /**
+     * @brief kode_node_set_layer(): Put a widget in front of or behind the others.
+     *
+     * A higher layer is in front; widgets of one layer stand in the order they
+     * were added. The first layer of every widget is 0. A layer orders the placed
+     * widgets among themselves and the laid-out widgets among themselves: a placed
+     * widget (see node.setPosition()) draws over the laid-out ones.
+     *
+     * @param layer Its layer, any value.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", or "a screen has no layer").
+     */
+    bool setLayer(int32_t layer) const
+    {
+        return kode_node_set_layer(handle, layer);
+    }
+
+    /**
+     * @brief kode_node_remove(): Take a node off its screen for good.
+     *
+     * A widget's handle names nothing afterwards and its place is not used
+     * again on that screen; the other widgets keep theirs. A canvas's or an
+     * image's pixels go with it. Given a screen, this is screen.remove().
+     * It never waits for a frame (see Kode.screen.waitFrame()).
+     *
+     * @return true when it is on its way out; false with Kode.error() saying why
+     *         ("no such widget", "no such screen" or "the screen is on the glass").
+     */
+    bool remove(void) const
+    {
+        return kode_node_remove(handle);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this widget sends KODE_EVENT_NODE_PRESSED.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "listener is NULL", "signal is NULL",
+     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
+     *         or "a screen does not send '<signal>'").
+     */
+    bool onPressed(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_NODE_PRESSED, fn);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this widget sends KODE_EVENT_NODE_CHANGED.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "listener is NULL", "signal is NULL",
+     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
+     *         or "a screen does not send '<signal>'").
+     */
+    bool onChanged(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_NODE_CHANGED, fn);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this widget sends KODE_EVENT_NODE_SELECTED.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "listener is NULL", "signal is NULL",
+     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
+     *         or "a screen does not send '<signal>'").
+     */
+    bool onSelected(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_NODE_SELECTED, fn);
+    }
+
+    /**
+     * @brief kode_node_disconnect(): Stop calling the listener connected to @p signal of the node; a call already running finishes.
+     *
+     * @param signal The signal's event name, as connected.
+     * @return true when it was connected; false with Kode.error() saying why
+     *         ("no listener is connected to '<signal>' of this node", or a
+     *         refusal of node.on<Signal>()).
+     */
+    bool disconnect(const char *signal) const
+    {
+        return kode_node_disconnect(handle, signal);
+    }
+
+    /**
+     * @brief kode_node_set_position(): Place a widget by hand.
+     *
+     * The widget leaves the layout and stays where it is put: its top-left
+     * corner at (@p x, @p y) in glass pixels, the glass being 410 by 502. The
+     * others are laid out as if it were not there and it does not count when the
+     * look picks their size. It is drawn at one size, the face a screen with a
+     * canvas or an image gives (see node.setSize()). The position is kept
+     * as a float and drawn rounded to the nearest pixel. A placed widget draws
+     * over the laid-out ones; node.setLayer() orders it among the placed ones.
+     *
+     * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX.
+     * @param y Top edge, likewise.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "a screen has no position",
+     *         "a position is a number" or "a position is within
+     *         KODE_NODE_POSITION_MAX pixels of the corner").
+     */
+    bool setPosition(float x, float y) const
+    {
+        return kode_node_set_position(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move(): Move a placed widget by a distance, so a speed times a step adds up.
+     *
+     * @param dx Pixels to the right; negative to the left.
+     * @param dy Pixels down; negative up.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out" before its first
+     *         node.setPosition(), or the reasons of that call).
+     */
+    bool move(float dx, float dy) const
+    {
+        return kode_node_move(handle, dx, dy);
+    }
+
+    /**
+     * @brief kode_node_get_x(): Where a placed widget stands: its left edge.
+     * @return The x last set, fractions included; 0 with Kode.error() saying why
+     *         when the widget is laid out or is not a widget.
+     */
+    float getX(void) const
+    {
+        return kode_node_get_x(handle);
+    }
+
+    /**
+     * @brief kode_node_get_y(): Where a placed widget stands: its top edge.
+     * @return The y last set, fractions included; 0 with Kode.error() saying why
+     *         when the widget is laid out or is not a widget.
+     */
+    float getY(void) const
+    {
+        return kode_node_get_y(handle);
+    }
+
+    /**
+     * @brief kode_node_set_size(): Give a placed widget a width and a height, in glass pixels, rounded.
+     *
+     * Without a call a placed widget takes the room its content needs.
+     *
+     * @param w Width, 1 to KODE_NODE_POSITION_MAX.
+     * @param h Height, likewise.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out", "no such widget",
+     *         "a screen has no size" or "a size is a number from 1 to
+     *         KODE_NODE_POSITION_MAX").
+     */
+    bool setSize(float w, float h) const
+    {
+        return kode_node_set_size(handle, w, h);
     }
 
 private:
@@ -573,6 +1011,181 @@ public:
     bool drawPixels(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t *rgb565, size_t stride_px) const
     {
         return kode_draw_pixels(handle, x, y, w, h, rgb565, stride_px);
+    }
+
+    /**
+     * @brief kode_node_set_visible(): Show or hide a widget.
+     *
+     * A hidden widget takes no room and is not drawn; the screen is laid out
+     * again with the widgets that are seen. It keeps what it says and its
+     * handle, and a hidden button cannot be tapped.
+     *
+     * @param visible true to show it, false to hide it.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", or "a screen has no visibility").
+     */
+    bool setVisible(bool visible) const
+    {
+        return kode_node_set_visible(handle, visible);
+    }
+
+    /**
+     * @brief kode_node_set_layer(): Put a widget in front of or behind the others.
+     *
+     * A higher layer is in front; widgets of one layer stand in the order they
+     * were added. The first layer of every widget is 0. A layer orders the placed
+     * widgets among themselves and the laid-out widgets among themselves: a placed
+     * widget (see node.setPosition()) draws over the laid-out ones.
+     *
+     * @param layer Its layer, any value.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", or "a screen has no layer").
+     */
+    bool setLayer(int32_t layer) const
+    {
+        return kode_node_set_layer(handle, layer);
+    }
+
+    /**
+     * @brief kode_node_remove(): Take a node off its screen for good.
+     *
+     * A widget's handle names nothing afterwards and its place is not used
+     * again on that screen; the other widgets keep theirs. A canvas's or an
+     * image's pixels go with it. Given a screen, this is screen.remove().
+     * It never waits for a frame (see Kode.screen.waitFrame()).
+     *
+     * @return true when it is on its way out; false with Kode.error() saying why
+     *         ("no such widget", "no such screen" or "the screen is on the glass").
+     */
+    bool remove(void) const
+    {
+        return kode_node_remove(handle);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this canvas sends KODE_EVENT_NODE_PRESSED.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "listener is NULL", "signal is NULL",
+     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
+     *         or "a screen does not send '<signal>'").
+     */
+    bool onPressed(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_NODE_PRESSED, fn);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this canvas sends KODE_EVENT_NODE_CHANGED.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "listener is NULL", "signal is NULL",
+     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
+     *         or "a screen does not send '<signal>'").
+     */
+    bool onChanged(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_NODE_CHANGED, fn);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this canvas sends KODE_EVENT_NODE_SELECTED.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "listener is NULL", "signal is NULL",
+     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
+     *         or "a screen does not send '<signal>'").
+     */
+    bool onSelected(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_NODE_SELECTED, fn);
+    }
+
+    /**
+     * @brief kode_node_disconnect(): Stop calling the listener connected to @p signal of the node; a call already running finishes.
+     *
+     * @param signal The signal's event name, as connected.
+     * @return true when it was connected; false with Kode.error() saying why
+     *         ("no listener is connected to '<signal>' of this node", or a
+     *         refusal of node.on<Signal>()).
+     */
+    bool disconnect(const char *signal) const
+    {
+        return kode_node_disconnect(handle, signal);
+    }
+
+    /**
+     * @brief kode_node_set_position(): Place a widget by hand.
+     *
+     * The widget leaves the layout and stays where it is put: its top-left
+     * corner at (@p x, @p y) in glass pixels, the glass being 410 by 502. The
+     * others are laid out as if it were not there and it does not count when the
+     * look picks their size. It is drawn at one size, the face a screen with a
+     * canvas or an image gives (see node.setSize()). The position is kept
+     * as a float and drawn rounded to the nearest pixel. A placed widget draws
+     * over the laid-out ones; node.setLayer() orders it among the placed ones.
+     *
+     * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX.
+     * @param y Top edge, likewise.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "a screen has no position",
+     *         "a position is a number" or "a position is within
+     *         KODE_NODE_POSITION_MAX pixels of the corner").
+     */
+    bool setPosition(float x, float y) const
+    {
+        return kode_node_set_position(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move(): Move a placed widget by a distance, so a speed times a step adds up.
+     *
+     * @param dx Pixels to the right; negative to the left.
+     * @param dy Pixels down; negative up.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out" before its first
+     *         node.setPosition(), or the reasons of that call).
+     */
+    bool move(float dx, float dy) const
+    {
+        return kode_node_move(handle, dx, dy);
+    }
+
+    /**
+     * @brief kode_node_get_x(): Where a placed widget stands: its left edge.
+     * @return The x last set, fractions included; 0 with Kode.error() saying why
+     *         when the widget is laid out or is not a widget.
+     */
+    float getX(void) const
+    {
+        return kode_node_get_x(handle);
+    }
+
+    /**
+     * @brief kode_node_get_y(): Where a placed widget stands: its top edge.
+     * @return The y last set, fractions included; 0 with Kode.error() saying why
+     *         when the widget is laid out or is not a widget.
+     */
+    float getY(void) const
+    {
+        return kode_node_get_y(handle);
+    }
+
+    /**
+     * @brief kode_node_set_size(): Give a placed widget a width and a height, in glass pixels, rounded.
+     *
+     * Without a call a placed widget takes the room its content needs.
+     *
+     * @param w Width, 1 to KODE_NODE_POSITION_MAX.
+     * @param h Height, likewise.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out", "no such widget",
+     *         "a screen has no size" or "a size is a number from 1 to
+     *         KODE_NODE_POSITION_MAX").
+     */
+    bool setSize(float w, float h) const
+    {
+        return kode_node_set_size(handle, w, h);
     }
 
 private:
@@ -2855,7 +3468,7 @@ public:
      *         KODE_SCREENS_MAX already or there is no memory for one.
      *         A KodeScreen here, which tests false for 0.
      */
-    KodeScreen make(const char *title) const
+    KodeScreen make(const char *title = nullptr) const
     {
         return KodeScreen(kode_screen_make(title));
     }
@@ -3133,182 +3746,6 @@ public:
     }
 };
 
-/** @brief Kode.node: the kode_node_*() calls. */
-class Kode_node
-{
-public:
-    /**
-     * @brief kode_node_set_visible(): Show or hide a widget.
-     *
-     * A hidden widget takes no room and is not drawn; the screen is laid out
-     * again with the widgets that are seen. It keeps what it says and its
-     * handle, and a hidden button cannot be tapped.
-     *
-     * @param n       A widget of a kept screen.
-     * @param visible true to show it, false to hide it.
-     * @return true when the screen has it on its way; false with Kode.error()
-     *         saying why ("no such widget", or "a screen has no visibility").
-     */
-    bool setVisible(kode_node_t n, bool visible) const
-    {
-        return kode_node_set_visible(n, visible);
-    }
-
-    /**
-     * @brief kode_node_set_layer(): Put a widget in front of or behind the others.
-     *
-     * A higher layer is in front; widgets of one layer stand in the order they
-     * were added. The first layer of every widget is 0. A layer orders the placed
-     * widgets among themselves and the laid-out widgets among themselves: a placed
-     * widget (see Kode.node.setPosition()) draws over the laid-out ones.
-     *
-     * @param n     A widget of a kept screen.
-     * @param layer Its layer, any value.
-     * @return true when the screen has it on its way; false with Kode.error()
-     *         saying why ("no such widget", or "a screen has no layer").
-     */
-    bool setLayer(kode_node_t n, int32_t layer) const
-    {
-        return kode_node_set_layer(n, layer);
-    }
-
-    /**
-     * @brief kode_node_remove(): Take a node off its screen for good.
-     *
-     * A widget's handle names nothing afterwards and its place is not used
-     * again on that screen; the other widgets keep theirs. A canvas's or an
-     * image's pixels go with it. Given a screen, this is screen.remove().
-     * It never waits for a frame (see Kode.screen.waitFrame()).
-     *
-     * @param n A widget of a kept screen, or a kept screen not on the glass.
-     * @return true when it is on its way out; false with Kode.error() saying why
-     *         ("no such widget", "no such screen" or "the screen is on the glass").
-     */
-    bool remove(kode_node_t n) const
-    {
-        return kode_node_remove(n);
-    }
-
-    /**
-     * @brief kode_node_connect(): Call @p fn when the node sends @p signal.
-     *
-     * A signal is one of the node's events: KODE_EVENT_NODE_PRESSED,
-     * KODE_EVENT_NODE_CHANGED and KODE_EVENT_NODE_SELECTED for a widget,
-     * KODE_EVENT_SCREEN_SHOWN and KODE_EVENT_SCREEN_HIDDEN for a screen, the
-     * words in any case. @p fn runs in the listener task, as a kode_listener_t,
-     * after the event's own listeners, with the node in the event's node. A node
-     * holds one listener per signal: connecting another takes its place. The
-     * connection goes with the node, removed or its screen removed, and an event
-     * still queued for it then reaches nobody. A connection takes no place of the
-     * KODE_LISTENERS_MAX.
-     *
-     * @param n      A widget of a kept screen, or a kept screen.
-     * @param signal The signal's event name.
-     * @param fn     The listener.
-     * @return true when connected; false with Kode.error() saying why ("no such
-     *         widget", "no such screen", "listener is NULL", "signal is NULL",
-     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
-     *         or "a screen does not send '<signal>'").
-     */
-    bool connect(kode_node_t n, const char *signal, kode_listener_t fn) const
-    {
-        return kode_node_connect(n, signal, fn);
-    }
-
-    /**
-     * @brief kode_node_disconnect(): Stop calling the listener connected to @p signal of the node; a call already running finishes.
-     *
-     * @param n      A widget of a kept screen, or a kept screen.
-     * @param signal The signal's event name, as connected.
-     * @return true when it was connected; false with Kode.error() saying why
-     *         ("no listener is connected to '<signal>' of this node", or a
-     *         refusal of Kode.node.connect()).
-     */
-    bool disconnect(kode_node_t n, const char *signal) const
-    {
-        return kode_node_disconnect(n, signal);
-    }
-
-    /**
-     * @brief kode_node_set_position(): Place a widget by hand.
-     *
-     * The widget leaves the layout and stays where it is put: its top-left
-     * corner at (@p x, @p y) in glass pixels, the glass being 410 by 502. The
-     * others are laid out as if it were not there and it does not count when the
-     * look picks their size. It is drawn at one size, the face a screen with a
-     * canvas or an image gives (see Kode.node.setSize()). The position is kept
-     * as a float and drawn rounded to the nearest pixel. A placed widget draws
-     * over the laid-out ones; Kode.node.setLayer() orders it among the placed ones.
-     *
-     * @param n A widget of a kept screen.
-     * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX.
-     * @param y Top edge, likewise.
-     * @return true when the screen has it on its way; false with Kode.error()
-     *         saying why ("no such widget", "a screen has no position",
-     *         "a position is a number" or "a position is within
-     *         KODE_NODE_POSITION_MAX pixels of the corner").
-     */
-    bool setPosition(kode_node_t n, float x, float y) const
-    {
-        return kode_node_set_position(n, x, y);
-    }
-
-    /**
-     * @brief kode_node_move(): Move a placed widget by a distance, so a speed times a step adds up.
-     *
-     * @param n  A placed widget.
-     * @param dx Pixels to the right; negative to the left.
-     * @param dy Pixels down; negative up.
-     * @return true when the screen has it on its way; false with Kode.error()
-     *         saying why ("this widget is laid out" before its first
-     *         Kode.node.setPosition(), or the reasons of that call).
-     */
-    bool move(kode_node_t n, float dx, float dy) const
-    {
-        return kode_node_move(n, dx, dy);
-    }
-
-    /**
-     * @brief kode_node_get_x(): Where a placed widget stands: its left edge.
-     * @param n A placed widget.
-     * @return The x last set, fractions included; 0 with Kode.error() saying why
-     *         when the widget is laid out or is not a widget.
-     */
-    float getX(kode_node_t n) const
-    {
-        return kode_node_get_x(n);
-    }
-
-    /**
-     * @brief kode_node_get_y(): Where a placed widget stands: its top edge.
-     * @param n A placed widget.
-     * @return The y last set, fractions included; 0 with Kode.error() saying why
-     *         when the widget is laid out or is not a widget.
-     */
-    float getY(kode_node_t n) const
-    {
-        return kode_node_get_y(n);
-    }
-
-    /**
-     * @brief kode_node_set_size(): Give a placed widget a width and a height, in glass pixels, rounded.
-     *
-     * Without a call a placed widget takes the room its content needs.
-     *
-     * @param n A placed widget.
-     * @param w Width, 1 to KODE_NODE_POSITION_MAX.
-     * @param h Height, likewise.
-     * @return true when the screen has it on its way; false with Kode.error()
-     *         saying why ("this widget is laid out", "no such widget",
-     *         "a screen has no size" or "a size is a number from 1 to
-     *         KODE_NODE_POSITION_MAX").
-     */
-    bool setSize(kode_node_t n, float w, float h) const
-    {
-        return kode_node_set_size(n, w, h);
-    }
-};
-
 /** @brief Kode.jpeg: the kode_jpeg_*() calls. */
 class Kode_jpeg
 {
@@ -3392,7 +3829,6 @@ public:
     Kode_display display; /**< The kode_display_*() calls. */
     Kode_touch touch;     /**< The kode_touch_*() calls. */
     Kode_screen screen;   /**< The kode_screen_*() calls. */
-    Kode_node node;       /**< The kode_node_*() calls. */
     Kode_jpeg jpeg;       /**< The kode_jpeg_*() calls. */
 
     /**

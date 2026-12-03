@@ -121,9 +121,13 @@ move	KEYWORD2
 mqtt	KEYWORD2
 net	KEYWORD2
 nfc	KEYWORD2
-node	KEYWORD2
 notify	KEYWORD2
 off	KEYWORD2
+onChanged	KEYWORD2
+onHidden	KEYWORD2
+onPressed	KEYWORD2
+onSelected	KEYWORD2
+onShown	KEYWORD2
 pairOpen	KEYWORD2
 ping	KEYWORD2
 play	KEYWORD2
