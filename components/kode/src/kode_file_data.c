@@ -28,6 +28,11 @@ bool kode_file_data_on(void)
     return false;
 }
 
+const char *kode_file_data_words(void)
+{
+    return "sd/ or flash/";
+}
+
 bool kode_file_data_root(char *out, uint32_t cap)
 {
     (void)out;
@@ -160,6 +165,11 @@ bool kode_file_data_on(void)
     return true;
 }
 
+const char *kode_file_data_words(void)
+{
+    return "sd/, flash/ or " KODE_FILE_DATA_NAME "/";
+}
+
 bool kode_file_data_root(char *out, uint32_t cap)
 {
     bool ok = khal_once_try(&kode_file_data_once, &data_look);
@@ -242,7 +252,7 @@ bool kode_file_data_is_root(const char *vol)
     char folder[APPDATA_FOLDER_MAX];
     bool is = false;
 
-    if ( KHAL_ONCE_DONE == atomic_load(&kode_file_data_once.state) )
+    if ( khal_once_done(&kode_file_data_once) )
     {
         AppDataMedium m = atomic_load(&s_medium);
 
@@ -250,8 +260,10 @@ bool kode_file_data_is_root(const char *vol)
         {
             m = APPDATA_MEDIUM_FS;
         }
-        is = app_folder_path(folder, sizeof(folder), m, APP_TREE_FILES, s_project)
-             && (strcmp(folder, vol) == 0);
+        if ( app_folder_path(folder, sizeof(folder), m, APP_TREE_FILES, s_project) )
+        {
+            is = (strcmp(folder, vol) == 0);
+        }
     }
     return is;
 }

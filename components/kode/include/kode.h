@@ -543,7 +543,7 @@ bool kode_led_toggle(void);
  * yet, a read finds nothing and makes nothing, and the first write makes the
  * folder on the card when the card took a test write as it was mounted and
  * has room, else on the internal memory. A folder on both is the internal
- * memory's. Where the folder is, is looked up once a run. "data" itself is
+ * memory's. The folder's place is looked up once a run. "data" itself is
  * neither deleted nor renamed. A path on data
  * takes at most 39 characters (KODE_FILE_DATA_PATH_MAX bytes with its NUL),
  * where one on sd or flash takes 90. kodeOS itself has no data folder.

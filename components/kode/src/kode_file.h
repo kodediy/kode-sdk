@@ -158,6 +158,9 @@ const char *kode_file_why(kode_status_t rc);
 /** @brief What the user types for the app's own folder. */
 #define KODE_FILE_DATA_NAME "data"
 
+/** @brief What data is, in the errors that name it: the app's folder, not a volume. */
+#define KODE_FILE_DATA_WHAT "the app's folder"
+
 /** @brief The lookup's one-shot; external so a host case can clear it. */
 extern khal_once_t kode_file_data_once;
 
@@ -169,6 +172,12 @@ extern khal_once_t kode_file_data_make_once;
  * @return true in an app; false in kodeOS, where "data" is a bad path.
  */
 bool kode_file_data_on(void);
+
+/**
+ * @brief The words that end a bad path's error: the first words a path takes.
+ * @return "sd/, flash/ or data/" in an app; "sd/ or flash/" in kodeOS.
+ */
+const char *kode_file_data_words(void);
 
 /**
  * @brief The volume path of the app's files folder.

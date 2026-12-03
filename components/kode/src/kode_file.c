@@ -126,14 +126,7 @@ static const char *path_shown(const char *user)
 /** @brief Keep @p user in the task's error as a path that is not one. */
 static void path_bad(const char *user)
 {
-    if ( kode_file_data_on() )
-    {
-        kode_err_set("bad path '%s': start with sd/, flash/ or data/", path_shown(user));
-    }
-    else
-    {
-        kode_err_set("bad path '%s': start with sd/ or flash/", path_shown(user));
-    }
+    kode_err_set("bad path '%s': start with %s", path_shown(user), kode_file_data_words());
 }
 
 /** @brief Keep @p user in the task's error as a path with a bad part. */
@@ -1625,7 +1618,14 @@ static bool space_run(const char *user, uint64_t *total, uint64_t *free_bytes)
 
     if ( ok && !is_volume_root(vol) )
     {
-        kode_err_set("'%s' is a path, not a volume: sd or flash", user);
+        if ( kode_file_data_is_root(vol) )
+        {
+            kode_err_set("'%s' is %s, not a volume: sd or flash", user, KODE_FILE_DATA_WHAT);
+        }
+        else
+        {
+            kode_err_set("'%s' is a path, not a volume: sd or flash", user);
+        }
         ok = false;
     }
     if ( ok && ((NULL == total) || (NULL == free_bytes)) )
@@ -1827,16 +1827,31 @@ const kode_file_list_t *kode_file_list_from(const char *folder, uint32_t skip)
     return list_call("kode_file_list_from", folder, skip);
 }
 
-/** @brief Whether @p vol is a volume itself, "/sdcard" or "/storage", or the app's files folder. */
-static bool is_volume(const char *vol)
+/**
+ * @brief Refuse @p vol when it is a volume itself or the app's files folder,
+ *        neither of which is deleted, renamed or moved.
+ * @param user The path as typed, for the error text.
+ * @param vol  Its volume path.
+ * @param verb What would be done to it: "deleted", "renamed" or "moved".
+ * @return true with the error set when it is refused; false for anything else.
+ */
+static bool root_refused(const char *user, const char *vol, const char *verb)
 {
-    bool is = (strcmp(vol, KODE_FILE_SD_ROOT) == 0) || (strcmp(vol, KODE_FILE_FLASH_ROOT) == 0);
+    bool refused = true;
 
-    if ( !is )
+    if ( is_volume_root(vol) )
     {
-        is = kode_file_data_is_root(vol);
+        kode_err_set("%s: a volume cannot be %s", user, verb);
     }
-    return is;
+    else if ( kode_file_data_is_root(vol) )
+    {
+        kode_err_set("%s: %s cannot be %s", user, KODE_FILE_DATA_WHAT, verb);
+    }
+    else
+    {
+        refused = false;
+    }
+    return refused;
 }
 
 /** @brief One delete. */
@@ -1872,9 +1887,9 @@ bool kode_file_delete(const char *path)
         {
             /* The error is set. */
         }
-        else if ( is_volume(vol) )
+        else if ( root_refused(path, vol, "deleted") )
         {
-            kode_err_set("%s: a volume cannot be deleted", path);
+            /* The error is set. */
         }
         else if ( vol_stat(path, vol, &st) )
         {
@@ -2131,9 +2146,9 @@ bool kode_file_rename(const char *path, const char *new_name)
         {
             /* The error is set. */
         }
-        else if ( is_volume(vol) )
+        else if ( root_refused(path, vol, "renamed") )
         {
-            kode_err_set("%s: a volume cannot be renamed", path);
+            /* The error is set. */
         }
         else if ( !name_ok(new_name) )
         {
@@ -2270,9 +2285,9 @@ bool kode_file_move(const char *from, const char *to)
         {
             /* The error is set. */
         }
-        else if ( is_volume(vf) )
+        else if ( root_refused(from, vf, "moved") )
         {
-            kode_err_set("%s: a volume cannot be moved", from);
+            /* The error is set. */
         }
         else if ( source_there(from, vf, &st) )
         {

@@ -4231,15 +4231,25 @@ TEST_CASE("the folder is looked up once for two tasks", "[kode_file]")
     data_end();
 }
 
-TEST_CASE("data itself is neither deleted nor renamed", "[kode_file]")
+/** @brief What a space call on data would have counted. */
+static uint64_t s_data_total;
+
+/** @brief What a space call on data would have found free. */
+static uint64_t s_data_free;
+
+TEST_CASE("data itself is neither deleted, renamed, moved nor counted as a volume", "[kode_file]")
 {
     data_fresh(TEST_DATA_PROJECT);
     data_put(true, TEST_DATA_PROJECT, "seed.txt", "s");
     TEST_ASSERT_TRUE(kode_file_delete("data/seed.txt"));
     TEST_ASSERT_FALSE(kode_file_delete("data"));
-    TEST_ASSERT_EQUAL_STRING("data: a volume cannot be deleted", kode_error());
+    TEST_ASSERT_EQUAL_STRING("data: the app's folder cannot be deleted", kode_error());
     TEST_ASSERT_FALSE(kode_file_rename("data/", "other"));
-    TEST_ASSERT_EQUAL_STRING("data/: a volume cannot be renamed", kode_error());
+    TEST_ASSERT_EQUAL_STRING("data/: the app's folder cannot be renamed", kode_error());
+    TEST_ASSERT_FALSE(kode_file_move("data", "sd/other"));
+    TEST_ASSERT_EQUAL_STRING("data: the app's folder cannot be moved", kode_error());
+    TEST_ASSERT_FALSE(kode_file_space("data", &s_data_total, &s_data_free));
+    TEST_ASSERT_EQUAL_STRING("'data' is the app's folder, not a volume: sd or flash", kode_error());
     TEST_ASSERT_TRUE(kode_file_exists("data"));
     data_end();
 }
