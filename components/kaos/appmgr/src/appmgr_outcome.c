@@ -121,11 +121,13 @@ static void inst_line(char *buf, size_t cap, uint8_t kind,
     /* The `dst=` word of each kind. */
     static const char * const KIND_WORD[APPMGR_INST_KINDS] = { "app", "os" };
     /* The `why=` word of each cause; none is `-`. */
-    static const char * const WHY_WORD[APPMGR_WHY_COUNT] = {
+    static const char * const WHY_WORD[] = {
         "-", "missing", "cut", "corrupt", "write", "no_room", "wrong_board",
         "busy", "keep", "cancelled", "stalled", "reset", "switch", "unconfirmed",
         "crashed", "other", "files_room", "files_write", "files_damaged",
     };
+    _Static_assert((sizeof(WHY_WORD) / sizeof(WHY_WORD[0])) == (size_t)APPMGR_WHY_COUNT,
+                   "one why= word for each cause");
     char name[CONSOLE_QUOTED_MAX(APPMGR_INST_NAME_MAX)];
     char ver[CONSOLE_QUOTED_MAX(APPMGR_INST_VER_MAX)];
     uint8_t state = r->state;
