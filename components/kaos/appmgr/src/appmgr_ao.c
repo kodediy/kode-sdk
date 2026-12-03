@@ -215,7 +215,8 @@ _Static_assert(UINT8_MAX > APPMGR_FILES_PLAN_TRIES,
 /* The files themselves are written once the image is in and verified, before
  * the directory is committed (AppMgr_putting). */
 #define APPMGR_FILES_PUT_TICKS   KQP_TICKS_PER_MS(KODE_APPFILES_PUT_MS) /**< The longest the put's answer is waited for, in ticks. */
-#define APPMGR_PUT_PHRASE_MAX    128U   /**< Bytes of the log's phrase for a put that ended the install. */
+#define APPMGR_PUT_PHRASE_WORDS  80U    /**< Bytes of that phrase's own words and its two numbers, beside the two names. */
+#define APPMGR_PUT_PHRASE_MAX    (KDRV_SLOT_PROJECT_MAX + KFW_FL_NAME_BYTES + APPMGR_PUT_PHRASE_WORDS) /**< Bytes of the log's phrase for a put that ended the install: the project and the file it stopped at, whole. */
 #define APPMGR_TAG_NONE          (0U) /**< No question about the files: never handed out as a tag. */
 #define APPMGR_MISNAMED_SAID     "the package's files are named for another app" /**< The refusal of such a package, said once. */
 #define APPMGR_CUT_SAID          "the package's image ends before its descriptor" /**< The refusal of a package with files whose image is cut, said once. */
