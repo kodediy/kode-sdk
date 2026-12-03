@@ -5669,8 +5669,8 @@ static void appdata_rm_answer(QActive *who, const char *project,
 
 /**
  * @brief Begin the removal of the delete's next files folder: the internal
- *        partition's, then the card's, each when its medium is mounted and
- *        the folder is there.
+ *        partition's, mounted here when nothing has yet, as a put mounts it,
+ *        then the card's when it is mounted, each when the folder is there.
  *
  * @param me The AO, with the delete's fields set; f_medium is the medium
  *           looked at last, APPDATA_MEDIUM_NONE before the first.
@@ -5683,7 +5683,7 @@ static bool appfiles_rm_next(Storage * const me)
     if ( APPDATA_MEDIUM_NONE == me->f_medium )
     {
         me->f_medium = APPDATA_MEDIUM_FS;
-        begun = kdrv_storage_mounted(KDRV_MEDIUM_FS)
+        begun = (kdrv_storage_mount(KDRV_MEDIUM_FS) != NULL)
              && appfiles_rm_start(&me->fr, APPDATA_MEDIUM_FS, me->f_project);
     }
     if ( (!begun) && (APPDATA_MEDIUM_FS == me->f_medium) )
@@ -5732,7 +5732,7 @@ static void appdata_rm_begin(Storage * const me, AppDataReqEvt const * const req
 {
     kode_status_t const rc = appdata_rm(me, req->project);
 
-    if ( (!req->files) || (KODE_DENIED == rc) || (NULL == req->who) )
+    if ( (!req->files) || (KODE_DENIED == rc) )
     {
         appdata_rm_answer(req->who, req->project, rc);
         return;

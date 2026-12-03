@@ -1257,8 +1257,9 @@ _Static_assert((KODE_LEAVE_LOG_MS + KODE_LEAVE_NET_MS + KODE_LEAVE_RADIO_MS)
  *         it), the last pass and one more. What the app wrote past that
  *         stays, and the log says so. */
 #define KODE_APPFILES_RM_PASSES_MAX  130U
-/** @brief What one pass of that removal is allowed on average, in ms: the
- *         10 ms pace, a listing and up to eight deletes. */
+/** @brief What one pass of that removal is taken to cost on average, in ms:
+ *         an estimate, not a measured value, of the 10 ms pace, a listing of
+ *         one directory and up to eight unlinks. */
 #define KODE_APPFILES_RM_PASS_MS     100U
 /** @brief The longest the removal of one files folder takes, in ms: every
  *         pass at its average. */

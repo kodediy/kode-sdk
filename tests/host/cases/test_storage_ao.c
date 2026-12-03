@@ -5914,18 +5914,22 @@ TEST_CASE("a folder deeper than the removal goes ends and says what stayed",
 TEST_CASE("a folder past the passes a removal makes ends and says what stayed",
           "[storage_ao][appfiles][appdata]")
 {
+    char said[48];
+
     storage_fresh();
     fr_put_subs(FR_PAST_CAP);
     fake_klog_reset();
 
     ask_folders_rm("demo");
     const AppDataRmRspEvt * const r = take_folders_rm();
+    (void)snprintf(said, sizeof(said), "did not empty in %u passes",
+                   (unsigned)KODE_APPFILES_RM_PASSES_MAX);
 
     TEST_ASSERT_EQUAL_UINT8(KODE_IO_ERROR, r->status);
     TEST_ASSERT_TRUE(fr_there(false, "demo", ""));
     TEST_ASSERT_TRUE_MESSAGE(fr_entries() < (int)(2U * FR_PAST_CAP),
                              "the removal took nothing");
-    TEST_ASSERT_TRUE_MESSAGE(log_says("did not empty in 130 passes"),
+    TEST_ASSERT_TRUE_MESSAGE(log_says(said),
                              "the log does not say the removal stopped");
 }
 

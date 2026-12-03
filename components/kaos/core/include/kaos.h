@@ -4269,7 +4269,10 @@ kode_status_t appdata_rm_request(const char *project, QActive *who);
  * the folder. The one answer, an AppDataRmRspEvt naming @p project, comes
  * once both trees are done; it may take KODE_APPFILES_RM_MS for each files
  * folder. A request that writes or deletes waits behind it as behind any
- * transfer.
+ * transfer. What a removal cut short leaves (too deep, past its passes, or a
+ * file that would not go) stays until an erase of the app by name
+ * (storage_app_wipe_request()) or the factory reset
+ * (storage_apps_clear_request()) takes it.
  *
  * @param project The app's project name, as the binary declares it.
  * @param who     Where APPDATA_RM_RSP_SIG is posted. Never NULL.
