@@ -2905,6 +2905,60 @@ public:
     }
 };
 
+/** @brief Kode.node: the kode_node_*() calls. */
+class Kode_node
+{
+public:
+    /**
+     * @brief kode_node_set_visible(): Show or hide a widget.
+     *
+     * A hidden widget takes no room and is not drawn; the screen is laid out
+     * again with the widgets that are seen. It keeps what it says and its
+     * handle, and a hidden button cannot be tapped.
+     *
+     * @param n       A widget of a kept screen.
+     * @param visible true to show it, false to hide it.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", or "a screen has no visibility").
+     */
+    bool setVisible(kode_node_t n, bool visible) const
+    {
+        return kode_node_set_visible(n, visible);
+    }
+
+    /**
+     * @brief kode_node_set_layer(): Put a widget in front of or behind the others.
+     *
+     * A higher layer is in front; widgets of one layer stand in the order they
+     * were added. The first layer of every widget is 0.
+     *
+     * @param n     A widget of a kept screen.
+     * @param layer Its layer, any value.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", or "a screen has no layer").
+     */
+    bool setLayer(kode_node_t n, int32_t layer) const
+    {
+        return kode_node_set_layer(n, layer);
+    }
+
+    /**
+     * @brief kode_node_remove(): Take a node off its screen for good.
+     *
+     * A widget's handle names nothing afterwards and its place is not used
+     * again on that screen; the other widgets keep theirs. A canvas's or an
+     * image's pixels go with it. Given a screen, this is screen.remove().
+     *
+     * @param n A widget of a kept screen, or a kept screen not on the glass.
+     * @return true when it is on its way out; false with Kode.error() saying why
+     *         ("no such widget", "no such screen" or "the screen is on the glass").
+     */
+    bool remove(kode_node_t n) const
+    {
+        return kode_node_remove(n);
+    }
+};
+
 /** @brief Kode.jpeg: the kode_jpeg_*() calls. */
 class Kode_jpeg
 {
@@ -2988,6 +3042,7 @@ public:
     Kode_display display; /**< The kode_display_*() calls. */
     Kode_touch touch;     /**< The kode_touch_*() calls. */
     Kode_screen screen;   /**< The kode_screen_*() calls. */
+    Kode_node node;       /**< The kode_node_*() calls. */
     Kode_jpeg jpeg;       /**< The kode_jpeg_*() calls. */
 
     /**

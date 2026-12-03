@@ -266,6 +266,45 @@ kode_look_mode_t kode_look_mode(uint32_t count, bool pixels)
     return mode;
 }
 
+kode_look_mode_t kode_look_mode_of(const uint8_t *flags, uint32_t count)
+{
+    uint32_t seen   = 0U;
+    bool     pixels = false;
+
+    for ( uint32_t i = 0U; i < count; i++ )
+    {
+        if ( 0U == (flags[i] & (KODE_LOOK_WIDGET_HIDDEN | KODE_LOOK_WIDGET_GONE)) )
+        {
+            seen++;
+            pixels = pixels || (0U != (flags[i] & KODE_LOOK_WIDGET_PIXELS));
+        }
+    }
+    return kode_look_mode(seen, pixels);
+}
+
+uint32_t kode_look_order(const int32_t *layer, const uint8_t *flags, uint32_t count, uint8_t *order)
+{
+    uint32_t n = 0U;
+
+    for ( uint32_t i = 0U; i < count; i++ )
+    {
+        if ( 0U == (flags[i] & (KODE_LOOK_WIDGET_HIDDEN | KODE_LOOK_WIDGET_GONE)) )
+        {
+            /* Insertion: after every place whose layer is not above this one. */
+            uint32_t at = n;
+
+            while ( (0U < at) && (layer[order[at - 1U]] > layer[i]) )
+            {
+                order[at] = order[at - 1U];
+                at--;
+            }
+            order[at] = (uint8_t)i;
+            n++;
+        }
+    }
+    return n;
+}
+
 void kode_look_read(const char *text, kode_look_text_t *out)
 {
     out->shape      = KODE_LOOK_SENTENCE;

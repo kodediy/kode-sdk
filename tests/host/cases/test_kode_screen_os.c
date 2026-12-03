@@ -36,6 +36,10 @@
 #define kode_screen_image_add          kode_screen_image_add_os
 #define kode_widget_text_done          kode_widget_text_done_os
 #define kode_screen_compass            kode_screen_compass_os
+#define kode_node_post                 kode_node_post_os
+#define kode_node_set_visible          kode_node_set_visible_os
+#define kode_node_set_layer            kode_node_set_layer_os
+#define kode_node_remove               kode_node_remove_os
 #include "kode_standard_ao.c"
 #include "kode_widget.c"
 
@@ -79,5 +83,11 @@ TEST_CASE("the kodeOS image refuses the screen", "[kode_screen]")
     TEST_ASSERT_FALSE(kode_screen_show_os(1U));
     TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
     TEST_ASSERT_FALSE(kode_screen_remove_os(1U));
+    TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_visible_os(1U, false));
+    TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_layer_os(1U, 0));
+    TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
+    TEST_ASSERT_FALSE(kode_node_remove_os(1U));
     TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
 }

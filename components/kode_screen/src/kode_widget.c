@@ -37,6 +37,7 @@ _Static_assert(KODE_BUTTON_LABEL_MAX <= KODE_SCREEN_TEXT_MAX,
 #define KIND_BUTTON 2U  /**< A button.          */
 #define KIND_CANVAS 3U  /**< A canvas.          */
 #define KIND_IMAGE  4U  /**< An image.          */
+#define KIND_GONE   5U  /**< Removed: the place stays, no handle names it. */
 
 /** @brief People waiting at once for a text to be drawn; each has a semaphore of its own. */
 #define TEXT_SLOTS 4U
@@ -1253,7 +1254,8 @@ static kept_t *widget_find(kode_widget_t p, uint32_t *slot, uint32_t *place)
     {
         k = s_kept[n];
     }
-    if ( (NULL == k) || (pgen != k->gen) || (1U > at) || (at > k->count) )
+    if ( (NULL == k) || (pgen != k->gen) || (1U > at) || (at > k->count)
+         || ((uint8_t)KIND_GONE == k->kind[at - 1U]) )
     {
         kode_err_set("no such widget");
         k = NULL;
@@ -1456,4 +1458,93 @@ bool kode_widget_was_pressed(kode_widget_t w)
         khal_mutex_unlock(s_screen_lock);
     }
     return pressed;
+}
+
+/**
+ * @brief Say that a screen has no such property.
+ * @param prop KODE_NODE_PROP_*.
+ */
+static void root_refuse(uint32_t prop)
+{
+    if ( KODE_NODE_PROP_LAYER == prop )
+    {
+        kode_err_set("a screen has no layer");
+    }
+    else
+    {
+        kode_err_set("a screen has no visibility");
+    }
+}
+
+bool kode_node_post(kode_node_t n, uint32_t prop, int32_t a, int32_t b)
+{
+    uint32_t slot  = KODE_SLOT_NONE;
+    uint32_t place = 0U;
+    bool     ok    = false;
+
+    khal_mutex_lock(s_screen_lock);
+    if ( kode_node_split(n, NULL, NULL, &place) && (KODE_NODE_PLACE_ROOT == place) )
+    {
+        root_refuse(prop);
+    }
+    else
+    {
+        kept_t *const k = widget_find(n, &slot, &place);
+
+        if ( NULL != k )
+        {
+            send_t s = { KODE_SCREEN_OP_NODE, slot, place - 1U, { (int32_t)prop, a, b, 0 }, "", NULL };
+
+            ok = screen_send(&s);
+            if ( ok && (KODE_NODE_PROP_REMOVE == prop) )
+            {
+                k->kind[place - 1U] = (uint8_t)KIND_GONE;
+                (void)memset(k->label[place - 1U], 0, sizeof(k->label[place - 1U]));
+            }
+        }
+    }
+    khal_mutex_unlock(s_screen_lock);
+    return ok;
+}
+
+bool kode_node_set_visible(kode_node_t n, bool visible)
+{
+    bool ok = screen_enter("kode_node_set_visible");
+
+    if ( ok )
+    {
+        ok = kode_node_post(n, KODE_NODE_PROP_VISIBLE, (int32_t)visible, 0);
+    }
+    return ok;
+}
+
+bool kode_node_set_layer(kode_node_t n, int32_t layer)
+{
+    bool ok = screen_enter("kode_node_set_layer");
+
+    if ( ok )
+    {
+        ok = kode_node_post(n, KODE_NODE_PROP_LAYER, layer, 0);
+    }
+    return ok;
+}
+
+bool kode_node_remove(kode_node_t n)
+{
+    uint32_t place = 0U;
+    bool     ok    = screen_enter("kode_node_remove");
+
+    if ( ok && kode_node_split(n, NULL, NULL, &place) && (KODE_NODE_PLACE_ROOT == place) )
+    {
+        ok = kode_screen_remove(n);
+    }
+    else if ( ok )
+    {
+        ok = kode_node_post(n, KODE_NODE_PROP_REMOVE, 0, 0);
+    }
+    else
+    {
+        /* screen_enter() said why */
+    }
+    return ok;
 }

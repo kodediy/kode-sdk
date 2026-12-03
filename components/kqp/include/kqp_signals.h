@@ -7763,6 +7763,15 @@ typedef struct {
 #define KODE_SCREEN_OP_REMOVE 13U /**< Let the screen at @c slot go, with its objects and
                                    *   pixels; it is not the one on the glass.          */
 
+#define KODE_SCREEN_OP_NODE   14U /**< A property of the node at @c widget (its place, from 0):
+                                   *   @c num[0] is the KODE_NODE_PROP_*, @c num[1] and
+                                   *   @c num[2] its values.                            */
+
+/** @brief Which property a KODE_SCREEN_OP_NODE changes. */
+#define KODE_NODE_PROP_VISIBLE 1U /**< @c num[1] is 1 to show the node, 0 to hide it.  */
+#define KODE_NODE_PROP_LAYER   2U /**< @c num[1] is the layer: higher is in front.     */
+#define KODE_NODE_PROP_REMOVE  3U /**< Take the node off its screen for good.          */
+
 /**
  * @brief One change to the standard layer's screen (KODE_SCREEN_REQ_SIG).
  *

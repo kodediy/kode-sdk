@@ -540,4 +540,27 @@ bool kode_canvasbuf_take_dirty(kode_canvasbuf_t *b);
  */
 void kode_canvasbuf_retire(uint32_t slot, uint32_t gen);
 
+/**
+ * @brief Free the canvas or image at @p place of screen @p slot, @p gen, once its object is deleted.
+ * @param slot  The kept screen's slot.
+ * @param gen   The screen's generation.
+ * @param place The widget's place on the screen, from 0.
+ */
+void kode_canvasbuf_retire_one(uint32_t slot, uint32_t gen, uint32_t place);
+
+/**
+ * @brief Change a property of a node of a kept screen: the one request every property rides on.
+ *
+ * Checks the handle, posts KODE_SCREEN_OP_NODE with @p prop and the values,
+ * and keeps what the app's side must know (a removed widget's handle goes
+ * stale).
+ *
+ * @param n    The node: a widget. A screen has none of these properties.
+ * @param prop KODE_NODE_PROP_*.
+ * @param a    The property's first value.
+ * @param b    Its second value.
+ * @return true when the screen has it on its way; false with kode_error() saying why.
+ */
+bool kode_node_post(kode_node_t n, uint32_t prop, int32_t a, int32_t b);
+
 #endif /* KODE_SCREEN_PRIV_H_ */

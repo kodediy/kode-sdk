@@ -25,6 +25,7 @@
 #include "kode_entry.h"
 #include "kaos.h"
 #include "kdrv_qmc5883p.h"
+#include "kode_look.h"
 #include "kode_screen_priv.h"
 #include "kode_standard_ao.h"
 #include "kode_sys.h"
@@ -3420,4 +3421,164 @@ TEST_CASE("a finger resting on a button while another screen is shown taps nothi
     TEST_ASSERT_TRUE(seen_wait(1U));
     screen_drop(a);
     screen_drop(b);
+}
+
+/* ---- Nodes: visible, layer, remove -------------------------------------------- */
+
+/** @brief The property and value of the last node request the fake was handed. */
+#define NODE_PROP (s_last.num[0])
+
+TEST_CASE("a hidden widget leaves the look's count, a shown one comes back", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+    const kode_widget_t a = kode_screen_add_text("a");
+    const kode_widget_t b = kode_screen_add_text("b");
+    const kode_widget_t c = kode_screen_add_text("c");
+    const kode_widget_t d = kode_screen_add_text("d");
+
+    TEST_ASSERT_TRUE(seen_wait(5U));
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, a + c + d);
+    TEST_ASSERT_TRUE(kode_node_set_visible(b, false));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_NODE, s_last.op);
+    TEST_ASSERT_EQUAL_INT32(KODE_NODE_PROP_VISIBLE, NODE_PROP);
+    TEST_ASSERT_EQUAL_UINT32(1U, s_last.widget);
+    TEST_ASSERT_EQUAL_INT32(0, s_last.num[1]);
+
+    /* Four widgets are rows; three are big lines. */
+    const uint8_t flags[4] = { 0U, KODE_LOOK_WIDGET_HIDDEN, 0U, 0U };
+    const uint8_t shown[4] = { 0U, 0U, 0U, 0U };
+
+    TEST_ASSERT_EQUAL_INT(KODE_LOOK_MANY, kode_look_mode_of(shown, 4U));
+    TEST_ASSERT_EQUAL_INT(KODE_LOOK_FEW, kode_look_mode_of(flags, 4U));
+    TEST_ASSERT_TRUE(kode_node_set_visible(b, true));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_INT32(1, s_last.num[1]);
+    screen_drop(s);
+}
+
+TEST_CASE("the look counts neither hidden nor removed widgets, and pixels only when seen", "[kode_screen]")
+{
+    const uint8_t gone[3]   = { KODE_LOOK_WIDGET_GONE, KODE_LOOK_WIDGET_HIDDEN, 0U };
+    const uint8_t pixels[2] = { KODE_LOOK_WIDGET_PIXELS, 0U };
+    const uint8_t seen[2]   = { KODE_LOOK_WIDGET_PIXELS | KODE_LOOK_WIDGET_HIDDEN, 0U };
+
+    TEST_ASSERT_EQUAL_INT(KODE_LOOK_ONE, kode_look_mode_of(gone, 3U));
+    TEST_ASSERT_EQUAL_INT(KODE_LOOK_PLAIN, kode_look_mode_of(pixels, 2U));
+    TEST_ASSERT_EQUAL_INT(KODE_LOOK_ONE, kode_look_mode_of(seen, 2U));
+    TEST_ASSERT_EQUAL_INT(KODE_LOOK_ONE, kode_look_mode_of(gone, 0U));
+}
+
+TEST_CASE("the layout order is by layer, then by place, without the hidden and the removed", "[kode_screen]")
+{
+    const int32_t layer[5] = { 5, 0, 5, -1, 0 };
+    const uint8_t flags[5] = { 0U, 0U, 0U, 0U, KODE_LOOK_WIDGET_HIDDEN };
+    uint8_t       order[5] = { 9U, 9U, 9U, 9U, 9U };
+
+    TEST_ASSERT_EQUAL_UINT32(4U, kode_look_order(layer, flags, 5U, order));
+    TEST_ASSERT_EQUAL_UINT8(3U, order[0]);
+    TEST_ASSERT_EQUAL_UINT8(1U, order[1]);
+    TEST_ASSERT_EQUAL_UINT8(0U, order[2]);
+    TEST_ASSERT_EQUAL_UINT8(2U, order[3]);
+}
+
+TEST_CASE("a layer is posted as a node request", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+    const kode_widget_t a = kode_screen_add_text("a");
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_TRUE(kode_node_set_layer(a, -7));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_NODE, s_last.op);
+    TEST_ASSERT_EQUAL_INT32(KODE_NODE_PROP_LAYER, NODE_PROP);
+    TEST_ASSERT_EQUAL_INT32(-7, s_last.num[1]);
+    TEST_ASSERT_EQUAL_UINT32(slot_of(s), s_last.slot);
+    screen_drop(s);
+}
+
+TEST_CASE("a removed widget's handle is stale, the others keep theirs, its place is not reused", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+    const kode_widget_t a = kode_screen_add_text("a");
+    const kode_widget_t b = kode_screen_add_button("go");
+    const kode_widget_t c = kode_screen_add_text("c");
+
+    TEST_ASSERT_TRUE(seen_wait(4U));
+    TEST_ASSERT_TRUE(kode_node_remove(b));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_INT32(KODE_NODE_PROP_REMOVE, NODE_PROP);
+    TEST_ASSERT_EQUAL_UINT32(1U, s_last.widget);
+
+    TEST_ASSERT_FALSE(kode_widget_set_text(b, "x"));
+    TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_visible(b, false));
+    TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_layer(b, 1));
+    TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
+    TEST_ASSERT_FALSE(kode_node_remove(b));
+    TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
+    TEST_ASSERT_FALSE(kode_widget_was_pressed(b));
+    TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
+
+    TEST_ASSERT_TRUE(kode_widget_set_text(a, "still"));
+    TEST_ASSERT_TRUE(kode_widget_set_text(c, "here"));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+
+    /* The place is not reused: the next widget stands after the last one. */
+    const kode_widget_t d = kode_screen_add_text("d");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_NOT_EQUAL_UINT32(b, d);
+    TEST_ASSERT_EQUAL_UINT32(3U, s_last.widget);
+
+    /* The button's name is free again. */
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_button("go"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(s);
+}
+
+TEST_CASE("a node call on a screen, a foreign or a null handle is refused", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_text("a"));
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_FALSE(kode_node_set_layer(s, 1));
+    TEST_ASSERT_EQUAL_STRING("a screen has no layer", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_visible(s, false));
+    TEST_ASSERT_EQUAL_STRING("a screen has no visibility", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_layer(0U, 1));
+    TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_visible(kode_node_make(slot_of(s), 0x3FFFFEU, 1U), true));
+    TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_layer(kode_node_make(slot_of(s), 0x3FFFFFU, 40U), 1));
+    TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+    screen_drop(s);
+}
+
+TEST_CASE("kode_node_remove() of a screen removes it, and refuses the one on the glass", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_screen_show(s));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_FALSE(kode_node_remove(s));
+    TEST_ASSERT_EQUAL_STRING("the screen is on the glass", kode_error());
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_node_remove(s));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_REMOVE, s_last.op);
+    TEST_ASSERT_FALSE(kode_node_remove(s));
+    TEST_ASSERT_EQUAL_STRING("no such screen", kode_error());
 }

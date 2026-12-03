@@ -142,6 +142,8 @@ typedef struct {
     char      text[KODE_WIDGETS_MAX][KODE_SCREEN_TEXT_MAX];   /**< Each widget's text: a line, a number or a label. */
     char      unit[KODE_WIDGETS_MAX][KODE_VALUE_UNIT_MAX];    /**< A value's unit.              */
     uint32_t  color[KODE_WIDGETS_MAX];                        /**< Each widget's colour, 0xRRGGBB, or WIDGET_COLOR_KIT. */
+    uint8_t   flag[KODE_WIDGETS_MAX];                         /**< KODE_LOOK_WIDGET_* of each: hidden, removed, pixels. */
+    int32_t   layer[KODE_WIDGETS_MAX];                        /**< Each widget's layer; higher is in front. */
     press_t   press[KODE_WIDGETS_MAX];                       /**< Each button's press.         */
     kode_canvasbuf_t *buf[KODE_WIDGETS_MAX];                  /**< A canvas's or an image's pixels, from its request until its screen is left. */
     kode_look_mode_t  mode;                                  /**< How big the widgets on the glass are drawn. */
@@ -989,13 +991,34 @@ static lv_obj_t *page_create(lv_obj_t *parent, const char *title, kode_look_mode
  */
 static kode_look_mode_t screen_mode(const screen_t *s)
 {
-    bool pixels = false;
+    return kode_look_mode_of(s->flag, s->count);
+}
+
+/**
+ * @brief Whether widget @p i is on the page: kept, not hidden, not removed.
+ * @param s The screen.
+ * @param i The widget's place.
+ * @return true when it is.
+ */
+static bool widget_live(const screen_t *s, uint32_t i)
+{
+    return (i < s->count) && (0U == (s->flag[i] & (KODE_LOOK_WIDGET_HIDDEN | KODE_LOOK_WIDGET_GONE)));
+}
+
+/**
+ * @brief Whether the widgets that are seen stand in some order other than the one they were made in.
+ * @param s The screen.
+ * @return true when a seen widget has a layer other than 0.
+ */
+static bool layers_apart(const screen_t *s)
+{
+    bool apart = false;
 
     for ( uint32_t i = 0U; i < s->count; i++ )
     {
-        pixels = pixels || ((uint8_t)WIDGET_CANVAS == s->kind[i]) || ((uint8_t)WIDGET_IMAGE == s->kind[i]);
+        apart = apart || (widget_live(s, i) && (0 != s->layer[i]));
     }
-    return kode_look_mode(s->count, pixels);
+    return apart;
 }
 
 /**
@@ -1017,9 +1040,12 @@ static void screen_build(screen_t *s)
     (void)memset(s->widget, 0, sizeof(s->widget));
     (void)memset(s->unit_obj, 0, sizeof(s->unit_obj));
     s->root = page_create(s->scr, s->title, s->mode, &s->body);
-    for ( uint32_t i = 0U; i < s->count; i++ )
+    uint8_t        order[KODE_WIDGETS_MAX];
+    const uint32_t n = kode_look_order(s->layer, s->flag, s->count, order);
+
+    for ( uint32_t k = 0U; k < n; k++ )
     {
-        widget_create(s, i);
+        widget_create(s, order[k]);
     }
     body_center(s->body);
     lv_obj_set_hidden(s->root, NULL != s_glass->compass.root);
@@ -1033,7 +1059,7 @@ static void screen_build(screen_t *s)
  */
 static void widget_added(screen_t *s, uint32_t i)
 {
-    if ( screen_mode(s) != s->mode )
+    if ( (screen_mode(s) != s->mode) || layers_apart(s) )
     {
         screen_build(s);
     }
@@ -1054,14 +1080,22 @@ static void widget_changed(screen_t *s, uint32_t i)
 {
     bool same = true;
 
-    if ( ((uint8_t)WIDGET_TEXT == s->kind[i]) && (KODE_LOOK_ONE == s->mode) )
+    if ( !widget_live(s, i) )
+    {
+        /* off the page: it says what it now holds when it is back on it */
+    }
+    else if ( ((uint8_t)WIDGET_TEXT == s->kind[i]) && (KODE_LOOK_ONE == s->mode) )
     {
         kode_look_text_t t;
 
         text_look(s, i, &t);
         same = (t.shape == s->shape);
     }
-    if ( same )
+    if ( !widget_live(s, i) )
+    {
+        /* nothing to show */
+    }
+    else if ( same )
     {
         widget_say(s, i);
         body_center(s->body);
@@ -1170,6 +1204,8 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
         }
         s->kind[i]  = kind;
         s->color[i] = WIDGET_COLOR_KIT;
+        s->flag[i]  = 0U;
+        s->layer[i] = 0;
         s->count++;
         if ( NULL != s->body )
         {
@@ -1201,6 +1237,8 @@ static void canvas_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
         }
         s->kind[i]  = kind;
         s->color[i] = WIDGET_COLOR_KIT;
+        s->flag[i]  = KODE_LOOK_WIDGET_PIXELS;
+        s->layer[i] = 0;
         s->widget[i] = NULL;
         s->count++;
         if ( NULL != s->body )
@@ -1726,6 +1764,63 @@ static void screen_remove(glass_t *g, uint32_t slot)
 }
 
 /**
+ * @brief Apply a KODE_SCREEN_OP_NODE: hide or show a widget, set its layer, or remove it.
+ *
+ * The page is laid out again from what is kept, so what is seen counts for
+ * the look and the layers are in front of one another. A removed widget's
+ * object goes with the page, then its pixels.
+ *
+ * @param s The kept screen.
+ * @param r The request: the widget's place in widget, KODE_NODE_PROP_* in num[0], the value in num[1].
+ */
+static void node_request(screen_t *s, KodeScreenReqEvt const *r)
+{
+    const uint32_t i       = r->widget;
+    const uint32_t prop    = (uint32_t)r->num[0];
+    bool           applied = true;
+
+    if ( (i >= s->count) || (0U != (s->flag[i] & KODE_LOOK_WIDGET_GONE)) )
+    {
+        KLOG_W(TAG, "no widget %" PRIu32 " for property %" PRIu32 "; dropped", i, prop);
+        applied = false;
+    }
+    else if ( KODE_NODE_PROP_VISIBLE == prop )
+    {
+        if ( 0 != r->num[1] )
+        {
+            s->flag[i] &= (uint8_t)~KODE_LOOK_WIDGET_HIDDEN;
+        }
+        else
+        {
+            s->flag[i] |= KODE_LOOK_WIDGET_HIDDEN;
+        }
+    }
+    else if ( KODE_NODE_PROP_LAYER == prop )
+    {
+        s->layer[i] = r->num[1];
+    }
+    else if ( KODE_NODE_PROP_REMOVE == prop )
+    {
+        s->flag[i] |= KODE_LOOK_WIDGET_GONE;
+    }
+    else
+    {
+        KLOG_W(TAG, "unknown node property %" PRIu32 "; dropped", prop);
+        applied = false;
+    }
+    if ( applied && (NULL != s->body) )
+    {
+        screen_build(s);
+    }
+    if ( applied && (KODE_NODE_PROP_REMOVE == prop) && (NULL != s->buf[i]) )
+    {
+        /* Its object went with the page: the pixels can go. */
+        s->buf[i] = NULL;
+        kode_canvasbuf_retire_one(s->slot, s->gen, i);
+    }
+}
+
+/**
  * @brief Apply one request about a widget to its kept screen, and to its page once that is built.
  * @param s The kept screen at the request's slot; NULL for none.
  * @param r The request.
@@ -1769,7 +1864,8 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
                 break;
             }
             case KODE_SCREEN_OP_SET: {
-                if ( (i < s->count) && (((uint8_t)WIDGET_TEXT == s->kind[i])
+                if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE))
+                    && (((uint8_t)WIDGET_TEXT == s->kind[i])
                                        || ((uint8_t)WIDGET_VALUE == s->kind[i])) )
                 {
                     (void)memcpy(s->text[i], r->text, sizeof(s->text[i]));
@@ -1786,11 +1882,11 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
                 break;
             }
             case KODE_SCREEN_OP_COLOR: {
-                if ( (i < s->count) && ((uint8_t)WIDGET_CANVAS != s->kind[i])
-                    && ((uint8_t)WIDGET_IMAGE != s->kind[i]) )
+                if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE))
+                    && ((uint8_t)WIDGET_CANVAS != s->kind[i]) && ((uint8_t)WIDGET_IMAGE != s->kind[i]) )
                 {
                     s->color[i] = (uint32_t)r->num[0] & KODE_TEXT_RGB_MASK;
-                    if ( NULL != s->body )
+                    if ( (NULL != s->body) && widget_live(s, i) )
                     {
                         widget_paint(s, i);
                         widget_say(s, i);
@@ -1800,6 +1896,10 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
                 {
                     KLOG_W(TAG, "no widget %" PRIu32 " to paint; dropped", i);
                 }
+                break;
+            }
+            case KODE_SCREEN_OP_NODE: {
+                node_request(s, r);
                 break;
             }
             default: {

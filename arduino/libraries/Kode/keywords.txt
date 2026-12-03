@@ -112,6 +112,7 @@ move	KEYWORD2
 mqtt	KEYWORD2
 net	KEYWORD2
 nfc	KEYWORD2
+node	KEYWORD2
 notify	KEYWORD2
 off	KEYWORD2
 pairOpen	KEYWORD2
@@ -165,12 +166,14 @@ setBrightness	KEYWORD2
 setChargeCurrent	KEYWORD2
 setCharging	KEYWORD2
 setColor	KEYWORD2
+setLayer	KEYWORD2
 setManufacturerData	KEYWORD2
 setMaxCurrent	KEYWORD2
 setName	KEYWORD2
 setRgb	KEYWORD2
 setText	KEYWORD2
 setValue	KEYWORD2
+setVisible	KEYWORD2
 setting	KEYWORD2
 show	KEYWORD2
 sleep	KEYWORD2

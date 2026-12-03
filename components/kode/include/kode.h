@@ -3054,6 +3054,46 @@ bool kode_screen_show(kode_screen_t s);
 bool kode_screen_remove(kode_screen_t s);
 
 /**
+ * @brief Show or hide a widget.
+ *
+ * A hidden widget takes no room and is not drawn; the screen is laid out
+ * again with the widgets that are seen. It keeps what it says and its
+ * handle, and a hidden button cannot be tapped.
+ *
+ * @param n       A widget of a kept screen.
+ * @param visible true to show it, false to hide it.
+ * @return true when the screen has it on its way; false with kode_error()
+ *         saying why ("no such widget", or "a screen has no visibility").
+ */
+bool kode_node_set_visible(kode_node_t n, bool visible);
+
+/**
+ * @brief Put a widget in front of or behind the others.
+ *
+ * A higher layer is in front; widgets of one layer stand in the order they
+ * were added. The first layer of every widget is 0.
+ *
+ * @param n     A widget of a kept screen.
+ * @param layer Its layer, any value.
+ * @return true when the screen has it on its way; false with kode_error()
+ *         saying why ("no such widget", or "a screen has no layer").
+ */
+bool kode_node_set_layer(kode_node_t n, int32_t layer);
+
+/**
+ * @brief Take a node off its screen for good.
+ *
+ * A widget's handle names nothing afterwards and its place is not used
+ * again on that screen; the other widgets keep theirs. A canvas's or an
+ * image's pixels go with it. Given a screen, this is kode_screen_remove().
+ *
+ * @param n A widget of a kept screen, or a kept screen not on the glass.
+ * @return true when it is on its way out; false with kode_error() saying why
+ *         ("no such widget", "no such screen" or "the screen is on the glass").
+ */
+bool kode_node_remove(kode_node_t n);
+
+/**
  * @brief Add a line of text under the last widget of the screen being built; a long one wraps.
  *
  * A number that stands by itself in the text is drawn in yellow; digits a

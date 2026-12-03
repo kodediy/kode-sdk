@@ -728,7 +728,16 @@ bool kode_canvasbuf_take_dirty(kode_canvasbuf_t *b)
     return atomic_exchange(&b->dirty, false);
 }
 
-void kode_canvasbuf_retire(uint32_t slot, uint32_t gen)
+/** @brief Retire every canvas of the screen, not one of its places (retire_where()). */
+#define RETIRE_ALL KODE_WIDGET_PLACE_MASK
+
+/**
+ * @brief Take the canvases of screen @p slot, @p gen out of the list, and free them.
+ * @param slot  The kept screen's slot.
+ * @param gen   Its generation.
+ * @param place The canvas's place, from 1; RETIRE_ALL for every one of the screen.
+ */
+static void retire_where(uint32_t slot, uint32_t gen, uint32_t place)
 {
     kode_canvasbuf_t *dead = NULL;
 
@@ -741,9 +750,11 @@ void kode_canvasbuf_retire(uint32_t slot, uint32_t gen)
             kode_canvasbuf_t *const b     = *link;
             uint32_t                bslot = KODE_SLOT_NONE;
             uint32_t                bgen  = 0U;
+            uint32_t                bat   = 0U;
 
-            (void)kode_node_split(b->handle, &bslot, &bgen, NULL);
-            if ( (bslot == slot) && (bgen == (gen & KODE_WIDGET_GEN_MASK)) )
+            (void)kode_node_split(b->handle, &bslot, &bgen, &bat);
+            if ( (bslot == slot) && (bgen == (gen & KODE_WIDGET_GEN_MASK))
+                 && ((RETIRE_ALL == place) || (bat == place)) )
             {
                 *link   = b->next;
                 b->next = dead;
@@ -764,6 +775,16 @@ void kode_canvasbuf_retire(uint32_t slot, uint32_t gen)
         canvas_free(dead);
         dead = next;
     }
+}
+
+void kode_canvasbuf_retire(uint32_t slot, uint32_t gen)
+{
+    retire_where(slot, gen, RETIRE_ALL);
+}
+
+void kode_canvasbuf_retire_one(uint32_t slot, uint32_t gen, uint32_t place)
+{
+    retire_where(slot, gen, place + 1U);
 }
 
 /* ---- The draw calls ------------------------------------------------------------------ */

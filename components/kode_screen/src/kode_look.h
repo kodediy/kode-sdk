@@ -72,6 +72,41 @@ typedef struct {
  */
 kode_look_mode_t kode_look_mode(uint32_t count, bool pixels);
 
+/** @brief A widget's flag: it is hidden; it takes no room and is not drawn. */
+#define KODE_LOOK_WIDGET_HIDDEN 0x01U
+
+/** @brief A widget's flag: it is removed; its place is kept and never used again. */
+#define KODE_LOOK_WIDGET_GONE 0x02U
+
+/** @brief A widget's flag: it is a canvas or an image. */
+#define KODE_LOOK_WIDGET_PIXELS 0x04U
+
+/**
+ * @brief How big a screen's widgets are drawn, counting only the ones that are seen.
+ *
+ * A hidden or removed widget is not counted, and a canvas or an image that is
+ * not seen does not make the screen plain.
+ *
+ * @param flags KODE_LOOK_WIDGET_* of each widget, by place.
+ * @param count Widgets on the screen, removed ones included.
+ * @return The mode.
+ */
+kode_look_mode_t kode_look_mode_of(const uint8_t *flags, uint32_t count);
+
+/**
+ * @brief The places of the widgets that are seen, in the order the page lays them.
+ *
+ * Lower layers first, so a higher layer is in front; equal layers keep the
+ * order the widgets were made in. A hidden or removed widget is left out.
+ *
+ * @param layer Each widget's layer, by place.
+ * @param flags KODE_LOOK_WIDGET_* of each widget, by place.
+ * @param count Widgets on the screen, removed ones included.
+ * @param order Out: room for @p count places; the first returned hold the order.
+ * @return How many places @p order holds.
+ */
+uint32_t kode_look_order(const int32_t *layer, const uint8_t *flags, uint32_t count, uint8_t *order);
+
 /**
  * @brief Read a text that stands alone on its screen.
  *
