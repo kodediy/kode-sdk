@@ -4444,18 +4444,28 @@ typedef struct {
  * card that took the write check (kdrv_sd_took_write()) and has room, else to
  * the internal partition when it keeps KODE_APPDATA_FREE_MIN_BYTES free
  * besides, else nowhere; KFW_FL_DEST_SD and KFW_FL_DEST_FS weigh that medium
- * alone, and the card alone is any card mounted.
+ * alone, and the card alone only when it took the write check too.
  *
- * The charge is a bound taken without the table of files: the files'
- * @p files_len bytes and (cluster - 1) for each of the @p count files, down to
- * a whole cluster, which is no less than each file rounded up to the volume's
- * cluster (kdrv_storage_cluster_bytes()); one cluster for each file, the most
- * subfolders there can be; and one cluster more for a new folder. A file is
- * written under a temporary name that replaces the old one, so a file adds no
- * more than its own clusters to what is there: the temporary is not charged
- * again.
+ * The charge is a bound taken without the table of files, c being the
+ * volume's cluster (kdrv_storage_cluster_bytes()):
+ * - the files: (@p files_len + @p count x (c - 1)) down to a whole cluster,
+ *   which is no less than each file rounded up to c;
+ * - @p count x c, the most subfolders there can be;
+ * - the folder's directory past its first cluster: KFW_FL_FILES_MAX + 1
+ *   entries (the files and subfolders, and one temporary) of the longest name
+ *   with its ".tmp" (one short entry and a long-name entry per 13
+ *   characters), and the two dot entries, 32 bytes each, rounded up to c,
+ *   less c;
+ * - for a new folder: its first cluster, one cluster for each of
+ *   `/.kode` and `/.kode/appsfiles` that is missing, and one for the entry
+ *   the first folder made adds to the folder above it.
+ * A file is written under a temporary name that replaces the old one, so a
+ * file adds no more than its own clusters to what is there: the temporary is
+ * not charged again. The sum is held at UINT32_MAX.
  *
- * Always answered with an AppFilesPlanRspEvt: KODE_OK and the medium;
+ * A NULL @p project or @p who, or a @p project of KDRV_SLOT_PROJECT_MAX
+ * characters or more, is refused here with KODE_DENIED and nothing posted.
+ * Otherwise always answered with an AppFilesPlanRspEvt: KODE_OK and the medium;
  * KODE_DENIED for a bad name, length, count or destination, or busy
  * (AppFilesPlanRspEvt.busy); KODE_ERROR when the internal partition will not
  * mount; KODE_NO_RESOURCES when the files fit nowhere asked.
@@ -4466,8 +4476,9 @@ typedef struct {
  * @param dest      Where the block asks its files to go.
  * @param who       Where APPFILES_PLAN_RSP_SIG is posted. Never NULL.
  * @return KODE_OK when the request is posted and an answer is owed;
- *         KODE_NO_RESOURCES when the event pool is dry: nothing was posted and
- *         no answer will come.
+ *         KODE_DENIED for a bad argument and KODE_NO_RESOURCES when the event
+ *         pool or AO_Storage's queue is full: nothing was posted and no
+ *         answer will come.
  */
 kode_status_t appfiles_plan_request(const char *project, uint32_t files_len,
                                     uint8_t count, kfw_fl_dest_t dest,

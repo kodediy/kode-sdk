@@ -85,6 +85,24 @@ _Static_assert((sizeof(APPDATA_TMP_SUFFIX) - 1U) == KFW_FL_TMP_LEN,
 /* A path it allows is one the driver takes. */
 _Static_assert(KFW_FL_PATH_MAX <= KODE_PATH_MAX,
                "KFW_FL_PATH_MAX does not exceed KODE_PATH_MAX");
+
+/* ---- What a files folder's directories take ----------------------------------
+ * A FAT directory is a file of 32-byte entries: a name takes one short entry
+ * and one long-name entry for each 13 characters of it. */
+#define APPFILES_SLOT_BYTES  32U  /**< Bytes of one directory entry.                       */
+#define APPFILES_LFN_CHARS   13U  /**< Characters one long-name entry holds.               */
+#define APPFILES_DOT_SLOTS   2U   /**< The "." and ".." entries a folder starts with.       */
+#define APPFILES_ANCESTORS   2U   /**< Folders between a root and a files folder: .kode and appsfiles. */
+/** @brief Entries the longest name in a files folder takes, its temporary
+ *         suffix included: its long-name entries and its short one. */
+#define APPFILES_NAME_SLOTS  (((KFW_FL_NAME_MAX + KFW_FL_TMP_LEN + (APPFILES_LFN_CHARS - 1U)) \
+                               / APPFILES_LFN_CHARS) + 1U)
+/** @brief Bytes of a files folder's own directory at most: an entry for each
+ *         file or subfolder and one temporary beside them, each of the
+ *         longest name, and the dot entries. */
+#define APPFILES_DIR_BYTES   ((((KFW_FL_FILES_MAX + 1U) * APPFILES_NAME_SLOTS) \
+                               + APPFILES_DOT_SLOTS) * APPFILES_SLOT_BYTES)
+
 /** @brief Bytes of a file on the card read back at a time, when a put there is
  *         checked before the folder inside is taken away. */
 #define APPDATA_CHECK_CHUNK 4096U
@@ -1435,7 +1453,15 @@ kode_status_t appfiles_plan_request(const char *project, uint32_t files_len,
                                     uint8_t count, kfw_fl_dest_t dest,
                                     QActive *who)
 {
-    AppFilesPlanEvt *e = Q_NEW_X(AppFilesPlanEvt, 0U, APPFILES_PLAN_REQ_SIG);
+    AppFilesPlanEvt *e;
+
+    if ( (NULL == project) || (NULL == who)
+        || (NULL == memchr(project, (int)'\0', KDRV_SLOT_PROJECT_MAX)) )
+    {
+        /* Not cut into a name that may be another app's. */
+        return KODE_DENIED;
+    }
+    e = Q_NEW_X(AppFilesPlanEvt, 0U, APPFILES_PLAN_REQ_SIG);
     if ( NULL == e )
     {
         KLOG_E(TAG, "out of events; where the files of '%s' go is not asked",
@@ -4002,41 +4028,76 @@ static AppLoad appdata_load(uint32_t json_len, uint32_t icon_len)
 }
 
 /**
- * @brief The bytes a load's files take on a volume, the folder's own cluster
- *        left out.
+ * @brief The bytes a load takes on a volume, the folder's own first cluster
+ *        and the folders above it left out.
  *
  * A data folder: app.json and the icon, each rounded up to the cluster. A
  * files folder, whose files are not each known here: the files' bytes and
  * (cluster - 1) for each file, down to a whole cluster, which is no less than
- * every file rounded up on its own; and one cluster for each file, the most
- * subfolders there can be. Held at UINT32_MAX, which no volume has free.
+ * every file rounded up on its own; one cluster for each file, the most
+ * subfolders there can be; and the clusters past its first that the folder's
+ * own directory may grow to, APPFILES_DIR_BYTES rounded up.
  *
  * @param load    The load.
  * @param cluster The volume's allocation unit, not 0.
  * @return The bytes the load takes.
  */
-static uint32_t app_load_need(const AppLoad *load, uint32_t cluster)
+static uint64_t app_load_need(const AppLoad *load, uint32_t cluster)
 {
-    uint64_t need = 0U;
+    uint64_t const c    = (uint64_t)cluster;
+    uint64_t       need = 0U;
 
     if ( APP_TREE_FILES == load->tree )
     {
-        uint64_t const c = (uint64_t)cluster;
         uint64_t const n = (uint64_t)load->more;
 
         need = (((uint64_t)load->len + (n * (c - 1U))) / c) * c;
         need += n * c;
+        need += ((((uint64_t)APPFILES_DIR_BYTES + (c - 1U)) / c) * c) - c;
     }
     else
     {
         need = (uint64_t)appdata_clusters(load->len, cluster)
              + (uint64_t)appdata_clusters(load->more, cluster);
     }
-    if ( (uint64_t)UINT32_MAX < need )
+    return need;
+}
+
+/**
+ * @brief The clusters a new files folder makes above itself: one for each
+ *        folder of the tree that is missing, found by stat, and one for the
+ *        entry the first folder made adds to the folder above it. Nothing is
+ *        made.
+ *
+ * @param folder The files folder's path.
+ * @param c      The volume's allocation unit.
+ * @return The bytes they take.
+ */
+static uint64_t app_files_made(const char *folder, uint64_t c)
+{
+    char     dir[APPDATA_FOLDER_MAX];
+    uint64_t made = c;
+    bool     up   = true;
+
+    (void)snprintf(dir, sizeof(dir), "%s", folder);
+    for ( uint8_t i = 0U; (APPFILES_ANCESTORS > i) && up; ++i )
     {
-        need = (uint64_t)UINT32_MAX;
+        char * const cut = strrchr(dir, '/');
+        kdrv_stat_t  st;
+
+        up = false;
+        if ( (NULL != cut) && (cut != dir) )
+        {
+            *cut = '\0';
+            if ( !((kdrv_storage_stat(dir, &st) == KODE_OK) && st.exists) )
+            {
+                /* Missing: made, and the one above may be missing too. */
+                made += c;
+                up    = true;
+            }
+        }
     }
-    return (uint32_t)need;
+    return made;
 }
 
 /**
@@ -4053,8 +4114,9 @@ static uint32_t app_load_need(const AppLoad *load, uint32_t cluster)
  * says it has less free than the charge. A volume that cannot say lets the
  * write decide.
  *
- * A files folder is charged the same way, its files as app_load_need()
- * bounds them.
+ * A files folder is charged the same way, its files and its directory as
+ * app_load_need() bounds them; a new one is charged besides the folders of
+ * the tree it makes above itself (app_files_made()).
  *
  * @param medium   The medium: the internal partition or the card, mounted.
  * @param folder   The folder's path on it.
@@ -4069,6 +4131,7 @@ static bool appdata_room(AppDataMedium medium, const char *folder,
     kdrv_stat_t    st;
     uint64_t       total   = 0U;
     uint64_t       freeb   = 0U;
+    uint64_t       need    = 0U;
     uint32_t       cluster = kdrv_storage_cluster_bytes(km);
     bool           room    = true;
 
@@ -4077,23 +4140,25 @@ static bool appdata_room(AppDataMedium medium, const char *folder,
         cluster = KODE_APPDATA_CLUSTER_BYTES;
     }
     r->there = (kdrv_storage_stat(folder, &st) == KODE_OK) && st.exists;
-    r->need  = app_load_need(load, cluster);
+    need     = app_load_need(load, cluster);
     r->keep  = 0U;
     if ( !r->there )
     {
-        if ( (UINT32_MAX - cluster) < r->need )
+        need += (uint64_t)cluster;
+        if ( APP_TREE_FILES == load->tree )
         {
-            r->need = UINT32_MAX;
-        }
-        else
-        {
-            r->need += cluster;
+            need += app_files_made(folder, (uint64_t)cluster);
         }
         if ( APPDATA_MEDIUM_FS == medium )
         {
             r->keep = KODE_APPDATA_FREE_MIN_BYTES;
         }
     }
+    if ( (uint64_t)UINT32_MAX < need )
+    {
+        need = (uint64_t)UINT32_MAX;   /* no volume has that free */
+    }
+    r->need  = (uint32_t)need;
     r->avail = 0U;
     if ( kdrv_storage_usage(km, &total, &freeb) == KODE_OK )
     {
@@ -4266,8 +4331,9 @@ static void card_full_words(char *why, size_t cap, uint64_t avail,
  * it goes inside, and @p why says why not the card. When the internal
  * partition has no room either and a card is mounted that has not proved it
  * takes a write but has room, a data folder goes there. A files folder's
- * KFW_FL_DEST_SD weighs the card alone, any card mounted, and its
- * KFW_FL_DEST_FS the internal partition alone.
+ * KFW_FL_DEST_SD weighs the card alone, and only a card that took a write
+ * at mount: a failed write on a card that did not spoils the session's
+ * reads. Its KFW_FL_DEST_FS weighs the internal partition alone.
  *
  * @param project   The app's project name.
  * @param load      What the put brings, and where it asks to go.
@@ -4350,13 +4416,13 @@ static bool appdata_plan(const char *project, const AppLoad *load,
         }
         appdata_room_words(why, cap, APPDATA_MEDIUM_FS, &plan->weight);
     }
-    if ( (spill || !fs_ok) && (!weighed)
+    if ( spill && (!weighed)
         && kdrv_storage_mounted(KDRV_MEDIUM_SD)
         && app_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_SD,
                            load->tree, project) )
     {
-        /* A card that has not proved it takes a write: for a data folder
-         * that has no room inside, or for files asked onto the card alone. */
+        /* A card that has not proved it takes a write, for a data folder
+         * that has no room inside. */
         weighed = true;
         if ( appdata_room(APPDATA_MEDIUM_SD, folder, load, &card) )
         {
@@ -4364,10 +4430,6 @@ static bool appdata_plan(const char *project, const AppLoad *load,
             plan->weight = card;
             plan->spill  = true;
             return true;
-        }
-        if ( !fs_ok )
-        {
-            card_full_words(why, cap, card.avail, (uint64_t)card.need);
         }
     }
     if ( weighed && fs_ok )

@@ -4781,11 +4781,23 @@ TEST_CASE("appdata_rm removes a folder that is only on the card",
  * that took a write and has room, else inside with the floor left free. The
  * charge on the fake volumes' 4096-byte cluster for 10000 bytes in 3 files:
  * the files 20480 (10000 + 3 x 4095, down to a whole cluster), 3 clusters for
- * subfolders, and one for a new folder. */
+ * subfolders, and the folder's directory past its first cluster: 65 entries of
+ * 4 slots and 2 dot slots, 8384 bytes, 3 clusters less 1. A new folder adds
+ * its first cluster and one for its entry in the folder above, and one more
+ * for each of /.kode and /.kode/appsfiles that is missing. */
 #define FL_LEN     10000U                    /**< The files' bytes together.  */
 #define FL_COUNT   3U                        /**< How many files.             */
-#define FL_OLD     (5U * CL + FL_COUNT * CL) /**< 32768: a folder that is there. */
-#define FL_NEW     (FL_OLD + CL)             /**< 36864: a new folder.        */
+#define FL_GROW    (2U * CL)                 /**< The directory past its first cluster. */
+#define FL_OLD     (5U * CL + FL_COUNT * CL + FL_GROW) /**< 40960: a folder that is there. */
+#define FL_NEW     (FL_OLD + 2U * CL)        /**< 49152: a new folder in a tree that is there. */
+#define FL_BARE    (FL_NEW + 2U * CL)        /**< 57344: a new folder on a medium with no /.kode. */
+
+/** @brief Make the internal partition's files tree, with no folder in it. */
+static void fs_files_tree(void)
+{
+    fake_media_put_fs_dir(".kode");
+    fake_media_put_fs_dir(".kode/appsfiles");
+}
 
 /** @brief Ask where @p project's files would go, through the door, and settle. */
 static void ask_files_plan(const char *project, kfw_fl_dest_t dest)
@@ -4878,6 +4890,7 @@ TEST_CASE("internal keeps 128 KiB free", "[storage_ao][appfiles][room]")
 {
     storage_fresh();
     fake_media_set_sd_present(false);
+    fs_files_tree();
     fake_media_set_fs_free(FLOOR_B + (uint64_t)FL_NEW - 1U);
 
     ask_files_plan("demo", KFW_FL_DEST_FS);
@@ -4937,6 +4950,70 @@ TEST_CASE("an existing folder with no room for the files fails",
     /* No floor for a folder that is there: the charge alone. */
     fake_media_set_fs_free((uint64_t)FL_OLD);
     ask_files_plan("demo", KFW_FL_DEST_AUTO);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_files_plan()->rc);
+}
+
+TEST_CASE("a medium with no /.kode is charged the folders a new one makes",
+          "[storage_ao][appfiles][room]")
+{
+    storage_fresh();
+    fake_media_set_sd_present(false);
+    fake_media_set_fs_free(FLOOR_B + (uint64_t)FL_BARE - 1U);
+
+    ask_files_plan("demo", KFW_FL_DEST_FS);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(KODE_NO_RESOURCES, take_files_plan()->rc,
+        "the missing /.kode and /.kode/appsfiles were not charged");
+
+    fake_media_set_fs_free(FLOOR_B + (uint64_t)FL_BARE);
+    ask_files_plan("demo", KFW_FL_DEST_FS);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_files_plan()->rc);
+    TEST_ASSERT_FALSE_MESSAGE(fake_media_file_exists(fake_media_fs_dir(), ".kode"),
+        "a plan made the folders it charged");
+
+    /* With /.kode there, appsfiles alone is missing: one cluster less. */
+    fake_media_put_fs_dir(".kode");
+    fake_media_set_fs_free(FLOOR_B + (uint64_t)FL_BARE - CL - 1U);
+    ask_files_plan("demo", KFW_FL_DEST_FS);
+    TEST_ASSERT_EQUAL_INT(KODE_NO_RESOURCES, take_files_plan()->rc);
+    fake_media_set_fs_free(FLOOR_B + (uint64_t)FL_BARE - CL);
+    ask_files_plan("demo", KFW_FL_DEST_FS);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_files_plan()->rc);
+}
+
+TEST_CASE("card alone fails on a card that refuses writes", "[storage_ao][appfiles]")
+{
+    storage_fresh();
+    card_takes_no_write();
+
+    ask_files_plan("demo", KFW_FL_DEST_SD);
+
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT(KODE_NO_RESOURCES, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_NONE, r->medium);
+    assert_no_files_tree();
+}
+
+TEST_CASE("the files plan's door refuses a name too long, or nothing to answer",
+          "[storage_ao][appfiles]")
+{
+    char long_name[KDRV_SLOT_PROJECT_MAX + 1U];
+
+    storage_fresh();
+    (void)memset(long_name, 'a', KDRV_SLOT_PROJECT_MAX);
+    long_name[KDRV_SLOT_PROJECT_MAX] = '\0';
+
+    TEST_ASSERT_EQUAL_INT(KODE_DENIED, appfiles_plan_request(long_name, FL_LEN,
+        (uint8_t)FL_COUNT, KFW_FL_DEST_AUTO, ao_spy()));
+    TEST_ASSERT_EQUAL_INT(KODE_DENIED, appfiles_plan_request(NULL, FL_LEN,
+        (uint8_t)FL_COUNT, KFW_FL_DEST_AUTO, ao_spy()));
+    TEST_ASSERT_EQUAL_INT(KODE_DENIED, appfiles_plan_request("demo", FL_LEN,
+        (uint8_t)FL_COUNT, KFW_FL_DEST_AUTO, NULL));
+    settle_card();
+    TEST_ASSERT_NULL_MESSAGE(ao_spy_take(), "a refused ask was answered");
+
+    /* The longest name that fits is asked. */
+    long_name[KDRV_SLOT_PROJECT_MAX - 1U] = '\0';
+    ask_files_plan(long_name, KFW_FL_DEST_AUTO);
     TEST_ASSERT_EQUAL_INT(KODE_OK, take_files_plan()->rc);
 }
 
