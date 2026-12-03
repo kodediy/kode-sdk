@@ -1175,7 +1175,7 @@ class Generated(unittest.TestCase):
         self.assertNotIn("Kode.i2c.", sketch)
         self.assertNotIn("Kode.event.wifiConnected(", sketch)
         self.assertIn("Kode.event.wait(", sketch)
-        calls = re.findall(r"^    (?:\(void\))?(?:Kode|widget|canvas)\.", sketch, re.M)
+        calls = re.findall(r"^    (?:\(void\))?(?:Kode|screen|widget|canvas)\.", sketch, re.M)
         fns = gen_layer.functions(text)
         self.assertEqual(len(calls), len(fns) - len(gen_layer.left_out(fns, text)))
 

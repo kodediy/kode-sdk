@@ -3745,8 +3745,8 @@ static void png_case(uint32_t w, uint32_t h)
     file_fresh();
     fake_tinfl_reset();
     fake_tinfl_set_payload(TEST_PNG_RAW, sizeof(TEST_PNG_RAW));
-    kode_canvasbuf_screen_changed(1U);
-    s_png_canvas = kode_widget_make(1U, 0U);
+    kode_canvasbuf_screen_changed(0U, 1U);
+    s_png_canvas = kode_node_make(0U, 1U, 1U);
     s_png_buf    = kode_canvasbuf_open(s_png_canvas, w, h);
     TEST_ASSERT_NOT_NULL(s_png_buf);
 }
@@ -3754,7 +3754,7 @@ static void png_case(uint32_t w, uint32_t h)
 /** @brief Let the case's canvas go, and the inflater go back to its filler. */
 static void png_case_end(void)
 {
-    kode_canvasbuf_retire(1U);
+    kode_canvasbuf_retire(0U, 1U);
     fake_tinfl_reset();
     file_no_settle();
 }
@@ -3840,7 +3840,7 @@ TEST_CASE("a PNG file is not read for a canvas that is gone", "[kode_file]")
     TEST_ASSERT_EQUAL_STRING("no such canvas", kode_error());
     TEST_ASSERT_FALSE(kode_draw_png(0U, 0, 0, "flash/nope.png"));
     TEST_ASSERT_EQUAL_STRING("no such canvas", kode_error());
-    kode_canvasbuf_screen_changed(2U);
+    kode_canvasbuf_screen_changed(0U, 2U);
     TEST_ASSERT_FALSE(kode_draw_png(s_png_canvas, 0, 0, "flash/nope.png"));
     TEST_ASSERT_EQUAL_STRING("this canvas belongs to an old screen", kode_error());
     png_case_end();

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file test_kode_screen.c
- * @brief The standard layer's screen: kode_screen_new() and its text calls, down to the AO.
+ * @brief The standard layer's screen: the kept screens and their widget calls, down to the AO.
  */
 #include <inttypes.h>
 #include <math.h>
@@ -67,7 +67,11 @@ static atomic_bool       s_gated;         /**< The fake waits for a credit.     
 static _Atomic uint32_t  s_attach_n;      /**< attach() calls since boot.         */
 static _Atomic uint32_t  s_req_n;         /**< Requests handled since boot.       */
 static KodeScreenReqEvt  s_last;          /**< A copy of the last request.        */
-static _Atomic uint32_t  s_gen;           /**< The last screen request's generation. */
+static _Atomic uint32_t  s_gen;           /**< The generation of the last screen made, new or kept. */
+static _Atomic uint32_t  s_slot;          /**< Its slot.                                   */
+static uint32_t          s_slot_gen[KODE_SCREENS_MAX]; /**< Each slot's screen, 0 for none.  */
+static _Atomic uint32_t  s_shown_slot;    /**< The slot on the glass.                      */
+static _Atomic uint32_t  s_shown_gen;     /**< The generation of the screen on it.         */
 static kode_canvasbuf_t *s_canvas;        /**< The pixels of the last canvas request. */
 static atomic_bool       s_retired;       /**< A screen request has retired its canvases. */
 static atomic_bool       s_drop_text;     /**< The fake drops the texts it is handed.    */
@@ -114,8 +118,12 @@ static void fake_attach(QActive *ao)
 static void text_paint(const KodeScreenReqEvt *r)
 {
     static const uint8_t full = 255U;
-    kode_canvasbuf_t *const b = kode_canvasbuf_get(r->widget >> KODE_WIDGET_PLACE_BITS,
-                                                    (r->widget & KODE_WIDGET_PLACE_MASK) - 1U);
+    uint32_t slot  = 0U;
+    uint32_t gen   = 0U;
+    uint32_t place = 0U;
+
+    (void)kode_node_split(r->widget, &slot, &gen, &place);
+    kode_canvasbuf_t *const b = kode_canvasbuf_get(slot, gen, place - 1U);
 
     if ( NULL != b )
     {
@@ -126,8 +134,8 @@ static void text_paint(const KodeScreenReqEvt *r)
 
 /**
  * @brief The fake's event: copy a request, after a credit when gated; and
- *        take a touch for a tap on the button at place x of the screen it last saw,
- *        as the real table does for a click.
+ *        take a touch for a tap on the button at place x of the screen on the
+ *        glass, as the real table does for a click.
  */
 static bool fake_event(QEvt const *e)
 {
@@ -155,10 +163,31 @@ static bool fake_event(QEvt const *e)
         }
         if ( (uint8_t)KODE_SCREEN_OP_NEW == s_last.op )
         {
-            const uint32_t left = atomic_load(&s_gen);
+            const uint32_t left = s_slot_gen[s_last.slot];
 
+            s_slot_gen[s_last.slot] = (uint32_t)s_last.num[0];
+            atomic_store(&s_slot, (uint32_t)s_last.slot);
             atomic_store(&s_gen, (uint32_t)s_last.num[0]);
-            kode_canvasbuf_retire(left);
+            atomic_store(&s_shown_slot, (uint32_t)s_last.slot);
+            atomic_store(&s_shown_gen, (uint32_t)s_last.num[0]);
+            kode_canvasbuf_retire(s_last.slot, left);
+            atomic_store(&s_retired, true);
+        }
+        else if ( (uint8_t)KODE_SCREEN_OP_MAKE == s_last.op )
+        {
+            s_slot_gen[s_last.slot] = (uint32_t)s_last.num[0];
+            atomic_store(&s_slot, (uint32_t)s_last.slot);
+            atomic_store(&s_gen, (uint32_t)s_last.num[0]);
+        }
+        else if ( (uint8_t)KODE_SCREEN_OP_SHOW == s_last.op )
+        {
+            atomic_store(&s_shown_slot, (uint32_t)s_last.slot);
+            atomic_store(&s_shown_gen, s_slot_gen[s_last.slot]);
+        }
+        else if ( (uint8_t)KODE_SCREEN_OP_REMOVE == s_last.op )
+        {
+            kode_canvasbuf_retire(s_last.slot, s_slot_gen[s_last.slot]);
+            s_slot_gen[s_last.slot] = 0U;
             atomic_store(&s_retired, true);
         }
         else if ( (uint8_t)KODE_SCREEN_OP_DRAW_TEXT == s_last.op )
@@ -171,7 +200,7 @@ static bool fake_event(QEvt const *e)
         else if ( ((uint8_t)KODE_SCREEN_OP_CANVAS == s_last.op)
                  || ((uint8_t)KODE_SCREEN_OP_IMAGE == s_last.op) )
         {
-            s_canvas = kode_canvasbuf_get((uint32_t)s_last.num[0], s_last.widget);
+            s_canvas = kode_canvasbuf_get(s_last.slot, (uint32_t)s_last.num[0], s_last.widget);
         }
         else
         {
@@ -188,7 +217,8 @@ static bool fake_event(QEvt const *e)
     }
     else if ( (QSignal)TOUCH_EVT_SIG == e->sig )
     {
-        kode_widget_tapped(atomic_load(&s_gen), (uint32_t)((const TouchEvt *)e)->x);
+        kode_widget_tapped(atomic_load(&s_shown_slot), atomic_load(&s_shown_gen),
+                           (uint32_t)((const TouchEvt *)e)->x);
         handled = true;
     }
     else if ( (QSignal)DISPLAY_PARK_SIG == e->sig )
@@ -768,7 +798,8 @@ TEST_CASE("a button that is not on the screen is an error, and a new screen forg
 
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, old);
     TEST_ASSERT_TRUE(seen_wait(2U));
-    const uint32_t old_gen = atomic_load(&s_gen);
+    const uint32_t old_slot = atomic_load(&s_slot);
+    const uint32_t old_gen  = atomic_load(&s_gen);
 
     TEST_ASSERT_FALSE(kode_widget_was_pressed(0U));
     TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
@@ -785,7 +816,7 @@ TEST_CASE("a button that is not on the screen is an error, and a new screen forg
 
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, go);
     TEST_ASSERT_TRUE(seen_wait(1U));
-    kode_widget_tapped(old_gen, 0U);
+    kode_widget_tapped(old_slot, old_gen, 0U);
     TEST_ASSERT_FALSE(kode_widget_was_pressed(go));
     TEST_ASSERT_EQUAL_STRING("", kode_error());
     TEST_ASSERT_FALSE(kode_widget_was_pressed(old));
@@ -905,7 +936,8 @@ TEST_CASE("a canvas posts its place and starts black", "[kode_canvas_t]")
     TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_CANVAS, s_last.op);
     TEST_ASSERT_EQUAL_UINT32(1U, s_last.widget);
     TEST_ASSERT_EQUAL_UINT32(atomic_load(&s_gen), (uint32_t)s_last.num[0]);
-    TEST_ASSERT_EQUAL_UINT32(kode_widget_make(atomic_load(&s_gen), 1U), c);
+    TEST_ASSERT_EQUAL_UINT32(atomic_load(&s_slot), s_last.slot);
+    TEST_ASSERT_EQUAL_UINT32(kode_node_make(atomic_load(&s_slot), atomic_load(&s_gen), 2U), c);
     TEST_ASSERT_EQUAL_STRING("", kode_error());
 
     const kode_raster_t v = kode_canvasbuf_view(s_canvas);
@@ -1720,7 +1752,7 @@ TEST_CASE("an image is posted at its place and keeps its pixels in LVGL's order"
     TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_IMAGE, s_last.op);
     TEST_ASSERT_EQUAL_UINT32(1U, s_last.widget);
     TEST_ASSERT_EQUAL_UINT32(atomic_load(&s_gen), (uint32_t)s_last.num[0]);
-    TEST_ASSERT_EQUAL_UINT32(kode_widget_make(atomic_load(&s_gen), 1U), im);
+    TEST_ASSERT_EQUAL_UINT32(kode_node_make(atomic_load(&s_slot), atomic_load(&s_gen), 2U), im);
     TEST_ASSERT_EQUAL_STRING("", kode_error());
 
     uint32_t       w = 0U;
@@ -3067,6 +3099,22 @@ TEST_CASE("the handle 0 names nothing", "[kode_screen]")
     uint32_t place = 1U;
 
     TEST_ASSERT_FALSE(kode_node_split(0U, &slot, &gen, &place));
+    TEST_ASSERT_EQUAL_UINT32(1U, slot);
+    TEST_ASSERT_EQUAL_UINT32(1U, gen);
+    TEST_ASSERT_EQUAL_UINT32(1U, place);
+}
+
+TEST_CASE("a generation past its bits is masked into them", "[kode_screen]")
+{
+    uint32_t slot  = 0U;
+    uint32_t gen   = 0U;
+    uint32_t place = 0U;
+    const uint32_t node = kode_node_make(2U, KODE_WIDGET_GEN_MASK + 5U, 3U);
+
+    TEST_ASSERT_TRUE(kode_node_split(node, &slot, &gen, &place));
+    TEST_ASSERT_EQUAL_UINT32(2U, slot);
+    TEST_ASSERT_EQUAL_UINT32(4U, gen);
+    TEST_ASSERT_EQUAL_UINT32(3U, place);
 }
 
 TEST_CASE("the root place names the screen itself", "[kode_screen]")
@@ -3082,14 +3130,267 @@ TEST_CASE("the root place names the screen itself", "[kode_screen]")
     TEST_ASSERT_EQUAL_UINT32(KODE_NODE_PLACE_ROOT, place);
 }
 
-TEST_CASE("a widget of the single screen is a node of slot 0", "[kode_screen]")
-{
-    uint32_t slot  = 1U;
-    uint32_t gen   = 0U;
-    uint32_t place = 0U;
+/* ---- Several screens kept ------------------------------------------------------ */
 
-    TEST_ASSERT_TRUE(kode_node_split(kode_widget_make(9U, 4U), &slot, &gen, &place));
-    TEST_ASSERT_EQUAL_UINT32(0U, slot);
-    TEST_ASSERT_EQUAL_UINT32(9U, gen);
-    TEST_ASSERT_EQUAL_UINT32(5U, place);
+/** @brief A case of several screens: one put on the glass by kode_screen_new(), heard. */
+static void screens_case(void)
+{
+    screen_case();
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+}
+
+/** @brief Let a screen a case made go, so the next case finds only kode_screen_new()'s. */
+static void screen_drop(kode_screen_t s)
+{
+    TEST_ASSERT_TRUE(kode_screen_remove(s));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+}
+
+/** @brief The slot a screen's handle names. */
+static uint32_t slot_of(kode_node_t n)
+{
+    uint32_t slot = KODE_SCREENS_MAX;
+
+    TEST_ASSERT_TRUE(kode_node_split(n, &slot, NULL, NULL));
+    return slot;
+}
+
+TEST_CASE("a screen made is posted and not shown", "[kode_screen]")
+{
+    screens_case();
+    const uint32_t before = atomic_load(&s_req_n);
+    const uint32_t shown  = atomic_load(&s_shown_slot);
+    const kode_screen_t a = kode_screen_make("A");
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, a);
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT32(before + 1U, atomic_load(&s_req_n));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_MAKE, s_last.op);
+    TEST_ASSERT_EQUAL_STRING("A", s_last.text);
+    TEST_ASSERT_EQUAL_UINT32(slot_of(a), s_last.slot);
+    TEST_ASSERT_EQUAL_UINT32(kode_node_make(s_last.slot, (uint32_t)s_last.num[0], KODE_NODE_PLACE_ROOT), a);
+    TEST_ASSERT_EQUAL_UINT32(shown, atomic_load(&s_shown_slot));
+    TEST_ASSERT_NOT_EQUAL_UINT32(shown, slot_of(a));
+    screen_drop(a);
+}
+
+TEST_CASE("an add goes to the screen being built, made last or edited", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t a = kode_screen_make("A");
+    const kode_screen_t b = kode_screen_make("B");
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_text("x"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_TEXT, s_last.op);
+    TEST_ASSERT_EQUAL_UINT32(slot_of(b), s_last.slot);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_last.widget);
+
+    TEST_ASSERT_TRUE(kode_screen_edit(a));
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_text("y"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT32(slot_of(a), s_last.slot);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_last.widget);
+    screen_drop(a);
+    screen_drop(b);
+}
+
+TEST_CASE("a screen shown leaves the one before it kept, its widgets still answering", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t a = kode_screen_make("A");
+    const kode_widget_t t = kode_screen_add_text("on A");
+    const kode_screen_t b = kode_screen_make("B");
+
+    TEST_ASSERT_TRUE(kode_screen_show(a));
+    TEST_ASSERT_TRUE(seen_wait(4U));
+    TEST_ASSERT_TRUE(kode_screen_show(b));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_SHOW, s_last.op);
+    TEST_ASSERT_EQUAL_UINT32(slot_of(b), s_last.slot);
+
+    TEST_ASSERT_TRUE(kode_widget_set_text(t, "%s", "still here"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_SET, s_last.op);
+    TEST_ASSERT_EQUAL_UINT32(slot_of(a), s_last.slot);
+    TEST_ASSERT_EQUAL_STRING("still here", s_last.text);
+
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(a);
+    screen_drop(b);
+}
+
+TEST_CASE("kode_screen_new() removes the screen it made before, and no screen made", "[kode_screen]")
+{
+    screens_case();
+    TEST_ASSERT_TRUE(kode_screen_new("1"));
+    const kode_widget_t one = kode_screen_add_text("one");
+    TEST_ASSERT_TRUE(kode_screen_new("2"));
+    TEST_ASSERT_TRUE(seen_wait(3U));
+
+    TEST_ASSERT_FALSE(kode_widget_set_text(one, "x"));
+    TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
+
+    const kode_screen_t k  = kode_screen_make("K");
+    const kode_widget_t kw = kode_screen_add_text("kept");
+    TEST_ASSERT_TRUE(kode_screen_new("3"));
+    TEST_ASSERT_TRUE(seen_wait(3U));
+
+    TEST_ASSERT_TRUE(kode_widget_set_text(kw, "%s", "still kept"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT32(slot_of(k), s_last.slot);
+    screen_drop(k);
+}
+
+TEST_CASE("the screen on the glass is not removed", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t a = kode_screen_make("A");
+
+    TEST_ASSERT_TRUE(kode_screen_show(a));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_FALSE(kode_screen_remove(a));
+    TEST_ASSERT_EQUAL_STRING("the screen is on the glass", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(a);
+}
+
+TEST_CASE("KODE_SCREENS_MAX screens are kept and the next is refused", "[kode_screen]")
+{
+    /* kode_screen_new()'s screen is the first of them. */
+    screens_case();
+    kode_screen_t made[KODE_SCREENS_MAX - 1U];
+
+    for ( uint32_t i = 0U; (KODE_SCREENS_MAX - 1U) > i; i++ )
+    {
+        made[i] = kode_screen_make(NULL);
+        TEST_ASSERT_NOT_EQUAL_UINT32(0U, made[i]);
+    }
+    TEST_ASSERT_TRUE(seen_wait(KODE_SCREENS_MAX - 1U));
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_make("one more"));
+    TEST_ASSERT_EQUAL_STRING("the app keeps at most 16 screens", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+
+    /* kode_screen_new() takes the place of its own screen: it still fits. */
+    TEST_ASSERT_TRUE(kode_screen_new("Again"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    for ( uint32_t i = 0U; (KODE_SCREENS_MAX - 1U) > i; i++ )
+    {
+        screen_drop(made[i]);
+    }
+}
+
+TEST_CASE("a removed screen's handle names nothing, also once its slot is taken again", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t a = kode_screen_make("A");
+    const kode_widget_t w = kode_screen_add_text("on A");
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    screen_drop(a);
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_FALSE(kode_screen_show(a));
+    TEST_ASSERT_EQUAL_STRING("no such screen", kode_error());
+    TEST_ASSERT_FALSE(kode_screen_edit(a));
+    TEST_ASSERT_EQUAL_STRING("no such screen", kode_error());
+    TEST_ASSERT_FALSE(kode_screen_remove(a));
+    TEST_ASSERT_EQUAL_STRING("no such screen", kode_error());
+    TEST_ASSERT_FALSE(kode_screen_show(0U));
+    TEST_ASSERT_EQUAL_STRING("no such screen", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+
+    const kode_screen_t b = kode_screen_make("B");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT32(slot_of(a), slot_of(b));
+    TEST_ASSERT_NOT_EQUAL_UINT32(a, b);
+    TEST_ASSERT_FALSE(kode_screen_show(a));
+    TEST_ASSERT_EQUAL_STRING("no such screen", kode_error());
+    TEST_ASSERT_FALSE(kode_widget_set_text(w, "x"));
+    TEST_ASSERT_EQUAL_STRING("no such widget", kode_error());
+    /* A widget is no screen. */
+    const kode_widget_t on_b = kode_screen_add_text("on B");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_FALSE(kode_screen_show(on_b));
+    TEST_ASSERT_EQUAL_STRING("no such screen", kode_error());
+    screen_drop(b);
+}
+
+TEST_CASE("an add when the screen being built was removed fails", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t a = kode_screen_make("A");
+    const kode_screen_t b = kode_screen_make("B");
+
+    TEST_ASSERT_TRUE(kode_screen_show(a));
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    screen_drop(b);
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_text("x"));
+    TEST_ASSERT_EQUAL_STRING("no screen is being built", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_button("Go"));
+    TEST_ASSERT_EQUAL_STRING("no screen is being built", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_canvas(10U, 10U));
+    TEST_ASSERT_EQUAL_STRING("no screen is being built", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+
+    TEST_ASSERT_TRUE(kode_screen_edit(a));
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_text("x"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT32(slot_of(a), s_last.slot);
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(a);
+}
+
+TEST_CASE("a finger resting on a button while another screen is shown taps nothing", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t a  = kode_screen_make("A");
+    const kode_widget_t go = kode_screen_add_button("Go");
+    const kode_screen_t b  = kode_screen_make("B");
+    const kode_widget_t on = kode_screen_add_button("On");
+
+    TEST_ASSERT_TRUE(kode_screen_show(a));
+    TEST_ASSERT_TRUE(seen_wait(5U));
+
+    /* The finger lands on Go while A is on the glass; B goes on the glass
+     * before it lifts, and LVGL still sends the release to Go: the click the
+     * real table hands over then names A. */
+    const uint32_t a_slot = atomic_load(&s_shown_slot);
+    const uint32_t a_gen  = atomic_load(&s_shown_gen);
+
+    TEST_ASSERT_EQUAL_UINT32(slot_of(a), a_slot);
+    TEST_ASSERT_TRUE(kode_screen_show(b));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    kode_widget_tapped(a_slot, a_gen, 0U);
+    TEST_ASSERT_FALSE(kode_widget_was_pressed(go));
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    TEST_ASSERT_FALSE(kode_widget_was_pressed(on));
+
+    /* A tap on B's button, and back on A one on Go, count. */
+    click(0U);
+    TEST_ASSERT_TRUE(kode_widget_was_pressed(on));
+    TEST_ASSERT_TRUE(kode_screen_show(a));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    click(0U);
+    TEST_ASSERT_TRUE(kode_widget_was_pressed(go));
+
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(a);
+    screen_drop(b);
 }

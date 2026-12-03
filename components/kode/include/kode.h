@@ -2958,13 +2958,21 @@ bool kode_touch_read(int16_t *x, int16_t *y);
 
 /* ---- Screen ---- */
 
-/* One screen on the glass at a time: its title at the top, or none, and its
+/* The app keeps up to KODE_SCREENS_MAX screens and shows one at a time. A
+ * screen kode_screen_make() builds is kept, with its widgets and what they
+ * say, until kode_screen_remove(); kode_screen_show() switches between them.
+ * Every add goes to the screen being built: the one made last, or the one
+ * kode_screen_edit() names, shown or not; once that screen is removed an add
+ * fails, "no screen is being built". kode_screen_new() is the short way for
+ * one screen at a time: it shows a new screen in place of the one it made
+ * before.
+ * A screen has its title at the top, or none, and its
  * widgets under it in the order they are added, in the middle of the glass.
  * The less a screen holds, the bigger it is drawn: one widget as big as the
  * glass allows, two or three as big lines, four or more as rows. A screen that
  * holds a canvas or an image draws its other widgets at one size, so the room
  * a canvas is promised holds.
- * Widgets added before any kode_screen_new() go on a screen with no title. A call
+ * Widgets added before any screen is made go on one with no title, on the glass. A call
  * checks what it is given, hands the screen a copy and returns; while the
  * screen is behind it waits up to KODE_SCREEN_BUSY_MS, after any screen calls
  * of other tasks ahead of it, so a wait can be longer. The calls live in the
@@ -2988,11 +2996,15 @@ typedef uint32_t kode_node_t;
 /** @brief A kept screen, 0 for none. */
 typedef uint32_t kode_screen_t;
 
-/** @brief A widget of the screen, 0 for none; valid until the next kode_screen_new(). */
+/** @brief A widget of a kept screen, 0 for none; valid until its screen is removed. */
 typedef uint32_t kode_widget_t;
 
 /**
- * @brief Put a new screen on the glass in place of the last one.
+ * @brief Put a new screen on the glass in place of the one the last kode_screen_new() made.
+ *
+ * The new screen is the one being built. A screen kode_screen_make() built
+ * is never removed by this call: it stays kept, and the glass leaves it.
+ *
  * @param title The header's title, at most KODE_WIDGET_TEXT_MAX - 1 bytes;
  *              NULL or "" for a screen with no header.
  * @return true when the screen is on its way; false with kode_error() saying why.
@@ -3000,7 +3012,49 @@ typedef uint32_t kode_widget_t;
 bool kode_screen_new(const char *title);
 
 /**
- * @brief Add a line of text under the screen's last widget; a long one wraps.
+ * @brief Build a screen and keep it, not shown; it becomes the screen being built.
+ * @param title The header's title, at most KODE_WIDGET_TEXT_MAX - 1 bytes;
+ *              NULL or "" for a screen with no header.
+ * @return The screen; 0 with kode_error() saying why, also when the app keeps
+ *         KODE_SCREENS_MAX already or there is no memory for one.
+ */
+kode_screen_t kode_screen_make(const char *title);
+
+/**
+ * @brief Make a kept screen the screen being built again: the next adds go to it.
+ * @param s A kept screen.
+ * @return true when it is; false with kode_error() saying why ("no such
+ *         screen" for one that was removed).
+ */
+bool kode_screen_edit(kode_screen_t s);
+
+/**
+ * @brief Put a kept screen on the glass.
+ *
+ * The screen it replaces stays kept as it was left, its widgets and what they
+ * say. A finger resting on a button of the screen left behind is no tap.
+ *
+ * @param s A kept screen.
+ * @return true when the screen is on its way; false with kode_error() saying
+ *         why ("no such screen" for one that was removed).
+ */
+bool kode_screen_show(kode_screen_t s);
+
+/**
+ * @brief Let a kept screen go: its widgets, their pixels and its memory.
+ *
+ * Its handle and its widgets' handles name nothing afterwards. When it was
+ * the screen being built, no screen is, until the next kode_screen_make(),
+ * kode_screen_new() or kode_screen_edit().
+ *
+ * @param s A kept screen, not the one on the glass.
+ * @return true when it is on its way out; false with kode_error() saying why
+ *         ("no such screen", or "the screen is on the glass").
+ */
+bool kode_screen_remove(kode_screen_t s);
+
+/**
+ * @brief Add a line of text under the last widget of the screen being built; a long one wraps.
  *
  * A number that stands by itself in the text is drawn in yellow; digits a
  * letter or an underscore touches, as in `IO8`, `GPIO_8` or a serial, are
@@ -3052,10 +3106,10 @@ kode_widget_t kode_screen_add_button(const char *label);
  * The text is at most KODE_WIDGET_TEXT_MAX - 1 bytes, and a value's number
  * at most KODE_VALUE_NUMBER_MAX - 1. A button's label does not change.
  *
- * @param p   A widget of the current screen.
+ * @param p   A widget of a kept screen.
  * @param fmt The format of the text.
  * @return true when the change is on its way; false with kode_error() saying
- *         why ("no such widget" for a widget of an older screen).
+ *         why ("no such widget" for a widget of a removed screen).
  */
 bool kode_widget_set_text(kode_widget_t p, const char *fmt, ...) KODE_PRINTF_FORMAT(2, 3);
 
@@ -3065,12 +3119,12 @@ bool kode_widget_set_text(kode_widget_t p, const char *fmt, ...) KODE_PRINTF_FOR
  * A button keeps its label readable: dark letters on a light fill, light ones
  * on a dark fill, and it still greys while a finger holds it. A text is drawn
  * whole in its colour, its numbers too. The colour stays
- * until the next kode_screen_new(). A canvas or an image has no colour of its own.
+ * until its screen is removed. A canvas or an image has no colour of its own.
  *
- * @param p     A widget of the current screen.
+ * @param p     A widget of a kept screen.
  * @param color The colour, such as KODE_BLUE or kode_rgb(r, g, b); the top byte is ignored.
  * @return true when the change is on its way; false with kode_error() saying
- *         why ("no such widget" for a widget of an older screen).
+ *         why ("no such widget" for a widget of a removed screen).
  */
 bool kode_widget_set_color(kode_widget_t p, kode_color_t color);
 
@@ -3081,9 +3135,9 @@ bool kode_widget_set_color(kode_widget_t p, kode_color_t color);
  * the first ask counts from the moment the button was added. A press that
  * travelled more than a tap's radius is no tap.
  *
- * @param w A button of the current screen.
+ * @param w A button of a kept screen.
  * @return true when it was tapped; false when not, or when @p w is not a
- *         button of the current screen (kode_error() says so: "no such
+ *         button of a kept screen (kode_error() says so: "no such
  *         widget", or "this widget is not a button").
  */
 bool kode_widget_was_pressed(kode_widget_t w);
@@ -3094,8 +3148,8 @@ bool kode_widget_was_pressed(kode_widget_t w);
  * It is the whole glass (header and all) or it fits the screen's body. The draw
  * calls run in the caller's task, clip to the canvas and show what was drawn
  * within a frame; draw over the old frame, as clearing first can show a blank
- * one. They fail, with kode_error() saying why, for a canvas of an older screen.
- * A canvas starts black and lasts until the next kode_screen_new(). */
+ * one. They fail, with kode_error() saying why, for a canvas of a removed screen.
+ * A canvas starts black and lasts until its screen is removed. */
 
 #define KODE_CANVAS_WIDTH_MAX  410U  /**< Width of the glass: the full-screen canvas.          */
 #define KODE_CANVAS_HEIGHT_MAX 502U  /**< Height of the glass.                                 */
@@ -3106,7 +3160,7 @@ bool kode_widget_was_pressed(kode_widget_t w);
 #define KODE_IMAGE_MAX         4U    /**< Images on one screen.                                */
 #define KODE_DRAW_RANGE        ((int32_t)32767)  /**< Largest coordinate, size or radius, either way. */
 
-/** @brief A canvas of the current screen, 0 for none. */
+/** @brief A canvas of a kept screen, 0 for none. */
 typedef uint32_t kode_canvas_t;
 
 /** @brief Where text sits on its x. */
@@ -3130,7 +3184,7 @@ kode_canvas_t kode_screen_add_canvas(uint32_t width, uint32_t height);
 
 /**
  * @brief Fill the whole canvas.
- * @param c     A canvas of the current screen.
+ * @param c     A canvas of a kept screen.
  * @param color The colour, such as KODE_BLUE; the top byte is ignored.
  * @return true when drawn; false with kode_error() saying why.
  */
@@ -3138,7 +3192,7 @@ bool kode_canvas_fill(kode_canvas_t c, kode_color_t color);
 
 /**
  * @brief Set one pixel; one off the canvas is skipped.
- * @param c     A canvas of the current screen.
+ * @param c     A canvas of a kept screen.
  * @param x     Column.
  * @param y     Row.
  * @param color The colour.
@@ -3153,7 +3207,7 @@ bool kode_draw_pixel(kode_canvas_t c, int32_t x, int32_t y, kode_color_t color);
  * Only the part on the canvas shows. Where the line is half way between two
  * pixels it takes the one further along from (x0, y0).
  *
- * @param c     A canvas of the current screen.
+ * @param c     A canvas of a kept screen.
  * @param x0    First point's column.
  * @param y0    First point's row.
  * @param x1    Last point's column.
@@ -3166,7 +3220,7 @@ bool kode_draw_line(kode_canvas_t c, int32_t x0, int32_t y0, int32_t x1, int32_t
 
 /**
  * @brief Draw a rectangle's one-pixel outline, its top-left corner at (x, y).
- * @param c     A canvas of the current screen.
+ * @param c     A canvas of a kept screen.
  * @param x     Left column.
  * @param y     Top row.
  * @param w     Width in pixels; 0 draws nothing.
@@ -3180,7 +3234,7 @@ bool kode_draw_rect(kode_canvas_t c, int32_t x, int32_t y, int32_t w, int32_t h,
 
 /**
  * @brief Fill a rectangle, its top-left corner at (x, y).
- * @param c     A canvas of the current screen.
+ * @param c     A canvas of a kept screen.
  * @param x     Left column.
  * @param y     Top row.
  * @param w     Width in pixels; 0 draws nothing.
@@ -3193,7 +3247,7 @@ bool kode_fill_rect(kode_canvas_t c, int32_t x, int32_t y, int32_t w, int32_t h,
 
 /**
  * @brief Draw a circle's one-pixel outline around (x, y).
- * @param c     A canvas of the current screen.
+ * @param c     A canvas of a kept screen.
  * @param x     Centre column.
  * @param y     Centre row.
  * @param r     Radius in pixels; 0 is one pixel.
@@ -3205,7 +3259,7 @@ bool kode_draw_circle(kode_canvas_t c, int32_t x, int32_t y, int32_t r, kode_col
 
 /**
  * @brief Fill the disc of radius @p r around (x, y).
- * @param c     A canvas of the current screen.
+ * @param c     A canvas of a kept screen.
  * @param x     Centre column.
  * @param y     Centre row.
  * @param r     Radius in pixels; 0 is one pixel.
@@ -3224,7 +3278,7 @@ bool kode_fill_circle(kode_canvas_t c, int32_t x, int32_t y, int32_t r, kode_col
  * sign. Waits for a free slot, the screen's queue and the drawing in turn, each
  * up to KODE_SCREEN_BUSY_MS: at worst about three times that.
  *
- * @param c     A canvas of the current screen.
+ * @param c     A canvas of a kept screen.
  * @param x     Column of the text's left edge, middle or right edge, by @p align.
  * @param y     Row of the top of the first line.
  * @param text  At most KODE_WIDGET_TEXT_MAX - 1 bytes; copied.
@@ -3247,7 +3301,7 @@ bool kode_draw_text(kode_canvas_t c, int32_t x, int32_t y, const char *text, kod
  * bits that are not interlaced, no wider than KODE_CANVAS_WIDTH_MAX or taller
  * than KODE_CANVAS_HEIGHT_MAX.
  *
- * @param c    A canvas of the current screen.
+ * @param c    A canvas of a kept screen.
  * @param x    Column of the picture's left edge.
  * @param y    Row of its top edge.
  * @param path "sd/..." or "flash/...".
@@ -3267,7 +3321,7 @@ bool kode_draw_png(kode_canvas_t c, int32_t x, int32_t y, const char *path);
  * canvas shows. They are copied before the call returns, so the buffer can be
  * written again at once.
  *
- * @param c         A canvas of the current screen.
+ * @param c         A canvas of a kept screen.
  * @param x         Column of the block's left edge.
  * @param y         Row of its top edge.
  * @param w         Width in pixels; 0 draws nothing.

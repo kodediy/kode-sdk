@@ -18,6 +18,11 @@
 #define kode_standard_ao_boost_await  kode_standard_ao_boost_await_screen_os
 #define kode_standard_ao_subscribe     kode_standard_ao_subscribe_screen_os
 #define kode_screen_new                    kode_screen_new_os
+#define kode_screen_make                   kode_screen_make_os
+#define kode_screen_edit                   kode_screen_edit_os
+#define kode_screen_show                   kode_screen_show_os
+#define kode_screen_remove                 kode_screen_remove_os
+#define kode_built_slot                    kode_built_slot_os
 #define kode_screen_add_text               kode_screen_add_text_os
 #define kode_widget_set_text           kode_widget_set_text_os
 #define kode_widget_set_color          kode_widget_set_color_os
@@ -66,5 +71,13 @@ TEST_CASE("the kodeOS image refuses the screen", "[kode_screen]")
     TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_image_os("flash/a.png"));
     TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
     TEST_ASSERT_FALSE(kode_screen_compass_os("Turn", 0U));
+    TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_make_os("Title"));
+    TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
+    TEST_ASSERT_FALSE(kode_screen_edit_os(1U));
+    TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
+    TEST_ASSERT_FALSE(kode_screen_show_os(1U));
+    TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
+    TEST_ASSERT_FALSE(kode_screen_remove_os(1U));
     TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
 }

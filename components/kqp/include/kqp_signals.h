@@ -7727,8 +7727,10 @@ typedef struct {
 } PsramTestEvt;
 
 /** @brief What a KodeScreenReqEvt asks of the screen. */
-#define KODE_SCREEN_OP_NEW    1U  /**< A new screen; @c text is the title, "" for none, and
-                                   *   @c num[0] the screen's generation.               */
+#define KODE_SCREEN_OP_NEW    1U  /**< kode_screen_new(): the screen at @c slot starts over
+                                   *   as a new one and goes on the glass; @c text is the
+                                   *   title, "" for none, and @c num[0] the screen's
+                                   *   generation. What the slot held is let go.        */
 #define KODE_SCREEN_OP_TEXT   2U  /**< A text widget at @c widget, under the others.    */
 #define KODE_SCREEN_OP_SET    3U  /**< Widget @c widget now says @c text: a text, or the
                                    *   number of a value.                               */
@@ -7753,16 +7755,26 @@ typedef struct {
                                    *   screen, says @c text with @c num[0] per cent; an
                                    *   empty @c text takes it down. The app's screen stays
                                    *   as it is, hidden while the sheet is up.          */
+#define KODE_SCREEN_OP_MAKE   11U /**< Keep a new screen at @c slot, not shown; @c text is
+                                   *   the title, "" for none, and @c num[0] the screen's
+                                   *   generation.                                      */
+#define KODE_SCREEN_OP_SHOW   12U /**< Put the screen at @c slot on the glass; the one it
+                                   *   replaces stays kept.                             */
+#define KODE_SCREEN_OP_REMOVE 13U /**< Let the screen at @c slot go, with its objects and
+                                   *   pixels; it is not the one on the glass.          */
 
 /**
  * @brief One change to the standard layer's screen (KODE_SCREEN_REQ_SIG).
  *
  * Posted by an app task, which has already checked it, and applied on the
- * AO's thread. @c widget is the widget's place on the screen, from 0.
+ * AO's thread. @c slot is the kept screen it is for, from 0 to
+ * KODE_SCREENS_MAX - 1, and @c widget the widget's place on that screen,
+ * from 0.
  */
 typedef struct {
     QEvt     super;
     uint8_t  op;                                /**< KODE_SCREEN_OP_*.       */
+    uint8_t  slot;                              /**< Which kept screen.      */
     uint32_t widget;                            /**< Which widget.           */
     char     text[KODE_SCREEN_TEXT_MAX];        /**< Its text, NUL-ended.    */
     int32_t  num[KODE_SCREEN_REQ_NUMS];         /**< The op's numbers.       */

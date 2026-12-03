@@ -80,12 +80,14 @@ OUT_KEYWORDS = Path("keywords.txt")
 # The handles: a function whose first parameter has one of these types is a
 # method of the handle's class, and a function that answers one answers the class.
 HANDLES = {
+    "kode_screen_t": "KodeScreen",
     "kode_widget_t": "KodeWidget",
     "kode_canvas_t": "KodeCanvas",
 }
 
 # What a handle's class says it is, for its @brief.
 HANDLE_BRIEFS = {
+    "kode_screen_t": "A kept screen",
     "kode_widget_t": "A widget of the screen",
     "kode_canvas_t": "A canvas of the screen",
 }

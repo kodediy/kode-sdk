@@ -120,32 +120,40 @@ static inline bool kode_node_split(uint32_t node, uint32_t *slot, uint32_t *gen,
     return named;
 }
 
-/**
- * @brief The number of the widget at @p place of the single screen @p gen (slot 0).
- * @param gen   The screen's generation.
- * @param place The widget's place on the screen, from 0.
- * @return The widget (a canvas handle for a canvas).
- */
-static inline uint32_t kode_widget_make(uint32_t gen, uint32_t place)
-{
-    return kode_node_make(0U, gen, place + 1U);
-}
+/** @brief No kept screen: none is being built, none is on the glass. */
+#define KODE_SLOT_NONE KODE_SCREENS_MAX
 
 /** @brief The screen's half of the standard layer's Active Object (kode_screen.c). */
 extern const kode_screen_ops_t kode_screen_ops;
 
 /**
- * @brief Say that the button at @p place of screen @p gen was tapped.
+ * @brief Say that the button at @p place of the kept screen @p slot, @p gen was tapped.
  *
  * Called by the screen's half on the Active Object's thread. Takes no lock
- * (the caller's half may hold it while it waits for that very thread), and a
- * tap meant for an older screen, or for a place past the last, counts for
- * nothing.
+ * (the caller's half may hold it while it waits for that very thread). A tap
+ * counts for nothing when it is meant for a screen that is not the one
+ * kode_screen_show() or kode_screen_new() last put on the glass, for an older
+ * screen of the slot, or for a place past the last.
  *
+ * @param slot  The kept screen.
  * @param gen   The screen's generation, as the screen request carried it.
  * @param place The button's place on the screen, from 0.
  */
-void kode_widget_tapped(uint32_t gen, uint32_t place);
+void kode_widget_tapped(uint32_t slot, uint32_t gen, uint32_t place);
+
+/**
+ * @brief The screen being built: the one every add goes to.
+ *
+ * Called with kode_widget.c's screen lock held. Before any screen was made,
+ * the first add makes a screen with no title and shows it, as a screen of
+ * kode_screen_new() would be.
+ *
+ * @param slot Out: the kept screen.
+ * @param gen  Out: its generation.
+ * @return true when a screen is being built; false with the task's error set
+ *         ("no screen is being built" once it was removed).
+ */
+bool kode_built_slot(uint32_t *slot, uint32_t *gen);
 
 /* ---- The compass ---- */
 
@@ -438,7 +446,7 @@ typedef struct kode_canvasbuf kode_canvasbuf_t;
 
 /**
  * @brief Take a canvas's black pixels and keep them under @p handle.
- * @param handle The canvas's number: kode_widget_make() of its screen and place.
+ * @param handle The canvas's number: kode_node_make() of its screen and place.
  * @param w      Width, 1 to KODE_CANVAS_WIDTH_MAX.
  * @param h      Height, 1 to KODE_CANVAS_HEIGHT_MAX.
  * @return The canvas; NULL when PSRAM has no room.
@@ -467,18 +475,20 @@ kode_canvasbuf_t *kode_canvasbuf_adopt(kode_canvas_t handle, uint8_t *argb, uint
 void kode_canvasbuf_drop(kode_canvasbuf_t *b);
 
 /**
- * @brief Say which screen the canvases belong to now; any other fails its draws.
- * @param gen The new screen's generation.
+ * @brief Say which screen a slot holds now; a canvas of any other screen of the slot fails its draws.
+ * @param slot The kept screen's slot.
+ * @param gen  The screen's generation; 0 for a slot that holds none.
  */
-void kode_canvasbuf_screen_changed(uint32_t gen);
+void kode_canvasbuf_screen_changed(uint32_t slot, uint32_t gen);
 
 /**
- * @brief Find the canvas at @p place of screen @p gen (valid until that screen is retired).
+ * @brief Find the canvas at @p place of screen @p slot, @p gen (valid until that screen is retired).
+ * @param slot  The kept screen's slot.
  * @param gen   The screen's generation.
  * @param place The canvas's place on the screen, from 0.
  * @return The canvas; NULL when there is none.
  */
-kode_canvasbuf_t *kode_canvasbuf_get(uint32_t gen, uint32_t place);
+kode_canvasbuf_t *kode_canvasbuf_get(uint32_t slot, uint32_t gen, uint32_t place);
 
 /**
  * @brief The pixels of an image.
@@ -525,9 +535,10 @@ kode_raster_t kode_canvasbuf_view(const kode_canvasbuf_t *b);
 bool kode_canvasbuf_take_dirty(kode_canvasbuf_t *b);
 
 /**
- * @brief Free every canvas of screen @p gen, once the screen's objects for it are deleted.
- * @param gen The generation of the screen the screen has left.
+ * @brief Free every canvas of screen @p slot, @p gen, once the screen's objects for it are deleted.
+ * @param slot The kept screen's slot.
+ * @param gen  The generation of the screen that is gone from the slot.
  */
-void kode_canvasbuf_retire(uint32_t gen);
+void kode_canvasbuf_retire(uint32_t slot, uint32_t gen);
 
 #endif /* KODE_SCREEN_PRIV_H_ */

@@ -153,12 +153,74 @@ using KodeNfcRecord = kode_nfc_record_t;                  /**< kode_nfc_record_t
 using KodeNode = kode_node_t;                             /**< kode_node_t. */
 using KodeRestPart = kode_rest_part_t;                    /**< kode_rest_part_t. */
 using KodeRestWake = kode_rest_wake_t;                    /**< kode_rest_wake_t. */
-using KodeScreen = kode_screen_t;                         /**< kode_screen_t. */
 using KodeTag = kode_tag_t;                               /**< kode_tag_t. */
 using KodeTime = kode_time_t;                             /**< kode_time_t. */
 using KodeWifiNetwork = kode_wifi_network_t;              /**< kode_wifi_network_t. */
 
 /* ---- Handles ---- */
+
+/** @brief A kept screen: the calls of kode.h that take a kode_screen_t. */
+class KodeScreen
+{
+public:
+    /** @brief None yet. */
+    KodeScreen(void) : handle(KODE_ARDUINO_NO_HANDLE)
+    {
+    }
+
+    /** @brief The one kode.h answered, by name: a number is no handle. */
+    explicit KodeScreen(kode_screen_t from) : handle(from)
+    {
+    }
+
+    /** @brief Whether kode.h made it: false for none yet and for one it could not make. */
+    explicit operator bool(void) const
+    {
+        return KODE_ARDUINO_NO_HANDLE != handle;
+    }
+
+    /**
+     * @brief kode_screen_edit(): Make a kept screen the screen being built again: the next adds go to it.
+     * @return true when it is; false with Kode.error() saying why ("no such
+     *         screen" for one that was removed).
+     */
+    bool edit(void) const
+    {
+        return kode_screen_edit(handle);
+    }
+
+    /**
+     * @brief kode_screen_show(): Put a kept screen on the glass.
+     *
+     * The screen it replaces stays kept as it was left, its widgets and what they
+     * say. A finger resting on a button of the screen left behind is no tap.
+     *
+     * @return true when the screen is on its way; false with Kode.error() saying
+     *         why ("no such screen" for one that was removed).
+     */
+    bool show(void) const
+    {
+        return kode_screen_show(handle);
+    }
+
+    /**
+     * @brief kode_screen_remove(): Let a kept screen go: its widgets, their pixels and its memory.
+     *
+     * Its handle and its widgets' handles name nothing afterwards. When it was
+     * the screen being built, no screen is, until the next Kode.screen.make(),
+     * Kode.screen.show() or screen.edit().
+     *
+     * @return true when it is on its way out; false with Kode.error() saying why
+     *         ("no such screen", or "the screen is on the glass").
+     */
+    bool remove(void) const
+    {
+        return kode_screen_remove(handle);
+    }
+
+private:
+    kode_screen_t handle; /**< What kode.h knows it by. */
+};
 
 /** @brief A widget of the screen: the calls of kode.h that take a kode_widget_t. */
 class KodeWidget
@@ -188,7 +250,7 @@ public:
      *
      * @param fmt The format of the text.
      * @return true when the change is on its way; false with Kode.error() saying
-     *         why ("no such widget" for a widget of an older screen).
+     *         why ("no such widget" for a widget of a removed screen).
      */
     template <typename First, typename... Rest>
     bool setText(const char *fmt, const First &first, const Rest &...rest) const
@@ -205,7 +267,7 @@ public:
      * at most KODE_VALUE_NUMBER_MAX - 1. A button's label does not change.
      *
      * @return true when the change is on its way; false with Kode.error() saying
-     *         why ("no such widget" for a widget of an older screen).
+     *         why ("no such widget" for a widget of a removed screen).
      */
     bool setText(const char *text) const
     {
@@ -230,7 +292,7 @@ public:
      * at most KODE_VALUE_NUMBER_MAX - 1. A button's label does not change.
      *
      * @return true when the change is on its way; false with Kode.error() saying
-     *         why ("no such widget" for a widget of an older screen).
+     *         why ("no such widget" for a widget of a removed screen).
      */
     template <typename Text>
     auto setText(const Text &text) const -> decltype(text.c_str(), bool())
@@ -244,11 +306,11 @@ public:
      * A button keeps its label readable: dark letters on a light fill, light ones
      * on a dark fill, and it still greys while a finger holds it. A text is drawn
      * whole in its colour, its numbers too. The colour stays
-     * until the next Kode.screen.show(). A canvas or an image has no colour of its own.
+     * until its screen is removed. A canvas or an image has no colour of its own.
      *
      * @param color The colour, such as KODE_BLUE or Kode.rgb(r, g, b); the top byte is ignored.
      * @return true when the change is on its way; false with Kode.error() saying
-     *         why ("no such widget" for a widget of an older screen).
+     *         why ("no such widget" for a widget of a removed screen).
      */
     bool setColor(kode_color_t color) const
     {
@@ -263,7 +325,7 @@ public:
      * travelled more than a tap's radius is no tap.
      *
      * @return true when it was tapped; false when not, or when this widget is not a
-     *         button of the current screen (Kode.error() says so: "no such
+     *         button of a kept screen (Kode.error() says so: "no such
      *         widget", or "this widget is not a button").
      */
     bool wasPressed(void) const
@@ -2721,7 +2783,11 @@ class Kode_screen
 {
 public:
     /**
-     * @brief kode_screen_new(): Put a new screen on the glass in place of the last one.
+     * @brief kode_screen_new(): Put a new screen on the glass in place of the one the last Kode.screen.show() made.
+     *
+     * The new screen is the one being built. A screen Kode.screen.make() built
+     * is never removed by this call: it stays kept, and the glass leaves it.
+     *
      * @param title The header's title, at most KODE_WIDGET_TEXT_MAX - 1 bytes;
      *              NULL or "" for a screen with no header.
      * @return true when the screen is on its way; false with Kode.error() saying why.
@@ -2732,7 +2798,20 @@ public:
     }
 
     /**
-     * @brief kode_screen_add_text(): Add a line of text under the screen's last widget; a long one wraps.
+     * @brief kode_screen_make(): Build a screen and keep it, not shown; it becomes the screen being built.
+     * @param title The header's title, at most KODE_WIDGET_TEXT_MAX - 1 bytes;
+     *              NULL or "" for a screen with no header.
+     * @return The screen; 0 with Kode.error() saying why, also when the app keeps
+     *         KODE_SCREENS_MAX already or there is no memory for one.
+     *         A KodeScreen here, which tests false for 0.
+     */
+    KodeScreen make(const char *title) const
+    {
+        return KodeScreen(kode_screen_make(title));
+    }
+
+    /**
+     * @brief kode_screen_add_text(): Add a line of text under the last widget of the screen being built; a long one wraps.
      *
      * A number that stands by itself in the text is drawn in yellow; digits a
      * letter or an underscore touches, as in `IO8`, `GPIO_8` or a serial, are

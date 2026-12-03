@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_widget.c
- * @brief kode_screen_new(), its widgets and its buttons: the app's side of the screen, no LVGL.
+ * @brief The kept screens, their widgets and their buttons: the app's side of the screen, no LVGL.
  */
 #include "kode.h"
 
@@ -14,6 +14,7 @@
 
 #include "khal_once.h"
 #include "khal_sync.h"
+#include "khal_system.h"
 #include "khal_time.h"
 #include "kode_screen_priv.h"
 #include "kqp.h"
@@ -22,6 +23,8 @@ _Static_assert(KODE_WIDGET_TEXT_MAX == KODE_SCREEN_TEXT_MAX,
                "a widget's text is what one request carries");
 
 _Static_assert(KODE_WIDGETS_MAX <= KODE_WIDGET_PLACE_MASK, "a place fits its bits");
+
+_Static_assert(KODE_SCREENS_MAX <= ((uint32_t)UINT8_MAX + 1U), "a slot fits a request's byte");
 
 _Static_assert((KODE_VALUE_NUMBER_MAX + KODE_VALUE_UNIT_MAX) <= KODE_SCREEN_TEXT_MAX,
                "a value's number and unit are what one request carries");
@@ -53,31 +56,52 @@ _Static_assert(KODE_BUTTON_LABEL_MAX <= KODE_SCREEN_TEXT_MAX,
 /** @brief The tap word's flag: tapped since the last ask. */
 #define TAP_FLAG 1U
 
-/** @brief The screen as the callers number it; guarded by s_screen_lock. */
+/** @brief One kept screen as the callers number it; guarded by s_screen_lock. */
 typedef struct {
     uint32_t gen;                                           /**< The screen's generation.        */
     uint32_t count;                                         /**< Widgets on it.                 */
     bool     titled;                                        /**< It has a header.              */
     uint32_t used_h;                                        /**< Body taken by its widgets, px. */
-    uint32_t text_ticket;                                   /**< The last text ticket given out. */
     uint8_t  kind[KODE_WIDGETS_MAX];                         /**< KIND_* of each.               */
     char     label[KODE_WIDGETS_MAX][KODE_BUTTON_LABEL_MAX]; /**< A button's label, lower case. */
-} current_t;
+} kept_t;
+
+/** @brief Each place's tap word of one kept screen: the generation of the button's screen over TAP_FLAG. */
+typedef atomic_uint_least32_t tap_row_t[KODE_WIDGETS_MAX];
 
 /** @brief What one try posts. */
 typedef struct {
     uint8_t     op;     /**< KODE_SCREEN_OP_*.            */
+    uint32_t    slot;   /**< The kept screen it is for.    */
     uint32_t    widget;  /**< The widget's place.           */
     int32_t     num[KODE_SCREEN_REQ_NUMS];  /**< The request's numbers.  */
     const char *text;   /**< Its text.                    */
     const char *unit;   /**< Sent after the text's NUL, or NULL. */
 } send_t;
 
-/** @brief The screen; guarded by s_screen_lock. */
-static current_t s_current;
+/** @brief The kept screens by slot, each from khal_alloc_psram(); NULL for a free slot. Guarded by s_screen_lock. */
+static kept_t *s_kept[KODE_SCREENS_MAX];
 
-/** @brief Each place's tap word: the generation of the button's screen over TAP_FLAG. */
-static atomic_uint_least32_t s_taps[KODE_WIDGETS_MAX];
+/** @brief The screen being built, KODE_SLOT_NONE for none; guarded by s_screen_lock. */
+static uint32_t s_built = KODE_SLOT_NONE;
+
+/** @brief The screen the last kode_screen_new() made, until it is removed; guarded by s_screen_lock. */
+static uint32_t s_new_slot = KODE_SLOT_NONE;
+
+/** @brief The last generation given to a screen, 0 before the first; guarded by s_screen_lock. */
+static uint32_t s_gen_last;
+
+/** @brief A screen was made: an add no longer makes the first one. Guarded by s_screen_lock. */
+static bool s_made;
+
+/** @brief The last text ticket given out; guarded by s_screen_lock. */
+static uint32_t s_text_ticket;
+
+/** @brief KODE_SCREENS_MAX rows of tap words from khal_alloc_psram(), taken by the first call. */
+static tap_row_t *s_taps;
+
+/** @brief The root node of the screen last asked onto the glass; 0 for none. */
+static atomic_uint_least32_t s_shown;
 
 /** @brief The lock; made by the first call. */
 static khal_mutex_t s_screen_lock;
@@ -117,6 +141,17 @@ static bool screen_start(void)
         if ( NULL == s_text_sem[i] )
         {
             kode_err_set("no memory for the screen lock");
+            ok = false;
+        }
+    }
+    if ( ok && (NULL == s_taps) )
+    {
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is the rows of tap words */
+        s_taps = (tap_row_t *)khal_alloc_psram(sizeof(atomic_uint_least32_t),
+                                               sizeof(tap_row_t) * KODE_SCREENS_MAX);
+        if ( NULL == s_taps )
+        {
+            kode_err_set("out of memory");
             ok = false;
         }
     }
@@ -188,6 +223,7 @@ static bool screen_send_attempt(void *ctx)
             e->num[i] = s->num[i];
         }
         e->op     = s->op;
+        e->slot   = (uint8_t)s->slot;
         e->widget  = s->widget;
         posted   = kode_standard_ao_screen_post(&e->super);
     }
@@ -210,38 +246,352 @@ static bool screen_send(send_t *s)
     return posted;
 }
 
-bool kode_screen_new(const char *title)
+/**
+ * @brief The title a screen call was given, checked.
+ * @param title The caller's; NULL for none.
+ * @param t     Out: the title, "" for none.
+ * @return true when it fits; false with the error set.
+ */
+static bool title_take(const char *title, const char **t)
 {
-    bool        ok = screen_enter("kode_screen_new");
-    const char *t  = "";
+    bool ok = true;
 
+    *t = "";
     if ( NULL != title )
     {
-        t = title;
+        *t = title;
     }
-    if ( ok && (strlen(t) >= KODE_WIDGET_TEXT_MAX) )
+    if ( strlen(*t) >= KODE_WIDGET_TEXT_MAX )
     {
         too_long("title", KODE_WIDGET_TEXT_MAX);
         ok = false;
     }
+    return ok;
+}
+
+/**
+ * @brief The generation the next screen takes; the caller holds s_screen_lock.
+ * @return It, never 0, so that no live handle is 0.
+ */
+static uint32_t gen_next(void)
+{
+    uint32_t gen = (s_gen_last + 1U) & KODE_WIDGET_GEN_MASK;
+
+    if ( 0U == gen )
+    {
+        gen = 1U;
+    }
+    return gen;
+}
+
+/**
+ * @brief Take a free slot and the memory of a screen kept in it; the caller holds s_screen_lock.
+ * @param slot Out: the slot.
+ * @return The screen's memory, not yet in s_kept; NULL with the error set.
+ */
+static kept_t *slot_take(uint32_t *slot)
+{
+    kept_t  *k    = NULL;
+    uint32_t found = KODE_SLOT_NONE;
+
+    for ( uint32_t i = 0U; (KODE_SCREENS_MAX > i) && (KODE_SLOT_NONE == found); i++ )
+    {
+        if ( NULL == s_kept[i] )
+        {
+            found = i;
+        }
+    }
+    if ( KODE_SLOT_NONE == found )
+    {
+        kode_err_set("the app keeps at most %" PRIu32 " screens", (uint32_t)KODE_SCREENS_MAX);
+    }
+    else
+    {
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a kept screen */
+        k = (kept_t *)khal_alloc_psram(sizeof(void *), sizeof(kept_t));
+        if ( NULL == k )
+        {
+            kode_err_set("no memory for a screen");
+        }
+        *slot = found;
+    }
+    return k;
+}
+
+/**
+ * @brief Keep a screen the Active Object has been sent, and make it the one being built.
+ * @param k    Its memory.
+ * @param slot Its slot.
+ * @param gen  Its generation.
+ * @param t    Its title, "" for none.
+ * @return Its handle; the caller holds s_screen_lock.
+ */
+static kode_screen_t screen_keep(kept_t *k, uint32_t slot, uint32_t gen, const char *t)
+{
+    k->gen      = gen;
+    k->count    = 0U;
+    k->used_h   = 0U;
+    k->titled   = ('\0' != t[0]);
+    s_kept[slot] = k;
+    s_gen_last  = gen;
+    s_built     = slot;
+    s_made      = true;
+    kode_canvasbuf_screen_changed(slot, gen);
+    return kode_node_make(slot, gen, KODE_NODE_PLACE_ROOT);
+}
+
+/**
+ * @brief kode_screen_new() with its title checked: the screen the last one
+ *        made starts over as a new one, or a free slot takes it, and it goes on
+ *        the glass; the caller holds s_screen_lock.
+ * @param t The title, "" for none.
+ * @return true when posted; false with the error set.
+ */
+static bool screen_renew(const char *t)
+{
+    uint32_t   slot  = s_new_slot;
+    const bool fresh = (KODE_SLOT_NONE == slot);
+    kept_t    *k     = NULL;
+
+    if ( fresh )
+    {
+        k = slot_take(&slot);
+    }
+    else
+    {
+        k = s_kept[slot];
+    }
+
+    bool ok = (NULL != k);
+
     if ( ok )
     {
-        khal_mutex_lock(s_screen_lock);
-        const uint32_t next = (s_current.gen + 1U) & KODE_WIDGET_GEN_MASK;
-        send_t         s    = { KODE_SCREEN_OP_NEW, 0U, { (int32_t)next, 0, 0, 0 }, t, NULL };
+        const uint32_t       gen = gen_next();
+        const uint_least32_t was = atomic_load(&s_shown);
+        send_t               s   = { KODE_SCREEN_OP_NEW, slot, 0U, { (int32_t)gen, 0, 0, 0 }, t, NULL };
 
+        /* On the glass before the Active Object hears of it: a tap on its way
+         * for the screen it replaces counts for nothing. */
+        atomic_store(&s_shown, (uint_least32_t)kode_node_make(slot, gen, KODE_NODE_PLACE_ROOT));
         ok = screen_send(&s);
         if ( ok )
         {
-            s_current.gen    = next;
-            s_current.count  = 0U;
-            s_current.used_h = 0U;
-            s_current.titled = ('\0' != t[0]);
-            kode_canvasbuf_screen_changed(next);
+            (void)screen_keep(k, slot, gen, t);
+            s_new_slot = slot;
+        }
+        else
+        {
+            atomic_store(&s_shown, was);
+            if ( fresh )
+            {
+                khal_free(k);
+            }
+        }
+    }
+    return ok;
+}
+
+bool kode_screen_new(const char *title)
+{
+    const char *t  = "";
+    bool        ok = screen_enter("kode_screen_new") && title_take(title, &t);
+
+    if ( ok )
+    {
+        khal_mutex_lock(s_screen_lock);
+        ok = screen_renew(t);
+        khal_mutex_unlock(s_screen_lock);
+    }
+    return ok;
+}
+
+kode_screen_t kode_screen_make(const char *title)
+{
+    kode_screen_t screen = 0U;
+    const char   *t      = "";
+
+    if ( screen_enter("kode_screen_make") && title_take(title, &t) )
+    {
+        uint32_t slot = KODE_SLOT_NONE;
+
+        khal_mutex_lock(s_screen_lock);
+        kept_t *const k = slot_take(&slot);
+
+        if ( NULL != k )
+        {
+            const uint32_t gen = gen_next();
+            send_t         s   = { KODE_SCREEN_OP_MAKE, slot, 0U, { (int32_t)gen, 0, 0, 0 }, t, NULL };
+
+            if ( screen_send(&s) )
+            {
+                screen = screen_keep(k, slot, gen, t);
+            }
+            else
+            {
+                khal_free(k);
+            }
+        }
+        khal_mutex_unlock(s_screen_lock);
+    }
+    return screen;
+}
+
+/**
+ * @brief The kept screen @p s names; the caller holds s_screen_lock.
+ * @param s    The caller's screen.
+ * @param slot Out: its slot, when it is kept.
+ * @return Its memory; NULL with the error set ("no such screen").
+ */
+static kept_t *screen_named(kode_screen_t s, uint32_t *slot)
+{
+    uint32_t n     = KODE_SLOT_NONE;
+    uint32_t gen   = 0U;
+    uint32_t place = KODE_WIDGETS_MAX;
+    kept_t  *k     = NULL;
+
+    if ( kode_node_split(s, &n, &gen, &place) && (KODE_NODE_PLACE_ROOT == place)
+         && (KODE_SCREENS_MAX > n) && (NULL != s_kept[n]) && (gen == s_kept[n]->gen) )
+    {
+        k     = s_kept[n];
+        *slot = n;
+    }
+    else
+    {
+        kode_err_set("no such screen");
+    }
+    return k;
+}
+
+bool kode_screen_edit(kode_screen_t s)
+{
+    bool ok = screen_enter("kode_screen_edit");
+
+    if ( ok )
+    {
+        uint32_t slot = KODE_SLOT_NONE;
+
+        khal_mutex_lock(s_screen_lock);
+        ok = (NULL != screen_named(s, &slot));
+        if ( ok )
+        {
+            s_built = slot;
         }
         khal_mutex_unlock(s_screen_lock);
     }
     return ok;
+}
+
+bool kode_screen_show(kode_screen_t s)
+{
+    bool ok = screen_enter("kode_screen_show");
+
+    if ( ok )
+    {
+        uint32_t slot = KODE_SLOT_NONE;
+
+        khal_mutex_lock(s_screen_lock);
+        ok = (NULL != screen_named(s, &slot));
+        if ( ok )
+        {
+            const uint_least32_t was  = atomic_load(&s_shown);
+            send_t               show = { KODE_SCREEN_OP_SHOW, slot, 0U, { 0, 0, 0, 0 }, "", NULL };
+
+            /* As kode_screen_new() does: a tap on its way for the screen left behind counts for nothing. */
+            atomic_store(&s_shown, (uint_least32_t)s);
+            ok = screen_send(&show);
+            if ( !ok )
+            {
+                atomic_store(&s_shown, was);
+            }
+        }
+        khal_mutex_unlock(s_screen_lock);
+    }
+    return ok;
+}
+
+bool kode_screen_remove(kode_screen_t s)
+{
+    bool ok = screen_enter("kode_screen_remove");
+
+    if ( ok )
+    {
+        uint32_t slot = KODE_SLOT_NONE;
+
+        khal_mutex_lock(s_screen_lock);
+        kept_t *const k = screen_named(s, &slot);
+
+        ok = (NULL != k);
+        if ( !ok )
+        {
+            /* screen_named() said why */
+        }
+        else if ( (uint32_t)atomic_load(&s_shown) == s )
+        {
+            kode_err_set("the screen is on the glass");
+            ok = false;
+        }
+        else
+        {
+            send_t gone = { KODE_SCREEN_OP_REMOVE, slot, 0U, { 0, 0, 0, 0 }, "", NULL };
+
+            ok = screen_send(&gone);
+            if ( ok )
+            {
+                s_kept[slot] = NULL;
+                khal_free(k);
+                if ( s_built == slot )
+                {
+                    s_built = KODE_SLOT_NONE;
+                }
+                if ( s_new_slot == slot )
+                {
+                    s_new_slot = KODE_SLOT_NONE;
+                }
+                kode_canvasbuf_screen_changed(slot, 0U);
+            }
+        }
+        khal_mutex_unlock(s_screen_lock);
+    }
+    return ok;
+}
+
+bool kode_built_slot(uint32_t *slot, uint32_t *gen)
+{
+    bool ok = true;
+
+    if ( !s_made )
+    {
+        /* Widgets added before any screen go on one with no title, on the glass. */
+        ok = screen_renew("");
+    }
+    if ( ok && (KODE_SLOT_NONE == s_built) )
+    {
+        kode_err_set("no screen is being built");
+        ok = false;
+    }
+    if ( ok )
+    {
+        *slot = s_built;
+        *gen  = s_kept[s_built]->gen;
+    }
+    return ok;
+}
+
+/**
+ * @brief The screen being built, as kode_built_slot() finds it; the caller holds s_screen_lock.
+ * @param slot Out: its slot.
+ * @return Its memory; NULL with the error set.
+ */
+static kept_t *screen_built(uint32_t *slot)
+{
+    uint32_t gen = 0U;
+    kept_t  *k   = NULL;
+
+    if ( kode_built_slot(slot, &gen) )
+    {
+        k = s_kept[*slot];
+    }
+    return k;
 }
 
 bool kode_screen_compass(const char *line, uint32_t pct)
@@ -250,7 +600,7 @@ bool kode_screen_compass(const char *line, uint32_t pct)
 
     if ( ok )
     {
-        send_t s = { KODE_SCREEN_OP_COMPASS, 0U, { (int32_t)pct, 0, 0, 0 }, line, NULL };
+        send_t s = { KODE_SCREEN_OP_COMPASS, 0U, 0U, { (int32_t)pct, 0, 0, 0 }, line, NULL };
 
         khal_mutex_lock(s_screen_lock);
         ok = screen_send(&s);
@@ -260,17 +610,18 @@ bool kode_screen_compass(const char *line, uint32_t pct)
 }
 
 /**
- * @brief Whether a button of the screen is called @p label, ignoring ASCII case.
+ * @brief Whether a button of a screen is called @p label, ignoring ASCII case.
+ * @param k     The screen.
  * @param label What the caller typed.
  * @return Its place, or KODE_WIDGETS_MAX for none; the caller holds s_screen_lock.
  */
-static uint32_t screen_button_find(const char *label)
+static uint32_t screen_button_find(const kept_t *k, const char *label)
 {
     uint32_t found = KODE_WIDGETS_MAX;
 
-    for ( uint32_t i = 0U; (i < s_current.count) && (KODE_WIDGETS_MAX == found); i++ )
+    for ( uint32_t i = 0U; (i < k->count) && (KODE_WIDGETS_MAX == found); i++ )
     {
-        if ( ((uint8_t)KIND_BUTTON == s_current.kind[i]) && kode_name_is(label, s_current.label[i]) )
+        if ( ((uint8_t)KIND_BUTTON == k->kind[i]) && kode_name_is(label, k->label[i]) )
         {
             found = i;
         }
@@ -279,45 +630,48 @@ static uint32_t screen_button_find(const char *label)
 }
 
 /**
- * @brief Keep a widget the Active Object has been sent as the screen's next one.
+ * @brief Keep a widget the Active Object has been sent as a screen's next one.
+ * @param k     The screen.
+ * @param slot  Its slot.
  * @param kind  KIND_*.
  * @param text  A button's label, else "".
  * @param h     What it takes in the body, px; 0 for one on the glass.
  * @return The widget; the caller holds s_screen_lock and has checked there is room.
  */
-static kode_widget_t screen_widget_keep(uint8_t kind, const char *text, uint32_t h)
+static kode_widget_t screen_widget_keep(kept_t *k, uint32_t slot, uint8_t kind, const char *text, uint32_t h)
 {
-    const uint32_t place = s_current.count;
+    const uint32_t place = k->count;
 
     if ( 0U < h )
     {
-        if ( 0U < s_current.used_h )
+        if ( 0U < k->used_h )
         {
-            s_current.used_h += KODE_SCREEN_GAP_H;
+            k->used_h += KODE_SCREEN_GAP_H;
         }
-        s_current.used_h += h;
+        k->used_h += h;
     }
 
-    s_current.kind[place] = kind;
-    (void)memset(s_current.label[place], 0, sizeof(s_current.label[place]));
+    k->kind[place] = kind;
+    (void)memset(k->label[place], 0, sizeof(k->label[place]));
     if ( (uint8_t)KIND_BUTTON == kind )
     {
         for ( size_t i = 0U; '\0' != text[i]; i++ )
         {
-            s_current.label[place][i] = kode_ascii_lower(text[i]);
+            k->label[place][i] = kode_ascii_lower(text[i]);
         }
     }
-    s_current.count++;
-    return kode_widget_make(s_current.gen, place);
+    k->count++;
+    return kode_node_make(slot, k->gen, place + 1U);
 }
 
 /**
- * @brief Whether the screen has room for a widget; the caller holds s_screen_lock.
+ * @brief Whether a screen has room for a widget; the caller holds s_screen_lock.
+ * @param k The screen.
  * @return true when it has; false with the error set.
  */
-static bool screen_has_room(void)
+static bool screen_has_room(const kept_t *k)
 {
-    const bool room = (KODE_WIDGETS_MAX > s_current.count);
+    const bool room = (KODE_WIDGETS_MAX > k->count);
 
     if ( !room )
     {
@@ -327,7 +681,7 @@ static bool screen_has_room(void)
 }
 
 /**
- * @brief Add a widget under the others: the one path text, value and button take.
+ * @brief Add a widget under the others of the screen being built: the one path text, value and button take.
  * @param kind  KIND_*.
  * @param text  The widget's text, already checked to fit: a line, a number or a label.
  * @param unit  A value's unit, else NULL.
@@ -338,26 +692,33 @@ static kode_widget_t screen_widget_add(uint8_t kind, const char *text, const cha
 {
     static const uint8_t ops[] = { KODE_SCREEN_OP_TEXT, KODE_SCREEN_OP_VALUE, KODE_SCREEN_OP_BUTTON };
     kode_widget_t         widget = 0U;
+    uint32_t              slot   = KODE_SLOT_NONE;
 
     khal_mutex_lock(s_screen_lock);
-    if ( !screen_has_room() )
+    kept_t *const k = screen_built(&slot);
+
+    if ( NULL == k )
+    {
+        /* screen_built() said why */
+    }
+    else if ( !screen_has_room(k) )
     {
         /* screen_has_room() said why */
     }
-    else if ( ((uint8_t)KIND_BUTTON == kind) && (screen_button_find(text) != KODE_WIDGETS_MAX) )
+    else if ( ((uint8_t)KIND_BUTTON == kind) && (screen_button_find(k, text) != KODE_WIDGETS_MAX) )
     {
         kode_err_set("a button called '%s' is already on the screen", text);
     }
     else
     {
-        const uint32_t place = s_current.count;
-        send_t         s     = { ops[kind], place, { 0, 0, 0, 0 }, text, unit };
+        const uint32_t place = k->count;
+        send_t         s     = { ops[kind], slot, place, { 0, 0, 0, 0 }, text, unit };
 
         /* The button's word is ready before the Active Object can hear of it. */
-        atomic_store(&s_taps[place], (uint_least32_t)(s_current.gen << TAP_GEN_SHIFT));
+        atomic_store(&s_taps[slot][place], (uint_least32_t)(k->gen << TAP_GEN_SHIFT));
         if ( screen_send(&s) )
         {
-            widget = screen_widget_keep(kind, text, h);
+            widget = screen_widget_keep(k, slot, kind, text, h);
         }
         else
         {
@@ -451,19 +812,20 @@ kode_widget_t kode_screen_add_button(const char *label)
 }
 
 /**
- * @brief Whether the screen holds room for one more widget of a kind; the caller holds s_screen_lock.
+ * @brief Whether a screen holds room for one more widget of a kind; the caller holds s_screen_lock.
+ * @param k     The screen.
  * @param kind  KIND_CANVAS or KIND_IMAGE.
  * @param max   The most of them a screen holds.
  * @param plural What they are called in the error, such as "canvases".
  * @return true when it does; false with the error set.
  */
-static bool screen_has_kind_room(uint8_t kind, uint32_t max, const char *plural)
+static bool screen_has_kind_room(const kept_t *k, uint8_t kind, uint32_t max, const char *plural)
 {
     uint32_t n = 0U;
 
-    for ( uint32_t i = 0U; i < s_current.count; i++ )
+    for ( uint32_t i = 0U; i < k->count; i++ )
     {
-        if ( s_current.kind[i] == kind )
+        if ( k->kind[i] == kind )
         {
             n++;
         }
@@ -476,18 +838,19 @@ static bool screen_has_kind_room(uint8_t kind, uint32_t max, const char *plural)
 }
 
 /**
- * @brief Whether a picture of @p w by @p h is the glass or fits the body under the widgets.
+ * @brief Whether a picture of @p w by @p h is the glass or fits a screen's body under its widgets.
+ * @param k      The screen.
  * @param w      Width.
  * @param h      Height.
  * @param body_h Out: the tallest widget the body still holds.
  * @return true when it does; the caller holds s_screen_lock.
  */
-static bool size_fits(uint32_t w, uint32_t h, uint32_t *body_h)
+static bool size_fits(const kept_t *k, uint32_t w, uint32_t h, uint32_t *body_h)
 {
     uint32_t whole = KODE_CANVAS_BODY_H_BARE;
-    uint32_t taken = s_current.used_h;
+    uint32_t taken = k->used_h;
 
-    if ( s_current.titled )
+    if ( k->titled )
     {
         whole = KODE_CANVAS_BODY_H_TITLE;
     }
@@ -524,15 +887,16 @@ static uint32_t size_taken(uint32_t w, uint32_t h)
 }
 
 /**
- * @brief Whether a canvas of @p w by @p h is the glass or fits the screen's body.
+ * @brief Whether a canvas of @p w by @p h is the glass or fits a screen's body.
+ * @param k The screen.
  * @param w Width.
  * @param h Height.
  * @return true when it does; false with the error set. The caller holds s_screen_lock.
  */
-static bool canvas_size_ok(uint32_t w, uint32_t h)
+static bool canvas_size_ok(const kept_t *k, uint32_t w, uint32_t h)
 {
     uint32_t       body_h;
-    const bool     ok = size_fits(w, h, &body_h);
+    const bool     ok = size_fits(k, w, h, &body_h);
 
     if ( !ok )
     {
@@ -544,7 +908,7 @@ static bool canvas_size_ok(uint32_t w, uint32_t h)
 }
 
 /**
- * @brief Open a canvas, post it and add it to the screen.
+ * @brief Open a canvas, post it and add it to the screen being built.
  *
  * The pixels are the screen's once the post goes; one whose post was refused
  * never reached it and goes back here.
@@ -556,17 +920,24 @@ static bool canvas_size_ok(uint32_t w, uint32_t h)
 static kode_canvas_t screen_canvas_add(uint32_t w, uint32_t h)
 {
     kode_canvas_t canvas = 0U;
+    uint32_t      slot   = KODE_SLOT_NONE;
 
     khal_mutex_lock(s_screen_lock);
-    if ( !canvas_size_ok(w, h) )
+    kept_t *const k = screen_built(&slot);
+
+    if ( NULL == k )
+    {
+        /* screen_built() said why */
+    }
+    else if ( !canvas_size_ok(k, w, h) )
     {
         /* canvas_size_ok() said why */
     }
-    else if ( screen_has_room()
-             && screen_has_kind_room((uint8_t)KIND_CANVAS, KODE_CANVAS_MAX, "canvases") )
+    else if ( screen_has_room(k)
+             && screen_has_kind_room(k, (uint8_t)KIND_CANVAS, KODE_CANVAS_MAX, "canvases") )
     {
-        const uint32_t          place = s_current.count;
-        kode_canvasbuf_t *const buf   = kode_canvasbuf_open(kode_widget_make(s_current.gen, place), w, h);
+        const uint32_t          place = k->count;
+        kode_canvasbuf_t *const buf   = kode_canvasbuf_open(kode_node_make(slot, k->gen, place + 1U), w, h);
 
         if ( NULL == buf )
         {
@@ -574,11 +945,11 @@ static kode_canvas_t screen_canvas_add(uint32_t w, uint32_t h)
         }
         else
         {
-            send_t s = { KODE_SCREEN_OP_CANVAS, place, { (int32_t)s_current.gen, 0, 0, 0 }, "", NULL };
+            send_t s = { KODE_SCREEN_OP_CANVAS, slot, place, { (int32_t)k->gen, 0, 0, 0 }, "", NULL };
 
             if ( screen_send(&s) )
             {
-                canvas = screen_widget_keep((uint8_t)KIND_CANVAS, "", size_taken(w, h));
+                canvas = screen_widget_keep(k, slot, (uint8_t)KIND_CANVAS, "", size_taken(w, h));
             }
             else
             {
@@ -609,22 +980,29 @@ kode_widget_t kode_screen_image_add(const char *path, kode_png_t *png)
 {
     kode_widget_t image = 0U;
     uint32_t   body_h;
+    uint32_t   slot = KODE_SLOT_NONE;
 
     khal_mutex_lock(s_screen_lock);
-    if ( !size_fits(png->w, png->h, &body_h) )
+    kept_t *const k = screen_built(&slot);
+
+    if ( NULL == k )
+    {
+        /* screen_built() said why */
+    }
+    else if ( !size_fits(k, png->w, png->h, &body_h) )
     {
         kode_err_set("%s is %" PRIu32 " x %" PRIu32 ": an image is %" PRIu32 " x %" PRIu32
                      " (the glass) or up to %" PRIu32 " x %" PRIu32 " on this screen", path, png->w,
                      png->h, (uint32_t)KODE_CANVAS_WIDTH_MAX, (uint32_t)KODE_CANVAS_HEIGHT_MAX,
                      (uint32_t)KODE_CANVAS_BODY_W, body_h);
     }
-    else if ( screen_has_room() && screen_has_kind_room((uint8_t)KIND_IMAGE, KODE_IMAGE_MAX, "images") )
+    else if ( screen_has_room(k) && screen_has_kind_room(k, (uint8_t)KIND_IMAGE, KODE_IMAGE_MAX, "images") )
     {
-        const uint32_t place = s_current.count;
+        const uint32_t place = k->count;
         const uint32_t taken = size_taken(png->w, png->h);
 
         kode_png_swap_rb(png);
-        kode_canvasbuf_t *const buf = kode_canvasbuf_adopt(kode_widget_make(s_current.gen, place),
+        kode_canvasbuf_t *const buf = kode_canvasbuf_adopt(kode_node_make(slot, k->gen, place + 1U),
                                                            png->rgba, png->w, png->h);
 
         if ( NULL == buf )
@@ -633,13 +1011,13 @@ kode_widget_t kode_screen_image_add(const char *path, kode_png_t *png)
         }
         else
         {
-            send_t s = { KODE_SCREEN_OP_IMAGE, place, { (int32_t)s_current.gen, 0, 0, 0 }, "", NULL };
+            send_t s = { KODE_SCREEN_OP_IMAGE, slot, place, { (int32_t)k->gen, 0, 0, 0 }, "", NULL };
 
             /* The pixels are the screen's from here: a refused post gives them back with the buffer. */
             png->rgba = NULL;
             if ( screen_send(&s) )
             {
-                image = screen_widget_keep((uint8_t)KIND_IMAGE, "", taken);
+                image = screen_widget_keep(k, slot, (uint8_t)KIND_IMAGE, "", taken);
             }
             else
             {
@@ -755,7 +1133,7 @@ static bool text_wait(uint32_t slot, uint32_t ticket, bool *drawn)
 }
 
 /**
- * @brief Post a line of text for a canvas, if the canvas is one of the screen.
+ * @brief Post a line of text for a canvas, if the canvas is one of a kept screen.
  *
  * The screen's lock is held for the post alone, not for the wait.
  *
@@ -773,32 +1151,38 @@ static bool text_send(kode_canvas_t c, int32_t x, int32_t y, const char *text, k
                       kode_align_t align, uint32_t slot, uint32_t *ticket)
 {
     uint32_t       place = 0U;
+    uint32_t       cslot = KODE_SLOT_NONE;
     uint32_t       cgen  = 0U;
-    const bool     named = kode_node_split(c, NULL, &cgen, &place);
+    const bool     named = kode_node_split(c, &cslot, &cgen, &place);
     const uint32_t shade = (color & KODE_TEXT_RGB_MASK) | ((uint32_t)align << KODE_TEXT_ALIGN_SHIFT);
+    const kept_t  *k     = NULL;
     bool           ok    = false;
 
     khal_mutex_lock(s_screen_lock);
-    if ( named && (cgen != s_current.gen) )
+    if ( named && (KODE_SCREENS_MAX > cslot) )
+    {
+        k = s_kept[cslot];
+    }
+    if ( named && ((NULL == k) || (cgen != k->gen)) )
     {
         kode_err_set("this canvas belongs to an old screen");
     }
-    else if ( (1U > place) || (place > s_current.count)
-             || ((uint8_t)KIND_CANVAS != s_current.kind[place - 1U]) )
+    else if ( (NULL == k) || (1U > place) || (place > k->count)
+             || ((uint8_t)KIND_CANVAS != k->kind[place - 1U]) )
     {
         kode_err_set("no such canvas");
     }
     else
     {
-        const uint32_t next = (s_current.text_ticket + 1U) & TEXT_TICKET_MASK;
+        const uint32_t next = (s_text_ticket + 1U) & TEXT_TICKET_MASK;
         const uint32_t wait = (next << TEXT_SLOT_BITS) | slot;
-        send_t         s    = { KODE_SCREEN_OP_DRAW_TEXT, c, { x, y, (int32_t)shade, (int32_t)wait }, text, NULL };
+        send_t         s    = { KODE_SCREEN_OP_DRAW_TEXT, cslot, c, { x, y, (int32_t)shade, (int32_t)wait }, text, NULL };
 
         ok = screen_send(&s);
         if ( ok )
         {
-            s_current.text_ticket = next;
-            *ticket            = next;
+            s_text_ticket = next;
+            *ticket       = next;
         }
     }
     khal_mutex_unlock(s_screen_lock);
@@ -859,22 +1243,34 @@ bool kode_draw_text(kode_canvas_t c, int32_t x, int32_t y, const char *text, kod
 }
 
 /**
- * @brief Where widget @p p sits on the current screen; the caller holds s_screen_lock.
- * @param p The widget.
- * @return Its place, counted from 1; 0 with the error set when the screen has no such widget.
+ * @brief The kept screen widget @p p is on, and where; the caller holds s_screen_lock.
+ * @param p     The widget.
+ * @param slot  Out: the screen's slot.
+ * @param place Out: the widget's place, counted from 1.
+ * @return The screen; NULL with the error set when no kept screen has such a widget.
  */
-static uint32_t widget_place(kode_widget_t p)
+static kept_t *widget_find(kode_widget_t p, uint32_t *slot, uint32_t *place)
 {
-    uint32_t place = 0U;
-    uint32_t pgen  = 0U;
+    uint32_t n    = KODE_SLOT_NONE;
+    uint32_t at   = 0U;
+    uint32_t pgen = 0U;
+    kept_t  *k    = NULL;
 
-    if ( !kode_node_split(p, NULL, &pgen, &place) || (pgen != s_current.gen) || (1U > place)
-         || (place > s_current.count) )
+    if ( kode_node_split(p, &n, &pgen, &at) && (KODE_SCREENS_MAX > n) )
+    {
+        k = s_kept[n];
+    }
+    if ( (NULL == k) || (pgen != k->gen) || (1U > at) || (at > k->count) )
     {
         kode_err_set("no such widget");
-        place = 0U;
+        k = NULL;
     }
-    return place;
+    else
+    {
+        *slot  = n;
+        *place = at;
+    }
+    return k;
 }
 
 /**
@@ -885,32 +1281,34 @@ static uint32_t widget_place(kode_widget_t p)
  */
 static bool widget_set(kode_widget_t p, const char *text)
 {
-    bool ok;
+    bool     ok;
+    uint32_t slot  = KODE_SLOT_NONE;
+    uint32_t place = 0U;
 
     khal_mutex_lock(s_screen_lock);
-    const uint32_t place = widget_place(p);
+    const kept_t *const k = widget_find(p, &slot, &place);
 
-    ok = (0U != place);
+    ok = (NULL != k);
     if ( !ok )
     {
         /* the error is set */
     }
-    else if ( (uint8_t)KIND_BUTTON == s_current.kind[place - 1U] )
+    else if ( (uint8_t)KIND_BUTTON == k->kind[place - 1U] )
     {
         kode_err_set("a button's label cannot change");
         ok = false;
     }
-    else if ( (uint8_t)KIND_CANVAS == s_current.kind[place - 1U] )
+    else if ( (uint8_t)KIND_CANVAS == k->kind[place - 1U] )
     {
         kode_err_set("a canvas has no text");
         ok = false;
     }
-    else if ( (uint8_t)KIND_IMAGE == s_current.kind[place - 1U] )
+    else if ( (uint8_t)KIND_IMAGE == k->kind[place - 1U] )
     {
         kode_err_set("an image has no text");
         ok = false;
     }
-    else if ( ((uint8_t)KIND_VALUE == s_current.kind[place - 1U])
+    else if ( ((uint8_t)KIND_VALUE == k->kind[place - 1U])
              && (strlen(text) >= KODE_VALUE_NUMBER_MAX) )
     {
         too_long("number", KODE_VALUE_NUMBER_MAX);
@@ -918,7 +1316,7 @@ static bool widget_set(kode_widget_t p, const char *text)
     }
     else
     {
-        send_t s = { KODE_SCREEN_OP_SET, place - 1U, { 0, 0, 0, 0 }, text, NULL };
+        send_t s = { KODE_SCREEN_OP_SET, slot, place - 1U, { 0, 0, 0, 0 }, text, NULL };
 
         ok = screen_send(&s);
     }
@@ -974,27 +1372,30 @@ bool kode_widget_set_color(kode_widget_t p, kode_color_t color)
 
     if ( ok )
     {
-        khal_mutex_lock(s_screen_lock);
-        const uint32_t place = widget_place(p);
+        uint32_t slot  = KODE_SLOT_NONE;
+        uint32_t place = 0U;
 
-        ok = (0U != place);
+        khal_mutex_lock(s_screen_lock);
+        const kept_t *const k = widget_find(p, &slot, &place);
+
+        ok = (NULL != k);
         if ( !ok )
         {
             /* the error is set */
         }
-        else if ( (uint8_t)KIND_CANVAS == s_current.kind[place - 1U] )
+        else if ( (uint8_t)KIND_CANVAS == k->kind[place - 1U] )
         {
             kode_err_set("a canvas has no colour of its own");
             ok = false;
         }
-        else if ( (uint8_t)KIND_IMAGE == s_current.kind[place - 1U] )
+        else if ( (uint8_t)KIND_IMAGE == k->kind[place - 1U] )
         {
             kode_err_set("an image has no colour of its own");
             ok = false;
         }
         else
         {
-            send_t s = { KODE_SCREEN_OP_COLOR, place - 1U,
+            send_t s = { KODE_SCREEN_OP_COLOR, slot, place - 1U,
                          { (int32_t)(color & KODE_TEXT_RGB_MASK), 0, 0, 0 }, "", NULL };
 
             ok = screen_send(&s);
@@ -1004,22 +1405,25 @@ bool kode_widget_set_color(kode_widget_t p, kode_color_t color)
     return ok;
 }
 
-void kode_widget_tapped(uint32_t gen, uint32_t place)
+void kode_widget_tapped(uint32_t slot, uint32_t gen, uint32_t place)
 {
-    if ( KODE_WIDGETS_MAX > place )
+    const uint32_t g = gen & KODE_WIDGET_GEN_MASK;
+
+    if ( (NULL != s_taps) && (KODE_SCREENS_MAX > slot) && (KODE_WIDGETS_MAX > place)
+         && ((uint32_t)atomic_load(&s_shown) == kode_node_make(slot, g, KODE_NODE_PLACE_ROOT)) )
     {
-        uint_least32_t word = atomic_load(&s_taps[place]);
+        uint_least32_t word = atomic_load(&s_taps[slot][place]);
         bool           done = false;
 
         while ( !done )
         {
-            if ( (uint32_t)(word >> TAP_GEN_SHIFT) != (gen & KODE_WIDGET_GEN_MASK) )
+            if ( (uint32_t)(word >> TAP_GEN_SHIFT) != g )
             {
-                done = true;    /* a tap for another screen */
+                done = true;    /* a tap for an older screen of the slot */
             }
             else
             {
-                done = atomic_compare_exchange_weak(&s_taps[place], &word, word | TAP_FLAG);
+                done = atomic_compare_exchange_weak(&s_taps[slot][place], &word, word | TAP_FLAG);
             }
         }
     }
@@ -1032,23 +1436,27 @@ bool kode_widget_was_pressed(kode_widget_t w)
 
     if ( ok )
     {
-        khal_mutex_lock(s_screen_lock);
-        const uint32_t place = widget_place(w);
+        uint32_t slot  = KODE_SLOT_NONE;
+        uint32_t place = 0U;
 
-        if ( 0U == place )
+        khal_mutex_lock(s_screen_lock);
+        const kept_t *const k = widget_find(w, &slot, &place);
+
+        if ( NULL == k )
         {
             /* the error is set */
         }
-        else if ( (uint8_t)KIND_BUTTON != s_current.kind[place - 1U] )
+        else if ( (uint8_t)KIND_BUTTON != k->kind[place - 1U] )
         {
             kode_err_set("this widget is not a button");
         }
         else
         {
-            uint_least32_t word = atomic_load(&s_taps[place - 1U]);
+            atomic_uint_least32_t *const tap  = &s_taps[slot][place - 1U];
+            uint_least32_t               word = atomic_load(tap);
 
             pressed = ((word & TAP_FLAG) != 0U);
-            while ( pressed && !atomic_compare_exchange_weak(&s_taps[place - 1U], &word, word & ~(uint_least32_t)TAP_FLAG) )
+            while ( pressed && !atomic_compare_exchange_weak(tap, &word, word & ~(uint_least32_t)TAP_FLAG) )
             {
                 pressed = ((word & TAP_FLAG) != 0U);
             }
