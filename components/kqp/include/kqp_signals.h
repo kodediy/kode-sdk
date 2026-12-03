@@ -3050,6 +3050,8 @@ typedef struct {
     QActive *who;
     bool     others;   /**< STORAGE_APP_WIPE_REQ_SIG only: take every app's
                         *   files but @c project's, instead of its own. */
+    bool     files;    /**< APPDATA_RM_REQ_SIG only: take @c project's files
+                        *   folder too, on both media. */
 } AppDataReqEvt;
 
 /** @brief Where an app's folder lives, or that it does not. */
@@ -3091,14 +3093,16 @@ typedef struct {
 } AppDataIconEvt;           /* the icon tier's only tenant */
 
 /**
- * @brief How a delete of one app's data folder ended (APPDATA_RM_RSP_SIG).
+ * @brief How a delete of one app's data folder ended (APPDATA_RM_RSP_SIG),
+ *        its files folder's with it when the request asked for that.
  *
  * Four outcomes, spelled in kode_status_t rather than in an enum of this
  * event's own, because each of them is already one of its members and the
  * console turns every one into the single word an operator reads:
  * KODE_OK the folder is gone, KODE_ERROR there was none, KODE_DENIED a
  * transfer was in flight, KODE_IO_ERROR the folder is there and something
- * in it would not go.
+ * in it would not go. With the files folder: KODE_IO_ERROR when either
+ * folder stayed, else KODE_OK when either went, else KODE_ERROR.
  */
 typedef struct {
     QEvt    super;
@@ -3124,8 +3128,10 @@ typedef struct {
     uint8_t files;     /**< Images removed: the project's, or a clear's.      */
     uint8_t left;      /**< Images the wipe took that would not go; for a
                         *   clear, also those listed that would not read.    */
-    uint8_t folder;    /**< AppWipeFolder; for a clear, LEFT when any folder
-                        *   stayed, else REMOVED when any went.               */
+    uint8_t folder;    /**< AppWipeFolder, of the data folder and the files
+                        *   folder together: LEFT when either stayed, else
+                        *   REMOVED when either went; for a clear, of every
+                        *   folder it took.                                   */
     bool    cut;       /**< Some of the medium was never looked at: its root
                         *   or a tree would not read, held more than the
                         *   wipe walks, or held an image whose name is too

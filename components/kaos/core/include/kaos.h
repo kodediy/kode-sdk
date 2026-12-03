@@ -4258,12 +4258,35 @@ void appdata_request(const char *project, QActive *who);
 kode_status_t appdata_rm_request(const char *project, QActive *who);
 
 /**
+ * @brief Delete @p project's data folder as appdata_rm_request() does, and
+ *        its files folder on both media: what an app evicted with no copy on
+ *        the card leaves.
+ *
+ * The data folder goes in the step that serves the request; the files folder
+ * of the internal partition, then the card's, one pass a step of at most
+ * eight entries and one subfolder level, KODE_APPFILES_RM_PASSES_MAX passes
+ * a folder at most: what is deeper, or past that, stays and the log names
+ * the folder. The one answer, an AppDataRmRspEvt naming @p project, comes
+ * once both trees are done; it may take KODE_APPFILES_RM_MS for each files
+ * folder. A request that writes or deletes waits behind it as behind any
+ * transfer.
+ *
+ * @param project The app's project name, as the binary declares it.
+ * @param who     Where APPDATA_RM_RSP_SIG is posted. Never NULL.
+ * @return KODE_OK when the request is posted and an answer is owed;
+ *         KODE_NO_RESOURCES when the event pool is dry: nothing was posted and
+ *         no answer will come.
+ */
+kode_status_t app_folders_rm_request(const char *project, QActive *who);
+
+/**
  * @brief Take every file of @p project off both media.
  *
  * The images at the root of the internal partition and of the card whose
  * descriptor names @p project, whatever the files are called, and the app's
- * data folder on each. `kodeos.bin` and `c5_slave.bin` are never opened. One
- * file a step, so the walk never holds AO_Storage. One asked while a transfer
+ * data folder and files folder on each. `kodeos.bin` and `c5_slave.bin` are
+ * never opened. One file a step, and one pass of a files folder a step, as
+ * app_folders_rm_request() takes it, so the walk never holds AO_Storage. One asked while a transfer
  * is in flight waits for it, KODE_STORAGE_TURN_MS at most, and is refused with
  * KODE_DENIED after it. Always answered once posted, with a
  * StorageAppWipeRspEvt naming @p project; an absent card is said there, and is
@@ -4286,8 +4309,9 @@ kode_status_t storage_app_wipe_request(const char *project, QActive *who);
  * and whose descriptor names a project other than @p keep, the running
  * system's own (kodeOS's, whatever the file is called) and the C5's
  * (KDRV_C5_PROJECT_NAME). Every such image goes, and every data folder under
- * `<root>/.kode/appsdata/` but @p keep's (compared as FAT does, without case),
- * whether an app is installed behind it or not. When the running image's
+ * `<root>/.kode/appsdata/` and files folder under `<root>/.kode/appsfiles/`
+ * but @p keep's (compared as FAT does, without case), whether an app is
+ * installed behind it or not. When the running image's
  * descriptor names no project, no image can be told from it: none is taken,
  * and every P4 image that would have gone is said left.
  *
@@ -4299,8 +4323,8 @@ kode_status_t storage_app_wipe_request(const char *project, QActive *who);
  * folder's format (more files than it holds, a second sub-folder, a deeper
  * level) loses what the delete reaches and is said left.
  *
- * Paced as a wipe, one image or one folder a step, and refused or kept waiting
- * as a wipe is. A root or a tree that holds more than one walk keeps is walked
+ * Paced as a wipe, one image, one data folder or one pass of a files folder a
+ * step, and refused or kept waiting as a wipe is. A root or a tree that holds more than one walk keeps is walked
  * again once its names are spent, while that walk's pass took something, up to
  * KODE_RESET_FILES_WALKS walks. Answered once posted with a
  * StorageAppWipeRspEvt naming @p keep, per medium:
@@ -4576,6 +4600,11 @@ kode_status_t appfiles_put_request(const char *project, kfw_files_t *files,
  *         request of an install, in ms: a put of 13 KB onto the FAT, or one
  *         recursive delete. */
 #define APPMGR_TIDY_MS      (5000U)
+
+/** @brief How long AO_AppMgr waits for AO_Storage to delete an evicted app's
+ *         folders (app_folders_rm_request()), in ms: the data folder's
+ *         APPMGR_TIDY_MS, and a files folder taken one pass a step. */
+#define APPMGR_RM_MS        (APPMGR_TIDY_MS + KODE_APPFILES_RM_MS)
 
 /** @brief How much longer an install that ends in a boot waits, in ms, for the
  *         answer to the last data-folder request that went unanswered for
@@ -4886,8 +4915,9 @@ void appmgr_erase_request(const char *name);
 
 /** @brief How long AO_AppMgr waits for AO_Storage to take an erased app's
  *         files off both media, in ms: one descriptor read per image file
- *         there is, and the deletes. */
-#define APPMGR_WIPE_MS      (20000U)
+ *         there is, and the deletes (20 s), then a files folder taken one
+ *         pass a step (KODE_APPFILES_RM_MS). */
+#define APPMGR_WIPE_MS      (20000U + KODE_APPFILES_RM_MS)
 
 /**
  * @brief Ask AO_AppMgr to assign or drop an app's categories.

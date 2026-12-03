@@ -1251,6 +1251,18 @@ _Static_assert((KODE_LEAVE_LOG_MS + KODE_LEAVE_NET_MS + KODE_LEAVE_RADIO_MS)
  *         KFW_FL_BYTES_MAX written one 32 KB chunk a step onto a slow card,
  *         and the removal of what a failed put made. */
 #define KODE_APPFILES_PUT_MS       120000U
+/** @brief Passes AO_Storage makes at most to remove one app's files folder,
+ *         one pass a step: twice the 64 files a package carries, each in a
+ *         subfolder of its own (a pass finds the subfolder, the next empties
+ *         it), the last pass and one more. What the app wrote past that
+ *         stays, and the log says so. */
+#define KODE_APPFILES_RM_PASSES_MAX  130U
+/** @brief What one pass of that removal is allowed on average, in ms: the
+ *         10 ms pace, a listing and up to eight deletes. */
+#define KODE_APPFILES_RM_PASS_MS     100U
+/** @brief The longest the removal of one files folder takes, in ms: every
+ *         pass at its average. */
+#define KODE_APPFILES_RM_MS  (KODE_APPFILES_RM_PASSES_MAX * KODE_APPFILES_RM_PASS_MS)
 /** @brief Reads of an app's data folder, and of a manifest, AO_Storage holds in
  *         arrival order while a transfer is in flight; each is answered when
  *         it ends, or after KODE_STORAGE_TURN_MS from the first one held. One
@@ -1837,18 +1849,23 @@ _Static_assert(KODE_RESET_FIND_MS > KODE_APPMGR_OPEN_MS,
                                          *   and another while the walk
                                          *   before kept all it holds and
                                          *   its pass took something.         */
-#define KODE_RESET_FILES_STEPS  (KODE_RESET_FILES_WALKS * 4U \
-                                 * KODE_APP_LIST_MAX) /**< The files step's
-                                         *   steps at most: a walk keeps
-                                         *   KODE_APP_LIST_MAX images of each
-                                         *   root and twice as many folders
-                                         *   of the two trees, one a step.    */
-#define KODE_RESET_FILES_STEP_MS 100U   /**< What one image or one folder is
+#define KODE_RESET_FILES_STEPS  ((KODE_RESET_FILES_WALKS * 6U \
+                                  * KODE_APP_LIST_MAX) \
+                                 + KODE_APPFILES_RM_PASSES_MAX) /**< The files
+                                         *   step's steps at most: a walk
+                                         *   keeps KODE_APP_LIST_MAX images of
+                                         *   each root and as many folders of
+                                         *   each of the four trees, one a
+                                         *   step, and one files folder takes
+                                         *   up to KODE_APPFILES_RM_PASSES_MAX
+                                         *   passes more.                     */
+#define KODE_RESET_FILES_STEP_MS 100U   /**< What one image, one folder or
+                                         *   one pass of a files folder is
                                          *   allowed on average: the 10 ms
                                          *   pace and the deletes. A slower
                                          *   card runs out the budget and
                                          *   the reset stops at files.        */
-#define KODE_RESET_FILES_MS     90000U  /**< Every other app's files on both
+#define KODE_RESET_FILES_MS    131000U  /**< Every other app's files on both
                                          *   media: KODE_RESET_FILES_STEPS at
                                          *   KODE_RESET_FILES_STEP_MS each,
                                          *   after up to KODE_STORAGE_TURN_MS
@@ -1858,6 +1875,8 @@ _Static_assert(KODE_RESET_FILES_MS
                >= (KODE_STORAGE_TURN_MS
                    + (KODE_RESET_FILES_STEPS * KODE_RESET_FILES_STEP_MS)),
                "the files step must hold every step a clear may take");
+_Static_assert(KODE_APPFILES_RM_PASS_MS <= KODE_RESET_FILES_STEP_MS,
+               "a pass of a files folder fits the files step's average");
 #define KODE_RESET_FILES_AGAIN_MS 500U  /**< The pause before the files step
                                          *   asks again for a clear AO_Storage
                                          *   refused for a transfer, inside

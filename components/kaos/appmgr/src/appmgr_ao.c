@@ -196,6 +196,7 @@ _Static_assert((KAPPS_MAX_ENTRIES + 1U) <= UINT8_MAX,
  * the install's end. */
 #define APPMGR_TIDY_TICKS   KQP_TICKS_PER_MS(APPMGR_TIDY_MS)   /**< APPMGR_TIDY_MS (kaos.h) in ticks. */
 #define APPMGR_WIPE_TICKS   KQP_TICKS_PER_MS(APPMGR_WIPE_MS)   /**< APPMGR_WIPE_MS (kaos.h) in ticks. */
+#define APPMGR_RM_TICKS     KQP_TICKS_PER_MS(APPMGR_RM_MS)     /**< APPMGR_RM_MS (kaos.h) in ticks. */
 #define APPMGR_PUT_RETRY_TICKS KQP_TICKS_PER_MS(KODE_APPMGR_PUT_RETRY_MS) /**< The pause before a fetched folder's put is asked again, in ticks. */
 #define APPMGR_TIDY_LATE_TICKS KQP_TICKS_PER_MS(APPMGR_TIDY_LATE_MS) /**< APPMGR_TIDY_LATE_MS (kaos.h) in ticks. */
 
@@ -2926,8 +2927,10 @@ static void erase_take_wipe(AppMgr * const me, StorageAppWipeRspEvt const * cons
 /* ---- Tidying: the folders, then the end ------------------------------------
  * After region_install() commits, the app's metadata folder is made to match
  * the container, and the folders of evicted apps with no copy on the card are
- * deleted, one request at a time. The install ends (done, launch, `>ok`, boot)
- * only when AO_Storage has answered each one or its deadline ran out; an
+ * deleted, data and files folders both, one request at a time. The installed
+ * app's own files folder is never asked for here: the put before the commit
+ * wrote it. The install ends (done, launch, `>ok`, boot) only when
+ * AO_Storage has answered each one or its deadline ran out; an
  * install that ends in a boot waits once more, for APPMGR_TIDY_LATE_MS, for
  * the last request it gave, so the reset does not cut a write under way.
  */
@@ -3055,10 +3058,10 @@ static bool tidy_advance(AppMgr * const me)
         {
             continue;
         }
-        if ( appdata_rm_request(victim, &me->super) == KODE_OK )
+        if ( app_folders_rm_request(victim, &me->super) == KODE_OK )
         {
             me->tidy_step = (uint8_t)TIDY_STEP_RM_VICTIM;
-            (void)QTimeEvt_rearm(&me->tidy, APPMGR_TIDY_TICKS);
+            (void)QTimeEvt_rearm(&me->tidy, APPMGR_RM_TICKS);
             return true;
         }
         KLOG_W(TAG, "the data folder of '%s' could not be asked for; the "
@@ -9758,7 +9761,8 @@ static QState AppMgr_scrubbing(AppMgr * const me, QEvt const * const e)
 /**
  * @brief Waiting for AO_Storage to put the installed app's folders in order.
  *
- * One request at a time, each under APPMGR_TIDY_MS; a refused or timed-out
+ * One request at a time, each under its deadline (APPMGR_TIDY_MS, an evicted
+ * app's folders APPMGR_RM_MS, an erase APPMGR_WIPE_MS); a refused or timed-out
  * folder is a warning, never a failure. Other requests are refused, except a
  * listing, which the committed directory answers.
  */

@@ -8218,6 +8218,78 @@ TEST_CASE("an evicted app that was not kept loses its folder",
     tidy_end_case();
 }
 
+/**
+ * @brief Whether AO_Storage's queue holds a delete for @p project, and
+ *        whether it asks for the files folder too; empties the queue.
+ * @return -1 with no delete for it, else 1 when it asks for the files folder
+ *         and 0 when it does not.
+ */
+static int rm_files_for(const char *project)
+{
+    const QEvt *e     = NULL;
+    int         files = -1;
+
+    while ( storage_pop(&e) == pdTRUE )
+    {
+        if ( ((enum_t)e->sig == APPDATA_RM_REQ_SIG)
+            && (strcmp(((AppDataReqEvt const *)e)->project, project) == 0) )
+        {
+            files = 0;
+            if ( ((AppDataReqEvt const *)e)->files )
+            {
+                files = 1;
+            }
+        }
+        put_done(e);
+    }
+    return files;
+}
+
+/* An evicted app with no copy on the card is gone for good: its files folder
+ * goes with its data folder, and the install waits for both under the
+ * deadline of a files folder taken one pass a step. */
+TEST_CASE("an evicted app that was not kept loses its files folder too, under "
+          "a deadline that holds one", "[appmgr_ao][tidy][appfiles]")
+{
+    tidy_begin_case();
+    region_full_of_old();
+    uint32_t const len = container_named("fresh", true, false);
+
+    install_container(len, false);
+    stage_write();
+    const QEvt * const put = storage_take(APPDATA_PUT_REQ_SIG);
+    TEST_ASSERT_NOT_NULL_MESSAGE(put, "the new app's folder was never asked for");
+    put_done(put);
+
+    put_rsp("fresh", KODE_OK);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, rm_files_for("old"),
+        "the evicted app's files folder was not asked for");
+    run_ticks(APPMGR_TIDY_DEADLINE_TICKS + 20U);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, spy_ends().flash_done,
+        "the install gave up on the files folder at the data folder's deadline");
+
+    rm_rsp("old", KODE_OK);
+    TEST_ASSERT_EQUAL_UINT(1U, spy_ends().flash_done);
+    tidy_end_case();
+}
+
+/* The installed app's own delete (a container with no app-data block) comes
+ * after the put of its files: it takes the data folder alone. */
+TEST_CASE("a container without a block keeps the app's own files folder",
+          "[appmgr_ao][tidy][appfiles]")
+{
+    tidy_begin_case();
+    uint32_t const len = container_named("noblock", false, false);
+
+    install_container(len, false);
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, rm_files_for("noblock"),
+        "the installed app's own files folder was asked for");
+    rm_rsp("noblock", KODE_OK);
+    TEST_ASSERT_EQUAL_UINT(1U, spy_ends().flash_done);
+    tidy_end_case();
+}
+
 /* The decoder places an image with no files block at its header, so a
  * terminal install whose plan evicts is held from its first chunk even when
  * a 128 px icon makes the app-data block several chunks long. */

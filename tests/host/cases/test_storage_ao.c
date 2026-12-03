@@ -5590,6 +5590,384 @@ TEST_CASE("a failed put that made a folder of many files removes it over "
     assert_put_bufs_freed();
 }
 
+/* ---- An app's files folder goes with the app --------------------------------
+ * Erasing an app, deleting an evicted app's folders and the factory reset take
+ * the files folder too, one pass of the removal a step, as a failed put takes
+ * a folder it made; the answer comes once both trees are done. Deleting the
+ * data folder alone, as the console and an install's own tidy step do, leaves
+ * the files folder where it is. */
+
+#define FR_SUBS       64U   /**< Subfolders of a full folder: a package's 64
+                             *   files, one in each.                          */
+#define FR_PAST_CAP   66U   /**< Subfolders that take more passes than one
+                             *   removal makes: two a subfolder.              */
+#define FR_WAIT_SUBS  20U   /**< Subfolders of the folder an erase waits for. */
+#define FR_STEPS_MAX  (KODE_APPFILES_RM_PASSES_MAX + 16U) /**< Steps a case
+                             *   allows a removal before it calls it silent.  */
+
+/** @brief Put a one-byte file at @p rel inside @p project's files folder. */
+static void fr_put(bool card, const char *project, const char *rel)
+{
+    char path[256];
+
+    (void)snprintf(path, sizeof(path), ".kode/appsfiles/%s/%s", project, rel);
+    if ( card )
+    {
+        fake_media_put_sd_path(path, "x", 1U);
+    }
+    else
+    {
+        fake_media_put_fs_path(path, "x", 1U);
+    }
+}
+
+/** @brief Whether @p rel ("" for the folder) is inside @p project's files
+ *         folder. */
+static bool fr_there(bool card, const char *project, const char *rel)
+{
+    char        path[256];
+    const char *dir = fake_media_fs_dir();
+
+    if ( card )
+    {
+        dir = fake_media_sd_dir();
+    }
+    if ( '\0' == rel[0] )
+    {
+        (void)snprintf(path, sizeof(path), ".kode/appsfiles/%s", project);
+    }
+    else
+    {
+        (void)snprintf(path, sizeof(path), ".kode/appsfiles/%s/%s", project,
+                       rel);
+    }
+    return fake_media_file_exists(dir, path);
+}
+
+/** @brief Fill demo's internal files folder with @p subs subfolders, one file
+ *         in each. */
+static void fr_put_subs(unsigned subs)
+{
+    char rel[32];
+
+    for ( unsigned i = 0U; subs > i; ++i )
+    {
+        (void)snprintf(rel, sizeof(rel), "s%02u/f.txt", i);
+        fr_put(false, "demo", rel);
+    }
+}
+
+/** @brief Entries in demo's internal files folder, its subfolders' included;
+ *         -1 with no folder. */
+static int fr_entries(void)
+{
+    return fp_entries();
+}
+
+/** @brief Ask for demo's folders, data and files, to go, through the door. */
+static void ask_folders_rm(const char *project)
+{
+    TEST_ASSERT_EQUAL_INT(KODE_OK, app_folders_rm_request(project, ao_spy()));
+}
+
+/** @brief Run a step at a time until the delete is answered, and take it. */
+static const AppDataRmRspEvt *take_folders_rm(void)
+{
+    for ( unsigned i = 0U; (FR_STEPS_MAX > i) && (0U == ao_spy_count()); ++i )
+    {
+        (void)qf_support_pump(AO_Storage, 1U);
+    }
+
+    const QEvt *ev = ao_spy_take();
+    TEST_ASSERT_NOT_NULL_MESSAGE(ev, "the delete went unanswered");
+    TEST_ASSERT_EQUAL_INT(APPDATA_RM_RSP_SIG, (int)ev->sig);
+    return (const AppDataRmRspEvt *)ev;
+}
+
+TEST_CASE("erasing an app removes its files folder on both media",
+          "[storage_ao][appfiles][wipe]")
+{
+    storage_fresh();
+    fake_media_set_sd_present(true);
+    put_fs_image("demo.bin", "demo");
+    fr_put(false, "demo", "a.txt");
+    fr_put(false, "demo", "sub/b.txt");
+    fr_put(false, "demo", "log.txt");     /* the app wrote it */
+    fr_put(true, "demo", "c.txt");
+    fr_put(false, "other", "x.txt");
+
+    ask_wipe("demo");
+    const StorageAppWipeRspEvt * const r = take_wipe();
+
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, r->status);
+    TEST_ASSERT_EQUAL_UINT8(1U, r->fs.files);
+    TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_REMOVED, r->fs.folder);
+    TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_REMOVED, r->sd.folder);
+    TEST_ASSERT_FALSE_MESSAGE(fr_there(false, "demo", ""),
+                              "the internal files folder stayed");
+    TEST_ASSERT_FALSE_MESSAGE(fr_there(true, "demo", ""),
+                              "the card's files folder stayed");
+    TEST_ASSERT_TRUE_MESSAGE(fr_there(false, "other", "x.txt"),
+                             "another app's files went");
+}
+
+TEST_CASE("removing an evicted app's data removes its files folder too",
+          "[storage_ao][appfiles][appdata]")
+{
+    storage_fresh();
+    fake_media_set_sd_present(true);
+    fake_media_put_fs_path(".kode/appsdata/demo/app.json", JSON_OK,
+                           sizeof(JSON_OK) - 1U);
+    fr_put(false, "demo", "a.txt");
+    fr_put(false, "demo", "sub/b.txt");
+    fr_put(true, "demo", "c.txt");
+
+    ask_folders_rm("demo");
+    const AppDataRmRspEvt * const r = take_folders_rm();
+
+    TEST_ASSERT_EQUAL_STRING("demo", r->project);
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, r->status);
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(),
+                                             ".kode/appsdata/demo"));
+    TEST_ASSERT_FALSE_MESSAGE(fr_there(false, "demo", ""),
+                              "the internal files folder stayed");
+    TEST_ASSERT_FALSE_MESSAGE(fr_there(true, "demo", ""),
+                              "the card's files folder stayed");
+}
+
+/* The installed app's own tidy step and the console's `appdata_rm` delete the
+ * data folder alone: the put before the commit has just written the files. */
+TEST_CASE("a delete of the data folder alone leaves the files folder",
+          "[storage_ao][appfiles][appdata]")
+{
+    storage_fresh();
+    fake_media_put_fs_path(".kode/appsdata/demo/app.json", JSON_OK,
+                           sizeof(JSON_OK) - 1U);
+    fr_put(false, "demo", "a.txt");
+
+    ask_appdata_rm("demo");
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_rm_status());
+    TEST_ASSERT_TRUE(fr_there(false, "demo", "a.txt"));
+}
+
+TEST_CASE("the factory reset removes every files folder but the kept app's",
+          "[storage_ao][appfiles][wipe][clear]")
+{
+    storage_fresh();
+    fake_media_set_sd_present(true);
+    fr_put(false, "welcome", "a.txt");
+    fr_put(false, "demo", "a.txt");
+    fr_put(false, "demo", "sub/b.txt");
+    fr_put(false, "ghost", "x.txt");      /* no app behind it */
+    fr_put(true, "welcome", "a.txt");
+    fr_put(true, "scope", "c.txt");
+
+    ask_clear("welcome");
+    const StorageAppWipeRspEvt * const r = take_wipe();
+
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, r->status);
+    TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_REMOVED, r->fs.folder);
+    TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_REMOVED, r->sd.folder);
+    TEST_ASSERT_FALSE(fr_there(false, "demo", ""));
+    TEST_ASSERT_FALSE(fr_there(false, "ghost", ""));
+    TEST_ASSERT_FALSE(fr_there(true, "scope", ""));
+    TEST_ASSERT_TRUE_MESSAGE(fr_there(false, "welcome", "a.txt"),
+                             "the kept app's files went");
+    TEST_ASSERT_TRUE_MESSAGE(fr_there(true, "welcome", "a.txt"),
+                             "the kept app's card files went");
+}
+
+/* With no files folder anywhere an erase and an eviction answer in the step
+ * they did before the files tree existed. */
+TEST_CASE("an app with a data folder and no files folder erases as before",
+          "[storage_ao][appfiles][wipe]")
+{
+    storage_fresh();
+    fake_media_set_sd_present(true);
+    fake_media_put_fs_path(".kode/appsdata/demo/app.json", JSON_OK,
+                           sizeof(JSON_OK) - 1U);
+    fake_media_put_sd_path(".kode/appsdata/demo/app.json", JSON_OK,
+                           sizeof(JSON_OK) - 1U);
+
+    ask_wipe("demo");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, ao_spy_count(), "answered at once");
+    (void)qf_support_pump(AO_Storage, 8U);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1U, ao_spy_count(),
+                                     "the wipe took more steps than before");
+    const StorageAppWipeRspEvt * const r = take_wipe();
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, r->status);
+    TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_REMOVED, r->fs.folder);
+    TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_REMOVED, r->sd.folder);
+    TEST_ASSERT_FALSE(on_fs(".kode/appsdata/demo/app.json"));
+    TEST_ASSERT_FALSE(on_sd(".kode/appsdata/demo/app.json"));
+
+    fake_media_put_fs_path(".kode/appsdata/demo/app.json", JSON_OK,
+                           sizeof(JSON_OK) - 1U);
+    ask_folders_rm("demo");
+    (void)qf_support_pump(AO_Storage, 1U);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1U, ao_spy_count(),
+                                     "the delete took more steps than before");
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, take_folders_rm()->status);
+    TEST_ASSERT_FALSE(on_fs(".kode/appsdata/demo/app.json"));
+}
+
+TEST_CASE("a files folder of 64 files in subfolders is removed over several "
+          "steps, at most one pass a step", "[storage_ao][appfiles][appdata]")
+{
+    int      was;
+    unsigned removing = 0U;
+
+    storage_fresh();
+    fr_put_subs(FR_SUBS);
+    was = fr_entries();
+    TEST_ASSERT_EQUAL_INT(2 * (int)FR_SUBS, was);
+
+    ask_folders_rm("demo");
+    for ( unsigned i = 0U; (FR_STEPS_MAX > i) && (0 <= fr_entries()); ++i )
+    {
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, ao_spy_count(),
+                                         "answered before the folder went");
+        (void)qf_support_pump(AO_Storage, 1U);
+        int const now = fr_entries();
+        if ( now < was )
+        {
+            ++removing;
+        }
+        if ( 0 <= now )
+        {
+            /* A pass, and the directory it emptied. */
+            TEST_ASSERT_TRUE_MESSAGE((was - now) <= (int)(FP_ONE_PASS + 1U),
+                                     "one step took more than one pass");
+            was = now;
+        }
+    }
+    TEST_ASSERT_FALSE_MESSAGE(fr_there(false, "demo", ""), "the folder stayed");
+    TEST_ASSERT_TRUE_MESSAGE(removing >= FR_SUBS, "the removal ran in too few steps");
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, take_folders_rm()->status);
+}
+
+/* An app may write deeper than the format goes. The removal takes what it
+ * reaches, ends, and names the folder that stayed. */
+TEST_CASE("a folder deeper than the removal goes ends and says what stayed",
+          "[storage_ao][appfiles][appdata]")
+{
+    storage_fresh();
+    fake_media_put_fs_path(".kode/appsdata/demo/app.json", JSON_OK,
+                           sizeof(JSON_OK) - 1U);
+    fr_put(false, "demo", "a.txt");
+    fr_put(false, "demo", "s/b.txt");
+    fr_put(false, "demo", "s/deep/c.txt");
+    fake_klog_reset();
+
+    ask_folders_rm("demo");
+    const AppDataRmRspEvt * const r = take_folders_rm();
+
+    TEST_ASSERT_EQUAL_UINT8(KODE_IO_ERROR, r->status);
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(),
+                                             ".kode/appsdata/demo"));
+    TEST_ASSERT_FALSE(fr_there(false, "demo", "a.txt"));
+    TEST_ASSERT_FALSE(fr_there(false, "demo", "s/b.txt"));
+    TEST_ASSERT_TRUE(fr_there(false, "demo", "s/deep/c.txt"));
+    TEST_ASSERT_TRUE_MESSAGE(log_says("'/storage/.kode/appsfiles/demo/s' "
+                                      "did not empty"),
+                             "the log does not name what stayed");
+}
+
+/* An app may write more than a package carries: past the passes one removal
+ * makes, what is left stays and the log says so, so the answer is never held
+ * by a folder that keeps growing. */
+TEST_CASE("a folder past the passes a removal makes ends and says what stayed",
+          "[storage_ao][appfiles][appdata]")
+{
+    storage_fresh();
+    fr_put_subs(FR_PAST_CAP);
+    fake_klog_reset();
+
+    ask_folders_rm("demo");
+    const AppDataRmRspEvt * const r = take_folders_rm();
+
+    TEST_ASSERT_EQUAL_UINT8(KODE_IO_ERROR, r->status);
+    TEST_ASSERT_TRUE(fr_there(false, "demo", ""));
+    TEST_ASSERT_TRUE_MESSAGE(fr_entries() < (int)(2U * FR_PAST_CAP),
+                             "the removal took nothing");
+    TEST_ASSERT_TRUE_MESSAGE(log_says("did not empty in 130 passes"),
+                             "the log does not say the removal stopped");
+}
+
+TEST_CASE("an erase asked while a files folder is being removed waits its turn",
+          "[storage_ao][appfiles][wipe][turn]")
+{
+    const QEvt *ev;
+
+    storage_fresh();
+    fr_put_subs(FR_WAIT_SUBS);
+    put_fs_image("other.bin", "other");
+
+    ask_folders_rm("demo");
+    (void)qf_support_pump(AO_Storage, 1U);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, ao_spy_count(), "the removal ended at once");
+
+    ask_wipe("other");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, ao_spy_count(),
+                                     "the erase did not wait for the removal");
+    TEST_ASSERT_TRUE_MESSAGE(on_fs("other.bin"), "erased under the removal");
+
+    for ( unsigned i = 0U; (FR_STEPS_MAX > i) && (2U > ao_spy_count()); ++i )
+    {
+        (void)qf_support_pump(AO_Storage, 1U);
+    }
+    ev = ao_spy_take();
+    TEST_ASSERT_NOT_NULL(ev);
+    TEST_ASSERT_EQUAL_INT(APPDATA_RM_RSP_SIG, (int)ev->sig);
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, ((const AppDataRmRspEvt *)ev)->status);
+    ev = ao_spy_take();
+    TEST_ASSERT_NOT_NULL_MESSAGE(ev, "the erase went unanswered");
+    TEST_ASSERT_EQUAL_INT(STORAGE_APP_WIPE_RSP_SIG, (int)ev->sig);
+    TEST_ASSERT_EQUAL_UINT8(1U, ((const StorageAppWipeRspEvt *)ev)->fs.files);
+    TEST_ASSERT_FALSE(on_fs("other.bin"));
+    TEST_ASSERT_FALSE(fr_there(false, "demo", ""));
+}
+
+TEST_CASE("a write refused while a files folder is being removed names the "
+          "removal", "[storage_ao][appfiles][say]")
+{
+    storage_fresh();
+    fr_put_subs(FR_WAIT_SUBS);
+
+    ask_folders_rm("demo");
+    (void)qf_support_pump(AO_Storage, 1U);
+    fake_klog_reset();
+    ask_write("x.bin", s_big, 16U);
+
+    TEST_ASSERT_TRUE_MESSAGE(log_says("the files folder of 'demo'"),
+                             "the refusal blames something else");
+    ao_spy_drain();
+    for ( unsigned i = 0U; (FR_STEPS_MAX > i) && fr_there(false, "demo", ""); ++i )
+    {
+        (void)qf_support_pump(AO_Storage, 1U);
+    }
+    TEST_ASSERT_FALSE(fr_there(false, "demo", ""));
+}
+
+TEST_CASE("a write refused while a files put runs names the put",
+          "[storage_ao][appfiles][say]")
+{
+    FpFile const f[] = { { "a.txt", FP_A, sizeof(FP_A), false },
+                         { "b.txt", FP_B, sizeof(FP_B), false } };
+
+    storage_fresh();
+    fake_psram_reset();
+    post_files_put("demo", f, 2U, APPDATA_MEDIUM_FS);
+    fake_klog_reset();
+    ask_write("x.bin", s_big, 16U);
+
+    TEST_ASSERT_TRUE_MESSAGE(log_says("the files of 'demo'"),
+                             "the refusal blames something else");
+    ao_spy_drain();
+    drain_write();
+}
+
 /* ---- A folder read during a transfer waits for it ---------------------------
  * The launcher saves its list to the card right after an install, and the
  * console and the launcher ask for folders in that same moment: a read that
