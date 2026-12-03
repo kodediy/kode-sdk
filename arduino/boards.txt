@@ -67,8 +67,8 @@ kodedot.recipe.hooks.objcopy.postobjcopy.3.pattern_args=
 # files, the image as it is. It removes the upload file before anything else,
 # so a refusal leaves no upload file behind; its one line on stderr is what
 # the IDE shows. The ceiling is the mailbox's size, upload.maximum_size.
-kodedot.recipe.hooks.objcopy.postobjcopy.9.pattern=python3 "{runtime.platform.path}/tools/mkkfw.py" --target app --files "{build.source.path}/data" --dest {build.kode_files_dest} --bare-without-files --ceiling 6287360 "{build.path}/{build.project_name}.bin" "{build.path}/{build.project_name}.upload.bin"
-kodedot.recipe.hooks.objcopy.postobjcopy.9.pattern.windows="{runtime.platform.path}\tools\mkkfw.exe" --target app --files "{build.source.path}\data" --dest {build.kode_files_dest} --bare-without-files --ceiling 6287360 "{build.path}\{build.project_name}.bin" "{build.path}\{build.project_name}.upload.bin"
+kodedot.recipe.hooks.objcopy.postobjcopy.9.pattern=python3 "{runtime.platform.path}/tools/mkkfw.py" --target app --files "{build.source.path}/data" --dest {build.kode_files_dest} --bare-without-files --what sketch --ceiling {upload.maximum_size} "{build.path}/{build.project_name}.bin" "{build.path}/{build.project_name}.upload.bin"
+kodedot.recipe.hooks.objcopy.postobjcopy.9.pattern.windows="{runtime.platform.path}\tools\mkkfw.exe" --target app --files "{build.source.path}\data" --dest {build.kode_files_dest} --bare-without-files --what sketch --ceiling {upload.maximum_size} "{build.path}\{build.project_name}.bin" "{build.path}\{build.project_name}.upload.bin"
 
 # Debug settings; see variants/kodedot/kodedot-debug.cfg.
 kodedot.debug_config.kodedot.cortex-debug.custom.name=Arduino on Kode Dot

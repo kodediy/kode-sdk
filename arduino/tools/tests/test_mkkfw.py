@@ -262,8 +262,36 @@ class FilesBlockTest(unittest.TestCase):
         self.assertIn("3 bytes over", err)
 
     def test_a_data_path_that_is_a_file_is_refused(self):
-        (self.tmp / "afile").write_bytes(b"x")
-        self.refused("--files", str(self.tmp / "afile"), "--bare-without-files")
+        self.data.rmdir()
+        self.data.write_bytes(b"x")
+        for what in ("sketch", "project"):
+            with self.subTest(what=what):
+                err = self.refused("--files", str(self.data), "--bare-without-files",
+                                   "--what", what)
+                self.assertEqual(err.strip(), f"a file named data is in the {what} "
+                                              "folder; data must be a folder")
+
+    def test_the_data_folder_is_found_in_any_case(self):
+        self.data.rmdir()
+        upper = self.tmp / "Data"
+        upper.mkdir()
+        (upper / "one.txt").write_bytes(b"hello")
+        self.assertEqual(mkkfw.find_folder(str(self.data)), str(upper))
+        run, out = self.pack("--files", str(self.data), "--bare-without-files")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        (flags,) = struct.unpack_from("<H", out.read_bytes(), FLAGS_AT)
+        self.assertEqual(flags, FLAG_FILES)
+
+    def test_a_folder_not_there_is_found_in_no_case(self):
+        self.assertEqual(mkkfw.find_folder(str(self.tmp / "none")), "")
+        self.assertEqual(mkkfw.find_folder(str(self.tmp / "no" / "data")), "")
+
+    def test_two_data_folders_differing_in_case_are_refused(self):
+        with mock.patch.object(mkkfw.os, "listdir", return_value=["data", "Data", "x"]):
+            with self.assertRaises(ValueError) as caught:
+                mkkfw.find_folder(str(self.data))
+        self.assertIn("Data and data", str(caught.exception))
+        self.assertIn("keep one", str(caught.exception))
 
     def test_a_name_other_than_the_project_name_is_refused_with_files(self):
         self.put("one.txt")
@@ -355,6 +383,47 @@ class FilesBlockTest(unittest.TestCase):
         self.assertIn("sub/" + name, err)
         self.assertIn(str(mkkfw.FL_NAME_MAX), err)
 
+    def test_a_long_name_is_counted_in_characters_only_when_plain(self):
+        plain = mkkfw._long_name("sub/" + "n" * 31, 35)
+        self.assertIn("35 characters with its folder, 1 too many", plain)
+        accented = "sub/" + "\u00f1" * 16
+        size = len(accented.encode("utf-8"))
+        words = mkkfw._long_name(accented, size)
+        self.assertNotIn(f"the name is {size} characters", words)
+        self.assertIn(f"room of {size} plain characters", words)
+        self.assertIn("two or more", words)
+
+    def test_a_long_non_ascii_name_is_refused_naming_the_file(self):
+        name = "\u00e9" * 18
+        self.put(name)
+        err = self.refused("--files", str(self.data))
+        self.assertIn(name, err)
+        self.assertIn("too long", err)
+
+    def test_nothing_printed_fails_to_encode(self):
+        """A console that cannot show a letter gets it replaced, not a failure."""
+        self.put("one.txt")
+        src = self.tmp / "in.bin"
+        src.write_bytes(self.image)
+        env = dict(os.environ, PYTHONIOENCODING="ascii")
+        for out_name, args in (("\u00f1and\u00fa.kfw", ["--files", str(self.data)]),
+                               ("\u00f1.bin", ["--files", str(self.tmp / "none"),
+                                                "--bare-without-files"])):
+            with self.subTest(out=out_name):
+                out = self.tmp / out_name
+                run = subprocess.run([sys.executable, str(TOOLS / "mkkfw.py"),
+                                      "--target", "app", *args, str(src), str(out)],
+                                     capture_output=True, env=env)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertTrue(out.exists())
+                self.assertIn(b"?", run.stdout)
+        self.put("\u00e9" * 18)
+        run = subprocess.run([sys.executable, str(TOOLS / "mkkfw.py"), "--target", "app",
+                              "--files", str(self.data), str(src), str(self.tmp / "x.kfw")],
+                             capture_output=True, env=env)
+        self.assertEqual(run.returncode, REFUSED, run.stderr)
+        self.assertEqual(len(run.stderr.strip().splitlines()), 1)
+
     def test_a_name_at_the_limit_is_packed(self):
         name = "sub/" + "n" * (mkkfw.FL_NAME_MAX - len("sub/"))
         self.put(name)
@@ -409,7 +478,12 @@ class FilesBlockTest(unittest.TestCase):
         image = image_named("p" * 16)
         err = self.refused("--files", str(self.data), image=image)
         self.assertIn("p" * 16, err)
-        self.assertIn("rename the sketch to 15 characters or fewer", err)
+        self.assertIn("rename the sketch to 15 characters or fewer",
+                      self.refused("--files", str(self.data), "--what", "sketch",
+                                   image=image))
+        self.assertIn("the project's name", err)
+        self.assertIn("name the project in 15 characters or fewer", err)
+        self.assertIn("project() in CMakeLists.txt", err)
         run, out = self.pack(image=image)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertTrue(out.exists())

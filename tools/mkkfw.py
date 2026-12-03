@@ -70,13 +70,18 @@ only characters FAT takes; hidden files and folders (is_hidden(): a name
 starting with a dot, and what Windows and macOS leave in folders) are left
 out. A folder with nothing to pack gives no block and no flag; with
 `--bare-without-files` it gives the input image as it is instead, and so
-does a folder that is not there. With files the header's name is the image's
-project name, which `--name` may repeat and may not change, and it is at most
-NAME_WITH_FILES_MAX characters. The sizes are KFW_FL_* in kdrv_kfw.h.
+does a folder that is not there. The folder's last word is found in any
+case (`--files sketch/data` finds `Data/` or `DATA/`), as the board's path
+word is; two folders whose names differ only in case are refused. With files
+the header's name is the image's project name, which `--name` may repeat and
+may not change, and it is at most NAME_WITH_FILES_MAX characters. The sizes
+are KFW_FL_* in kdrv_kfw.h.
 
-Every refusal is one line on stderr and exit status RC_REFUSED. A refusal a
-sketch's data folder can meet is worded for someone who knows only that
-folder: it names the file and what to change, not the container.
+Every refusal is one line on stderr and exit status RC_REFUSED. A refusal an
+app's data folder can meet is worded for someone who knows only that folder:
+it names the file and what to change, not the container, and calls the app
+what `--what` says it is, a sketch or a project. Nothing the packer prints
+can fail to encode: what the console cannot show is replaced.
 """
 import argparse
 import hashlib
@@ -117,6 +122,7 @@ HIDDEN_NAMES = ("thumbs.db", "desktop.ini", "__macosx")   # what Windows and
 DESTS = {"auto": 0, "sd": 1, "flash": 2}
 NAME_WITH_FILES_MAX = 15    # the longest project name whose files have a folder
 RC_REFUSED = 2              # the exit status of every refusal
+WHATS = ("project", "sketch")   # what an app is called in a refusal
 DESC_OFFSET = 32            # esp_app_desc_t: after the image header and the
                             # first segment's header (24 + 8 bytes)
 DESC_MAGIC = 0xABCD5432     # ESP_APP_DESC_MAGIC_WORD
@@ -271,6 +277,49 @@ def _collect(folder: str) -> list:
     return found
 
 
+def _long_name(rel: str, size: int) -> str:
+    """The refusal of a name of `size` bytes, worded true for any letters.
+
+    A plain letter, digit or sign takes one place of the FL_NAME_MAX a name
+    has; a letter with an accent or outside the Latin alphabet takes two to
+    four, so a count of characters would be false for those names.
+    """
+    folder = ""
+    if "/" in rel:
+        folder = " with its folder"
+    over = size - FL_NAME_MAX
+    if rel.isascii():
+        return (f"{rel}: the name is {size} characters{folder}, {over} too "
+                f"many: at most {FL_NAME_MAX}")
+    return (f"{rel}: the name is too long{folder}: it takes the room of {size} "
+            f"plain characters, {over} too many, and at most {FL_NAME_MAX} "
+            "fit (a letter with an accent or outside the Latin alphabet "
+            "takes the room of two or more)")
+
+
+def find_folder(path: str) -> str:
+    """Return the folder `path` names, its last word matched in any case.
+
+    Returns "" when nothing in the parent folder has that name in any case;
+    raises ValueError naming both when two entries differ only in case.
+    """
+    parent, word = os.path.split(os.path.normpath(path))
+    if not parent:
+        parent = os.curdir
+    try:
+        names = sorted(os.listdir(parent))
+    except OSError:
+        return ""
+    found = [n for n in names if n.casefold() == word.casefold()]
+    if len(found) > 1:
+        raise ValueError(f"{' and '.join(found)} are both here, and the board "
+                         "does not tell capital letters apart: keep one of "
+                         "them")
+    if not found:
+        return ""
+    return os.path.join(parent, found[0])
+
+
 def fat_collision(names: list) -> str:
     """Return the first two names FAT takes for one, as "a and b", or "".
 
@@ -325,8 +374,7 @@ def files_block(folder: str, dest: int) -> bytes:
                                  f"this name: {why}")
         raw = rel.encode("utf-8")
         if len(raw) > FL_NAME_MAX:
-            raise ValueError(f"{rel}: the name is too long, {len(raw)} "
-                             f"bytes with its folder, at most {FL_NAME_MAX}")
+            raise ValueError(_long_name(rel, len(raw)))
         entries.append((raw, path))
     entries.sort(key=lambda e: e[0])
     clash = fat_collision(sorted(rel for rel, _ in found))
@@ -430,9 +478,15 @@ def main() -> int:
                          "nothing to pack, write the input image as it is")
     ap.add_argument("--ceiling", metavar="BYTES", type=int,
                     help="refuse an output longer than BYTES")
+    ap.add_argument("--what", default="project", choices=WHATS,
+                    help="what the app is called in a refusal: an ESP-IDF "
+                         "project (the default) or an Arduino sketch")
     ap.add_argument("input", help="the .bin to wrap")
     ap.add_argument("output", help="the .kfw to write")
     a = ap.parse_args()
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
 
     if os.path.realpath(a.output) == os.path.realpath(a.input):
         return refuse(f"{a.output} is the input image, the output must be "
@@ -491,10 +545,19 @@ def main() -> int:
 
     files = b""
     name = a.name
-    folder_there = a.files is not None and os.path.lexists(a.files)
-    if folder_there or (a.files is not None and not a.bare_without_files):
+    folder = a.files
+    if a.files is not None:
         try:
-            files = files_block(a.files, DESTS[a.dest])
+            folder = find_folder(a.files)
+        except ValueError as exc:
+            return refuse(exc)
+        if folder and not os.path.isdir(folder):
+            word = os.path.basename(folder)
+            return refuse(f"a file named {word} is in the {a.what} folder; "
+                          f"{word} must be a folder")
+    if folder or (a.files is not None and not a.bare_without_files):
+        try:
+            files = files_block(folder or a.files, DESTS[a.dest])
         except ValueError as exc:
             return refuse(exc)
     if files:
@@ -504,10 +567,15 @@ def main() -> int:
             except ValueError as exc:
                 return refuse(f"{a.input}: {exc}")
         if len(name) > NAME_WITH_FILES_MAX:
-            return refuse(f"the sketch's name '{name}' has {len(name)} "
+            change = (f"rename the sketch to {NAME_WITH_FILES_MAX} characters "
+                      "or fewer")
+            if a.what == "project":
+                change = (f"name the project in {NAME_WITH_FILES_MAX} "
+                          "characters or fewer, in project() in "
+                          "CMakeLists.txt")
+            return refuse(f"the {a.what}'s name '{name}' has {len(name)} "
                           "characters, too many to send a data folder with "
-                          f"it: rename the sketch to {NAME_WITH_FILES_MAX} "
-                          "characters or fewer")
+                          f"it: {change}")
 
     bare = a.bare_without_files and not files
     if bare:

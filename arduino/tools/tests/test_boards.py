@@ -118,7 +118,7 @@ class Boards(unittest.TestCase):
         self.assertGreater(str(number), str(CORE_LAST_POSTOBJCOPY))
         self.assertTrue(pattern.startswith(PACKER + " "), pattern)
         for word in ('--files "{build.source.path}/data"', "--dest {build.kode_files_dest}",
-                     "--bare-without-files", '"{build.path}/{build.project_name}.bin"', UPLOAD_FILE):
+                     "--bare-without-files", "--what sketch", '"{build.path}/{build.project_name}.bin"', UPLOAD_FILE):
             self.assertIn(word, pattern)
         self.assertTrue(pattern.endswith(" " + UPLOAD_FILE), pattern)
 
@@ -131,8 +131,10 @@ class Boards(unittest.TestCase):
         self.assertEqual(args, windows[len(PACKER_WINDOWS):])
 
     def test_the_ceiling_passed_is_the_mailboxs_6287360(self):
+        """One source: the hook passes upload.maximum_size, which is the mailbox's size."""
         _, pattern = self.hook()
-        self.assertIn(f"--ceiling {MAILBOX_CEILING}", pattern)
+        self.assertIn("--ceiling {upload.maximum_size}", pattern)
+        self.assertNotIn(MAILBOX_CEILING, pattern)
         self.assertEqual(MAILBOX_CEILING, self.value("kodedot.upload.maximum_size"))
 
     def test_the_erase_line_writes_nothing(self):
