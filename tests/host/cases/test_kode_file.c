@@ -4053,7 +4053,7 @@ TEST_CASE("the longest data path accepted fits the extended layer's buffer", "[k
     data_end();
 }
 
-TEST_CASE("one character more is too long", "[kode_file]")
+TEST_CASE("one byte more is too long", "[kode_file]")
 {
     char user[TEST_LONG_BYTES];
     char want[TEST_LONG_BYTES + 32U];
@@ -4061,9 +4061,9 @@ TEST_CASE("one character more is too long", "[kode_file]")
     data_fresh(TEST_DATA_PROJECT_LONG);
     data_put(false, TEST_DATA_PROJECT_LONG, "seed.txt", "s");
     data_long_path(user, KODE_FILE_DATA_PATH_MAX);
-    (void)snprintf(want, sizeof(want), "path '%s' is too long: data/ paths take at most %lu characters",
+    (void)snprintf(want, sizeof(want), "path '%s' is too long: data/ paths take at most %lu bytes",
                    user, (unsigned long)(KODE_FILE_DATA_PATH_MAX - 1U));
-    TEST_ASSERT_NOT_NULL(strstr(want, "at most 39 characters"));
+    TEST_ASSERT_NOT_NULL(strstr(want, "at most 39 bytes"));
     expect_refused(user, want);
     /* A rename cannot make one either. */
     TEST_ASSERT_TRUE_MESSAGE(kode_file_write("data/short.txt", "x"), kode_error());

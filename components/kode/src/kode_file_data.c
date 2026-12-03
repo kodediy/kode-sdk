@@ -56,9 +56,6 @@ bool kode_file_data_is_root(const char *vol)
 /* cppcheck-suppress misra-c2012-8.7 ; external so a host case can clear it, as kode_sys_init_once is */
 khal_once_t kode_file_data_make_once;
 
-/** @brief Media in the order a lookup asks them: the one that wins first. */
-#define DATA_LOOK_COUNT 2U
-
 /** @brief The running image's project, kept by the lookup. */
 static char s_project[KDRV_SLOT_PROJECT_MAX];
 
@@ -123,7 +120,9 @@ static bool data_there(AppDataMedium m, bool *there)
  */
 static bool data_look(void)
 {
-    static const AppDataMedium ORDER[DATA_LOOK_COUNT] = { APPDATA_MEDIUM_FS, APPDATA_MEDIUM_SD };
+    /* Media in the order a lookup asks them: the one that wins first. */
+    static const AppDataMedium ORDER[] = { APPDATA_MEDIUM_FS, APPDATA_MEDIUM_SD };
+    uint32_t const             count   = (uint32_t)(sizeof(ORDER) / sizeof(ORDER[0]));
     kdrv_slot_desc_t           desc;
     char                       folder[APPDATA_FOLDER_MAX];
     AppDataMedium              found = APPDATA_MEDIUM_NONE;
@@ -143,7 +142,7 @@ static bool data_look(void)
             kode_err_set("%s: the app's name '%s' names no folder", KODE_FILE_DATA_NAME, s_project);
         }
     }
-    for ( uint32_t i = 0U; ok && (DATA_LOOK_COUNT > i) && (APPDATA_MEDIUM_NONE == found); i++ )
+    for ( uint32_t i = 0U; ok && (count > i) && (APPDATA_MEDIUM_NONE == found); i++ )
     {
         bool there = false;
 

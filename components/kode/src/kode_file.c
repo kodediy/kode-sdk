@@ -157,8 +157,10 @@ static void path_too_long(const char *user)
 /** @brief Keep @p user in the task's error as a data path too long, with the limit. */
 static void path_data_too_long(const char *user)
 {
-    kode_err_set("path '%s' is too long: data/ paths take at most %lu characters", user,
-                 (unsigned long)(KODE_FILE_DATA_PATH_MAX - 1U));
+    uint32_t const most = KODE_FILE_DATA_PATH_MAX - 1U;
+
+    kode_err_set("path '%s' is too long: data/ paths take at most %lu bytes", user,
+                 (unsigned long)most);
 }
 
 /**
