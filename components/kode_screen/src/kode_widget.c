@@ -772,12 +772,14 @@ static bool text_wait(uint32_t slot, uint32_t ticket, bool *drawn)
 static bool text_send(kode_canvas_t c, int32_t x, int32_t y, const char *text, kode_color_t color,
                       kode_align_t align, uint32_t slot, uint32_t *ticket)
 {
-    const uint32_t place = c & KODE_WIDGET_PLACE_MASK;
+    uint32_t       place = 0U;
+    uint32_t       cgen  = 0U;
+    const bool     named = kode_node_split(c, NULL, &cgen, &place);
     const uint32_t shade = (color & KODE_TEXT_RGB_MASK) | ((uint32_t)align << KODE_TEXT_ALIGN_SHIFT);
     bool           ok    = false;
 
     khal_mutex_lock(s_screen_lock);
-    if ( (0U != c) && ((c >> KODE_WIDGET_PLACE_BITS) != s_current.gen) )
+    if ( named && (cgen != s_current.gen) )
     {
         kode_err_set("this canvas belongs to an old screen");
     }
@@ -863,9 +865,11 @@ bool kode_draw_text(kode_canvas_t c, int32_t x, int32_t y, const char *text, kod
  */
 static uint32_t widget_place(kode_widget_t p)
 {
-    uint32_t place = p & KODE_WIDGET_PLACE_MASK;
+    uint32_t place = 0U;
+    uint32_t pgen  = 0U;
 
-    if ( ((p >> KODE_WIDGET_PLACE_BITS) != s_current.gen) || (1U > place) || (place > s_current.count) )
+    if ( !kode_node_split(p, NULL, &pgen, &place) || (pgen != s_current.gen) || (1U > place)
+         || (place > s_current.count) )
     {
         kode_err_set("no such widget");
         place = 0U;

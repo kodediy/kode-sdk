@@ -2980,6 +2980,14 @@ bool kode_touch_read(int16_t *x, int16_t *y);
 #define KODE_VALUE_UNIT_MAX   16U    /**< Bytes of a value's unit, NUL included.              */
 #define KODE_BUTTON_LABEL_MAX 32U    /**< Bytes of a button's label, NUL included.            */
 
+#define KODE_SCREENS_MAX      16U    /**< Screens kept at once.                               */
+
+/** @brief A node of a kept screen: the screen itself or one of its widgets, 0 for none. */
+typedef uint32_t kode_node_t;
+
+/** @brief A kept screen, 0 for none. */
+typedef uint32_t kode_screen_t;
+
 /** @brief A widget of the screen, 0 for none; valid until the next kode_screen_new(). */
 typedef uint32_t kode_widget_t;
 

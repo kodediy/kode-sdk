@@ -738,9 +738,11 @@ void kode_canvasbuf_retire(uint32_t gen)
 
         while ( NULL != *link )
         {
-            kode_canvasbuf_t *const b = *link;
+            kode_canvasbuf_t *const b    = *link;
+            uint32_t                bgen = 0U;
 
-            if ( (b->handle >> KODE_WIDGET_PLACE_BITS) == (gen & KODE_WIDGET_GEN_MASK) )
+            (void)kode_node_split(b->handle, NULL, &bgen, NULL);
+            if ( bgen == (gen & KODE_WIDGET_GEN_MASK) )
             {
                 *link   = b->next;
                 b->next = dead;
@@ -780,10 +782,12 @@ typedef enum {
  */
 static kode_canvasbuf_t *canvas_find(kode_canvas_t c, canvas_why_t *why)
 {
-    kode_canvasbuf_t *b = reg_find(c);
+    kode_canvasbuf_t *b    = reg_find(c);
+    uint32_t          cgen = 0U;
 
     *why = CANVAS_OK;
-    if ( (0U != c) && ((c >> KODE_WIDGET_PLACE_BITS) != s_gen) )
+
+    if ( kode_node_split(c, NULL, &cgen, NULL) && (cgen != s_gen) )
     {
         *why = CANVAS_OLD;
         b    = NULL;

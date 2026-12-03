@@ -14,14 +14,36 @@
 #include "kode.h"
 #include "kode_internal.h"
 
-/** @brief Bits of a widget number that hold its place on the screen, counted from 1. */
-#define KODE_WIDGET_PLACE_BITS 8U
+/** @brief Bits of a node handle that hold its place on the screen: 0 is the screen, 1 and up its widgets. */
+#define KODE_WIDGET_PLACE_BITS 6U
 
 /** @brief Mask of those bits. */
 #define KODE_WIDGET_PLACE_MASK (((uint32_t)1U << KODE_WIDGET_PLACE_BITS) - 1U)
 
-/** @brief Mask of a screen's generation before it is shifted into a widget. */
-#define KODE_WIDGET_GEN_MASK (UINT32_MAX >> KODE_WIDGET_PLACE_BITS)
+/** @brief Bits of a node handle that hold the number of the kept screen it belongs to. */
+#define KODE_NODE_SLOT_BITS 4U
+
+/** @brief Mask of the slot bits, before they are shifted into a handle. */
+#define KODE_NODE_SLOT_MASK (((uint32_t)1U << KODE_NODE_SLOT_BITS) - 1U)
+
+/** @brief Bits of a node handle that hold a screen's generation. */
+#define KODE_NODE_GEN_BITS (32U - KODE_NODE_SLOT_BITS - KODE_WIDGET_PLACE_BITS)
+
+/** @brief Mask of a screen's generation before it is shifted into a node. */
+#define KODE_WIDGET_GEN_MASK (((uint32_t)1U << KODE_NODE_GEN_BITS) - 1U)
+
+/** @brief Where the generation sits in a node handle. */
+#define KODE_NODE_GEN_SHIFT KODE_WIDGET_PLACE_BITS
+
+/** @brief Where the slot sits in a node handle: the top bits. */
+#define KODE_NODE_SLOT_SHIFT (KODE_WIDGET_PLACE_BITS + KODE_NODE_GEN_BITS)
+
+/** @brief The place that names the screen itself; its widgets are 1 and up. */
+#define KODE_NODE_PLACE_ROOT 0U
+
+_Static_assert(((uint32_t)1U << KODE_NODE_SLOT_BITS) >= KODE_SCREENS_MAX, "a slot fits its bits");
+_Static_assert(((uint32_t)1U << KODE_WIDGET_PLACE_BITS) >= (KODE_WIDGETS_MAX + 1U),
+               "the root and every widget fit the place bits");
 
 /** @brief Alignment of a canvas's pixels: a cache line of the PSRAM. */
 #define KODE_CANVAS_ALIGN 64U
@@ -56,14 +78,57 @@
 #define KODE_CANVAS_PIXEL_BYTES 2U
 
 /**
- * @brief The number of the widget at @p place of screen @p gen.
+ * @brief The handle of a node of a kept screen.
+ * @param slot  The kept screen, from 0 to KODE_SCREENS_MAX - 1.
+ * @param gen   The screen's generation.
+ * @param place KODE_NODE_PLACE_ROOT for the screen itself, 1 and up for its widgets.
+ * @return The handle; 0 only for slot 0, generation 0 and the root, which names nothing.
+ */
+static inline uint32_t kode_node_make(uint32_t slot, uint32_t gen, uint32_t place)
+{
+    return ((slot & KODE_NODE_SLOT_MASK) << KODE_NODE_SLOT_SHIFT)
+           | ((gen & KODE_WIDGET_GEN_MASK) << KODE_NODE_GEN_SHIFT) | (place & KODE_WIDGET_PLACE_MASK);
+}
+
+/**
+ * @brief Take a node handle apart.
+ * @param node  The handle.
+ * @param slot  Out: the kept screen; may be NULL.
+ * @param gen   Out: the screen's generation; may be NULL.
+ * @param place Out: the place, KODE_NODE_PLACE_ROOT for the screen itself; may be NULL.
+ * @return false for the handle 0, which names nothing; the outs are then untouched.
+ */
+static inline bool kode_node_split(uint32_t node, uint32_t *slot, uint32_t *gen, uint32_t *place)
+{
+    const bool named = (0U != node);
+
+    if ( named )
+    {
+        if ( NULL != slot )
+        {
+            *slot = (node >> KODE_NODE_SLOT_SHIFT) & KODE_NODE_SLOT_MASK;
+        }
+        if ( NULL != gen )
+        {
+            *gen = (node >> KODE_NODE_GEN_SHIFT) & KODE_WIDGET_GEN_MASK;
+        }
+        if ( NULL != place )
+        {
+            *place = node & KODE_WIDGET_PLACE_MASK;
+        }
+    }
+    return named;
+}
+
+/**
+ * @brief The number of the widget at @p place of the single screen @p gen (slot 0).
  * @param gen   The screen's generation.
  * @param place The widget's place on the screen, from 0.
  * @return The widget (a canvas handle for a canvas).
  */
 static inline uint32_t kode_widget_make(uint32_t gen, uint32_t place)
 {
-    return ((gen & KODE_WIDGET_GEN_MASK) << KODE_WIDGET_PLACE_BITS) | (place + 1U);
+    return kode_node_make(0U, gen, place + 1U);
 }
 
 /** @brief The screen's half of the standard layer's Active Object (kode_screen.c). */

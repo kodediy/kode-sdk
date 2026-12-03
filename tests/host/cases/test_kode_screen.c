@@ -3044,3 +3044,52 @@ TEST_CASE("the critical cell and its end reach the screen", "[kode_screen]")
     TEST_ASSERT_EQUAL_UINT32(before + 2U, atomic_load(&s_crit_n));
     TEST_ASSERT_FALSE_MESSAGE(atomic_load(&s_crit), "the screen was not told it is over");
 }
+
+/* ---- Handles that name a kept screen ---------------------------------------- */
+
+TEST_CASE("a node handle gives back its slot, generation and place", "[kode_screen]")
+{
+    uint32_t slot  = 0U;
+    uint32_t gen   = 0U;
+    uint32_t place = 0U;
+    const uint32_t node = kode_node_make(KODE_SCREENS_MAX - 1U, 0x3FFFU, 31U);
+
+    TEST_ASSERT_TRUE(kode_node_split(node, &slot, &gen, &place));
+    TEST_ASSERT_EQUAL_UINT32(KODE_SCREENS_MAX - 1U, slot);
+    TEST_ASSERT_EQUAL_UINT32(0x3FFFU, gen);
+    TEST_ASSERT_EQUAL_UINT32(31U, place);
+}
+
+TEST_CASE("the handle 0 names nothing", "[kode_screen]")
+{
+    uint32_t slot  = 1U;
+    uint32_t gen   = 1U;
+    uint32_t place = 1U;
+
+    TEST_ASSERT_FALSE(kode_node_split(0U, &slot, &gen, &place));
+}
+
+TEST_CASE("the root place names the screen itself", "[kode_screen]")
+{
+    uint32_t slot  = 0U;
+    uint32_t gen   = 0U;
+    uint32_t place = 1U;
+    const uint32_t node = kode_node_make(3U, 7U, KODE_NODE_PLACE_ROOT);
+
+    TEST_ASSERT_TRUE(kode_node_split(node, &slot, &gen, &place));
+    TEST_ASSERT_EQUAL_UINT32(3U, slot);
+    TEST_ASSERT_EQUAL_UINT32(7U, gen);
+    TEST_ASSERT_EQUAL_UINT32(KODE_NODE_PLACE_ROOT, place);
+}
+
+TEST_CASE("a widget of the single screen is a node of slot 0", "[kode_screen]")
+{
+    uint32_t slot  = 1U;
+    uint32_t gen   = 0U;
+    uint32_t place = 0U;
+
+    TEST_ASSERT_TRUE(kode_node_split(kode_widget_make(9U, 4U), &slot, &gen, &place));
+    TEST_ASSERT_EQUAL_UINT32(0U, slot);
+    TEST_ASSERT_EQUAL_UINT32(9U, gen);
+    TEST_ASSERT_EQUAL_UINT32(5U, place);
+}

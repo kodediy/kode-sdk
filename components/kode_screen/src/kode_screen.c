@@ -1475,9 +1475,11 @@ static void line_draw(kode_canvasbuf_t *b, const char *line, size_t n, int32_t x
  */
 static void text_request(screen_t *s, KodeScreenReqEvt const *r)
 {
-    const uint32_t place = r->widget & KODE_WIDGET_PLACE_MASK;
-    const uint32_t gen   = r->widget >> KODE_WIDGET_PLACE_BITS;
+    uint32_t       place = 0U;
+    uint32_t       gen   = 0U;
     bool           drawn = false;
+
+    (void)kode_node_split(r->widget, NULL, &gen, &place);
 
     if ( (gen == s->gen) && (1U <= place) && (place <= s->count)
         && ((uint8_t)WIDGET_CANVAS == s->kind[place - 1U]) && (NULL != s->buf[place - 1U])
