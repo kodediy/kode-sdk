@@ -7793,9 +7793,9 @@ typedef struct {
 #define KODE_SCREEN_OP_BACKGROUND 23U /**< The background of the screen at @c slot, behind every widget;
                                    *   @c num[0] is its generation. @c num[2] 0: a colour, @c num[1]
                                    *   its 0xRRGGBB, and a picture it had is let go. Else: a picture,
-                                   *   centred, whose pixels are the ones kode_screen keeps for the
-                                   *   place @c num[2] (they replace the picture it had, which is let
-                                   *   go) and the colour stays under it.            */
+                                   *   centred, @c num[1] wide and @c num[2] high, whose pixels are
+                                   *   @c pixels; they replace the picture it had, which is let go,
+                                   *   and the colour stays under it.                    */
 
 /** @brief Which property a KODE_SCREEN_OP_NODE changes. */
 #define KODE_NODE_PROP_VISIBLE 1U /**< @c num[1] is 1 to show the node, 0 to hide it.  */
@@ -7831,6 +7831,9 @@ typedef struct {
                                                  *   images, kui_glyph_row(); NULL for every other op.
                                                  *   It is the kit's const rodata, not the app's state,
                                                  *   so the screen reads nothing of the app's side. */
+    uint8_t *pixels;                            /**< KODE_SCREEN_OP_BACKGROUND's picture: w * h * 4 bytes of ARGB8888 from
+                                                 *   khal_alloc_psram() with KODE_CANVAS_ALIGN, which the screen frees,
+                                                 *   also when it drops the request; NULL for a colour and every other op. */
 } KodeScreenReqEvt;
 
 /** @brief One line of console input (CONSOLE_LINE_SIG): published by AO_Log

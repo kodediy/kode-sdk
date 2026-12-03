@@ -508,24 +508,15 @@ kode_widget_t kode_screen_image_add(const char *path, kode_png_t *png);
 /**
  * @brief Set a decoded PNG as the background picture of the screen being built.
  *
- * The pixels are the screen's once it is posted: they are kept under one of
- * the two places past the widgets', alternately, so the picture it replaces
- * stays whole until the screen has put the new one up and lets it go.
+ * The pixels are the screen's once it is posted, which frees them when the
+ * picture is replaced or its screen goes; the caller's side never reads them
+ * again. They are freed here when the post is refused.
  *
  * @param path Names the picture in an error.
  * @param png  The picture; its pixels are taken on every outcome.
  * @return true when posted; false with the error set.
  */
 bool kode_screen_background_image_add(const char *path, kode_png_t *png);
-
-/** @brief The place a background picture is kept under, in turn with KODE_BG_PLACE_B: the first past the widgets'. */
-#define KODE_BG_PLACE_A KODE_WIDGETS_MAX
-
-/** @brief The other place a background picture is kept under. */
-#define KODE_BG_PLACE_B (KODE_WIDGETS_MAX + 1U)
-
-_Static_assert((KODE_BG_PLACE_B + 1U) < KODE_WIDGET_PLACE_MASK,
-               "a picture's place, as a canvas's handle holds it, is neither the root nor the whole screen");
 
 /* ---- The canvases kept for the screen ---- */
 

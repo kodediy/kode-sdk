@@ -89,7 +89,7 @@ static bool              s_frame_once;    /**< The fake has answered a waiter: s
 static _Atomic uint8_t   s_ops[OPS_LOG_MAX]; /**< Each request's op, by its number s_req_n, in a ring. */
 static uint8_t           s_wop[KODE_SCREENS_MAX][KODE_WIDGETS_MAX];  /**< The op that added each widget, as the fake was handed it. */
 static int32_t           s_wval[KODE_SCREENS_MAX][KODE_WIDGETS_MAX]; /**< Each widget's value, as the fake keeps it.            */
-static uint32_t          s_bg_place[KODE_SCREENS_MAX]; /**< The place of each screen's background picture as the fake was handed it, 0 for none. */
+static uint8_t          *s_bg_px[KODE_SCREENS_MAX];    /**< Each screen's background pixels as the fake keeps them, which it frees as the real table does; NULL for none. */
 
 /**
  * @brief What the real table does when a finger flips a switch of the screen it
@@ -328,7 +328,8 @@ static bool fake_event(QEvt const *e)
             atomic_store(&s_gen, (uint32_t)s_last.num[0]);
             atomic_store(&s_buttons[s_last.slot], 0U);
             (void)memset(s_wop[s_last.slot], 0, sizeof(s_wop[s_last.slot]));
-            s_bg_place[s_last.slot] = 0U;
+            khal_free(s_bg_px[s_last.slot]);
+            s_bg_px[s_last.slot] = NULL;
             fake_glass_turn((uint32_t)s_last.slot, (uint32_t)s_last.num[0]);
             kode_canvasbuf_retire(s_last.slot, left);
             atomic_store(&s_retired, true);
@@ -340,21 +341,17 @@ static bool fake_event(QEvt const *e)
             atomic_store(&s_gen, (uint32_t)s_last.num[0]);
             atomic_store(&s_buttons[s_last.slot], 0U);
             (void)memset(s_wop[s_last.slot], 0, sizeof(s_wop[s_last.slot]));
-            s_bg_place[s_last.slot] = 0U;
+            khal_free(s_bg_px[s_last.slot]);
+            s_bg_px[s_last.slot] = NULL;
         }
         else if ( (uint8_t)KODE_SCREEN_OP_BACKGROUND == s_last.op )
         {
-            /* What the real table does: the new picture is the screen's, the one it replaces is retired. */
-            const uint32_t at = (uint32_t)s_last.num[2];
-
-            if ( (0U != s_bg_place[s_last.slot]) && (at != s_bg_place[s_last.slot]) )
+            /* What the real table does: the picture it had is freed, and a picture's pixels are the screen's. */
+            khal_free(s_bg_px[s_last.slot]);
+            s_bg_px[s_last.slot] = NULL;
+            if ( 0 != s_last.num[2] )
             {
-                kode_canvasbuf_retire_one(s_last.slot, (uint32_t)s_last.num[0], s_bg_place[s_last.slot]);
-            }
-            s_bg_place[s_last.slot] = at;
-            if ( 0U != at )
-            {
-                s_canvas = kode_canvasbuf_get(s_last.slot, (uint32_t)s_last.num[0], at);
+                s_bg_px[s_last.slot] = s_last.pixels;
             }
         }
         else if ( (uint8_t)KODE_SCREEN_OP_SHOW == s_last.op )
@@ -391,6 +388,8 @@ static bool fake_event(QEvt const *e)
         else if ( (uint8_t)KODE_SCREEN_OP_REMOVE == s_last.op )
         {
             atomic_store(&s_buttons[s_last.slot], 0U);
+            khal_free(s_bg_px[s_last.slot]);
+            s_bg_px[s_last.slot] = NULL;
             kode_canvasbuf_retire(s_last.slot, s_slot_gen[s_last.slot]);
             s_slot_gen[s_last.slot] = 0U;
             atomic_store(&s_retired, true);
@@ -5219,47 +5218,80 @@ TEST_CASE("a second background picture frees the first's pixels, and a colour fr
     const uint32_t      slot = slot_of(s);
 
     TEST_ASSERT_TRUE(seen_wait(1U));
-    kode_png_t first = picture(10U, 8U);
+    const uint32_t base  = held();
+    kode_png_t     first = picture(10U, 8U);
 
     TEST_ASSERT_TRUE(kode_screen_background_image_add("flash/a.png", &first));
     TEST_ASSERT_NULL(first.rgba);
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_BACKGROUND, s_last.op);
     TEST_ASSERT_EQUAL_UINT32(slot, s_last.slot);
-    TEST_ASSERT_NOT_EQUAL_INT32(0, s_last.num[2]);
-    const uint32_t gen   = (uint32_t)s_last.num[0];
-    const uint32_t at_a  = (uint32_t)s_last.num[2];
-    uint32_t       w     = 0U;
-    uint32_t       h     = 0U;
+    TEST_ASSERT_EQUAL_INT32(10, s_last.num[1]);
+    TEST_ASSERT_EQUAL_INT32(8, s_last.num[2]);
+    TEST_ASSERT_NOT_NULL(s_last.pixels);
+    /* Blue, green, red, alpha: LVGL's order. */
+    TEST_ASSERT_EQUAL_HEX8(3U, s_last.pixels[0]);
+    TEST_ASSERT_EQUAL_HEX8(1U, s_last.pixels[2]);
+    TEST_ASSERT_EQUAL_UINT32(base + 1U, held());
 
-    TEST_ASSERT_NOT_NULL(kode_canvasbuf_image_view(s_canvas, &w, &h));
-    TEST_ASSERT_EQUAL_UINT32(10U, w);
-    TEST_ASSERT_EQUAL_UINT32(8U, h);
-    TEST_ASSERT_NOT_NULL(kode_canvasbuf_get(slot, gen, at_a));
-
-    const uint32_t kept   = held();
-    kode_png_t     second = picture(20U, 6U);
+    kode_png_t second = picture(20U, 6U);
 
     TEST_ASSERT_TRUE(kode_screen_background_image_add("flash/b.png", &second));
     TEST_ASSERT_TRUE(seen_wait(1U));
-    TEST_ASSERT_NOT_EQUAL_INT32((int32_t)at_a, s_last.num[2]);
-    TEST_ASSERT_NULL(kode_canvasbuf_get(slot, gen, at_a));
-    TEST_ASSERT_NOT_NULL(kode_canvasbuf_get(slot, gen, (uint32_t)s_last.num[2]));
-    TEST_ASSERT_EQUAL_UINT32(kept, held());               /* the first one's record and pixels went */
+    TEST_ASSERT_EQUAL_INT32(20, s_last.num[1]);
+    TEST_ASSERT_EQUAL_UINT32(base + 1U, held());            /* the first one's pixels went */
 
-    /* A third goes back to the place the first left. */
+    TEST_ASSERT_TRUE(kode_screen_set_background(KODE_RED));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_INT32(0, s_last.num[2]);
+    TEST_ASSERT_NULL(s_last.pixels);
+    TEST_ASSERT_EQUAL_UINT32(base, held());
+
+    /* The screen's removal frees the picture it holds. */
     kode_png_t third = picture(4U, 4U);
 
     TEST_ASSERT_TRUE(kode_screen_background_image_add("flash/c.png", &third));
     TEST_ASSERT_TRUE(seen_wait(1U));
-    TEST_ASSERT_EQUAL_INT32((int32_t)at_a, s_last.num[2]);
-    TEST_ASSERT_EQUAL_UINT32(kept, held());
-
-    /* A colour takes the picture away. */
-    TEST_ASSERT_TRUE(kode_screen_set_background(KODE_RED));
-    TEST_ASSERT_TRUE(seen_wait(1U));
-    TEST_ASSERT_EQUAL_INT32(0, s_last.num[2]);
-    TEST_ASSERT_NULL(kode_canvasbuf_get(slot, gen, at_a));
-    TEST_ASSERT_EQUAL_UINT32(kept - 2U, held());
+    TEST_ASSERT_EQUAL_UINT32(base + 1U, held());
     screen_drop(s);
+    TEST_ASSERT_EQUAL_UINT32(base - 1U, held());            /* its kept record goes too */
+}
+
+TEST_CASE("backgrounds posted before the screen handles any are each freed once and the last wins", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s    = kode_screen_make("S");
+    const uint32_t      slot = slot_of(s);
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const uint32_t base = held();
+
+    /* Picture, picture, picture. */
+    atomic_store(&s_gated, true);
+    kode_png_t p1 = picture(10U, 8U);
+    kode_png_t p2 = picture(11U, 8U);
+    kode_png_t p3 = picture(12U, 8U);
+
+    TEST_ASSERT_TRUE(kode_screen_background_image_add("flash/1.png", &p1));
+    TEST_ASSERT_TRUE(kode_screen_background_image_add("flash/2.png", &p2));
+    TEST_ASSERT_TRUE(kode_screen_background_image_add("flash/3.png", &p3));
+    TEST_ASSERT_TRUE(gate_open(3U));
+    TEST_ASSERT_EQUAL_INT32(12, s_last.num[1]);
+    TEST_ASSERT_EQUAL_PTR(s_last.pixels, s_bg_px[slot]);
+    TEST_ASSERT_EQUAL_UINT32(base + 1U, held());            /* two freed, once each, one kept */
+
+    /* Picture, colour, picture. */
+    atomic_store(&s_gated, true);
+    kode_png_t p4 = picture(5U, 5U);
+    kode_png_t p5 = picture(6U, 5U);
+
+    TEST_ASSERT_TRUE(kode_screen_background_image_add("flash/4.png", &p4));
+    TEST_ASSERT_TRUE(kode_screen_set_background(KODE_BLUE));
+    TEST_ASSERT_TRUE(kode_screen_background_image_add("flash/5.png", &p5));
+    TEST_ASSERT_TRUE(gate_open(3U));
+    TEST_ASSERT_EQUAL_INT32(6, s_last.num[1]);
+    TEST_ASSERT_EQUAL_PTR(s_last.pixels, s_bg_px[slot]);
+    TEST_ASSERT_EQUAL_UINT32(base + 1U, held());
+    screen_drop(s);
+    TEST_ASSERT_EQUAL_UINT32(base - 1U, held());            /* its kept record goes too */
 }
