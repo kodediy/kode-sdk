@@ -15491,6 +15491,7 @@ TEST_CASE("a late answer about the files is spent only by its own question",
     answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
     answer_data_bytes(s_fcont, len);
     TEST_ASSERT_EQUAL_UINT(1U, files_seen().asks);
+    uint16_t const dropped = s_plan_tag;
     run_ticks(APPMGR_OPEN_DEADLINE_TICKS + 50U);
     TEST_ASSERT_EQUAL_UINT(1U, files_fails());
     (void)storage_requests();
@@ -15512,10 +15513,13 @@ TEST_CASE("a late answer about the files is spent only by its own question",
     tidy_settle();
     TEST_ASSERT_TRUE(named_installed("nextone"));
 
-    /* The answer given up on still finds its own question. */
-    plan_rsp("dropped", KODE_OK, APPDATA_MEDIUM_FS, false);
+    /* The answer given up on still finds its own question: spent, quietly. */
+    TEST_ASSERT_NOT_EQUAL_UINT16(dropped, s_plan_tag);
+    plan_rsp_tag("dropped", dropped, KODE_OK, APPDATA_MEDIUM_FS, false);
     (void)qf_support_pump(AO_AppMgr, 8U);
     TEST_ASSERT_EQUAL_UINT(0U, storage_requests());
+    TEST_ASSERT_FALSE_MESSAGE(klog_has("nobody asked for"),
+        "the late answer did not find the question given up on");
     files_end();
 }
 
@@ -15743,6 +15747,7 @@ static uint32_t container_files_cut(const char *project, uint32_t cut)
     return (all - ilen) + cut;
 }
 
+#define FILES_REFUSE_ALL 64U   /**< PSRAM refusals: more than a name pass asks for. */
 #define FILES_CUT_SHORT  88U   /**< Bytes a cut image lacks of its descriptor's end. */
 #define FILES_CUT_LEN    ((uint32_t)KAPP_DESC_OFF - FILES_CUT_SHORT) /**< The cut image's length. */
 
@@ -15767,11 +15772,83 @@ TEST_CASE("a mailbox package with files whose image ends before its descriptor "
         "the directory was committed for a cut image");
     TEST_ASSERT_TRUE_MESSAGE(klog_has("ends before its descriptor"),
         "the gate did not judge the cut image");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U,
+        klog_count("adoption refused: the package's image ends before its descriptor"),
+        "the cut image's refusal is not said once, in its own words");
+    TEST_ASSERT_FALSE(klog_has("named for another app"));
     TEST_ASSERT_TRUE(old_installed());
     TEST_ASSERT_FALSE(named_installed("shortimg"));
     TEST_ASSERT_FALSE(kdrv_apps_pending_present(NULL, NULL));
     TEST_ASSERT_EQUAL_UINT(0U, files_puts().puts);
     TEST_ASSERT_EQUAL_UINT_MESSAGE(fake_psram_alloc_count(), fake_psram_free_count(),
         "the gate's head or the files block was kept");
+    files_end();
+}
+
+/**
+ * @brief Adopt a package with files from the mailbox up to its name pass:
+ *        the plan's answer is in and the pass's session is open.
+ */
+static void name_pass_open(const char *project)
+{
+    uint32_t const len = container_files(project, KFW_FL_DEST_AUTO);
+
+    park_files(len);
+    adopt_now();
+    TEST_ASSERT_EQUAL_UINT(1U, files_seen().asks);
+    plan_rsp(project, KODE_OK, APPDATA_MEDIUM_FS, false);
+    (void)qf_support_pump(AO_AppMgr, 1U);    /* the adoption again: the pass opens */
+}
+
+/* No PSRAM is no fault of the package: the next boot reads it again. */
+TEST_CASE("the name pass keeps the mailbox when PSRAM runs out",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    region_full_of_old();
+    uint32_t const gen = kdrv_apps_dir()->gen;
+
+    name_pass_open("nomem");
+    fake_psram_refuse(FILES_REFUSE_ALL);
+    run_ticks(FILES_ADOPT_TICKS);
+    fake_psram_refuse(0U);
+
+    TEST_ASSERT_TRUE_MESSAGE(kdrv_apps_pending_present(NULL, NULL),
+        "the mailbox was discarded for want of memory");
+    TEST_ASSERT_EQUAL_UINT32(gen, kdrv_apps_dir()->gen);
+    TEST_ASSERT_TRUE(old_installed());
+    TEST_ASSERT_FALSE(named_installed("nomem"));
+    TEST_ASSERT_EQUAL_UINT(0U, files_puts().puts);
+    TEST_ASSERT_TRUE(klog_has("mailbox left intact"));
+    TEST_ASSERT_FALSE(klog_has("mailbox discarded"));
+    files_end();
+}
+
+/* A read that fails says nothing of the package. The emulated flash offers
+ * no failing read, so the mailbox's partition is made to look empty for the
+ * pass's reads alone: every read past its size is refused. */
+TEST_CASE("the name pass keeps the mailbox on a read error", "[appmgr_ao][files]")
+{
+    files_begin();
+    region_full_of_old();
+    uint32_t const gen = kdrv_apps_dir()->gen;
+
+    name_pass_open("noread");
+    /* cppcheck-suppress misra-c2012-11.8 ; the emulation's own record, for the case */
+    esp_partition_t * const p = (esp_partition_t *)esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)KAPPS_PENDING_SUBTYPE,
+        "app_pending");
+    TEST_ASSERT_NOT_NULL(p);
+    uint32_t const size = p->size;
+    p->size = 0U;
+    run_ticks(FILES_ADOPT_TICKS);
+    p->size = size;
+
+    TEST_ASSERT_TRUE_MESSAGE(kdrv_apps_pending_present(NULL, NULL),
+        "the mailbox was discarded for a read that failed");
+    TEST_ASSERT_EQUAL_UINT32(gen, kdrv_apps_dir()->gen);
+    TEST_ASSERT_TRUE(old_installed());
+    TEST_ASSERT_FALSE(named_installed("noread"));
+    TEST_ASSERT_TRUE(klog_has("could not be read for its image's name"));
     files_end();
 }

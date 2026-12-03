@@ -214,6 +214,7 @@ _Static_assert(UINT8_MAX > APPMGR_FILES_PLAN_TRIES,
 #define APPMGR_PUT_PHRASE_MAX    128U   /**< Bytes of the log's phrase for a put that ended the install. */
 #define APPMGR_TAG_NONE          (0U) /**< No question about the files: never handed out as a tag. */
 #define APPMGR_MISNAMED_SAID     "the package's files are named for another app" /**< The refusal of such a package, said once. */
+#define APPMGR_CUT_SAID          "the package's image ends before its descriptor" /**< The refusal of a package with files whose image is cut, said once. */
 #define APPMGR_GATE_HEAD_LEN     ((uint32_t)KAPP_DESC_OFF) /**< Bytes of an image that hold IDF's descriptor: it ends where the manifest begins. */
 
 /* An app's data folder fetched from a URL (APPDATA_GET_REQ_SIG): its two
@@ -535,7 +536,10 @@ typedef struct {
     uint32_t    gate_fill;                     /**< Bytes held in gate_head.                    */
     bool        gate_check;                    /**< This session's image is judged.             */
     bool        gate_judged;                   /**< This session's image has been judged.       */
-    bool        gate_misnamed;                 /**< The image's project is not files_project.   */
+    bool        gate_misnamed;                 /**< The image's project is not files_project,
+                                                *   or it ends before its descriptor.           */
+    bool        gate_cut;                      /**< With gate_misnamed: the image ends before
+                                                *   its descriptor.                             */
     bool        name_pass;                     /**< AppMgr_adopting reads the mailbox through
                                                 *   the gate alone, before the plan.            */
     bool        name_read;                     /**< The mailbox's image is the app its files are
@@ -3747,6 +3751,23 @@ static void gate_release(AppMgr * const me)
     }
 }
 
+/**
+ * @brief The refusal of a package the gate judged against its files.
+ * @param me The AO, gate_misnamed set.
+ * @return APPMGR_CUT_SAID for an image that ends before its descriptor,
+ *         APPMGR_MISNAMED_SAID otherwise.
+ */
+static const char *gate_said(const AppMgr * const me)
+{
+    const char *said = APPMGR_MISNAMED_SAID;
+
+    if ( me->gate_cut )
+    {
+        said = APPMGR_CUT_SAID;
+    }
+    return said;
+}
+
 /** @brief Open the sink behind the gate; the image is judged when the package brings files. */
 static kode_status_t gate_begin(void *ctx, uint32_t img_len)
 {
@@ -3756,6 +3777,7 @@ static kode_status_t gate_begin(void *ctx, uint32_t img_len)
     me->gate_fill     = 0U;
     me->gate_judged   = false;
     me->gate_misnamed = false;
+    me->gate_cut      = false;
     me->gate_check    = (0U < me->files_len);
     if ( me->gate_check )
     {
@@ -3818,6 +3840,7 @@ static kode_status_t gate_end(void *ctx)
         && (APPMGR_GATE_HEAD_LEN > me->gate_fill) )
     {
         me->gate_misnamed = true;
+        me->gate_cut      = true;
         me->gate_judged   = true;
         appmgr_inst_why(APPMGR_WHY_CORRUPT);    /* the package is not sound */
         KLOG_N(TAG, "the package names its files for '%s', and its image ends "
@@ -3856,6 +3879,7 @@ static const kfw_sink_t *gate_sink(AppMgr * const me, const kfw_sink_t *inner)
     me->gate_fill     = 0U;
     me->gate_judged   = false;
     me->gate_misnamed = false;
+    me->gate_cut      = false;
     return &s_gate;
 }
 
@@ -3979,7 +4003,7 @@ static void flash_finish(AppMgr * const me)
         xfer_why();
         if ( me->gate_misnamed )
         {
-            flash_fail(me, APPMGR_MISNAMED_SAID, KFAIL_WRITE);
+            flash_fail(me, gate_said(me), KFAIL_WRITE);
             return;
         }
         flash_fail(me, "the written image did not verify", KFAIL_WRITE);
@@ -4329,7 +4353,7 @@ static bool consume_chunk(AppMgr * const me, const StorageDataEvt *d)
         xfer_why();
         if ( me->gate_misnamed )
         {
-            flash_fail(me, APPMGR_MISNAMED_SAID, KFAIL_WRITE);
+            flash_fail(me, gate_said(me), KFAIL_WRITE);
             return false;
         }
         flash_fail(me, me->os_target ? "write to the kodeOS slot failed"
@@ -10120,7 +10144,11 @@ static const char *check_why(void)
 {
     const char *why = "the image is cut or damaged; nothing was given up";
 
-    if ( l_appMgr.gate_misnamed )
+    if ( l_appMgr.gate_misnamed && l_appMgr.gate_cut )
+    {
+        why = APPMGR_CUT_SAID "; nothing was given up";        /* the cause is noted */
+    }
+    else if ( l_appMgr.gate_misnamed )
     {
         why = APPMGR_MISNAMED_SAID "; nothing was given up";   /* the cause is noted */
     }
@@ -10368,10 +10396,14 @@ static QState AppMgr_verifying(AppMgr * const me, QEvt const * const e)
  *        until the gate has judged the image.
  *
  * Nothing is planned or committed. A right name starts the adoption again
- * from the top (files_resume()), its plan now free to commit; a wrong one, or
- * an image that does not read through, consumes the mailbox, since the same
- * bytes fail the same way at every boot; a mailbox that cannot be read is
- * left for the next boot.
+ * from the top (files_resume()), its plan now free to commit. Only the
+ * package's own fault consumes the mailbox, since the same bytes fail the
+ * same way at every boot: a wrong name or a cut image (the gate), a container
+ * that is not well formed or a digest that does not match (kfw_malformed()).
+ * Anything else - a mailbox that cannot be read, no PSRAM for the gate's head
+ * or the inflater - leaves it for the next boot, as AppMgr_adopting leaves it
+ * after a failure mid-copy. The mailbox has no install record, so no why= is
+ * kept, as for the adoption itself.
  *
  * @param me  The AO, its name pass open (verify_begin()).
  * @param rst What the mailbox's read answered.
@@ -10394,32 +10426,37 @@ static QState adopt_name_step(AppMgr * const me, kode_status_t rst,
         }
         st = kfw_end();         /* the stream ended unjudged: its end judges */
     }
+    bool const at_fault = (KODE_OK == rst) && (KODE_OK != st)
+                          && (me->gate_misnamed || kfw_malformed());
+
     kfw_abort_owned(me);        /* stopped as soon as the gate has judged */
     block_discard();
     me->name_pass = false;
-    if ( me->gate_misnamed )
-    {
-        KLOG_E(TAG, "adoption refused: " APPMGR_MISNAMED_SAID "; mailbox "
-                    "discarded (no app evicted)");
-        (void)kdrv_apps_pending_consume();
-        keep_clear(me);
-        return Q_TRAN(&AppMgr_idle);
-    }
-    if ( (KODE_OK == rst) && (KODE_OK == st) )
+    if ( (KODE_OK == rst) && (KODE_OK == st) && !me->gate_misnamed )
     {
         me->name_read = true;
         return files_resume(me);
     }
-    if ( KODE_OK != rst )
+    if ( me->gate_misnamed )
+    {
+        KLOG_E(TAG, "adoption refused: %s; mailbox discarded (no app evicted)",
+               gate_said(me));
+        (void)kdrv_apps_pending_consume();
+    }
+    else if ( at_fault )
+    {
+        KLOG_E(TAG, "adoption refused: %s; mailbox discarded", check_why());
+        (void)kdrv_apps_pending_consume();
+    }
+    else if ( KODE_OK != rst )
     {
         KLOG_E(TAG, "the mailbox could not be read for its image's name; "
                     "mailbox left intact");
     }
     else
     {
-        KLOG_E(TAG, "the mailbox's image does not read through; discarded "
-                    "(no app evicted)");
-        (void)kdrv_apps_pending_consume();
+        KLOG_E(TAG, "the image's name could not be read through: the decoder "
+                    "or the gate could not run; mailbox left intact");
     }
     keep_clear(me);
     return Q_TRAN(&AppMgr_idle);
@@ -10485,8 +10522,8 @@ static QState AppMgr_adopting(AppMgr * const me, QEvt const * const e)
                 me->os_target = false;
                 undo_restore(me);
                 keep_clear(me);
-                KLOG_E(TAG, "adoption refused: " APPMGR_MISNAMED_SAID
-                            "; mailbox discarded");
+                KLOG_E(TAG, "adoption refused: %s; mailbox discarded",
+                       gate_said(me));
                 (void)kdrv_apps_pending_consume();
                 status = Q_TRAN(&AppMgr_idle);
                 break;
