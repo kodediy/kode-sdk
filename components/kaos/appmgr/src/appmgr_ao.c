@@ -10802,11 +10802,15 @@ static QState recv_close(AppMgr * const me, bool ok, bool stalled)
     }
     if ( ok && me->files_asked )
     {
-        /* The files go first; the commit, the `>ok` and the launch wait for
-         * them, and a put that fails says the console's `>err`. */
-        me->recv_owed = true;
-        (void)files_put_first(me, (uint8_t)TIDY_AFTER_FLASH);
-        return tidy_state(me);
+        /* Cannot happen: a wire whose package carries files is held in
+         * `stage` and written from there (files_resume()), so the stream
+         * never closes with its files' answer in. Kept as the guard that a
+         * package with files is never committed without its files. */
+        KLOG_E(TAG, "install failed: a streamed package reached its files; "
+                    "nothing committed");
+        appmgr_inst_why(APPMGR_WHY_OTHER);
+        block_discard();
+        ok = false;
     }
     if ( ok )
     {
