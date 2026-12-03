@@ -63,7 +63,6 @@ typedef struct {
     uint32_t gen;                                           /**< The screen's generation.        */
     uint32_t count;                                         /**< Widgets on it.                 */
     bool     titled;                                        /**< It has a header.              */
-    uint32_t used_h;                                        /**< Body taken by its widgets, px. */
     uint8_t  kind[KODE_WIDGETS_MAX];                         /**< KIND_* of each.               */
     char     label[KODE_WIDGETS_MAX][KODE_BUTTON_LABEL_MAX]; /**< A button's label, lower case. */
     uint32_t placed;                                        /**< Bit n set: the widget at place n + 1 is placed by hand. */
@@ -337,7 +336,6 @@ static kode_screen_t screen_keep(kept_t *k, uint32_t slot, uint32_t gen, const c
 {
     k->gen      = gen;
     k->count    = 0U;
-    k->used_h   = 0U;
     k->placed   = 0U;
     (void)memset(k->x, 0, sizeof(k->x));
     (void)memset(k->y, 0, sizeof(k->y));
@@ -638,21 +636,11 @@ static uint32_t screen_button_find(const kept_t *k, const char *label)
  * @param slot  Its slot.
  * @param kind  KIND_*.
  * @param text  A button's label, else "".
- * @param h     What it takes in the body, px; 0 for one on the glass.
  * @return The widget; the caller holds s_screen_lock and has checked there is room.
  */
-static kode_widget_t screen_widget_keep(kept_t *k, uint32_t slot, uint8_t kind, const char *text, uint32_t h)
+static kode_widget_t screen_widget_keep(kept_t *k, uint32_t slot, uint8_t kind, const char *text)
 {
     const uint32_t place = k->count;
-
-    if ( 0U < h )
-    {
-        if ( 0U < k->used_h )
-        {
-            k->used_h += KODE_SCREEN_GAP_H;
-        }
-        k->used_h += h;
-    }
 
     k->kind[place] = kind;
     (void)memset(k->label[place], 0, sizeof(k->label[place]));
@@ -688,10 +676,9 @@ static bool screen_has_room(const kept_t *k)
  * @param kind  KIND_*.
  * @param text  The widget's text, already checked to fit: a line, a number or a label.
  * @param unit  A value's unit, else NULL.
- * @param h     What it takes in the body, px; a text counts one line.
  * @return The widget; 0 with the error set.
  */
-static kode_widget_t screen_widget_add(uint8_t kind, const char *text, const char *unit, uint32_t h)
+static kode_widget_t screen_widget_add(uint8_t kind, const char *text, const char *unit)
 {
     static const uint8_t ops[] = { KODE_SCREEN_OP_TEXT, KODE_SCREEN_OP_VALUE, KODE_SCREEN_OP_BUTTON };
     kode_widget_t         widget = 0U;
@@ -721,7 +708,7 @@ static kode_widget_t screen_widget_add(uint8_t kind, const char *text, const cha
         atomic_store(&s_taps[slot][place], (uint_least32_t)(k->gen << TAP_GEN_SHIFT));
         if ( screen_send(&s) )
         {
-            widget = screen_widget_keep(k, slot, kind, text, h);
+            widget = screen_widget_keep(k, slot, kind, text);
         }
         else
         {
@@ -749,7 +736,7 @@ kode_widget_t kode_screen_add_text(const char *text)
     }
     if ( ok )
     {
-        widget = screen_widget_add((uint8_t)KIND_TEXT, text, NULL, KODE_SCREEN_LINE_H);
+        widget = screen_widget_add((uint8_t)KIND_TEXT, text, NULL);
     }
     return widget;
 }
@@ -781,13 +768,7 @@ kode_widget_t kode_screen_add_value(const char *number, const char *unit)
     }
     if ( ok )
     {
-        uint32_t h = KODE_SCREEN_NUMBER_H;
-
-        if ( '\0' != u[0] )
-        {
-            h += KODE_SCREEN_LINE_H;
-        }
-        widget = screen_widget_add((uint8_t)KIND_VALUE, number, u, h);
+        widget = screen_widget_add((uint8_t)KIND_VALUE, number, u);
     }
     return widget;
 }
@@ -809,7 +790,7 @@ kode_widget_t kode_screen_add_button(const char *label)
     }
     if ( ok )
     {
-        widget = screen_widget_add((uint8_t)KIND_BUTTON, label, NULL, KODE_SCREEN_BUTTON_H);
+        widget = screen_widget_add((uint8_t)KIND_BUTTON, label, NULL);
     }
     return widget;
 }
@@ -852,23 +833,6 @@ static bool screen_has_kind_room(const kept_t *k, uint8_t kind, uint32_t max, co
 static bool size_fits(uint32_t w, uint32_t h)
 {
     return (1U <= w) && (KODE_CANVAS_WIDTH_MAX >= w) && (1U <= h) && (KODE_CANVAS_HEIGHT_MAX >= h);
-}
-
-/**
- * @brief What a picture that passed size_fits() asks of the body.
- * @param w Width.
- * @param h Height.
- * @return @p h; 0 for the glass, which floats over the card.
- */
-static uint32_t size_taken(uint32_t w, uint32_t h)
-{
-    uint32_t taken = h;
-
-    if ( (KODE_CANVAS_WIDTH_MAX == w) && (KODE_CANVAS_HEIGHT_MAX == h) )
-    {
-        taken = 0U;
-    }
-    return taken;
 }
 
 /**
@@ -931,7 +895,7 @@ static kode_canvas_t screen_canvas_add(uint32_t w, uint32_t h)
 
             if ( screen_send(&s) )
             {
-                canvas = screen_widget_keep(k, slot, (uint8_t)KIND_CANVAS, "", size_taken(w, h));
+                canvas = screen_widget_keep(k, slot, (uint8_t)KIND_CANVAS, "");
             }
             else
             {
@@ -979,7 +943,6 @@ kode_widget_t kode_screen_image_add(const char *path, kode_png_t *png)
     else if ( screen_has_room(k) && screen_has_kind_room(k, (uint8_t)KIND_IMAGE, KODE_IMAGE_MAX, "images") )
     {
         const uint32_t place = k->count;
-        const uint32_t taken = size_taken(png->w, png->h);
 
         kode_png_swap_rb(png);
         kode_canvasbuf_t *const buf = kode_canvasbuf_adopt(kode_node_make(slot, k->gen, place + 1U),
@@ -997,7 +960,7 @@ kode_widget_t kode_screen_image_add(const char *path, kode_png_t *png)
             png->rgba = NULL;
             if ( screen_send(&s) )
             {
-                image = screen_widget_keep(k, slot, (uint8_t)KIND_IMAGE, "", taken);
+                image = screen_widget_keep(k, slot, (uint8_t)KIND_IMAGE, "");
             }
             else
             {
