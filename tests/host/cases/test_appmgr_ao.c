@@ -15405,6 +15405,9 @@ TEST_CASE("a package with files packed under another name is refused and nothing
     TEST_ASSERT_TRUE_MESSAGE(old_installed(), "an app was evicted for a package refused");
     TEST_ASSERT_FALSE(named_installed("realname"));
     TEST_ASSERT_TRUE(klog_has("its image is 'realname'"));
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U,
+        klog_count("the package's files are named for another app"),
+        "the refusal is said once");
     TEST_ASSERT_EQUAL_UINT(0U, files_puts().puts);
     appmgr_inst_rec_t const got = inst_read(APPMGR_INST_KEY_APP);
     TEST_ASSERT_EQUAL_UINT8(APPMGR_INST_FAILED, got.state);
@@ -15419,19 +15422,30 @@ TEST_CASE("a mailbox package with files packed under another name is refused and
     region_full_of_old();
     uint32_t const len = container_files_as("mailpkg", "mailreal", KFW_FL_DEST_AUTO);
     park_files(len);
+    uint32_t const gen = kdrv_apps_dir()->gen;
 
+    s_writes_seen = 0U;
+    fake_nvs_set_hook(&note_directory_at_write);
     adopt_now();
     files_seen_t const seen = files_seen();
     TEST_ASSERT_EQUAL_UINT(1U, seen.asks);
     TEST_ASSERT_EQUAL_STRING("mailpkg", seen.last.project);
     plan_rsp("mailpkg", KODE_OK, APPDATA_MEDIUM_FS, false);
     run_ticks(FILES_ADOPT_TICKS);
+    fake_nvs_set_hook(NULL);
 
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(gen, kdrv_apps_dir()->gen,
+        "the directory was committed for a package refused");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, s_writes_seen,
+        "an undo record was stored for a package refused");
     TEST_ASSERT_TRUE_MESSAGE(old_installed(), "an app was evicted for a package refused");
     TEST_ASSERT_FALSE(named_installed("mailreal"));
     TEST_ASSERT_FALSE_MESSAGE(kdrv_apps_pending_present(NULL, NULL),
         "the mailbox kept a package whose files are named for another app");
     TEST_ASSERT_TRUE(klog_has("its image is 'mailreal'"));
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U,
+        klog_count("the package's files are named for another app"),
+        "the refusal is said once");
     TEST_ASSERT_EQUAL_UINT(0U, files_puts().puts);
     files_end();
 }
