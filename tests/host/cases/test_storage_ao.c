@@ -12033,3 +12033,88 @@ TEST_CASE("an open refused for an empty file is not for now", "[storage_ao][busy
     TEST_ASSERT_EQUAL_INT(KODE_DENIED, (int)r->status);
     TEST_ASSERT_FALSE(r->busy);
 }
+
+/* ---- An app's files folder made for its first write ------------------------ */
+
+/**
+ * @brief Ask for "demo"'s files folder into a fresh waiter, and settle.
+ * @param w The waiter to fill; its semaphore is created here.
+ */
+static void ask_appfiles_make(StorageWaiter *w)
+{
+    (void)memset(w, 0, sizeof(*w));
+    w->done   = khal_sem_create();
+    w->rc     = 0xFFU;
+    w->medium = APPDATA_MEDIUM_NONE;
+
+    storage_appfiles_make_wait(w, 1U, "demo");
+    settle_card();
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1U, w->ack, "AO_Storage never answered");
+}
+
+TEST_CASE("a new files folder goes to a card that took a write",
+          "[storage_ao][appfiles]")
+{
+    StorageWaiter w;
+
+    storage_fresh();
+    fake_media_set_sd_present(true);
+
+    ask_appfiles_make(&w);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, (int)w.rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_SD, (int)w.medium);
+    TEST_ASSERT_TRUE(kdrv_sd_took_write());
+    TEST_ASSERT_TRUE(fake_media_file_exists(fake_media_sd_dir(), ".kode/appsfiles/demo"));
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(), ".kode"));
+}
+
+TEST_CASE("a new files folder goes inside past a card that has proved nothing",
+          "[storage_ao][appfiles]")
+{
+    StorageWaiter w;
+
+    storage_fresh();
+    card_takes_no_write();
+    fake_sdmmc_fail_writes(false);
+
+    ask_appfiles_make(&w);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, (int)w.rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_FS, (int)w.medium);
+    TEST_ASSERT_TRUE(fake_media_file_exists(fake_media_fs_dir(), ".kode/appsfiles/demo"));
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_sd_dir(), ".kode"));
+    kdrv_sd_unmount();
+}
+
+TEST_CASE("a files folder already there keeps its medium",
+          "[storage_ao][appfiles]")
+{
+    StorageWaiter w;
+
+    storage_fresh();
+    card_takes_no_write();
+    fake_sdmmc_fail_writes(false);
+    fake_media_put_sd_path(".kode/appsfiles/demo/a.txt", "a", 1U);
+
+    ask_appfiles_make(&w);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, (int)w.rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_SD, (int)w.medium);
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(), ".kode"));
+    kdrv_sd_unmount();
+}
+
+TEST_CASE("a files folder asked with no waiter is refused",
+          "[storage_ao][appfiles]")
+{
+    storage_fresh();
+    storage_path_request(ao_spy(), (uint8_t)STORAGE_PATH_APPFILES, "demo");
+    settle_card();
+
+    const QEvt *e = ao_spy_take();
+    while ( (NULL != e) && ((enum_t)e->sig != STORAGE_PATH_RSP_SIG) )
+    {
+        e = ao_spy_take();
+    }
+    TEST_ASSERT_NOT_NULL_MESSAGE(e, "the request went unanswered");
+    TEST_ASSERT_EQUAL_INT(KODE_DENIED, (int)((StoragePathRspEvt const *)e)->rc);
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(), ".kode"));
+}

@@ -186,13 +186,13 @@ bool kode_file_data_on(void);
 bool kode_file_data_root(char *out, uint32_t cap);
 
 /**
- * @brief Make the app's files folder if the lookup found none: on the card
- *        when the card takes it, else on the internal memory.
+ * @brief Make the app's files folder if the lookup found none, where
+ *        AO_Storage puts a new one (kode_block_appfiles_make()).
  *
  * Called by kode_file_target_path(), after kode_file_data_root(), with or
- * without the files lock. One task makes it; another that asks meanwhile
- * waits for that one and has its answer, so the medium is picked once. A
- * make that fails is tried again by the next write.
+ * without the files lock. One task asks; another that asks meanwhile waits
+ * for that one and has its answer, so the medium is picked once. A make that
+ * fails is tried again by the next write.
  *
  * @return true when the folder is there; false with the task's error set.
  */

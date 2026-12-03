@@ -7461,6 +7461,7 @@ typedef struct {
     uint32_t    size;    /**< STAT: the file's bytes.                       */
     uint32_t    total_kb;  /**< SPACE: the volume's kilobytes.              */
     uint32_t    free_kb;   /**< SPACE: what is left of them.                */
+    AppDataMedium medium;  /**< APPFILES: the medium the folder is on.      */
     StorageRow *rows;    /**< LIST only: at least @c cap entries, filled in
                            *   the order the walk found them.               */
     char       *text;    /**< CAT only: at least @c cap bytes, filled with

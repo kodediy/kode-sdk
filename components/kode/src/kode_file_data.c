@@ -54,9 +54,6 @@ khal_once_t kode_file_data_make_once;
 /** @brief Media in the order a lookup asks them: the one that wins first. */
 #define DATA_LOOK_COUNT 2U
 
-/** @brief Media in the order a first write tries them. */
-#define DATA_MAKE_COUNT 2U
-
 /** @brief The running image's project, kept by the lookup. */
 static char s_project[KDRV_SLOT_PROJECT_MAX];
 
@@ -76,16 +73,6 @@ static kode_status_t data_stat_op(void *ctx)
     data_try_t *const t = (data_try_t *)ctx;
 
     return kode_block_file_status(t->path, &t->st);
-}
-
-/** @brief One make-folder. */
-/* cppcheck-suppress constParameterCallback ; the signature is the one kode_file_sys() takes */
-static kode_status_t data_mkdir_op(void *ctx)
-{
-    /* cppcheck-suppress misra-c2012-11.5 ; the context is the data_try_t the caller passed */
-    const data_try_t *const t = (const data_try_t *)ctx;
-
-    return kode_block_file_create_folder(t->path);
 }
 
 /**
@@ -195,72 +182,54 @@ bool kode_file_data_root(char *out, uint32_t cap)
     return ok;
 }
 
-/**
- * @brief Make the files folder on @p m, and every folder above it the medium lacks.
- * @param m The medium.
- * @return The last storage answer: KODE_OK when the folder is there.
- */
-static kode_status_t data_make_on(AppDataMedium m)
+/** @brief What the make request carries. */
+typedef struct {
+    const char   *project;  /**< The app's project name.        */
+    AppDataMedium medium;   /**< Out: where AO_Storage made it. */
+} data_make_t;
+
+/** @brief Ask AO_Storage to make the folder where a new one goes. */
+static kode_status_t data_make_op(void *ctx)
 {
-    char          folder[APPDATA_FOLDER_MAX];
-    char          part[APPDATA_FOLDER_MAX];
-    data_try_t    t  = { part, { false, false, 0U } };
-    kode_status_t rc = KODE_ERROR;
+    /* cppcheck-suppress misra-c2012-11.5 ; the context is the data_make_t the caller passed */
+    data_make_t *const t = (data_make_t *)ctx;
 
-    if ( app_folder_path(folder, sizeof(folder), m, APP_TREE_FILES, s_project) )
-    {
-        const uint32_t len = (uint32_t)strlen(folder);
-        uint32_t       i   = 1U;
-
-        /* Past the volume's own "/<volume>": that one is there or the medium is not. */
-        while ( (len > i) && ('/' != folder[i]) )
-        {
-            i++;
-        }
-        rc = KODE_OK;
-        while ( (KODE_OK == rc) && (len > i) )
-        {
-            i++;
-            while ( (len > i) && ('/' != folder[i]) )
-            {
-                i++;
-            }
-            (void)memcpy(part, folder, i);
-            part[i] = '\0';
-            rc      = kode_file_sys(&data_mkdir_op, &t);
-            if ( KODE_EXISTS == rc )
-            {
-                rc = KODE_OK;
-            }
-        }
-    }
-    return rc;
+    return kode_block_appfiles_make(t->project, &t->medium);
 }
 
 /**
- * @brief The first write's one-shot body: make the folder the lookup did not find.
+ * @brief The first write's one-shot body: have AO_Storage make the folder the
+ *        lookup did not find, on the medium it picks for a new one.
  * @return true when the folder is there; false with the error set.
  */
 static bool data_make(void)
 {
-    static const AppDataMedium ORDER[DATA_MAKE_COUNT] = { APPDATA_MEDIUM_SD, APPDATA_MEDIUM_FS };
-    AppDataMedium              made = atomic_load(&s_medium);
-    kode_status_t              rc   = KODE_OK;
+    data_make_t   t  = { s_project, APPDATA_MEDIUM_NONE };
+    kode_status_t rc = KODE_OK;
+    bool          ok = (APPDATA_MEDIUM_NONE != atomic_load(&s_medium));
 
-    for ( uint32_t i = 0U; (DATA_MAKE_COUNT > i) && (APPDATA_MEDIUM_NONE == made); i++ )
+    if ( !ok )
     {
-        rc = data_make_on(ORDER[i]);
-        if ( KODE_OK == rc )
+        rc = kode_file_sys(&data_make_op, &t);
+        ok = (KODE_OK == rc) && (APPDATA_MEDIUM_NONE != t.medium);
+    }
+    if ( ok )
+    {
+        if ( APPDATA_MEDIUM_NONE != t.medium )
         {
-            made = ORDER[i];
-            atomic_store(&s_medium, made);
+            atomic_store(&s_medium, t.medium);
         }
     }
-    if ( APPDATA_MEDIUM_NONE == made )
+    else if ( KODE_NO_RESOURCES == rc )
+    {
+        kode_err_set("%s: the folder could not be made: no medium has room for it",
+                     KODE_FILE_DATA_NAME);
+    }
+    else
     {
         kode_err_set("%s: the folder could not be made: %s", KODE_FILE_DATA_NAME, kode_file_why(rc));
     }
-    return APPDATA_MEDIUM_NONE != made;
+    return ok;
 }
 
 bool kode_file_data_make(void)

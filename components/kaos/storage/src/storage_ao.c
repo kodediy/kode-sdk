@@ -1016,6 +1016,14 @@ void storage_path_request_wait(StorageWaiter *wait, uint32_t gen, uint8_t op,
     path_request_wait(wait, gen, op, path, 0U, 0U);
 }
 
+void storage_appfiles_make_wait(StorageWaiter *wait, uint32_t gen, const char *project)
+{
+    /* A card put in since the last listing is mounted before the make weighs
+     * it: posted first, so the make waits behind the call to the card. */
+    storage_request(KDRV_MEDIUM_SD, STORAGE_OP_MOUNT);
+    path_request_wait(wait, gen, (uint8_t)STORAGE_PATH_APPFILES, project, 0U, 0U);
+}
+
 void storage_list_request_wait(StorageWaiter *wait, uint32_t gen, const char *path,
                                uint32_t skip)
 {
@@ -4131,10 +4139,11 @@ static kode_status_t appdata_put_mkdir(const char *path)
 }
 
 /**
- * @brief Make the two levels above a data folder, on whichever medium it is
- *        on: `.kode` and `.kode/appsdata`. One that is there is as good as new.
+ * @brief Make the two levels above an app's folder, on whichever medium it is
+ *        on: `.kode` and `.kode/appsdata` or `.kode/appsfiles`. One that is
+ *        there is as good as new.
  *
- * @param folder The data folder's path, `<root>/.kode/appsdata/<project>`.
+ * @param folder The folder's path, `<root>/.kode/<tree>/<project>`.
  * @return KODE_OK, or what the medium said.
  */
 static kode_status_t appdata_put_make_tree(const char *folder)
@@ -7356,6 +7365,87 @@ static void do_path_cat(Storage * const me, QActive *who, const char *path,
 }
 
 /**
+ * @brief Answer a STORAGE_PATH_APPFILES request: make @p project's files
+ *        folder where a new one goes, or name the medium of the one there.
+ *
+ * The medium is appdata_plan()'s for an empty files folder with
+ * KFW_FL_DEST_AUTO: the folder that is there, else a card that took a write
+ * at mount and has room, else the internal partition. Only a blocked task's
+ * waiter has a shape for the answer; a request that names none is refused
+ * as every path op is.
+ *
+ * @param me      The AO.
+ * @param who     The requester, for the refusal of a request with no waiter.
+ * @param op      storage_path_op_t, for that refusal.
+ * @param project The app's project name.
+ */
+static void answer_path_appfiles(Storage * const me, QActive *who, uint8_t op,
+                                 const char *project)
+{
+    AppLoad const load   = { APP_TREE_FILES, 0U, 0U, KFW_FL_DEST_AUTO };
+    AppDataPlan   plan   = { APPDATA_MEDIUM_FS, { false, 0U, 0U, 0U }, false,
+                             false };
+    AppDataMedium medium = APPDATA_MEDIUM_NONE;
+    kode_status_t rc     = KODE_DENIED;
+    char          folder[APPDATA_FOLDER_MAX];
+    char          why[APPDATA_WHY_MAX];
+
+    if ( NULL == s_waiter )
+    {
+        post_path_rsp(who, op, KODE_DENIED, false, false, 0U);
+        return;
+    }
+    if ( busy(me) )
+    {
+        KLOG_W(TAG, "a transfer is in flight; the files folder of '%s' is not "
+                    "made", project);
+    }
+    else if ( !app_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_FS,
+                               APP_TREE_FILES, project) )
+    {
+        KLOG_W(TAG, "'%s' is not a name a files folder takes", project);
+    }
+    else if ( kdrv_storage_mount(KDRV_MEDIUM_FS) == NULL )
+    {
+        rc = KODE_ERROR;
+        KLOG_W(TAG, "the internal partition would not mount; the files folder "
+                    "of '%s' is not made", project);
+    }
+    else if ( !appdata_plan(project, &load, &plan, why, sizeof(why)) )
+    {
+        rc = KODE_NO_RESOURCES;
+        KLOG_N(TAG, "the files folder of '%s' fits nowhere: %s", project, why);
+    }
+    else if ( !app_folder_path(folder, sizeof(folder), plan.medium,
+                               APP_TREE_FILES, project) )
+    {
+        rc = KODE_ERROR;
+    }
+    else
+    {
+        warn_if_unproven_card("appfiles_make", folder);
+        rc = appdata_put_make_tree(folder);
+        if ( KODE_OK == rc )
+        {
+            rc = appdata_put_mkdir(folder);
+        }
+        if ( KODE_OK == rc )
+        {
+            medium = plan.medium;
+            KLOG_D(TAG, "the files folder of '%s' is on the %s", project,
+                   appdata_medium_name(medium));
+        }
+        else
+        {
+            KLOG_W(TAG, "the files folder of '%s' would not be made on the %s",
+                   project, appdata_medium_name(plan.medium));
+        }
+    }
+    s_waiter->medium = medium;
+    wake_waiter(s_waiter, s_waiter_gen, rc, false, false, 0U);
+}
+
+/**
  * @brief Dispatch one StoragePathEvt by storage_path_op_t.
  *
  * The default case is unreachable today, but every request is answered, so a
@@ -7411,6 +7501,10 @@ static void handle_path_req(Storage * const me, const StoragePathEvt *q)
         }
         case STORAGE_PATH_SPACE: {
             answer_path_space(q->who, q->op, q->path);
+            break;
+        }
+        case STORAGE_PATH_APPFILES: {
+            answer_path_appfiles(me, q->who, q->op, q->path);
             break;
         }
         default: {

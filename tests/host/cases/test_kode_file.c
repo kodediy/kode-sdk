@@ -25,6 +25,7 @@
 #include "fakes.h"
 #include "kaos.h"
 #include "kbsp_owners.h"
+#include "kdrv_sd.h"
 #include "kdrv_storage.h"
 #include "Mockkdrv_slot.h"
 #include "khal_system.h"
@@ -4101,6 +4102,27 @@ TEST_CASE("the first write with no folder makes it on the card, or inside with n
     TEST_ASSERT_EQUAL_UINT32(6U, data_size(false, "b.txt"));
     TEST_ASSERT_EQUAL_STRING("inside", kode_file_read("data/b.txt"));
     fake_media_set_sd_present(true);
+    data_end();
+}
+
+TEST_CASE("a card that mounted but refused its write check gets no data folder: "
+          "the first write makes it on the internal memory", "[kode_file]")
+{
+    data_fresh(TEST_DATA_PROJECT);
+    kdrv_sd_unmount();
+    fake_sdmmc_fresh_card();
+    fake_sdmmc_fail_writes(true);
+    TEST_ASSERT_NOT_NULL(kdrv_sd_mount());
+    TEST_ASSERT_FALSE(kdrv_sd_took_write());
+    /* It would take a write now: the check at mount decides, not a try. */
+    fake_sdmmc_fail_writes(false);
+
+    TEST_ASSERT_TRUE_MESSAGE(kode_file_write("data/a.txt", "inside"), kode_error());
+    TEST_ASSERT_EQUAL_UINT32(6U, data_size(false, "a.txt"));
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_sd_dir(), ".kode"));
+    TEST_ASSERT_EQUAL_STRING("inside", kode_file_read("data/a.txt"));
+
+    kdrv_sd_unmount();
     data_end();
 }
 

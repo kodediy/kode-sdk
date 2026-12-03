@@ -3822,6 +3822,11 @@ typedef enum {
                              *   blocked task's waiter only: a request that
                              *   names neither is refused with
                              *   StoragePathRspEvt's KODE_DENIED.            */
+    STORAGE_PATH_APPFILES,  /**< Make an app's files folder where a new one
+                             *   goes, or keep the one that is there; the path
+                             *   is the project's name. Answered to a blocked
+                             *   task's waiter only, with the medium:
+                             *   storage_appfiles_make_wait().               */
 } storage_path_op_t;
 
 /** @brief Ask AO_Storage to do @p op to @p medium. */
@@ -3950,6 +3955,30 @@ void storage_cat_request(QActive *who, const char *path, uint32_t max);
  */
 void storage_path_request_wait(StorageWaiter *wait, uint32_t gen, uint8_t op,
                                const char *path);
+
+/**
+ * @brief Make @p project's files folder, `/.kode/appsfiles/<project>/`, where
+ *        a new one goes, answered into @p wait; a folder that is there is kept.
+ *
+ * A card put in since the last listing is mounted first. A folder that is
+ * there keeps its medium, the internal partition before the card as the
+ * reader chooses. A new one goes where appfiles_plan_request() sends a new
+ * folder with KFW_FL_DEST_AUTO and nothing in it: to a card that took the
+ * write check (kdrv_sd_took_write()) and has room, else to the internal
+ * partition when it keeps KODE_APPDATA_FREE_MIN_BYTES free besides. The
+ * folders above it that the medium lacks are made too. A card that has not
+ * proved it takes a write is never written.
+ *
+ * Answered once: @p wait->rc KODE_OK and @p wait->medium; KODE_DENIED for a
+ * name no folder takes, or busy with a transfer; KODE_ERROR when the internal
+ * partition will not mount; KODE_NO_RESOURCES when the folder fits nowhere;
+ * what the medium said when a folder would not be made.
+ *
+ * @param wait    Where the answer goes, and the semaphore to signal. Not NULL.
+ * @param gen     This request's tag, as storage_path_request_wait() takes it.
+ * @param project The app's project name. Copied into the event.
+ */
+void storage_appfiles_make_wait(StorageWaiter *wait, uint32_t gen, const char *project);
 
 /**
  * @brief A STORAGE_PATH_LIST answered into @p wait, from the @p skip-th entry on.

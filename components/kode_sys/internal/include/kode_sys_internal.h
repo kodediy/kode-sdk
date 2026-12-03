@@ -561,6 +561,22 @@ kode_status_t kode_block_file_list_each(const char *path, uint32_t skip, kode_sy
 kode_status_t kode_block_file_create_folder(const char *path);
 
 /**
+ * @brief Have AO_Storage make @p project's files folder where a new one goes,
+ *        or name the medium of the one that is there.
+ * @note Blocks. One file call at a time. AO_Storage chooses the medium, as
+ *       storage_appfiles_make_wait() says.
+ * @param project The app's project name.
+ * @param medium  Out: the folder's medium, written only on KODE_OK.
+ * @return KODE_OK. KODE_DENIED for a name no folder takes, another file call
+ *         waiting, or AO_Storage busy with a transfer. KODE_ERROR when the
+ *         internal partition will not mount, or for a NULL argument.
+ *         KODE_NO_RESOURCES when the folder fits nowhere. What the medium said
+ *         when a folder would not be made. KODE_TIMEOUT when AO_Storage did
+ *         not answer.
+ */
+kode_status_t kode_block_appfiles_make(const char *project, AppDataMedium *medium);
+
+/**
  * @brief Delete a file or an EMPTY directory.
  * @note A STAT picks the verb; a tree is never deleted.
  * @note Blocks. Two round trips.
