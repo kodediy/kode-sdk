@@ -6365,8 +6365,9 @@ static bool files_put_first(AppMgr * const me, uint8_t after)
  * @brief Why a put of files that did not end in KODE_OK ended the install.
  *
  * Busy: AO_Storage had no turn. Denied: a block or a name a files folder does
- * not take. No room: the medium filled. An error that names a file: its bytes
- * do not match its CRC. Anything else: the medium would not take a write.
+ * not take, so the package is not sound. No room: the medium filled. Damaged (AppFilesPutRspEvt.damaged):
+ * a file's bytes do not match its CRC. Anything else, a file named or not:
+ * the medium would not take a write.
  *
  * @param rsp The answer.
  * @return The install record's cause.
@@ -6377,7 +6378,7 @@ static appmgr_inst_why_t put_why(AppFilesPutRspEvt const * const rsp)
 
     if ( KODE_DENIED == rsp->rc )
     {
-        why = APPMGR_WHY_FILES_DAMAGED;
+        why = APPMGR_WHY_CORRUPT;
         if ( rsp->busy )
         {
             why = APPMGR_WHY_BUSY;
@@ -6387,7 +6388,7 @@ static appmgr_inst_why_t put_why(AppFilesPutRspEvt const * const rsp)
     {
         why = APPMGR_WHY_FILES_ROOM;
     }
-    else if ( (KODE_ERROR == rsp->rc) && ('\0' != rsp->failed[0]) )
+    else if ( rsp->damaged )
     {
         why = APPMGR_WHY_FILES_DAMAGED;
     }

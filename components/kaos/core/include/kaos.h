@@ -4511,6 +4511,9 @@ typedef struct {
                             *   AO_Storage had no turn for it within
                             *   KODE_STORAGE_TURN_MS, and it may be asked again.
                             *   False for every other answer.                   */
+    bool          damaged; /**< With KODE_ERROR: the bytes of `failed` do not
+                            *   match its CRC, so the package is at fault, not
+                            *   the medium. False for every other answer.       */
 } AppFilesPutRspEvt;
 
 /**

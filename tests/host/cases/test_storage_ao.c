@@ -5236,6 +5236,7 @@ TEST_CASE("two files and one in a subfolder land with their bytes",
     TEST_ASSERT_EQUAL_UINT8(3U, r->written);
     TEST_ASSERT_EQUAL_STRING("", r->failed);
     TEST_ASSERT_FALSE(r->busy);
+    TEST_ASSERT_FALSE(r->damaged);
     assert_put_bufs_freed();
     assert_fp_file("a.txt", FP_A, sizeof(FP_A));
     assert_fp_file("b.txt", FP_B, sizeof(FP_B));
@@ -5302,6 +5303,8 @@ TEST_CASE("a file whose bytes do not match its CRC fails the put, names it, "
     TEST_ASSERT_EQUAL_STRING("b.txt", r->failed);
     TEST_ASSERT_EQUAL_UINT8(1U, r->written);
     TEST_ASSERT_FALSE(r->busy);
+    TEST_ASSERT_TRUE_MESSAGE(r->damaged, "a CRC that does not match is not "
+                             "said to be the block's");
     assert_put_bufs_freed();
     assert_fp_file("b.txt", FP_OLD, sizeof(FP_OLD));
     TEST_ASSERT_FALSE_MESSAGE(fp_there("b.txt.tmp"), "the temporary stayed");
@@ -5330,6 +5333,8 @@ TEST_CASE("a write that fails half way removes the temporaries and a folder "
     TEST_ASSERT_NOT_EQUAL(KODE_OK, r->rc);
     TEST_ASSERT_EQUAL_STRING("b.txt", r->failed);
     TEST_ASSERT_EQUAL_UINT8(1U, r->written);
+    TEST_ASSERT_FALSE_MESSAGE(r->damaged, "a write the medium refused was "
+                              "said to be the block's");
     assert_put_bufs_freed();
     TEST_ASSERT_FALSE_MESSAGE(fp_there(""), "the folder the put made stayed");
     TEST_ASSERT_TRUE(fake_media_file_exists(fake_media_fs_dir(),
@@ -5361,6 +5366,7 @@ TEST_CASE("a write that fails half way into a folder that was there leaves its "
     TEST_ASSERT_NOT_EQUAL(KODE_OK, r->rc);
     TEST_ASSERT_EQUAL_STRING("new/b.txt", r->failed);
     TEST_ASSERT_EQUAL_UINT8(1U, r->written);
+    TEST_ASSERT_FALSE(r->damaged);
     assert_put_bufs_freed();
     assert_fp_file("mine.txt", FP_OLD, sizeof(FP_OLD));
     assert_fp_file("a.txt", FP_A, sizeof(FP_A));
@@ -5503,6 +5509,7 @@ TEST_CASE("a put that meets a transfer in flight answers busy",
     const AppFilesPutRspEvt *r = take_files_put();
     TEST_ASSERT_EQUAL_INT(KODE_DENIED, r->rc);
     TEST_ASSERT_TRUE_MESSAGE(r->busy, "a busy refusal is told apart");
+    TEST_ASSERT_FALSE(r->damaged);
     TEST_ASSERT_EQUAL_UINT8(0U, r->written);
     assert_put_bufs_freed();
     TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(),

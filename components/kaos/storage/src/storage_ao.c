@@ -618,6 +618,8 @@ typedef struct {
     kode_status_t  f_rc;           /**< How the put ended, kept while what it
                                     *   made is removed.                       */
     char           f_failed[KFW_FL_NAME_BYTES]; /**< The file it failed on.   */
+    bool           f_damaged;      /**< It failed on bytes that do not match
+                                    *   their CRC.                             */
     char           f_sub[KAPP_DATA_ICON_MAX];   /**< The subfolder the removal
                                     *   empties; "" for the folder itself.     */
 } Storage;
@@ -4687,10 +4689,12 @@ static bool appfiles_sub_of(char *out, const char *name)
  * @param failed  The file the put failed on, or "".
  * @param no_turn The put got no turn within KODE_STORAGE_TURN_MS: the answer
  *                is KODE_DENIED and the same put may be asked again.
+ * @param damaged The put failed on bytes that do not match their CRC.
  */
 static void appfiles_put_answer(QActive *who, const char *project,
                                 kode_status_t rc, uint8_t written,
-                                const char *failed, bool no_turn)
+                                const char *failed, bool no_turn,
+                                bool damaged)
 {
     AppFilesPutRspEvt *rsp = Q_NEW_X(AppFilesPutRspEvt, 0U,
                                      APPFILES_PUT_RSP_SIG);
@@ -4705,6 +4709,7 @@ static void appfiles_put_answer(QActive *who, const char *project,
     rsp->written = written;
     (void)snprintf(rsp->failed, sizeof(rsp->failed), "%s", failed);
     rsp->busy    = no_turn;
+    rsp->damaged = damaged;
     if ( !QACTIVE_POST_X(who, &rsp->super, 0U, AO_Storage) )
     {
         KLOG_E(TAG, "the asker's queue is full; the files put of '%s' goes "
@@ -4820,7 +4825,7 @@ static void appfiles_put_begin(Storage * const me,
     if ( KODE_OK != rc )
     {
         kfw_files_release(&files);
-        appfiles_put_answer(req->who, req->project, rc, 0U, "", no_turn);
+        appfiles_put_answer(req->who, req->project, rc, 0U, "", no_turn, false);
         return;
     }
 
@@ -4839,6 +4844,7 @@ static void appfiles_put_begin(Storage * const me,
     me->f_sub_made = false;
     me->f_rc       = KODE_OK;
     me->f_failed[0] = '\0';
+    me->f_damaged  = false;
     me->f_sub[0]   = '\0';
 
     rc = appfiles_put_folder(me, folder);
@@ -5005,6 +5011,7 @@ static void appfiles_put_write(Storage * const me)
     }
     if ( KODE_OK != rc )
     {
+        me->f_damaged = bad;
         appfiles_put_fail(me, rc, e->name, !bad);
     }
     else if ( me->f_next == me->f_files.count )
@@ -5030,6 +5037,7 @@ static void appfiles_put_finish(Storage * const me)
     QActive * const     who     = me->f_who;
     kode_status_t const rc      = me->f_rc;
     uint8_t const       written = me->f_written;
+    bool const          damaged = me->f_damaged;
     char                project[KDRV_SLOT_PROJECT_MAX];
     char                failed[KFW_FL_NAME_BYTES];
 
@@ -5047,7 +5055,7 @@ static void appfiles_put_finish(Storage * const me)
         KLOG_N(TAG, "the files of '%s' stopped at '%s' (%d) with %u in place",
                project, failed, (int)rc, (unsigned)written);
     }
-    appfiles_put_answer(who, project, rc, written, failed, false);
+    appfiles_put_answer(who, project, rc, written, failed, false, damaged);
     card_remount_owed(me);
 }
 
@@ -10676,7 +10684,7 @@ static bool card_refuse(Storage * const me, QEvt const * const e)
                    req->project);
             kfw_files_release(&files);
             appfiles_put_answer(req->who, req->project, KODE_DENIED, 0U, "",
-                                true);
+                                true, false);
             break;
         }
         case STORAGE_APP_WIPE_REQ_SIG: {

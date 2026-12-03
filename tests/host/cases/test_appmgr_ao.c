@@ -7410,9 +7410,10 @@ static void put_rsp(const char *project, kode_status_t rc)
     QASM_DISPATCH(AO_AppMgr, &r.super, 0U);
 }
 
-/** @brief Answer AppMgr's put of @p project's files. */
+/** @brief Answer AppMgr's put of @p project's files; @p damaged as AO_Storage
+ *         says it of a CRC that does not match. */
 static void fput_rsp(const char *project, kode_status_t rc, uint8_t written,
-                     const char *failed, bool busy)
+                     const char *failed, bool busy, bool damaged)
 {
     AppFilesPutRspEvt r;
 
@@ -7423,6 +7424,7 @@ static void fput_rsp(const char *project, kode_status_t rc, uint8_t written,
     r.written = written;
     (void)snprintf(r.failed, sizeof(r.failed), "%s", failed);
     r.busy    = busy;
+    r.damaged = damaged;
     QASM_DISPATCH(AO_AppMgr, &r.super, 0U);
 }
 
@@ -7551,7 +7553,7 @@ static void tidy_settle(void)
             }
             else if ( APPFILES_PUT_REQ_SIG == sig )
             {
-                fput_rsp(project, KODE_OK, (uint8_t)0U, "", false);
+                fput_rsp(project, KODE_OK, (uint8_t)0U, "", false, false);
                 answered = true;
             }
             else if ( APPDATA_RM_REQ_SIG == sig )
@@ -15241,7 +15243,7 @@ TEST_CASE("the files are put before the directory is committed",
         "the directory was committed before the files were in place");
     TEST_ASSERT_EQUAL_UINT(0U, spy_ends().flash_done);
 
-    fput_rsp("putfirst", KODE_OK, (uint8_t)FILES_N, "", false);
+    fput_rsp("putfirst", KODE_OK, (uint8_t)FILES_N, "", false, false);
     TEST_ASSERT_TRUE_MESSAGE(named_installed("putfirst"),
         "the answer that the files are in did not let the install commit");
     tidy_settle();
@@ -15268,7 +15270,7 @@ TEST_CASE("a failed put commits nothing and consumes the mailbox",
     TEST_ASSERT_EQUAL_INT((int)APPDATA_MEDIUM_SD, (int)put.medium);
     TEST_ASSERT_FALSE(named_installed("mailput"));
 
-    fput_rsp("mailput", KODE_IO_ERROR, 1U, "lv/b.bin", false);
+    fput_rsp("mailput", KODE_IO_ERROR, 1U, "lv/b.bin", false, false);
     run_ticks(8U);
     TEST_ASSERT_FALSE_MESSAGE(named_installed("mailput"),
         "a package whose files were not written was committed");
@@ -15293,7 +15295,7 @@ TEST_CASE("a silent AO_Storage ends the install at the budget with nothing commi
     TEST_ASSERT_TRUE(klog_has("did not answer the put of the files of 'putquiet'"));
 
     /* The late answer is spent, and commits nothing. */
-    fput_rsp("putquiet", KODE_OK, (uint8_t)FILES_N, "", false);
+    fput_rsp("putquiet", KODE_OK, (uint8_t)FILES_N, "", false, false);
     (void)qf_support_pump(AO_AppMgr, 8U);
     TEST_ASSERT_FALSE(named_installed("putquiet"));
     TEST_ASSERT_EQUAL_UINT(0U, spy_ends().flash_done);
@@ -15334,7 +15336,7 @@ TEST_CASE("a discarded install releases the files block", "[appmgr_ao][files]")
     files_written("discard", len);
     TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, files_puts().puts, "the files were not handed to AO_Storage");
     region_readonly(true);
-    fput_rsp("discard", KODE_OK, (uint8_t)FILES_N, "", false);
+    fput_rsp("discard", KODE_OK, (uint8_t)FILES_N, "", false, false);
     region_readonly(false);
 
     TEST_ASSERT_TRUE_MESSAGE(klog_has("cannot update the directory"),
@@ -15378,7 +15380,7 @@ TEST_CASE("a second install asked while the files are written is denied",
         "the second install was not refused by the wait for the files");
     TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, storage_requests(), "the second install was taken");
 
-    fput_rsp("first", KODE_OK, (uint8_t)FILES_N, "", false);
+    fput_rsp("first", KODE_OK, (uint8_t)FILES_N, "", false, false);
     tidy_settle();
     TEST_ASSERT_TRUE(named_installed("first"));
     TEST_ASSERT_EQUAL_UINT(0U, files_fails());
@@ -15487,5 +15489,96 @@ TEST_CASE("a late answer about the files is spent only by its own question",
     plan_rsp("dropped", KODE_OK, APPDATA_MEDIUM_FS, false);
     (void)qf_support_pump(AO_AppMgr, 8U);
     TEST_ASSERT_EQUAL_UINT(0U, storage_requests());
+    files_end();
+}
+
+/**
+ * @brief Install a package with files from a file and answer its put with
+ *        @p rc; the install ends with nothing committed.
+ * @return The install record it left.
+ */
+static appmgr_inst_rec_t put_ended(const char *project, kode_status_t rc,
+                                   const char *failed, bool busy, bool damaged)
+{
+    uint32_t const len = container_files(project, KFW_FL_DEST_FS);
+
+    files_written(project, len);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, files_puts().puts,
+        "the files were not handed to AO_Storage");
+    fput_rsp(project, rc, 1U, failed, busy, damaged);
+    tidy_settle();
+    TEST_ASSERT_FALSE(named_installed(project));
+    TEST_ASSERT_EQUAL_UINT(1U, files_fails());
+    return inst_read(APPMGR_INST_KEY_APP);
+}
+
+/** @brief The record's line in the log carries @p why. */
+static void inst_says(appmgr_inst_rec_t const *rec, const char *why)
+{
+    char id_kv[24];
+
+    (void)snprintf(id_kv, sizeof(id_kv), "id=%lu ", (unsigned long)rec->id);
+    TEST_ASSERT_NOT_NULL_MESSAGE(inst_line_with(id_kv, why),
+        "the install's record does not say why");
+}
+
+/* Only AO_Storage's word that a file's bytes do not match their CRC makes the
+ * files damaged: a write the medium refused on a named file is the medium's. */
+TEST_CASE("a put that names a damaged file says files_damaged", "[appmgr_ao][files]")
+{
+    files_begin();
+    appmgr_inst_rec_t const got = put_ended("putbad", KODE_ERROR, "lv/b.bin",
+                                            false, true);
+
+    TEST_ASSERT_EQUAL_UINT8(APPMGR_INST_FAILED, got.state);
+    TEST_ASSERT_EQUAL_UINT8(APPMGR_WHY_FILES_DAMAGED, got.why);
+    inst_says(&got, "why=files_damaged");
+    files_end();
+}
+
+TEST_CASE("a put the medium refused on a named file says files_write",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    appmgr_inst_rec_t got = put_ended("puterr", KODE_ERROR, "lv/b.bin", false, false);
+
+    TEST_ASSERT_EQUAL_UINT8(APPMGR_INST_FAILED, got.state);
+    TEST_ASSERT_EQUAL_UINT8(APPMGR_WHY_FILES_WRITE, got.why);
+    inst_says(&got, "why=files_write");
+
+    got = put_ended("putio", KODE_IO_ERROR, "a.txt", false, false);
+    TEST_ASSERT_EQUAL_UINT8(APPMGR_WHY_FILES_WRITE, got.why);
+    inst_says(&got, "why=files_write");
+    files_end();
+}
+
+TEST_CASE("a busy answer to the put ends the install as busy", "[appmgr_ao][files]")
+{
+    files_begin();
+    appmgr_inst_rec_t const got = put_ended("putbusy", KODE_DENIED, "", true, false);
+
+    TEST_ASSERT_EQUAL_UINT8(APPMGR_INST_FAILED, got.state);
+    TEST_ASSERT_EQUAL_UINT8(APPMGR_WHY_BUSY, got.why);
+    inst_says(&got, "why=busy");
+    files_end();
+}
+
+/* The boot adopts the mailbox once: a busy put spends it too. */
+TEST_CASE("a busy answer to a mailbox package's put consumes the mailbox",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    uint32_t const len = container_files("mailbusy", KFW_FL_DEST_SD);
+
+    park_files(len);
+    adopt_now();
+    TEST_ASSERT_EQUAL_UINT(1U, files_seen().asks);
+    plan_rsp("mailbusy", KODE_OK, APPDATA_MEDIUM_SD, false);
+    run_ticks(FILES_ADOPT_TICKS);
+    TEST_ASSERT_EQUAL_UINT(1U, files_puts().puts);
+    fput_rsp("mailbusy", KODE_DENIED, 0U, "", true, false);
+    run_ticks(8U);
+    TEST_ASSERT_FALSE(named_installed("mailbusy"));
+    TEST_ASSERT_FALSE(kdrv_apps_pending_present(NULL, NULL));
     files_end();
 }
