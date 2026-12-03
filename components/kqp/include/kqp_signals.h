@@ -742,6 +742,14 @@ enum KodeSignals {
                                  *   never published.                         */
     APPFILES_PLAN_RSP_SIG,      /**< To the asker: where that folder goes,
                                  *   or why nowhere (AppFilesPlanRspEvt).     */
+    APPFILES_PUT_REQ_SIG,       /**< AO_Storage: write the files a package
+                                 *   carried into one app's files folder, on
+                                 *   the medium its plan chose (AppFilesPutEvt).
+                                 *   Posted directly, never published.        */
+    APPFILES_PUT_NEXT_SIG,      /**< AO_Storage private QTimeEvt: the next
+                                 *   step of the files put in progress.       */
+    APPFILES_PUT_RSP_SIG,       /**< To the asker: how that put ended
+                                 *   (AppFilesPutRspEvt).                     */
     STORAGE_APP_WIPE_REQ_SIG,   /**< AO_Storage: take every file of one app
                                  *   off both media (AppDataReqEvt again): the
                                  *   images at a medium's root whose descriptor

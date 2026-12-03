@@ -4484,6 +4484,78 @@ kode_status_t appfiles_plan_request(const char *project, uint32_t files_len,
                                     uint8_t count, kfw_fl_dest_t dest,
                                     QActive *who);
 
+/** @brief Write the files a package carried into one app's files folder
+ *         (APPFILES_PUT_REQ_SIG). */
+typedef struct {
+    QEvt          super;
+    char          project[KDRV_SLOT_PROJECT_MAX]; /**< The app's project name. */
+    kfw_files_t   files;   /**< The block, as kfw_files_take() gave it; its
+                            *   buffer is AO_Storage's from the post.          */
+    AppDataMedium medium;  /**< Where the folder goes: what the plan answered,
+                            *   APPDATA_MEDIUM_FS or APPDATA_MEDIUM_SD.         */
+    QActive      *who;     /**< Where APPFILES_PUT_RSP_SIG is posted.          */
+} AppFilesPutEvt;
+
+/** @brief How the put of one app's files ended (APPFILES_PUT_RSP_SIG). */
+typedef struct {
+    QEvt          super;
+    char          project[KDRV_SLOT_PROJECT_MAX]; /**< Echoed: answers can cross. */
+    kode_status_t rc;      /**< KODE_OK, KODE_DENIED, KODE_ERROR (the medium is
+                            *   not mounted, or a file's bytes do not match its
+                            *   CRC), or what the medium said of a write.      */
+    uint8_t       written; /**< Files put in place, in table order.            */
+    char          failed[KFW_FL_NAME_BYTES]; /**< The file the put failed on;
+                            *   "" on KODE_OK and on a failure before the first
+                            *   file.                                           */
+    bool          busy;    /**< With KODE_DENIED: the put was good but
+                            *   AO_Storage had no turn for it within
+                            *   KODE_STORAGE_TURN_MS, and it may be asked again.
+                            *   False for every other answer.                   */
+} AppFilesPutRspEvt;
+
+/**
+ * @brief Write the files of @p files into @p project's files folder,
+ *        `/.kode/appsfiles/<project>/`, on @p medium.
+ *
+ * Asked after appfiles_plan_request(), with the medium it answered: the put
+ * weighs no room of its own. A card put in since the last listing is mounted
+ * first. Makes `/.kode`, `/.kode/appsfiles`, the folder and each subfolder a
+ * name has. Each file, in table order, is written one 32 KB chunk a step
+ * under its name and ".tmp", its CRC32 checked against the table, then put in
+ * the old file's place: the old file is removed and the temporary renamed, and
+ * a removed old file is kept nowhere. A file the put does not bring is never
+ * touched: what the app wrote in the folder stays. On a failure the put stops
+ * at that file: its temporary is removed, a subfolder made for it alone is
+ * removed, and a folder the put made is removed with everything in it, one
+ * pass of at most eight entries a step; the files placed before it in a
+ * folder that was there stay as they were written. The answer comes when that
+ * is done.
+ *
+ * Ownership of @p files->buf passes to AO_Storage when this answers KODE_OK,
+ * and only then: @p files is emptied (kfw_files_release() leaves nothing to
+ * free) and AO_Storage releases the buffer on every path, a refusal of the
+ * request, a busy answer and each failure included. On any other answer
+ * nothing was posted, the buffer is still the caller's and no answer comes.
+ *
+ * A request that meets a transfer in flight waits for it (KODE_STORAGE_TURN_MS).
+ * Always answered with an AppFilesPutRspEvt: KODE_OK; KODE_DENIED for a bad
+ * name, medium or block, or busy (AppFilesPutRspEvt.busy); KODE_ERROR when the
+ * medium is not mounted or a file's bytes do not match its CRC; what the
+ * medium said when a write, a folder or a rename fails. AO_AppMgr waits for it
+ * KODE_APPFILES_PUT_MS.
+ *
+ * @param project The app's project name, as the binary declares it.
+ * @param files   The block kfw_files_take() gave.
+ * @param medium  Where the plan put the folder.
+ * @param who     Where APPFILES_PUT_RSP_SIG is posted. Never NULL.
+ * @return KODE_OK when the request is posted: the buffer is AO_Storage's and
+ *         an answer is owed. KODE_DENIED for a NULL argument or a @p project of
+ *         KDRV_SLOT_PROJECT_MAX characters or more, and KODE_NO_RESOURCES when
+ *         the event pool or AO_Storage's queue is full.
+ */
+kode_status_t appfiles_put_request(const char *project, kfw_files_t *files,
+                                   AppDataMedium medium, QActive *who);
+
 /** @brief How long AO_AppMgr waits for AO_Storage's answer to one data-folder
  *         request of an install, in ms: a put of 13 KB onto the FAT, or one
  *         recursive delete. */

@@ -1246,6 +1246,11 @@ _Static_assert((KODE_LEAVE_LOG_MS + KODE_LEAVE_NET_MS + KODE_LEAVE_RADIO_MS)
  *         AO_Storage has in flight to end. It is served when the transfer
  *         does; past this it is refused as busy. */
 #define KODE_STORAGE_TURN_MS         2000U
+/** @brief How long AO_AppMgr waits for AO_Storage's answer to the put of an
+ *         app's files (appfiles_put_request()), in ms: a block of up to
+ *         KFW_FL_BYTES_MAX written one 32 KB chunk a step onto a slow card,
+ *         and the removal of what a failed put made. */
+#define KODE_APPFILES_PUT_MS       120000U
 /** @brief Reads of an app's data folder, and of a manifest, AO_Storage holds in
  *         arrival order while a transfer is in flight; each is answered when
  *         it ends, or after KODE_STORAGE_TURN_MS from the first one held. One

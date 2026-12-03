@@ -168,6 +168,10 @@ _Static_assert(sizeof(AppFilesPlanEvt) <= sizeof(ConsoleLineEvt),
                "AppFilesPlanEvt must fit the medium pool");
 _Static_assert(sizeof(AppFilesPlanRspEvt) <= sizeof(ConsoleLineEvt),
                "AppFilesPlanRspEvt must fit the medium pool");
+_Static_assert(sizeof(AppFilesPutEvt) <= sizeof(ConsoleLineEvt),
+               "AppFilesPutEvt must fit the medium pool");
+_Static_assert(sizeof(AppFilesPutRspEvt) <= sizeof(ConsoleLineEvt),
+               "AppFilesPutRspEvt must fit the medium pool");
 
 /* kqp_config.h cannot see the icon's own size either: the pieces an icon
  * travels in are the whole block this AO reads the file into, and the folder
@@ -381,6 +385,14 @@ static bool storage_wait_due(StorageWait * const w)
     return due;
 }
 
+/** @brief What the next step of a files put does. */
+typedef enum {
+    APPFILES_WRITE = 0,   /**< Write a chunk of the file in hand.               */
+    APPFILES_DROP,        /**< A failure: remove the file in hand's temporary.  */
+    APPFILES_RM           /**< A failure in a folder the put made: one pass of
+                           *   its removal.                                     */
+} AppFilesStage;
+
 typedef struct {
     QActive  super;
     KqpWorker worker;                   /**< storage_sd.                       */
@@ -582,6 +594,32 @@ typedef struct {
                                     *   after the card's remount.             */
     AppWipeMedium  x_fs;           /**< What went on the internal partition.  */
     AppWipeMedium  x_sd;           /**< What went on the card.                */
+
+    /* The `appfiles_put` in progress: one file of the block at a time, one
+     * chunk a step, then after a failure the removal of what the put made, one
+     * pass a step. f_who is the tell: NULL means no put is under way, and
+     * busy() reads it. */
+    QTimeEvt       f_pacer;        /**< 10 ms between steps.                  */
+    QActive       *f_who;          /**< Where the one answer goes.            */
+    char           f_project[KDRV_SLOT_PROJECT_MAX]; /**< Whose folder.       */
+    kfw_files_t    f_files;        /**< The block: this AO's from the post,
+                                    *   released once the last file is in
+                                    *   place or the put fails.               */
+    AppDataMedium  f_medium;       /**< The medium the folder is on.          */
+    AppFilesStage  f_stage;        /**< What the next step does.              */
+    uint8_t        f_next;         /**< The file in hand, by its table index. */
+    uint8_t        f_written;      /**< Files put in place.                   */
+    uint32_t       f_done;         /**< Bytes of the file in hand written.     */
+    uint32_t       f_crc;          /**< Their running CRC.                    */
+    bool           f_open;         /**< The file in hand's temporary is open. */
+    bool           f_fresh;        /**< The put made the folder.              */
+    bool           f_sub_made;     /**< The put made the file in hand's
+                                    *   subfolder.                             */
+    kode_status_t  f_rc;           /**< How the put ended, kept while what it
+                                    *   made is removed.                       */
+    char           f_failed[KFW_FL_NAME_BYTES]; /**< The file it failed on.   */
+    char           f_sub[KAPP_DATA_ICON_MAX];   /**< The subfolder the removal
+                                    *   empties; "" for the folder itself.     */
 } Storage;
 
 /* A timer, not a self-post, between chunks: this AO is priority 5 and AO_Gui,
@@ -1486,6 +1524,43 @@ kode_status_t appfiles_plan_request(const char *project, uint32_t files_len,
     return KODE_OK;
 }
 
+kode_status_t appfiles_put_request(const char *project, kfw_files_t *files,
+                                   AppDataMedium medium, QActive *who)
+{
+    AppFilesPutEvt *e;
+
+    if ( (NULL == project) || (NULL == files) || (NULL == who)
+        || (NULL == memchr(project, (int)'\0', KDRV_SLOT_PROJECT_MAX)) )
+    {
+        /* Not cut into a name that may be another app's. */
+        return KODE_DENIED;
+    }
+    e = Q_NEW_X(AppFilesPutEvt, 0U, APPFILES_PUT_REQ_SIG);
+    if ( NULL == e )
+    {
+        KLOG_E(TAG, "out of events; the files of '%s' go unwritten", project);
+        return KODE_NO_RESOURCES;
+    }
+    (void)snprintf(e->project, sizeof(e->project), "%s", project);
+    e->files  = *files;
+    e->medium = medium;
+    e->who    = who;
+    /* A card put in since the last listing is mounted before the put writes
+     * on it: posted first, so the put waits behind the call to the card. */
+    storage_request(KDRV_MEDIUM_SD, STORAGE_OP_MOUNT);
+    if ( !QACTIVE_POST_X(AO_Storage, &e->super, KQP_STORAGE_CMD_MARGIN,
+                         (void *)0) )
+    {
+        KLOG_E(TAG, "queue full; the files of '%s' go unwritten", project);
+        return KODE_NO_RESOURCES;
+    }
+    /* Posted: the buffer is AO_Storage's now, and the caller holds none. */
+    files->buf   = NULL;
+    files->len   = 0U;
+    files->count = 0U;
+    return KODE_OK;
+}
+
 /** @brief Each AppDataMedium's root, in the enum's order. */
 static const char *const APPDATA_ROOT[] = { "", STORAGE_FS_ROOT, STORAGE_SD_ROOT };
 
@@ -2264,14 +2339,15 @@ static void reread_fail(Storage * const me)
  * kdrv_storage has one reader and one writer for the whole system, and every
  * path that opens anything, or uses buf[0]/buf[1], asks this first. The card
  * test, a mid-walk `cat`, a `cp`, a `file_put`, an `appdata_put`, the wipe of
- * an app's files and a card call past its deadline (sdj.expired) all hold a
- * handle, a buffer or the volume.
+ * an app's files, the put of an app's files and a card call past its deadline
+ * (sdj.expired) all hold a handle, a buffer or the volume.
  */
 static bool busy(const Storage * const me)
 {
     return (NULL != me->reader) || (NULL != me->writer) || (0U != me->t_phase)
         || (NULL != me->c_who) || (NULL != me->p_who) || (NULL != me->r_who)
-        || (NULL != me->g_who) || (NULL != me->x_who) || me->sdj.expired;
+        || (NULL != me->g_who) || (NULL != me->x_who) || (NULL != me->f_who)
+        || me->sdj.expired;
 }
 
 /** @brief The task name of @p ao, for a log line; "?" when it has none. */
@@ -4535,6 +4611,611 @@ static void appfiles_plan_begin(Storage * const me,
                appdata_medium_name(plan.medium));
     }
     appfiles_plan_answer(req->who, req->project, rc, plan.medium, no_turn);
+}
+
+/* ---- Writing one app's files folder -------------------------------------------
+ * A put writes the files block a package carried into the folder the plan
+ * chose, one file at a time in table order: its temporary (its name and
+ * APPDATA_TMP_SUFFIX) opened, then one STORAGE_CHUNK a step with the running
+ * CRC, then closed, checked against the table and put in the old file's place.
+ * Each step is a tick of f_pacer, so the AOs below this one run between them.
+ * A failure releases the block at once and removes what the put made the same
+ * way, one bounded step a tick: the temporary of the file in hand (and a
+ * subfolder made for it alone), then, for a folder the put made, one pass of
+ * appdata_rm_files() a step. The answer goes when that is done.
+ */
+
+/** @brief kfw_crc32()'s seed: khal_crc32() chained from it over a file's
+ *         chunks gives the CRC its table entry holds. */
+#define APPFILES_CRC_SEED  UINT32_MAX
+
+/**
+ * @brief The path of a file of a files folder, or of its temporary.
+ *
+ * @param out    Where it goes: KFW_FL_PATH_MAX bytes.
+ * @param folder The folder's path.
+ * @param name   The file's name in it, a subfolder included.
+ * @param tmp    The temporary the file is written under.
+ * @return false when it would not fit.
+ */
+static bool appfiles_path(char *out, const char *folder, const char *name,
+                          bool tmp)
+{
+    size_t const cap = KFW_FL_PATH_MAX;
+    int          n;
+
+    if ( tmp )
+    {
+        n = snprintf(out, cap, "%s/%s" APPDATA_TMP_SUFFIX, folder, name);
+    }
+    else
+    {
+        n = snprintf(out, cap, "%s/%s", folder, name);
+    }
+    return (0 <= n) && ((size_t)n < cap);
+}
+
+/**
+ * @brief The subfolder a file's name puts it in.
+ *
+ * @param out  Where its name goes: KAPP_DATA_ICON_MAX bytes.
+ * @param name The file's name.
+ * @return true when the name has a subfolder that fits @p out.
+ */
+static bool appfiles_sub_of(char *out, const char *name)
+{
+    const char * const cut = strchr(name, (int)'/');
+    bool               has = false;
+
+    if ( (NULL != cut) && (cut != name)
+        && ((size_t)(cut - name) < (size_t)KAPP_DATA_ICON_MAX) )
+    {
+        (void)memcpy(out, name, (size_t)(cut - name));
+        out[cut - name] = '\0';
+        has = true;
+    }
+    return has;
+}
+
+/**
+ * @brief Answer a files put to its asker. Bounded, never asserts: an asker
+ *        whose queue is full loses the answer, and the log says so.
+ * @param who     The asker.
+ * @param project The project the put was for.
+ * @param rc      The outcome.
+ * @param written Files put in place.
+ * @param failed  The file the put failed on, or "".
+ * @param no_turn The put got no turn within KODE_STORAGE_TURN_MS: the answer
+ *                is KODE_DENIED and the same put may be asked again.
+ */
+static void appfiles_put_answer(QActive *who, const char *project,
+                                kode_status_t rc, uint8_t written,
+                                const char *failed, bool no_turn)
+{
+    AppFilesPutRspEvt *rsp = Q_NEW_X(AppFilesPutRspEvt, 0U,
+                                     APPFILES_PUT_RSP_SIG);
+    if ( NULL == rsp )
+    {
+        KLOG_E(TAG, "out of events; the files put of '%s' goes unanswered",
+               project);
+        return;
+    }
+    (void)snprintf(rsp->project, sizeof(rsp->project), "%s", project);
+    rsp->rc      = rc;
+    rsp->written = written;
+    (void)snprintf(rsp->failed, sizeof(rsp->failed), "%s", failed);
+    rsp->busy    = no_turn;
+    if ( !QACTIVE_POST_X(who, &rsp->super, 0U, AO_Storage) )
+    {
+        KLOG_E(TAG, "the asker's queue is full; the files put of '%s' goes "
+                    "unanswered", project);
+    }
+}
+
+/**
+ * @brief Whether a put asks for something a files folder takes: a medium, a
+ *        name, and a block whose table adds up to its bytes.
+ *
+ * The decoder judged the names; what is read here is what the writer leans on.
+ *
+ * @param req        The request.
+ * @param[out] folder The folder's path, APPDATA_FOLDER_MAX bytes, when sound.
+ * @return true when the put may begin.
+ */
+static bool appfiles_put_sound(AppFilesPutEvt const * const req, char *folder)
+{
+    kfw_files_t const * const fl  = &req->files;
+    uint64_t                  sum = (uint64_t)KFW_FL_ENTRY_LEN * (uint64_t)fl->count;
+    bool                      ok  = ((APPDATA_MEDIUM_FS == req->medium)
+                                     || (APPDATA_MEDIUM_SD == req->medium))
+        && (NULL != fl->buf) && (0U < fl->count) && (KFW_FL_FILES_MAX >= fl->count)
+        && (KFW_FL_BYTES_MAX >= fl->len) && (sum <= (uint64_t)fl->len)
+        && app_folder_path(folder, APPDATA_FOLDER_MAX, req->medium,
+                           APP_TREE_FILES, req->project);
+
+    for ( uint8_t i = 0U; ok && (fl->count > i); ++i )
+    {
+        kfw_fl_entry_t const * const e = kfw_files_entry(fl, i);
+
+        ok = (NULL != e) && ('\0' != e->name[0])
+          && (NULL != memchr(e->name, (int)'\0', sizeof(e->name)));
+        if ( ok )
+        {
+            sum += e->len;
+        }
+    }
+    return ok && (sum == (uint64_t)fl->len);
+}
+
+/**
+ * @brief Make the folder, and the tree above it, on the put's medium.
+ *
+ * @param me     The AO, with the put's fields set; f_fresh says whether the
+ *               folder is the put's own.
+ * @param folder The folder's path.
+ * @return KODE_OK, or what the medium said.
+ */
+static kode_status_t appfiles_put_folder(Storage * const me, const char *folder)
+{
+    kdrv_stat_t   st;
+    kode_status_t rc;
+
+    warn_if_unproven_card("appfiles_put", folder);
+    rc = appdata_put_make_tree(folder);
+    if ( (KODE_OK == rc)
+        && ((kdrv_storage_stat(folder, &st) != KODE_OK) || !st.exists) )
+    {
+        rc = kdrv_storage_mkdir(folder);
+        me->f_fresh = (KODE_OK == rc);
+    }
+    return rc;
+}
+
+static void appfiles_put_fail(Storage * const me, kode_status_t rc,
+                              const char *name, bool by_medium);
+static void appfiles_put_finish(Storage * const me);
+
+/**
+ * @brief Step one of a files put: refuse, or make the folder and pace the
+ *        first file.
+ *
+ * The block is this AO's from the post (appfiles_put_request()): a refusal
+ * releases it here, and a put that begins keeps it in f_files.
+ *
+ * @param me  The AO.
+ * @param req The request; its fields are copied before this returns.
+ */
+static void appfiles_put_begin(Storage * const me,
+                               AppFilesPutEvt const * const req)
+{
+    char          folder[APPDATA_FOLDER_MAX];
+    kfw_files_t   files   = req->files;
+    kode_status_t rc      = KODE_DENIED;
+    bool          no_turn = false;
+
+    if ( busy(me) )
+    {
+        no_turn = true;
+        KLOG_W(TAG, "a transfer is in flight; the files of '%s' are not "
+                    "written", req->project);
+    }
+    else if ( !appfiles_put_sound(req, folder) )
+    {
+        KLOG_W(TAG, "the files of '%s' are not a name, a medium or a block a "
+                    "files folder takes", req->project);
+    }
+    else if ( ((APPDATA_MEDIUM_FS == req->medium)
+               && (kdrv_storage_mount(KDRV_MEDIUM_FS) == NULL))
+             || ((APPDATA_MEDIUM_SD == req->medium)
+                 && !kdrv_storage_mounted(KDRV_MEDIUM_SD)) )
+    {
+        rc = KODE_ERROR;
+        KLOG_W(TAG, "the %s is not mounted; the files of '%s' are not written",
+               appdata_medium_name(req->medium), req->project);
+    }
+    else
+    {
+        rc = KODE_OK;
+    }
+    if ( KODE_OK != rc )
+    {
+        kfw_files_release(&files);
+        appfiles_put_answer(req->who, req->project, rc, 0U, "", no_turn);
+        return;
+    }
+
+    /* From here the put owns the AO. */
+    me->f_who      = req->who;
+    (void)snprintf(me->f_project, sizeof(me->f_project), "%s", req->project);
+    me->f_files    = files;
+    me->f_medium   = req->medium;
+    me->f_stage    = APPFILES_WRITE;
+    me->f_next     = 0U;
+    me->f_written  = 0U;
+    me->f_done     = 0U;
+    me->f_crc      = APPFILES_CRC_SEED;
+    me->f_open     = false;
+    me->f_fresh    = false;
+    me->f_sub_made = false;
+    me->f_rc       = KODE_OK;
+    me->f_failed[0] = '\0';
+    me->f_sub[0]   = '\0';
+
+    rc = appfiles_put_folder(me, folder);
+    if ( KODE_OK != rc )
+    {
+        appfiles_put_fail(me, rc, "", true);
+        return;
+    }
+    QTimeEvt_armX(&me->f_pacer, STORAGE_WRITE_GAP_TICKS, 0U);
+}
+
+/**
+ * @brief Open the temporary of the file in hand, making its subfolder first
+ *        when it has one that is not there.
+ *
+ * @param me     The AO.
+ * @param folder The folder's path.
+ * @param name   The file's name.
+ * @return KODE_OK with the temporary open; what the medium said otherwise.
+ */
+static kode_status_t appfiles_put_open(Storage * const me, const char *folder,
+                                       const char *name)
+{
+    char          sub[KAPP_DATA_ICON_MAX];
+    char          path[KFW_FL_PATH_MAX];
+    kdrv_stat_t   st;
+    kode_status_t rc = KODE_OK;
+
+    me->f_sub_made = false;
+    if ( appfiles_sub_of(sub, name) )
+    {
+        if ( !appfiles_path(path, folder, sub, false) )
+        {
+            rc = KODE_ERROR;
+        }
+        else if ( (kdrv_storage_stat(path, &st) != KODE_OK) || !st.exists )
+        {
+            rc = kdrv_storage_mkdir(path);
+            me->f_sub_made = (KODE_OK == rc);
+        }
+        else
+        {
+            /* There already: the app's, or an earlier file's. */
+        }
+    }
+    if ( KODE_OK == rc )
+    {
+        if ( appfiles_path(path, folder, name, true) )
+        {
+            rc = kdrv_storage_create_path(path, false);
+        }
+        else
+        {
+            rc = KODE_ERROR;
+        }
+    }
+    if ( KODE_OK == rc )
+    {
+        me->f_open = true;
+        me->f_done = 0U;
+        me->f_crc  = APPFILES_CRC_SEED;
+    }
+    return rc;
+}
+
+/**
+ * @brief Close the written temporary, check its CRC, and put it in the old
+ *        file's place.
+ *
+ * FAT never renames onto a name that is there, so the old file goes first and
+ * is kept nowhere.
+ *
+ * @param me     The AO.
+ * @param folder The folder's path.
+ * @param e      The file's table entry.
+ * @param[out] bad The bytes do not match the table's CRC.
+ * @return KODE_OK with the file in place; KODE_ERROR for a CRC that does not
+ *         match; what the medium said otherwise.
+ */
+static kode_status_t appfiles_put_place(Storage * const me, const char *folder,
+                                        kfw_fl_entry_t const * const e,
+                                        bool *bad)
+{
+    char          path[KFW_FL_PATH_MAX];
+    char          tmp[KFW_FL_PATH_MAX];
+    kode_status_t rc;
+
+    me->f_open = false;
+    rc = kdrv_storage_close();
+    if ( (KODE_OK == rc) && (me->f_crc != e->crc) )
+    {
+        KLOG_W(TAG, "'%s' of '%s' does not match its CRC: 0x%08lx, the table "
+                    "says 0x%08lx", e->name, me->f_project,
+               (unsigned long)me->f_crc, (unsigned long)e->crc);
+        *bad = true;
+        rc   = KODE_ERROR;
+    }
+    if ( KODE_OK == rc )
+    {
+        if ( appfiles_path(path, folder, e->name, false)
+            && appfiles_path(tmp, folder, e->name, true) )
+        {
+            (void)kdrv_storage_unlink(path);   /* not there is as good as gone */
+            rc = kdrv_storage_rename(tmp, path);
+        }
+        else
+        {
+            rc = KODE_ERROR;
+        }
+    }
+    return rc;
+}
+
+/**
+ * @brief One step of the file in hand: open it on its first, write one
+ *        chunk, and on its last put it in place.
+ *
+ * @param me The AO.
+ */
+static void appfiles_put_write(Storage * const me)
+{
+    char                         folder[APPDATA_FOLDER_MAX];
+    kfw_fl_entry_t const * const e     = kfw_files_entry(&me->f_files, me->f_next);
+    uint8_t const * const        bytes = kfw_files_bytes(&me->f_files, me->f_next);
+    kode_status_t                rc    = KODE_ERROR;
+    bool                         bad   = false;
+
+    if ( (NULL == e) || (NULL == bytes)
+        || !app_folder_path(folder, sizeof(folder), me->f_medium,
+                            APP_TREE_FILES, me->f_project) )
+    {
+        appfiles_put_fail(me, KODE_ERROR, "", false);
+        return;
+    }
+    rc = KODE_OK;
+    if ( !me->f_open )
+    {
+        rc = appfiles_put_open(me, folder, e->name);
+    }
+    if ( KODE_OK == rc )
+    {
+        uint32_t now = e->len - me->f_done;
+
+        if ( (uint32_t)STORAGE_CHUNK < now )
+        {
+            now = (uint32_t)STORAGE_CHUNK;
+        }
+        rc = kdrv_storage_write(&bytes[me->f_done], (size_t)now);
+        if ( KODE_OK == rc )
+        {
+            me->f_crc   = khal_crc32(me->f_crc, &bytes[me->f_done], (size_t)now);
+            me->f_done += now;
+        }
+    }
+    if ( (KODE_OK == rc) && (me->f_done == e->len) )
+    {
+        rc = appfiles_put_place(me, folder, e, &bad);
+        if ( KODE_OK == rc )
+        {
+            ++me->f_written;
+            ++me->f_next;
+            me->f_sub_made = false;
+        }
+    }
+    if ( KODE_OK != rc )
+    {
+        appfiles_put_fail(me, rc, e->name, !bad);
+    }
+    else if ( me->f_next == me->f_files.count )
+    {
+        appfiles_put_finish(me);
+    }
+    else
+    {
+        QTimeEvt_armX(&me->f_pacer, STORAGE_WRITE_GAP_TICKS, 0U);
+    }
+}
+
+/**
+ * @brief End a files put: forget it, say how it ended, answer.
+ *
+ * The state goes first because f_who is part of busy(); a remount owed since
+ * a write failed on the card is paid with the AO free.
+ *
+ * @param me The AO.
+ */
+static void appfiles_put_finish(Storage * const me)
+{
+    QActive * const     who     = me->f_who;
+    kode_status_t const rc      = me->f_rc;
+    uint8_t const       written = me->f_written;
+    char                project[KDRV_SLOT_PROJECT_MAX];
+    char                failed[KFW_FL_NAME_BYTES];
+
+    (void)snprintf(project, sizeof(project), "%s", me->f_project);
+    (void)snprintf(failed, sizeof(failed), "%s", me->f_failed);
+    me->f_who = NULL;
+    kfw_files_release(&me->f_files);
+    if ( KODE_OK == rc )
+    {
+        KLOG_N(TAG, "the files of '%s' are in place on the %s: %u", project,
+               appdata_medium_name(me->f_medium), (unsigned)written);
+    }
+    else
+    {
+        KLOG_N(TAG, "the files of '%s' stopped at '%s' (%d) with %u in place",
+               project, failed, (int)rc, (unsigned)written);
+    }
+    appfiles_put_answer(who, project, rc, written, failed, false);
+    card_remount_owed(me);
+}
+
+/**
+ * @brief Stop a files put at a failure: the block goes back now, and what the
+ *        put made is removed one step a tick before the answer.
+ *
+ * A failure the medium gave on the card tells the driver
+ * (card_write_failed()), so the card is not chosen again while it is in and is
+ * mounted again once the put is over; a CRC that does not match is the
+ * block's, not the card's.
+ *
+ * @param me        The AO.
+ * @param rc        How it failed.
+ * @param name      The file it failed on, or "".
+ * @param by_medium The medium refused something.
+ */
+static void appfiles_put_fail(Storage * const me, kode_status_t rc,
+                              const char *name, bool by_medium)
+{
+    if ( me->f_open )
+    {
+        kdrv_storage_discard();
+        me->f_open = false;
+    }
+    if ( by_medium && (APPDATA_MEDIUM_SD == me->f_medium) )
+    {
+        (void)card_write_failed(me);
+    }
+    me->f_rc = rc;
+    (void)snprintf(me->f_failed, sizeof(me->f_failed), "%s", name);
+    kfw_files_release(&me->f_files);
+    me->f_stage  = APPFILES_DROP;
+    me->f_sub[0] = '\0';
+    QTimeEvt_armX(&me->f_pacer, STORAGE_WRITE_GAP_TICKS, 0U);
+}
+
+/**
+ * @brief The first step after a failure: the file in hand's temporary goes,
+ *        and the subfolder made for it alone; then the folder, when the put
+ *        made it.
+ *
+ * @param me The AO.
+ */
+static void appfiles_put_drop(Storage * const me)
+{
+    char folder[APPDATA_FOLDER_MAX];
+    char path[KFW_FL_PATH_MAX];
+    char sub[KAPP_DATA_ICON_MAX];
+    bool const there = app_folder_path(folder, sizeof(folder), me->f_medium,
+                                       APP_TREE_FILES, me->f_project);
+
+    if ( there && ('\0' != me->f_failed[0]) )
+    {
+        if ( appfiles_path(path, folder, me->f_failed, true) )
+        {
+            (void)kdrv_storage_unlink(path);   /* not there is as good as gone */
+        }
+        if ( me->f_sub_made && appfiles_sub_of(sub, me->f_failed)
+            && appfiles_path(path, folder, sub, false) )
+        {
+            (void)kdrv_storage_rmdir(path);
+        }
+    }
+    if ( there && me->f_fresh )
+    {
+        me->f_stage = APPFILES_RM;
+        QTimeEvt_armX(&me->f_pacer, STORAGE_WRITE_GAP_TICKS, 0U);
+    }
+    else
+    {
+        appfiles_put_finish(me);
+    }
+}
+
+/**
+ * @brief One pass of the removal of a folder the failed put made.
+ *
+ * A pass is one appdata_rm_files(): one walk of a directory and at most
+ * APPDATA_RM_MAX entries removed, and the directory itself when that emptied
+ * it. The folder's top level is walked until it names a subfolder, which is
+ * then emptied and removed, until the top level is empty and the folder goes.
+ * A pass that removes nothing ends the removal, and the log says what stayed.
+ *
+ * @param me The AO.
+ */
+static void appfiles_put_rm(Storage * const me)
+{
+    AppDataRmList * const list = &l_appdata_list;
+    char                  folder[APPDATA_FOLDER_MAX];
+    char                  path[KFW_FL_PATH_MAX];
+    bool                  more = false;
+    bool                  gone = false;
+
+    if ( !app_folder_path(folder, sizeof(folder), me->f_medium, APP_TREE_FILES,
+                          me->f_project) )
+    {
+        appfiles_put_finish(me);
+        return;
+    }
+    if ( '\0' != me->f_sub[0] )
+    {
+        if ( appfiles_path(path, folder, me->f_sub, false) )
+        {
+            if ( appdata_rm_files(path, list, NULL, 0U, false) )
+            {
+                /* Emptied: the subfolder goes, and the top level is next. */
+                more = (kdrv_storage_rmdir(path) == KODE_OK);
+                me->f_sub[0] = '\0';
+            }
+            else
+            {
+                more = (0U < list->gone);
+            }
+        }
+    }
+    else
+    {
+        bool const all = appdata_rm_files(folder, list, me->f_sub,
+                                          sizeof(me->f_sub), false);
+
+        if ( '\0' != me->f_sub[0] )
+        {
+            more = true;   /* the subfolder it named, next */
+        }
+        else if ( all )
+        {
+            gone = (kdrv_storage_rmdir(folder) == KODE_OK);
+        }
+        else
+        {
+            more = (0U < list->gone);
+        }
+    }
+    if ( more )
+    {
+        QTimeEvt_armX(&me->f_pacer, STORAGE_WRITE_GAP_TICKS, 0U);
+        return;
+    }
+    if ( !gone )
+    {
+        KLOG_W(TAG, "'%s' did not empty", folder);
+    }
+    appfiles_put_finish(me);
+}
+
+/**
+ * @brief The files put's next step, on f_pacer's tick.
+ * @param me The AO.
+ */
+static void appfiles_put_step(Storage * const me)
+{
+    if ( NULL == me->f_who )
+    {
+        return;   /* a stale tick: no put is under way */
+    }
+    if ( APPFILES_WRITE == me->f_stage )
+    {
+        appfiles_put_write(me);
+    }
+    else if ( APPFILES_DROP == me->f_stage )
+    {
+        appfiles_put_drop(me);
+    }
+    else
+    {
+        appfiles_put_rm(me);
+    }
 }
 
 /**
@@ -8698,6 +9379,10 @@ void Storage_ctor(void)
     me->x_who      = NULL;
     me->x_again    = false;
     me->x          = NULL;     /* as g_buf: the heap's now */
+    me->f_who      = NULL;
+    (void)memset(&me->f_files, 0, sizeof(me->f_files));   /* as g_buf */
+    me->f_stage    = APPFILES_WRITE;
+    me->f_open     = false;
     me->worker_up  = false;
     me->width_owed = false;
     me->remount_owed = false;
@@ -8720,6 +9405,7 @@ void Storage_ctor(void)
     QTimeEvt_ctorX(&me->s_pacer, &me->super, STORAGE_SWEEP_NEXT_SIG, 0U);
     QTimeEvt_ctorX(&me->r_idle,  &me->super, STORAGE_RECV_IDLE_SIG, 0U);
     QTimeEvt_ctorX(&me->x_pacer, &me->super, STORAGE_APP_WIPE_NEXT_SIG, 0U);
+    QTimeEvt_ctorX(&me->f_pacer, &me->super, APPFILES_PUT_NEXT_SIG, 0U);
 #if CONFIG_KODE_LOWPOWER
     me->lp_who = KODE_LOWPOWER_WHO_NONE;
     me->lp_round    = 0U;
@@ -9535,6 +10221,16 @@ static QState Storage_serve(Storage * const me, QEvt const * const e)
             status = Q_HANDLED();
             break;
         }
+        case APPFILES_PUT_REQ_SIG: {
+            appfiles_put_begin(me, Q_EVT_CAST(AppFilesPutEvt));
+            status = Q_HANDLED();
+            break;
+        }
+        case APPFILES_PUT_NEXT_SIG: {
+            appfiles_put_step(me);
+            status = Q_HANDLED();
+            break;
+        }
         case STORAGE_READ_REQ_SIG: {
             serve_read(me);
             status = Q_HANDLED();
@@ -9760,6 +10456,7 @@ static bool needs_card(const Storage * const me, QEvt const * const e)
         case APPDATA_REQ_SIG:
         case APPDATA_PUT_REQ_SIG:
         case APPFILES_PLAN_REQ_SIG:
+        case APPFILES_PUT_REQ_SIG:
         case APPDATA_RM_REQ_SIG:
         case STORAGE_APP_WIPE_REQ_SIG:
         case STORAGE_FIELD_REQ_SIG:
@@ -9969,6 +10666,19 @@ static bool card_refuse(Storage * const me, QEvt const * const e)
                                  APPDATA_MEDIUM_NONE, true);
             break;
         }
+        case APPFILES_PUT_REQ_SIG: {
+            AppFilesPutEvt const * const req = Q_EVT_CAST(AppFilesPutEvt);
+            kfw_files_t files = req->files;
+
+            /* The buffer is this AO's from the post; busy, so it is asked
+             * again. */
+            KLOG_W(TAG, "the card is busy; the files of '%s' are not written",
+                   req->project);
+            kfw_files_release(&files);
+            appfiles_put_answer(req->who, req->project, KODE_DENIED, 0U, "",
+                                true);
+            break;
+        }
         case STORAGE_APP_WIPE_REQ_SIG: {
             AppDataReqEvt const * const req = Q_EVT_CAST(AppDataReqEvt);
 
@@ -10160,6 +10870,7 @@ static bool turn_wanted(QEvt const * const e)
         case STORAGE_RECV_REQ_SIG:
         case APPDATA_PUT_REQ_SIG:
         case APPFILES_PLAN_REQ_SIG:
+        case APPFILES_PUT_REQ_SIG:
         case APPDATA_RM_REQ_SIG:
         case STORAGE_APP_WIPE_REQ_SIG:
         case STORAGE_TEXT_REQ_SIG: {
