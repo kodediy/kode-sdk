@@ -48,6 +48,9 @@ bool kode_file_data_is_root(const char *vol)
 
 #else /* an app */
 
+/* cppcheck-suppress misra-c2012-8.7 ; external so a host case can clear it, as kode_sys_init_once is */
+khal_once_t kode_file_data_make_once;
+
 /** @brief Media in the order a lookup asks them: the one that wins first. */
 #define DATA_LOOK_COUNT 2U
 
@@ -234,7 +237,11 @@ static kode_status_t data_make_on(AppDataMedium m)
     return rc;
 }
 
-bool kode_file_data_make(void)
+/**
+ * @brief The first write's one-shot body: make the folder the lookup did not find.
+ * @return true when the folder is there; false with the error set.
+ */
+static bool data_make(void)
 {
     static const AppDataMedium ORDER[DATA_MAKE_COUNT] = { APPDATA_MEDIUM_SD, APPDATA_MEDIUM_FS };
     AppDataMedium              made = atomic_load(&s_medium);
@@ -254,6 +261,11 @@ bool kode_file_data_make(void)
         kode_err_set("%s: the folder could not be made: %s", KODE_FILE_DATA_NAME, kode_file_why(rc));
     }
     return APPDATA_MEDIUM_NONE != made;
+}
+
+bool kode_file_data_make(void)
+{
+    return khal_once_try(&kode_file_data_make_once, &data_make);
 }
 
 bool kode_file_data_is_root(const char *vol)

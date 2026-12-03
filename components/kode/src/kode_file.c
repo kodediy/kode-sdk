@@ -397,6 +397,41 @@ bool kode_file_path(const char *user, char *out, uint32_t cap)
     return true;
 }
 
+/**
+ * @brief On data, make the app's folder if it is not there yet, and turn
+ *        @p user into a volume path again, inside it.
+ * @param user A typed path kode_file_path() took.
+ * @param out  Receives the volume path.
+ * @param cap  Bytes of @p out, NUL included.
+ * @return true when @p out names a place a write can go; false with the
+ *         task's error set.
+ */
+static bool data_ready(const char *user, char *out, uint32_t cap)
+{
+    bool ok = true;
+
+    if ( path_on_data(user) )
+    {
+        ok = kode_file_data_make();
+        if ( ok )
+        {
+            ok = kode_file_path(user, out, cap);
+        }
+    }
+    return ok;
+}
+
+bool kode_file_target_path(const char *user, char *out, uint32_t cap)
+{
+    bool ok = kode_file_path(user, out, cap);
+
+    if ( ok )
+    {
+        ok = data_ready(user, out, cap);
+    }
+    return ok;
+}
+
 bool kode_file_write_path(const char *user, char *out, uint32_t cap)
 {
     bool ok = kode_file_path(user, out, cap);
@@ -405,6 +440,10 @@ bool kode_file_write_path(const char *user, char *out, uint32_t cap)
     {
         kode_err_set("path '%s' is too long to write", user);
         ok = false;
+    }
+    if ( ok )
+    {
+        ok = data_ready(user, out, cap);
     }
     return ok;
 }
@@ -1339,7 +1378,7 @@ bool kode_file_put_bytes(const char *user, const uint8_t *data, uint32_t len, bo
 
     if ( append )
     {
-        ok = kode_file_path(user, vol, sizeof(vol));
+        ok = kode_file_target_path(user, vol, sizeof(vol));
     }
     else
     {
@@ -1355,20 +1394,7 @@ bool kode_file_put_bytes(const char *user, const uint8_t *data, uint32_t len, bo
         ok = files_lock_take();
         if ( ok )
         {
-            /* On data, the folder the lookup did not find is made first, and the path names it. */
-            if ( path_on_data(user) )
-            {
-                ok = kode_file_data_make();
-                if ( ok )
-                {
-                    ok = kode_file_path(user, vol, sizeof(vol));
-                }
-            }
-            if ( !ok )
-            {
-                /* The error is set. */
-            }
-            else if ( append )
+            if ( append )
             {
                 ok = (put_parts(user, vol, data, len, true, &done) == KODE_OK);
             }
@@ -1917,7 +1943,7 @@ bool kode_file_create_folder(const char *path)
     {
         char vol[KODE_PATH_MAX];
 
-        if ( kode_file_path(path, vol, sizeof(vol)) )
+        if ( kode_file_target_path(path, vol, sizeof(vol)) )
         {
             path_try_t          t  = { vol };
             const kode_status_t rc = kode_file_sys(&mkdir_op, &t);
@@ -2233,7 +2259,7 @@ bool kode_file_move(const char *from, const char *to)
         char                   vt[KODE_PATH_MAX];
         kode_sys_file_status_t st;
 
-        if ( !kode_file_path(from, vf, sizeof(vf)) || !kode_file_path(to, vt, sizeof(vt)) )
+        if ( !kode_file_path(from, vf, sizeof(vf)) || !kode_file_target_path(to, vt, sizeof(vt)) )
         {
             /* The error is set. */
         }

@@ -3930,6 +3930,7 @@ static void data_fresh(const char *project)
     s_data_project = project;
     kdrv_running_desc_StubWithCallback(&data_running_desc);
     atomic_store(&kode_file_data_once.state, KHAL_ONCE_IDLE);
+    atomic_store(&kode_file_data_make_once.state, KHAL_ONCE_IDLE);
 }
 
 /** @brief The end of a data case. */
@@ -4121,21 +4122,49 @@ static void data_second_sleeps(void)
     vTaskDelay(TEST_RACE_POLL_TICKS);
 }
 
-/** @brief The second task: one data path, while the first task looks the folder up. */
+/** @brief The second task writes data/b.txt rather than only turning it into a path. */
+static bool s_data_second_writes;
+
+/** @brief The second task: one data path or one write, while the first task is inside a one-shot. */
 static void data_second(void *arg)
 {
+    bool ok;
+
     (void)arg;
-    atomic_store(&s_data_second_ok, kode_file_path("data/b.txt", s_data_second_out,
-                                                   sizeof(s_data_second_out)));
+    if ( s_data_second_writes )
+    {
+        ok = kode_file_write("data/b.txt", "b");
+    }
+    else
+    {
+        ok = kode_file_path("data/b.txt", s_data_second_out, sizeof(s_data_second_out));
+    }
+    atomic_store(&s_data_second_ok, ok);
     (void)xSemaphoreGive(s_data_second_done);
     vTaskDelete(NULL);
 }
 
-/** @brief Start the second task inside the first task's first round trip. */
+/** @brief Start the second task inside the first task's round trip, and let it wait in the one-shot. */
 static bool data_let_second_in(void)
 {
     fake_time_delay_hook(&data_second_sleeps);
-    return khal_task_start(&data_second, "t_data", TEST_STACK_BYTES, TEST_PRIO, NULL) == KODE_OK;
+    bool started = (khal_task_start(&data_second, "t_data", TEST_STACK_BYTES, TEST_PRIO, NULL) == KODE_OK);
+
+    /* The case means something only once the second task has slept in the one-shot. */
+    for ( uint32_t i = 0U; started && (0U == s_data_polls) && (pdMS_TO_TICKS(TEST_WAIT_MS) > i); i++ )
+    {
+        vTaskDelay(TEST_RACE_POLL_TICKS);
+    }
+    return started && (0U < s_data_polls);
+}
+
+/** @brief Ready the second task: @p writes says whether it writes. */
+static void data_second_ready(bool writes)
+{
+    s_data_second_done   = xSemaphoreCreateBinary();
+    s_data_polls         = 0U;
+    s_data_second_writes = writes;
+    atomic_store(&s_data_second_ok, false);
 }
 
 TEST_CASE("the folder is looked up once for two tasks", "[kode_file]")
@@ -4161,9 +4190,7 @@ TEST_CASE("the folder is looked up once for two tasks", "[kode_file]")
     /* Two tasks: the second asks while the first is inside its lookup. */
     data_fresh(TEST_DATA_PROJECT);
     data_put(true, TEST_DATA_PROJECT, "seed.txt", "s");
-    s_data_second_done = xSemaphoreCreateBinary();
-    s_data_polls       = 0U;
-    atomic_store(&s_data_second_ok, false);
+    data_second_ready(false);
     s_waits     = 0U;
     s_change_at = 1U;
     s_change    = &data_let_second_in;
@@ -4204,5 +4231,55 @@ TEST_CASE("sd and flash paths are as before", "[kode_file]")
     expect_path("flash", "/storage");
     TEST_ASSERT_TRUE(kode_file_write("flash/h.txt", "hello"));
     TEST_ASSERT_EQUAL_STRING("hello", kode_file_read("flash/h.txt"));
+    data_end();
+}
+
+/** @brief Whether the card holds TEST_DATA_PROJECT's files folder's tree, and the inside does not. */
+static void data_only_on_card(void)
+{
+    TEST_ASSERT_TRUE(fake_media_file_exists(fake_media_sd_dir(), ".kode"));
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(), ".kode"));
+}
+
+TEST_CASE("a folder made in data as the first write makes the app's folder", "[kode_file]")
+{
+    data_fresh(TEST_DATA_PROJECT);
+    TEST_ASSERT_TRUE_MESSAGE(kode_file_create_folder("data/x"), kode_error());
+    TEST_ASSERT_TRUE(kode_file_exists("data/x"));
+    data_only_on_card();
+    TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, data_size(false, "x"));
+    data_end();
+}
+
+TEST_CASE("a move into data as the first write makes the app's folder", "[kode_file]")
+{
+    data_fresh(TEST_DATA_PROJECT);
+    TEST_ASSERT_TRUE(kode_file_write("sd/m.txt", "moved"));
+    TEST_ASSERT_TRUE_MESSAGE(kode_file_move("sd/m.txt", "data/m.txt"), kode_error());
+    TEST_ASSERT_EQUAL_UINT32(5U, data_size(true, "m.txt"));
+    TEST_ASSERT_FALSE(kode_file_exists("sd/m.txt"));
+    data_only_on_card();
+    data_end();
+}
+
+TEST_CASE("two tasks making the data folder at once get one folder on one medium", "[kode_file]")
+{
+    data_fresh(TEST_DATA_PROJECT);
+    data_second_ready(true);
+    /* The lookup's two statuses, inside then the card, find nothing; the third
+     * round trip is the make's first, and the second task comes in there. */
+    s_waits     = 0U;
+    s_change_at = 3U;
+    s_change    = &data_let_second_in;
+    s_change_ok = false;
+    fake_sem_wait_hook(&file_change_hook);
+    TEST_ASSERT_TRUE_MESSAGE(kode_file_write("data/a.txt", "a"), kode_error());
+    TEST_ASSERT_TRUE_MESSAGE(s_change_ok, "the second task never waited in the make");
+    TEST_ASSERT_EQUAL_INT(pdTRUE, xSemaphoreTake(s_data_second_done, pdMS_TO_TICKS(TEST_WAIT_MS)));
+    vSemaphoreDelete(s_data_second_done);
+    TEST_ASSERT_TRUE(atomic_load(&s_data_second_ok));
+    TEST_ASSERT_EQUAL_UINT32(1U, data_size(true, "a.txt"));
+    TEST_ASSERT_EQUAL_UINT32(1U, data_size(true, "b.txt"));
+    data_only_on_card();
     data_end();
 }

@@ -29,12 +29,29 @@ struct kode_file_state;
 bool kode_file_path(const char *user, char *out, uint32_t cap);
 
 /**
- * @brief As kode_file_path(), for a path a whole-file write will take.
+ * @brief As kode_file_path(), for a path something will be written at: a
+ *        file, a folder, a move's destination. Every writer resolves through
+ *        it or kode_file_write_path().
+ *
+ * On data, the app's folder is made first when the lookup found none
+ * (kode_file_data_make()), and the path names it.
+ *
  * @param user What the caller typed.
  * @param out  Receives the volume path.
  * @param cap  Bytes of @p out, NUL included.
  * @return true on success; false with the task's error set, as
- *         kode_file_path() fails or for a path over KODE_FILE_WRITE_PATH_MAX.
+ *         kode_file_path() fails or when the app's folder cannot be made.
+ */
+bool kode_file_target_path(const char *user, char *out, uint32_t cap);
+
+/**
+ * @brief As kode_file_target_path(), for a path a whole-file write will take.
+ * @param user What the caller typed.
+ * @param out  Receives the volume path.
+ * @param cap  Bytes of @p out, NUL included.
+ * @return true on success; false with the task's error set, as
+ *         kode_file_target_path() fails or for a path over
+ *         KODE_FILE_WRITE_PATH_MAX.
  */
 bool kode_file_write_path(const char *user, char *out, uint32_t cap);
 
@@ -144,6 +161,9 @@ const char *kode_file_why(kode_status_t rc);
 /** @brief The lookup's one-shot; external so a host case can clear it. */
 extern khal_once_t kode_file_data_once;
 
+/** @brief The first write's one-shot, which makes the folder; external so a host case can clear it. */
+extern khal_once_t kode_file_data_make_once;
+
 /**
  * @brief Whether this build takes "data" as a path word.
  * @return true in an app; false in kodeOS, where "data" is a bad path.
@@ -169,8 +189,10 @@ bool kode_file_data_root(char *out, uint32_t cap);
  * @brief Make the app's files folder if the lookup found none: on the card
  *        when the card takes it, else on the internal memory.
  *
- * Called by a write on data, after kode_file_data_root(). The caller holds
- * the files lock.
+ * Called by kode_file_target_path(), after kode_file_data_root(), with or
+ * without the files lock. One task makes it; another that asks meanwhile
+ * waits for that one and has its answer, so the medium is picked once. A
+ * make that fails is tried again by the next write.
  *
  * @return true when the folder is there; false with the task's error set.
  */
