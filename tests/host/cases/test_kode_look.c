@@ -667,3 +667,50 @@ TEST_CASE("a value is held between its ends, and a drag counts only when its who
     TEST_ASSERT_EQUAL_INT32(41, shown);
     TEST_ASSERT_FALSE(kode_look_value_take(&shown, 41));
 }
+
+TEST_CASE("a progress bar is its per cent over a bar alone or among few and a row of 64 among many", "[kode_look]")
+{
+    kode_look_progress_t pb;
+
+    kode_look_progress(KODE_LOOK_ONE, &pb);
+    TEST_ASSERT_EQUAL_INT32(169, pb.h);
+    TEST_ASSERT_EQUAL_INT32(117, pb.number_h);
+    TEST_ASSERT_EQUAL_INT32(36, pb.gap);
+    TEST_ASSERT_EQUAL_INT32(16, pb.bar);
+    TEST_ASSERT_FALSE(pb.row);
+
+    kode_look_progress(KODE_LOOK_FEW, &pb);
+    TEST_ASSERT_EQUAL_INT32(67, pb.h);
+    TEST_ASSERT_EQUAL_INT32(41, pb.number_h);
+    TEST_ASSERT_EQUAL_INT32(14, pb.gap);
+    TEST_ASSERT_EQUAL_INT32(12, pb.bar);
+    TEST_ASSERT_FALSE(pb.row);
+
+    kode_look_progress(KODE_LOOK_MANY, &pb);
+    TEST_ASSERT_EQUAL_INT32(64, pb.h);
+    TEST_ASSERT_EQUAL_INT32(34, pb.number_h);
+    TEST_ASSERT_EQUAL_INT32(8, pb.bar);
+    TEST_ASSERT_EQUAL_INT32(9, pb.top);
+    TEST_ASSERT_EQUAL_INT32(10, pb.foot);
+    /* The bar stands at the row's y + 46. */
+    TEST_ASSERT_EQUAL_INT32(46, pb.top + pb.number_h + pb.gap);
+    TEST_ASSERT_TRUE(pb.row);
+
+    kode_look_progress_t plain;
+
+    kode_look_progress(KODE_LOOK_PLAIN, &plain);
+    TEST_ASSERT_EQUAL_INT32(pb.h, plain.h);
+    TEST_ASSERT_TRUE(plain.row);
+}
+
+TEST_CASE("a value's per cent of its range is whole, and right at both ends of an int32_t", "[kode_look]")
+{
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_percent(0, 100, 0));
+    TEST_ASSERT_EQUAL_UINT32(42U, kode_look_percent(0, 100, 42));
+    TEST_ASSERT_EQUAL_UINT32(100U, kode_look_percent(0, 100, 100));
+    TEST_ASSERT_EQUAL_UINT32(50U, kode_look_percent(-10, 10, 0));
+    TEST_ASSERT_EQUAL_UINT32(33U, kode_look_percent(0, 3, 1));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_percent(INT32_MIN, INT32_MAX, INT32_MIN));
+    TEST_ASSERT_EQUAL_UINT32(100U, kode_look_percent(INT32_MIN, INT32_MAX, INT32_MAX));
+    TEST_ASSERT_EQUAL_UINT32(49U, kode_look_percent(INT32_MIN, INT32_MAX, -1));
+}

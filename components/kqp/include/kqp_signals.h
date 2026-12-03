@@ -7776,10 +7776,12 @@ typedef struct {
                                    *   callers' when nobody waits.                      */
 #define KODE_SCREEN_OP_SWITCH 16U /**< A switch at @c widget: @c text is its label, @c num[0] 1 for on. */
 #define KODE_SCREEN_OP_VALUE_SET 17U /**< Widget @c widget's value is @c num[0], as the app's side
-                                   *   checked it: a switch's 0 or 1, a slider's number
-                                   *   between its ends.                                */
+                                   *   checked it: a switch's 0 or 1, a slider's or a
+                                   *   progress bar's number between its ends.          */
 #define KODE_SCREEN_OP_SLIDER 18U /**< A slider at @c widget: @c num[0] its lowest value, @c num[1]
                                    *   its highest, @c num[2] its first, between them.  */
+#define KODE_SCREEN_OP_PROGRESS 19U /**< A progress bar at @c widget: @c num[0] its lowest value, @c num[1]
+                                   *   its highest, @c num[2] its first, the lowest.     */
 
 /** @brief Which property a KODE_SCREEN_OP_NODE changes. */
 #define KODE_NODE_PROP_VISIBLE 1U /**< @c num[1] is 1 to show the node, 0 to hide it.  */

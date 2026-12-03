@@ -69,6 +69,13 @@ _Static_assert(KODE_LOOK_BODY_H >= KODE_CANVAS_BODY_H_TITLE, "a canvas fits the 
 #define WIDGET_IMAGE  4U  /**< An image.       */
 #define WIDGET_SWITCH 5U  /**< A switch.       */
 #define WIDGET_SLIDER 6U  /**< A slider.       */
+#define WIDGET_PROGRESS 7U  /**< A progress bar. */
+
+/** @brief A progress bar's unit. */
+#define PROGRESS_UNIT "%"
+
+/** @brief Bytes of a progress bar's per cent in words: "100 %" and the NUL, with room. */
+#define PROGRESS_WORDS_BYTES 8U
 
 /** @brief Bytes of a slider's number in words: an int32_t's sign and digits, and the NUL. */
 #define SLIDER_NUMBER_BYTES 12U
@@ -164,8 +171,8 @@ typedef struct {
     int32_t   size_w[KODE_WIDGETS_MAX];                       /**< A placed widget's width; 0 for the room its content needs. */
     int32_t   size_h[KODE_WIDGETS_MAX];                       /**< A placed widget's height; 0 likewise.      */
     int32_t   value[KODE_WIDGETS_MAX];                        /**< A switch's 0 or 1, a slider's number; 0 for a widget with no value. */
-    int32_t   lo[KODE_WIDGETS_MAX];                           /**< A slider's lowest value.     */
-    int32_t   hi[KODE_WIDGETS_MAX];                           /**< A slider's highest value.    */
+    int32_t   lo[KODE_WIDGETS_MAX];                           /**< A slider's or a progress bar's lowest value.  */
+    int32_t   hi[KODE_WIDGETS_MAX];                           /**< A slider's or a progress bar's highest value. */
     press_t   press[KODE_WIDGETS_MAX];                     /**< Each button's press.         */
     kode_canvasbuf_t *buf[KODE_WIDGETS_MAX];                  /**< A canvas's or an image's pixels, from its request until its screen is left. */
     kode_look_mode_t  mode;                                  /**< How big the widgets on the glass are drawn. */
@@ -460,6 +467,38 @@ static void slider_say(screen_t *s, uint32_t i)
     }
     else if ( NULL != num )
     {
+        lv_label_set_text(num, words);
+    }
+    else
+    {
+        /* no number to say */
+    }
+}
+
+/**
+ * @brief Make progress bar @p i say how far it is, in per cent, and fill its bar to there.
+ * @param s The screen; the progress bar is on the glass.
+ * @param i The progress bar's place.
+ */
+static void progress_say(screen_t *s, uint32_t i)
+{
+    lv_obj_t *const bar = lv_obj_find_by_name(s->widget[i], "bar");
+    lv_obj_t *const num = lv_obj_find_by_name(s->widget[i], "number");
+    const uint32_t  pct = kode_look_percent(s->lo[i], s->hi[i], s->value[i]);
+    char            words[PROGRESS_WORDS_BYTES];
+
+    if ( NULL != bar )
+    {
+        lv_bar_set_value(bar, (int32_t)pct, LV_ANIM_OFF);
+    }
+    if ( (NULL != num) && (NULL != s->unit_obj[i]) )
+    {
+        (void)snprintf(words, sizeof(words), "%" PRIu32, pct);
+        value_say(num, s->unit_obj[i], s->mode, words, PROGRESS_UNIT);
+    }
+    else if ( NULL != num )
+    {
+        (void)snprintf(words, sizeof(words), "%" PRIu32 " %s", pct, PROGRESS_UNIT);
         lv_label_set_text(num, words);
     }
     else
@@ -873,6 +912,70 @@ static void switch_create(screen_t *s, uint32_t i)
 }
 
 /**
+ * @brief Put a progress bar on the glass as its mode draws it: its per cent
+ *        over a bar as wide as the body, or a row with the bar along its foot.
+ *        It takes no touch.
+ * @param s The screen; s->body exists.
+ * @param i The progress bar's place.
+ */
+static void progress_create(screen_t *s, uint32_t i)
+{
+    const look_t *const  l = look();
+    kode_look_progress_t w;
+    lv_obj_t            *num = NULL;
+
+    kode_look_progress(s->mode, &w);
+
+    lv_obj_t *const box = kui_flex_create(s->body, LV_FLEX_FLOW_COLUMN, w.gap, 0U, LV_FLEX_ALIGN_START,
+                                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    lv_obj_set_width(box, lv_pct(100));
+    lv_obj_set_scrollable(box, false);
+    if ( w.row )
+    {
+        lv_obj_add_style(box, &l->row, LV_PART_MAIN);
+        lv_obj_set_style_pad_top(box, w.top, LV_PART_MAIN);
+        lv_obj_set_style_pad_bottom(box, w.foot, LV_PART_MAIN);
+        lv_obj_set_height(box, w.h);
+    }
+    if ( KODE_LOOK_ONE == s->mode )
+    {
+        /* The per cent in the biggest face that fits, as a value alone. */
+        num = value_create(box, false, &s->unit_obj[i]);
+    }
+    else
+    {
+        num = lv_label_create(box);
+        if ( w.row )
+        {
+            lv_obj_set_style_text_font(num, &kui_font_name, LV_PART_MAIN);
+            lv_obj_set_width(num, lv_pct(100));
+        }
+        else
+        {
+            lv_obj_add_style(num, &l->few, LV_PART_MAIN);
+        }
+        lv_obj_set_style_text_color(num, LOOK_ACCENT, LV_PART_MAIN);
+    }
+    lv_obj_set_name(num, "number");
+
+    lv_obj_t *const bar = lv_bar_create(box);
+
+    lv_obj_remove_style_all(bar);
+    lv_obj_set_name(bar, "bar");
+    lv_obj_set_size(bar, lv_pct(100), w.bar);
+    lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(bar, KUI_COLOR_REST, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(bar, KUI_COLOR_LEVEL, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_bar_set_range(bar, 0, KODE_LOOK_PERCENT_FULL);
+    lv_obj_set_clickable(bar, false);
+    s->widget[i] = box;
+}
+
+/**
  * @brief Put a slider on the glass as its mode draws it: alone or among few,
  *        its number over a level as wide as the body; else a row with the
  *        number at its left and the level filling the rest.
@@ -1161,6 +1264,10 @@ static void widget_say_in(screen_t *s, uint32_t i)
     {
         slider_say(s, i);
     }
+    else if ( (uint8_t)WIDGET_PROGRESS == s->kind[i] )
+    {
+        progress_say(s, i);
+    }
     else
     {
         /* a button keeps its label, a canvas its pixels */
@@ -1211,7 +1318,8 @@ static void widget_stand(const screen_t *s, uint32_t i)
         {
             lv_obj_set_size(top, s->size_w[i], s->size_h[i]);
         }
-        else if ( ((uint8_t)WIDGET_SWITCH == s->kind[i]) || ((uint8_t)WIDGET_SLIDER == s->kind[i]) )
+        else if ( ((uint8_t)WIDGET_SWITCH == s->kind[i]) || ((uint8_t)WIDGET_SLIDER == s->kind[i])
+                  || ((uint8_t)WIDGET_PROGRESS == s->kind[i]) )
         {
             /* a row holds its label or number at the left and its control at the right */
             lv_obj_set_width(top, (int32_t)KODE_CANVAS_BODY_W);
@@ -1261,6 +1369,10 @@ static void widget_create(screen_t *s, uint32_t i)
     else if ( (uint8_t)WIDGET_SLIDER == s->kind[i] )
     {
         slider_create(s, i);
+    }
+    else if ( (uint8_t)WIDGET_PROGRESS == s->kind[i] )
+    {
+        progress_create(s, i);
     }
     else if ( ((uint8_t)WIDGET_CANVAS == s->kind[i]) || ((uint8_t)WIDGET_IMAGE == s->kind[i]) )
     {
@@ -1602,7 +1714,7 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
         {
             s->value[i] = 1;
         }
-        else if ( (uint8_t)WIDGET_SLIDER == kind )
+        else if ( ((uint8_t)WIDGET_SLIDER == kind) || ((uint8_t)WIDGET_PROGRESS == kind) )
         {
             /* The app's side held the value between the ends. */
             s->lo[i]    = r->num[0];
@@ -2320,8 +2432,8 @@ static void node_request(screen_t *s, KodeScreenReqEvt const *r)
 /**
  * @brief Apply a KODE_SCREEN_OP_VALUE_SET: give a widget with a value the one the app set.
  *
- * A switch takes 1 for any number but 0; a slider the number, which the app's
- * side held between its ends. Nothing is sent: the app knows what it set.
+ * A switch takes 1 for any number but 0; a slider and a progress bar the
+ * number, which the app's side held between its ends. Nothing is sent: the app knows what it set.
  *
  * @param s The kept screen.
  * @param r The request: the widget's place in widget, the value in num[0].
@@ -2331,7 +2443,8 @@ static void value_request(screen_t *s, KodeScreenReqEvt const *r)
     const uint32_t i = r->widget;
 
     if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE))
-         && (((uint8_t)WIDGET_SWITCH == s->kind[i]) || ((uint8_t)WIDGET_SLIDER == s->kind[i])) )
+         && (((uint8_t)WIDGET_SWITCH == s->kind[i]) || ((uint8_t)WIDGET_SLIDER == s->kind[i])
+             || ((uint8_t)WIDGET_PROGRESS == s->kind[i])) )
     {
         s->value[i] = r->num[0];
         if ( ((uint8_t)WIDGET_SWITCH == s->kind[i]) && (0 != r->num[0]) )
@@ -2392,6 +2505,10 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
                 widget_keep(s, r, (uint8_t)WIDGET_SLIDER);
                 break;
             }
+            case KODE_SCREEN_OP_PROGRESS: {
+                widget_keep(s, r, (uint8_t)WIDGET_PROGRESS);
+                break;
+            }
             case KODE_SCREEN_OP_VALUE_SET: {
                 value_request(s, r);
                 break;
@@ -2425,7 +2542,8 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
             case KODE_SCREEN_OP_COLOR: {
                 if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE))
                     && ((uint8_t)WIDGET_CANVAS != s->kind[i]) && ((uint8_t)WIDGET_IMAGE != s->kind[i])
-                    && ((uint8_t)WIDGET_SWITCH != s->kind[i]) && ((uint8_t)WIDGET_SLIDER != s->kind[i]) )
+                    && ((uint8_t)WIDGET_SWITCH != s->kind[i]) && ((uint8_t)WIDGET_SLIDER != s->kind[i])
+                    && ((uint8_t)WIDGET_PROGRESS != s->kind[i]) )
                 {
                     s->color[i] = (uint32_t)r->num[0] & KODE_TEXT_RGB_MASK;
                     if ( (NULL != s->body) && widget_live(s, i) )

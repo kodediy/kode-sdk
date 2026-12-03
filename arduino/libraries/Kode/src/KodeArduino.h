@@ -244,7 +244,7 @@ public:
 
     /**
      * @brief kode_widget_set_value(): Set a widget's value: a switch's on (any number but 0) or off (0); a
-     *                                 slider's number, held between its ends.
+     *                                 slider's or a progress bar's number, held between its ends.
      *
      * The screen shows it as widget.setText() changes go, waiting for the
      * frame when the app waits for frames. It sends no signal.
@@ -259,7 +259,7 @@ public:
     }
 
     /**
-     * @brief kode_widget_get_value(): A widget's value: a switch's 1 for on and 0 for off; a slider's number.
+     * @brief kode_widget_get_value(): A widget's value: a switch's 1 for on and 0 for off; a slider's or a progress bar's number.
      *
      * It is the last of the app's widget.setValue() and a finger's change,
      * whichever came last to the app.
@@ -2973,6 +2973,26 @@ public:
     KodeWidget addSlider(int32_t min, int32_t max, int32_t value) const
     {
         return KodeWidget(kode_screen_add_slider(min, max, value));
+    }
+
+    /**
+     * @brief kode_screen_add_progress(): Add a progress bar: how far a value is between two ends, in per cent over a bar.
+     *
+     * Alone on its screen the per cent stands big over the bar; with one or two
+     * other widgets both are smaller; among more, and on a screen with a canvas or
+     * an image, it is a row with the bar along its foot. It starts at @p min;
+     * widget.setValue() moves it. A finger does nothing to it and it sends no
+     * signal. It keeps the kit's colours and has no text of its own.
+     *
+     * @param min The lowest value: 0 %.
+     * @param max The highest: 100 %; more than @p min.
+     * @return The widget; 0 with Kode.error() saying why ("min must be less than
+     *         max"), also when the screen already holds KODE_WIDGETS_MAX.
+     *         A KodeWidget here, which tests false for 0.
+     */
+    KodeWidget addProgress(int32_t min, int32_t max) const
+    {
+        return KodeWidget(kode_screen_add_progress(min, max));
     }
 
     /**

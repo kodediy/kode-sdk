@@ -4785,3 +4785,71 @@ TEST_CASE("a slider refuses ends that hold no range, and has no text or colour",
     TEST_ASSERT_EQUAL_UINT32(before + 1U, atomic_load(&s_req_n));
     screen_drop(s);
 }
+
+/* ---- A progress bar ------------------------------------------------------------ */
+
+TEST_CASE("a progress bar starts at its lowest end and is held between its ends", "[kode_screen]")
+{
+    signals_case();
+    const kode_screen_t s  = kode_screen_make("S");
+    const kode_widget_t pb = kode_screen_add_progress(10, 20);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, pb);
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_PROGRESS, s_last.op);
+    TEST_ASSERT_EQUAL_INT32(10, s_last.num[0]);
+    TEST_ASSERT_EQUAL_INT32(20, s_last.num[1]);
+    TEST_ASSERT_EQUAL_INT32(10, s_last.num[2]);
+    TEST_ASSERT_EQUAL_INT32(10, kode_widget_get_value(pb));
+
+    TEST_ASSERT_TRUE(kode_screen_show(s));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_node_connect(pb, KODE_EVENT_NODE_CHANGED, &sig_a));
+    TEST_ASSERT_TRUE(kode_node_connect(pb, KODE_EVENT_NODE_PRESSED, &sig_b));
+    sig_settle();
+    atomic_store(&s_sig_n, 0U);
+
+    TEST_ASSERT_TRUE(kode_widget_set_value(pb, -5));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_VALUE_SET, s_last.op);
+    TEST_ASSERT_EQUAL_INT32(10, s_last.num[0]);
+    TEST_ASSERT_EQUAL_INT32(10, kode_widget_get_value(pb));
+    TEST_ASSERT_TRUE(kode_widget_set_value(pb, 99));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_INT32(20, s_last.num[0]);
+    TEST_ASSERT_EQUAL_INT32(20, kode_widget_get_value(pb));
+
+    /* A touch on it sends nothing: it is shown, not used. */
+    click(0U);
+    drag(0U, 15);
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(0U, atomic_load(&s_sig_n));
+    TEST_ASSERT_EQUAL_INT32(20, kode_widget_get_value(pb));
+
+    TEST_ASSERT_TRUE(kode_screen_new("Base"));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(s);
+}
+
+TEST_CASE("a progress bar refuses ends that hold no range, and has no text or colour", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_progress(3, 3));
+    TEST_ASSERT_EQUAL_STRING("min must be less than max", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+
+    const kode_widget_t pb = kode_screen_add_progress(0, 100);
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_FALSE(kode_widget_set_text(pb, "%s", "x"));
+    TEST_ASSERT_EQUAL_STRING("a progress bar has no text", kode_error());
+    TEST_ASSERT_FALSE(kode_widget_set_color(pb, KODE_RED));
+    TEST_ASSERT_EQUAL_STRING("a progress bar has no colour of its own", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before + 1U, atomic_load(&s_req_n));
+    screen_drop(s);
+}

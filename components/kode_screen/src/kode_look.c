@@ -609,3 +609,42 @@ bool kode_look_value_take(int32_t *shown, int32_t now)
     }
     return moved;
 }
+
+void kode_look_progress(kode_look_mode_t mode, kode_look_progress_t *out)
+{
+    out->top  = 0;
+    out->foot = 0;
+    out->row  = false;
+    if ( KODE_LOOK_ONE == mode )
+    {
+        out->number_h = KODE_LOOK_SLIDER_ONE_NUMBER;
+        out->gap      = KODE_LOOK_SLIDER_ONE_GAP;
+        out->bar      = KODE_LOOK_PROGRESS_ONE_BAR;
+    }
+    else if ( KODE_LOOK_FEW == mode )
+    {
+        out->number_h = KODE_LOOK_SLIDER_FEW_NUMBER;
+        out->gap      = KODE_LOOK_SLIDER_FEW_GAP;
+        out->bar      = KODE_LOOK_PROGRESS_FEW_BAR;
+    }
+    else
+    {
+        /* rows, a screen with a canvas or an image, and a placed progress bar */
+        out->number_h = KODE_LOOK_PROGRESS_ROW_LINE;
+        out->gap      = KODE_LOOK_PROGRESS_ROW_GAP;
+        out->bar      = KODE_LOOK_PROGRESS_ROW_BAR;
+        out->top      = KODE_LOOK_PROGRESS_ROW_TOP;
+        out->foot     = KODE_LOOK_PROGRESS_ROW_FOOT;
+        out->row      = true;
+    }
+    out->h = out->top + out->number_h + out->gap + out->bar + out->foot;
+}
+
+uint32_t kode_look_percent(int32_t min, int32_t max, int32_t v)
+{
+    /* In 64 bits: the whole range of an int32_t, times a hundred, still fits. */
+    const int64_t along = (int64_t)v - (int64_t)min;
+    const int64_t range = (int64_t)max - (int64_t)min;
+
+    return (uint32_t)((along * (int64_t)KODE_LOOK_PERCENT_FULL) / range);
+}

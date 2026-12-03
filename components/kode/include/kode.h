@@ -3329,13 +3329,29 @@ kode_widget_t kode_screen_add_switch(const char *label, bool on);
 kode_widget_t kode_screen_add_slider(int32_t min, int32_t max, int32_t value);
 
 /**
+ * @brief Add a progress bar: how far a value is between two ends, in per cent over a bar.
+ *
+ * Alone on its screen the per cent stands big over the bar; with one or two
+ * other widgets both are smaller; among more, and on a screen with a canvas or
+ * an image, it is a row with the bar along its foot. It starts at @p min;
+ * kode_widget_set_value() moves it. A finger does nothing to it and it sends no
+ * signal. It keeps the kit's colours and has no text of its own.
+ *
+ * @param min The lowest value: 0 %.
+ * @param max The highest: 100 %; more than @p min.
+ * @return The widget; 0 with kode_error() saying why ("min must be less than
+ *         max"), also when the screen already holds KODE_WIDGETS_MAX.
+ */
+kode_widget_t kode_screen_add_progress(int32_t min, int32_t max);
+
+/**
  * @brief Set a widget's value: a switch's on (any number but 0) or off (0); a
- *        slider's number, held between its ends.
+ *        slider's or a progress bar's number, held between its ends.
  *
  * The screen shows it as kode_widget_set_text() changes go, waiting for the
  * frame when the app waits for frames. It sends no signal.
  *
- * @param w     A switch or a slider of a kept screen.
+ * @param w     A switch, a slider or a progress bar of a kept screen.
  * @param value The value.
  * @return true when the change is on its way; false with kode_error() saying
  *         why ("no such widget", or "this widget has no value").
@@ -3343,12 +3359,12 @@ kode_widget_t kode_screen_add_slider(int32_t min, int32_t max, int32_t value);
 bool kode_widget_set_value(kode_widget_t w, int32_t value);
 
 /**
- * @brief A widget's value: a switch's 1 for on and 0 for off; a slider's number.
+ * @brief A widget's value: a switch's 1 for on and 0 for off; a slider's or a progress bar's number.
  *
  * It is the last of the app's kode_widget_set_value() and a finger's change,
  * whichever came last to the app.
  *
- * @param w A switch or a slider of a kept screen.
+ * @param w A switch, a slider or a progress bar of a kept screen.
  * @return The value; 0 with kode_error() saying why ("no such widget", or
  *         "this widget has no value").
  */

@@ -56,6 +56,7 @@
 #define kode_widget_get_value          kode_widget_get_value_os
 #define kode_widget_value_changed      kode_widget_value_changed_os
 #define kode_screen_add_slider         kode_screen_add_slider_os
+#define kode_screen_add_progress       kode_screen_add_progress_os
 #include "kode_standard_ao.c"
 #include "kode_widget.c"
 
@@ -127,5 +128,7 @@ TEST_CASE("the kodeOS image refuses the screen", "[kode_screen]")
     TEST_ASSERT_EQUAL_INT32(0, kode_widget_get_value_os(1U));
     TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
     TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_slider_os(0, 10, 5));
+    TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_progress_os(0, 10));
     TEST_ASSERT_EQUAL_STRING("the standard layer is for apps, not kodeOS", kode_error());
 }

@@ -43,6 +43,7 @@ _Static_assert(KODE_BUTTON_LABEL_MAX <= KODE_SCREEN_TEXT_MAX,
 #define KIND_GONE   5U  /**< Removed: the place stays, no handle names it. */
 #define KIND_SWITCH 6U  /**< A switch.          */
 #define KIND_SLIDER 7U  /**< A slider.          */
+#define KIND_PROGRESS 8U  /**< A progress bar.  */
 
 /** @brief An answer: the ticket over one bit, set when the text was drawn or the frame came, clear when the text was dropped. */
 #define WAIT_ANSWER_BITS 1U
@@ -85,8 +86,8 @@ typedef struct {
     float    x[KODE_WIDGETS_MAX];                           /**< A placed widget's left edge, glass pixels. */
     float    y[KODE_WIDGETS_MAX];                           /**< A placed widget's top edge, glass pixels. */
     int32_t  value[KODE_WIDGETS_MAX];                       /**< A switch's 0 or 1, a slider's number; guarded by s_conn_lock as well. */
-    int32_t  lo[KODE_WIDGETS_MAX];                          /**< A slider's lowest value.        */
-    int32_t  hi[KODE_WIDGETS_MAX];                          /**< A slider's highest value.       */
+    int32_t  lo[KODE_WIDGETS_MAX];                          /**< A slider's or a progress bar's lowest value.  */
+    int32_t  hi[KODE_WIDGETS_MAX];                          /**< A slider's or a progress bar's highest value. */
     kode_listener_t conn[NODE_PLACES][SIGNALS];             /**< Each node's listener per signal, by place; NULL for none. */
 } kept_t;
 
@@ -1014,7 +1015,7 @@ static kode_widget_t screen_widget_put(uint8_t kind, const send_t *add, int32_t 
         atomic_store(&s_taps[slot][place], (uint_least32_t)(k->gen << TAP_GEN_SHIFT));
         if ( screen_send(&s) )
         {
-            /* A slider's ends travel in its request's first two numbers. */
+            /* A slider's or a progress bar's ends travel in its request's first two numbers. */
             k->lo[place] = add->num[0];
             k->hi[place] = add->num[1];
             widget       = screen_widget_keep(k, slot, kind, text, value);
@@ -1138,6 +1139,25 @@ kode_widget_t kode_screen_add_slider(int32_t min, int32_t max, int32_t value)
         const send_t  add = { KODE_SCREEN_OP_SLIDER, 0U, 0U, { min, max, v, 0 }, "", NULL, NULL };
 
         widget = screen_widget_put((uint8_t)KIND_SLIDER, &add, v);
+    }
+    return widget;
+}
+
+kode_widget_t kode_screen_add_progress(int32_t min, int32_t max)
+{
+    kode_widget_t widget = 0U;
+    bool          ok     = screen_enter("kode_screen_add_progress");
+
+    if ( ok && (min >= max) )
+    {
+        kode_err_set("min must be less than max");
+        ok = false;
+    }
+    if ( ok )
+    {
+        const send_t add = { KODE_SCREEN_OP_PROGRESS, 0U, 0U, { min, max, min, 0 }, "", NULL, NULL };
+
+        widget = screen_widget_put((uint8_t)KIND_PROGRESS, &add, min);
     }
     return widget;
 }
@@ -1753,6 +1773,11 @@ static bool widget_set(kode_widget_t p, const char *text)
         kode_err_set("a slider has no text");
         ok = false;
     }
+    else if ( (uint8_t)KIND_PROGRESS == k->kind[place - 1U] )
+    {
+        kode_err_set("a progress bar has no text");
+        ok = false;
+    }
     else if ( (uint8_t)KIND_CANVAS == k->kind[place - 1U] )
     {
         kode_err_set("a canvas has no text");
@@ -1858,6 +1883,11 @@ bool kode_widget_set_color(kode_widget_t p, kode_color_t color)
             kode_err_set("a slider has no colour of its own");
             ok = false;
         }
+        else if ( (uint8_t)KIND_PROGRESS == k->kind[place - 1U] )
+        {
+            kode_err_set("a progress bar has no colour of its own");
+            ok = false;
+        }
         else
         {
             send_t s = { KODE_SCREEN_OP_COLOR, slot, place - 1U,
@@ -1951,11 +1981,11 @@ void kode_widget_value_changed(uint32_t slot, uint32_t gen, uint32_t place, int3
 /**
  * @brief Whether a widget has a value; the caller holds s_screen_lock.
  * @param kind KIND_* of the widget.
- * @return true for a switch and a slider.
+ * @return true for a switch, a slider and a progress bar.
  */
 static bool kind_valued(uint8_t kind)
 {
-    return ((uint8_t)KIND_SWITCH == kind) || ((uint8_t)KIND_SLIDER == kind);
+    return ((uint8_t)KIND_SWITCH == kind) || ((uint8_t)KIND_SLIDER == kind) || ((uint8_t)KIND_PROGRESS == kind);
 }
 
 /**
@@ -1963,7 +1993,7 @@ static bool kind_valued(uint8_t kind)
  * @param k     The widget's screen.
  * @param i     The widget's place, from 0; one with a value.
  * @param value What the app asked for.
- * @return A switch's 1 for any value but 0; a slider's value held between its ends.
+ * @return A switch's 1 for any value but 0; a slider's or a progress bar's value held between its ends.
  */
 static int32_t value_shown(const kept_t *k, uint32_t i, int32_t value)
 {
@@ -1973,7 +2003,7 @@ static int32_t value_shown(const kept_t *k, uint32_t i, int32_t value)
     {
         v = 1;
     }
-    else if ( (uint8_t)KIND_SLIDER == k->kind[i] )
+    else if ( ((uint8_t)KIND_SLIDER == k->kind[i]) || ((uint8_t)KIND_PROGRESS == k->kind[i]) )
     {
         v = kode_look_value_clamp(k->lo[i], k->hi[i], value);
     }

@@ -269,6 +269,51 @@ int32_t kode_look_value_clamp(int32_t min, int32_t max, int32_t v);
  */
 bool kode_look_value_take(int32_t *shown, int32_t now);
 
+/* ---- A progress bar, px ---- */
+
+#define KODE_LOOK_PROGRESS_ONE_BAR   16  /**< Alone: the bar, under the number as a slider's level is.   */
+#define KODE_LOOK_PROGRESS_FEW_BAR   12  /**< Among two or three: the bar.                              */
+#define KODE_LOOK_PROGRESS_ROW_H     64  /**< In a row: the row.                                         */
+#define KODE_LOOK_PROGRESS_ROW_TOP   9   /**< In a row: over the number.                                 */
+#define KODE_LOOK_PROGRESS_ROW_LINE  34  /**< In a row: the number's line, the name face's.              */
+#define KODE_LOOK_PROGRESS_ROW_GAP   3   /**< In a row: between the number and the bar, at the row's y + 46. */
+#define KODE_LOOK_PROGRESS_ROW_BAR   8   /**< In a row: the bar.                                         */
+#define KODE_LOOK_PROGRESS_ROW_FOOT  10  /**< In a row: under the bar.                                   */
+
+/** @brief The whole of a per cent. */
+#define KODE_LOOK_PERCENT_FULL 100
+
+/** @brief How a progress bar is drawn in a mode: its per cent over a bar with no knob. */
+typedef struct {
+    int32_t h;         /**< The widget's height.                                     */
+    int32_t number_h;  /**< The number's line.                                       */
+    int32_t gap;       /**< Between the number and the bar.                          */
+    int32_t bar;       /**< The bar's height; its corners are half of it.            */
+    int32_t top;       /**< In a row: over the number; 0 otherwise.                  */
+    int32_t foot;      /**< In a row: under the bar; 0 otherwise.                    */
+    bool    row;       /**< In a row's box.                                          */
+} kode_look_progress_t;
+
+/**
+ * @brief How a progress bar is drawn in a mode.
+ *
+ * Alone and among few the number stands over the bar as a slider's does. A
+ * screen with a canvas or an image, and a placed progress bar, draw it as a row.
+ *
+ * @param mode The screen's mode.
+ * @param out  Its room and its parts.
+ */
+void kode_look_progress(kode_look_mode_t mode, kode_look_progress_t *out);
+
+/**
+ * @brief How far a value is along its range, in whole per cent.
+ * @param min The lowest value; less than @p max.
+ * @param max The highest.
+ * @param v   The value, between them.
+ * @return 0 to KODE_LOOK_PERCENT_FULL, rounded down.
+ */
+uint32_t kode_look_percent(int32_t min, int32_t max, int32_t v);
+
 /** @brief Half the range of a time in microseconds cut to 32 bits: a difference past it is a time before, not after. */
 #define KODE_LOOK_TIME_HALF 0x80000000U
 

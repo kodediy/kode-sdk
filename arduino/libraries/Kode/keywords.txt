@@ -35,6 +35,7 @@ addImage	KEYWORD2
 addListener	KEYWORD2
 addMessageProfile	KEYWORD2
 addProfile	KEYWORD2
+addProgress	KEYWORD2
 addSlider	KEYWORD2
 addSwitch	KEYWORD2
 addText	KEYWORD2
