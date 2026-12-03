@@ -18,6 +18,7 @@
 #include "kapp_data.h"
 #include "kapp_desc.h"
 #include "kbsp_board.h"
+#include "kdrv_kfw.h"        /* KFW_FL_*: the lengths a files block's names are held to */
 #include "kdrv_c5.h"         /* KDRV_C5_PROJECT_NAME: the coprocessor's image is no app's */
 #include "kdrv_sd.h"
 #include "kdrv_slot.h"       /* kdrv_running_desc(): the running system's image is no app's */
@@ -44,15 +45,15 @@ Q_DEFINE_THIS_MODULE("storage_ao")
 #define STORAGE_CHUNK  (32U * 1024U)
 #define STORAGE_PSRAM_ALIGN  64U  /**< Alignment of every PSRAM block this AO takes. */
 
-/* The app data folder's two path lengths, spelled out so the compiler can see
- * that neither snprintf below can truncate. The folder is
- * "/storage/.kode/appsdata/" (24) plus a project name (31) plus the terminator;
- * a path under it adds a separator and at most an `icon` value
- * (KAPP_DATA_ICON_MAX). The worst case is one byte past KODE_PATH_MAX, and the
- * driver refuses such a path anyway. */
-#define APPDATA_FOLDER_MAX  56U
+/* An app folder's two path lengths, spelled out so the compiler can see that
+ * neither snprintf below can truncate. The longest folder is
+ * "/storage/.kode/appsfiles/" (25) plus a project name (31) plus the
+ * terminator, APPDATA_FOLDER_MAX (kaos.h); a path under it adds a separator
+ * and at most an `icon` value (KAPP_DATA_ICON_MAX). The worst case is two
+ * bytes past KODE_PATH_MAX, and the driver refuses such a path anyway. */
 #define APPDATA_TREE        "/.kode/appsdata" /**< Where the data folders lie under a medium's root. */
 #define APPDATA_PATH_MAX    (APPDATA_FOLDER_MAX + KAPP_DATA_ICON_MAX)
+#define APP_PROJECT_LEN     (KAPP_IDF_NAME_MAX - 1U) /**< The longest project name a folder takes. */
 
 #define APPDATA_KB          1024U   /**< Bytes in the kilobyte a log line counts in. */
 #define APPDATA_JSON_NAME   KAPP_DATA_JSON_NAME   /**< The folder's app.json. */
@@ -60,6 +61,30 @@ Q_DEFINE_THIS_MODULE("storage_ao")
 #define APPDATA_TMP_SUFFIX  ".tmp"   /**< What a put appends to a file's name while it writes it. */
 #define STORAGE_FS_ROOT     "/storage"  /**< The internal partition's volume, as a virtual path. */
 #define STORAGE_SD_ROOT     "/sdcard"   /**< The card's volume, as a virtual path. */
+
+/* kdrv_kfw.h holds a files block's names to lengths it counts from this
+ * layer's strings; each assert ties one of its numbers to the string it means. */
+/* The volume root it counts is the longer of the two. */
+_Static_assert(((sizeof(STORAGE_FS_ROOT) - 1U) == KFW_FL_ROOT_LEN)
+               && (sizeof(STORAGE_SD_ROOT) <= sizeof(STORAGE_FS_ROOT)),
+               "KFW_FL_ROOT_LEN is the longer volume root");
+/* The tree it counts is the files tree. */
+_Static_assert((sizeof(APPFILES_TREE) - 1U) == KFW_FL_TREE_LEN,
+               "KFW_FL_TREE_LEN is APPFILES_TREE");
+/* The longest folder it counts, separators included, is the one this AO makes. */
+_Static_assert(((sizeof(STORAGE_FS_ROOT APPFILES_TREE "/") - 1U)
+                + APP_PROJECT_LEN + 1U) == KFW_FL_FOLDER_LEN,
+               "KFW_FL_FOLDER_LEN is the longest files folder and its last separator");
+/* The folder buffer holds that folder, less its last separator, and its NUL. */
+_Static_assert(((sizeof(STORAGE_FS_ROOT APPFILES_TREE "/") - 1U)
+                + APP_PROJECT_LEN + 1U) == APPDATA_FOLDER_MAX,
+               "APPDATA_FOLDER_MAX holds the longest files folder");
+/* The suffix it counts is the one this AO writes under. */
+_Static_assert((sizeof(APPDATA_TMP_SUFFIX) - 1U) == KFW_FL_TMP_LEN,
+               "KFW_FL_TMP_LEN is APPDATA_TMP_SUFFIX");
+/* A path it allows is one the driver takes. */
+_Static_assert(KFW_FL_PATH_MAX <= KODE_PATH_MAX,
+               "KFW_FL_PATH_MAX does not exceed KODE_PATH_MAX");
 /** @brief Bytes of a file on the card read back at a time, when a put there is
  *         checked before the folder inside is taken away. */
 #define APPDATA_CHECK_CHUNK 4096U
@@ -1405,10 +1430,22 @@ kode_status_t appdata_put_request(const char *project, uint8_t *buf,
 /** @brief Each AppDataMedium's root, in the enum's order. */
 static const char *const APPDATA_ROOT[] = { "", STORAGE_FS_ROOT, STORAGE_SD_ROOT };
 
+/** @brief Each AppTree's tree under a root, in the enum's order. */
+static const char *const APP_TREE_DIR[] = { APPDATA_TREE, APPFILES_TREE };
+_Static_assert((sizeof(APP_TREE_DIR) / sizeof(APP_TREE_DIR[0]))
+               == (size_t)APP_TREE_COUNT, "one tree for each AppTree");
+
 bool appdata_folder_path(char *out, size_t cap, AppDataMedium m,
                          const char *project)
 {
-    if ( ('\0' == project[0]) || (strlen(project) > 31U) )
+    return app_folder_path(out, cap, m, APP_TREE_DATA, project);
+}
+
+bool app_folder_path(char *out, size_t cap, AppDataMedium m, AppTree tree,
+                     const char *project)
+{
+    if ( (APP_TREE_COUNT <= tree) || ('\0' == project[0])
+         || (strlen(project) > APP_PROJECT_LEN) )
     {
         return false;
     }
@@ -1422,8 +1459,8 @@ bool appdata_folder_path(char *out, size_t cap, AppDataMedium m,
             return false;   /* FAT cannot hold it, so no folder can exist */
         }
     }
-    return snprintf(out, cap, "%s" APPDATA_TREE "/%s", APPDATA_ROOT[m], project)
-           < (int)cap;
+    return snprintf(out, cap, "%s%s/%s", APPDATA_ROOT[m], APP_TREE_DIR[tree],
+                    project) < (int)cap;
 }
 
 void storage_read_request(void)
@@ -2271,9 +2308,11 @@ static bool appdata_read_file(const char *path, void *buf, size_t max,
 
 /* ---- Deleting one app's data folder ---------------------------------------
  * kdrv_storage has no recursive delete; this is a bounded one, two levels deep,
- * for the app data folder layout (https://docs.kode.diy/sdk/kdrv/apps).
+ * for the app folder layout (https://docs.kode.diy/sdk/kdrv/apps).
  * Names are collected first and deleted afterwards, never inside the walk:
  * FAT makes no promise about readdir() after the current entry is removed.
+ * A pass holds APPDATA_RM_MAX entries; a level is emptied by passes repeated
+ * while a pass is cut and removes something.
  */
 
 #define APPDATA_RM_MAX  8U   /**< Entries one pass collects; see `cut`. */
@@ -2283,6 +2322,7 @@ typedef struct {
     char    name[APPDATA_RM_MAX][KAPP_DATA_ICON_MAX];
     bool    is_dir[APPDATA_RM_MAX];
     uint8_t n;
+    uint8_t gone;  /**< Files the pass removed. */
     bool    cut;   /**< More entries than a pass holds, or a name too long. */
     bool    keep_pair; /**< Leave app.json and icon.k64 out of the pass. */
 } AppDataRmList;
@@ -2314,17 +2354,19 @@ static bool appdata_rm_entry(const char *name, bool is_dir, uint32_t size,
 }
 
 /**
- * @brief Empty one directory of its files.
+ * @brief One pass over a directory: remove the files it lists.
  *
  * @param dir   Absolute path of the directory to empty.
  * @param l     Scratch, filled by the walk; caller's, so the two levels
  *              below can share one.
- * @param[out] sub  The first subdirectory found, or "" - only the top level
- *              wants it. NULL when subdirectories are of no interest, which
- *              is the case one level down, where they are simply left.
+ * @param[in,out] sub  The one subdirectory, "" until a pass finds it - only
+ *              the top level wants it. NULL when subdirectories are of no
+ *              interest, which is the case one level down, where they are
+ *              simply left.
+ * @param sub_cap Size of @p sub.
  * @param keep_pair Leave app.json and icon.k64 where they are: what a put
  *              has just put in place.
- * @return true when everything the directory held is gone.
+ * @return true when everything the pass listed is gone and it was not cut.
  */
 static bool appdata_rm_files(const char *dir, AppDataRmList *l, char *sub,
                              size_t sub_cap, bool keep_pair)
@@ -2334,10 +2376,6 @@ static bool appdata_rm_files(const char *dir, AppDataRmList *l, char *sub,
 
     (void)memset(l, 0, sizeof(*l));
     l->keep_pair = keep_pair;
-    if ( NULL != sub )
-    {
-        sub[0] = '\0';
-    }
     if ( kdrv_storage_list_path(dir, &appdata_rm_entry, l) != KODE_OK )
     {
         return false;
@@ -2356,6 +2394,10 @@ static bool appdata_rm_files(const char *dir, AppDataRmList *l, char *sub,
             {
                 (void)snprintf(sub, sub_cap, "%s", l->name[i]);
             }
+            else if ( (NULL != sub) && (strcmp(sub, l->name[i]) == 0) )
+            {
+                /* The subdirectory an earlier pass found. */
+            }
             else
             {
                 all = false;   /* deeper than the format goes */
@@ -2368,16 +2410,48 @@ static bool appdata_rm_files(const char *dir, AppDataRmList *l, char *sub,
         }
         else
         {
-            /* Gone. */
+            ++l->gone;
         }
     }
     return all && !l->cut;
 }
 
 /**
- * @brief Delete one data folder, whatever medium it is on.
+ * @brief Empty one directory of its files, whatever their number: passes
+ *        repeat while a pass is cut and removes something.
  *
- * @param folder Absolute path of the folder: what appdata_folder_path() wrote.
+ * Each pass removes at least one file or is the last, so the passes end.
+ *
+ * @param dir   Absolute path of the directory to empty.
+ * @param l     Scratch for each pass.
+ * @param[out] sub  The one subdirectory found, or "": see appdata_rm_files().
+ *              NULL one level down.
+ * @param sub_cap Size of @p sub.
+ * @param keep_pair Leave app.json and icon.k64 where they are.
+ * @return true when everything the directory held is gone.
+ */
+static bool appdata_rm_level(const char *dir, AppDataRmList *l, char *sub,
+                             size_t sub_cap, bool keep_pair)
+{
+    bool all;
+    bool again;
+
+    if ( NULL != sub )
+    {
+        sub[0] = '\0';
+    }
+    do
+    {
+        all   = appdata_rm_files(dir, l, sub, sub_cap, keep_pair);
+        again = l->cut && (0U < l->gone);
+    } while ( again );
+    return all;
+}
+
+/**
+ * @brief Delete one app folder, of either tree, whatever medium it is on.
+ *
+ * @param folder Absolute path of the folder: what app_folder_path() wrote.
  * @return KODE_OK the folder is gone, KODE_ERROR there was none,
  *         KODE_IO_ERROR it is there and something in it would not go.
  */
@@ -2393,13 +2467,13 @@ static kode_status_t appdata_rm_tree(const char *folder)
         return KODE_ERROR;
     }
 
-    bool all = appdata_rm_files(folder, list, sub, sizeof(sub), false);
+    bool all = appdata_rm_level(folder, list, sub, sizeof(sub), false);
     if ( '\0' != sub[0] )
     {
         if ( snprintf(path, sizeof(path), "%s/%s", folder, sub)
             < (int)sizeof(path) )
         {
-            all = appdata_rm_files(path, list, NULL, 0U, false) && all;
+            all = appdata_rm_level(path, list, NULL, 0U, false) && all;
             all = (kdrv_storage_rmdir(path) == KODE_OK) && all;
         }
         else
@@ -3586,14 +3660,14 @@ static void appdata_put_sweep(const char *folder)
     AppDataRmList * const list = &l_appdata_list;
     char                  sub[KAPP_DATA_ICON_MAX];
     char                  path[APPDATA_PATH_MAX];
-    bool                  gone = appdata_rm_files(folder, list, sub,
+    bool                  gone = appdata_rm_level(folder, list, sub,
                                                   sizeof(sub), true);
 
     if ( '\0' != sub[0] )
     {
         if ( appdata_file_path(path, folder, sub) )
         {
-            gone = appdata_rm_files(path, list, NULL, 0U, false) && gone;
+            gone = appdata_rm_level(path, list, NULL, 0U, false) && gone;
             gone = (kdrv_storage_rmdir(path) == KODE_OK) && gone;
         }
         else

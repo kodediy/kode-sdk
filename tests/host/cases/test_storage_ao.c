@@ -2169,6 +2169,84 @@ TEST_CASE("appdata_rm answers with the project it was asked about",
     TEST_ASSERT_EQUAL_STRING("scope", ((const AppDataRmRspEvt *)ev)->project);
 }
 
+/* An app's files lie in a tree of their own beside the data folders, one
+ * folder a project, on each medium's root. */
+TEST_CASE("the files folder of a project is under .kode/appsfiles on each medium",
+          "[storage_ao][appdata]")
+{
+    char out[APPDATA_FOLDER_MAX];
+
+    TEST_ASSERT_TRUE(app_folder_path(out, sizeof(out), APPDATA_MEDIUM_FS,
+                                     APP_TREE_FILES, "scope"));
+    TEST_ASSERT_EQUAL_STRING("/storage" APPFILES_TREE "/scope", out);
+    TEST_ASSERT_TRUE(app_folder_path(out, sizeof(out), APPDATA_MEDIUM_SD,
+                                     APP_TREE_FILES, "scope"));
+    TEST_ASSERT_EQUAL_STRING("/sdcard/.kode/appsfiles/scope", out);
+    TEST_ASSERT_TRUE(app_folder_path(out, sizeof(out), APPDATA_MEDIUM_FS,
+                                     APP_TREE_DATA, "scope"));
+    TEST_ASSERT_EQUAL_STRING("/storage/.kode/appsdata/scope", out);
+    TEST_ASSERT_FALSE(app_folder_path(out, sizeof(out), APPDATA_MEDIUM_FS,
+                                      APP_TREE_FILES, "bad/name"));
+}
+
+/* The files tree is one letter longer than the data tree, and the buffer
+ * every caller sizes by holds its longest folder to the last byte. */
+TEST_CASE("the longest project name fits the folder buffer",
+          "[storage_ao][appdata]")
+{
+    static const char longest[] = "abcdefghijklmnopqrstuvwxyz01234";   /* 31 */
+    char out[APPDATA_FOLDER_MAX];
+
+    TEST_ASSERT_TRUE(app_folder_path(out, sizeof(out), APPDATA_MEDIUM_FS,
+                                     APP_TREE_FILES, longest));
+    TEST_ASSERT_EQUAL_size_t(APPDATA_FOLDER_MAX - 1U, strlen(out));
+    TEST_ASSERT_FALSE(app_folder_path(out, sizeof(out) - 1U, APPDATA_MEDIUM_FS,
+                                      APP_TREE_FILES, longest));
+    TEST_ASSERT_TRUE(appdata_folder_path(out, sizeof(out), APPDATA_MEDIUM_FS,
+                                         longest));
+}
+
+/* A pass of the delete holds eight entries; a folder holds what its app put
+ * there, so the passes repeat until one is not cut. */
+TEST_CASE("a folder of 64 files and one subfolder of 10 is removed whole and answers KODE_OK",
+          "[storage_ao][appdata]")
+{
+    char name[64];
+
+    storage_fresh();
+    for ( unsigned i = 0U; 64U > i; ++i )
+    {
+        (void)snprintf(name, sizeof(name), ".kode/appsdata/scope/f%02u.bin", i);
+        fake_media_put_fs_path(name, "x", 1U);
+    }
+    for ( unsigned i = 0U; 10U > i; ++i )
+    {
+        (void)snprintf(name, sizeof(name), ".kode/appsdata/scope/sub/g%02u.bin", i);
+        fake_media_put_fs_path(name, "y", 1U);
+    }
+
+    ask_appdata_rm("scope");
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_rm_status());
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(),
+                                             ".kode/appsdata/scope"));
+}
+
+/* Any number of entries, still one subfolder deep: a second level is not the
+ * format's, and the delete says the folder stayed. */
+TEST_CASE("a folder two subfolders deep is still refused as before",
+          "[storage_ao][appdata]")
+{
+    storage_fresh();
+    fake_media_put_fs_path(".kode/appsdata/scope/a/b/deep.bin", "x", 1U);
+
+    ask_appdata_rm("scope");
+
+    TEST_ASSERT_EQUAL_INT(KODE_IO_ERROR, take_rm_status());
+    TEST_ASSERT_TRUE(fake_media_file_exists(fake_media_fs_dir(),
+                                            ".kode/appsdata/scope/a/b/deep.bin"));
+}
+
 /* ---- Taking every file of one app ------------------------------------------- */
 
 /* An erase leaves nothing of the app on either medium: the images at a

@@ -4451,11 +4451,45 @@ typedef struct {
     uint32_t crc;          /**< khal_crc32() over [offset, offset + size), taken before the eviction. */
 } appmgr_undo_rec_t;
 
+/* ---- An app's two folders --------------------------------------------------
+ * Each medium keeps two trees of per-app folders, one folder a project: the
+ * data folder (app.json and its icon) and the files folder (what the app's
+ * package carries for it).
+ */
+#define APPFILES_TREE       "/.kode/appsfiles" /**< Where the files folders lie under a medium's root. */
+/** @brief Bytes of the longest folder path, NUL included:
+ *         "/storage" APPFILES_TREE "/" (25) and a project of 31. */
+#define APPDATA_FOLDER_MAX  57U
+
+/** @brief Which of an app's two folders. */
+typedef enum {
+    APP_TREE_DATA = 0,   /**< The data folder: app.json and its icon.   */
+    APP_TREE_FILES,      /**< The files folder: what the package carries. */
+    APP_TREE_COUNT
+} AppTree;
+
 /**
- * @brief The folder's path on @p m, or false when the name cannot be a folder.
+ * @brief The path of @p project's folder in @p tree on @p m, or false when
+ *        the name cannot be a folder.
  *
  * @param out     Where the path goes.
- * @param cap     Size of @p out; 56 bytes hold the longest folder there is.
+ * @param cap     Size of @p out; APPDATA_FOLDER_MAX (57) bytes hold the
+ *                longest folder there is.
+ * @param m       Which medium's trees.
+ * @param tree    Which of the two folders.
+ * @param project The app's project name.
+ * @return true when @p out holds a path worth asking about.
+ */
+bool app_folder_path(char *out, size_t cap, AppDataMedium m, AppTree tree,
+                     const char *project);
+
+/**
+ * @brief The data folder's path on @p m, or false when the name cannot be a
+ *        folder: app_folder_path() for APP_TREE_DATA.
+ *
+ * @param out     Where the path goes.
+ * @param cap     Size of @p out; APPDATA_FOLDER_MAX (57) bytes hold the
+ *                longest folder there is.
  * @param m       Which medium's tree.
  * @param project The app's project name.
  * @return true when @p out holds a path worth asking about.
