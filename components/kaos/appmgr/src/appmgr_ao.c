@@ -208,6 +208,12 @@ _Static_assert((KAPPS_MAX_ENTRIES + 1U) <= UINT8_MAX,
 _Static_assert(UINT8_MAX > APPMGR_FILES_PLAN_TRIES,
                "the busy answers of the question about the files are counted in a byte");
 
+/* The files themselves are written once the image is in and verified, before
+ * the directory is committed (AppMgr_putting). */
+#define APPMGR_FILES_PUT_TICKS   KQP_TICKS_PER_MS(KODE_APPFILES_PUT_MS) /**< The longest the put's answer is waited for, in ticks. */
+#define APPMGR_PUT_PHRASE_MAX    128U   /**< Bytes of the log's phrase for a put that ended the install. */
+#define APPMGR_GATE_HEAD_LEN     ((uint32_t)KAPP_DESC_OFF) /**< Bytes of an image that hold IDF's descriptor: it ends where the manifest begins. */
+
 /* An app's data folder fetched from a URL (APPDATA_GET_REQ_SIG): its two
  * files, by the names the folder gives them. */
 #define GET_JSON_NAME   KAPP_DATA_JSON_NAME   /**< The folder's first file.               */
@@ -498,6 +504,31 @@ typedef struct {
     uint32_t    files_len;                     /**< The block's total_len, as asked.           */
     char        files_project[KDRV_SLOT_PROJECT_MAX]; /**< The name asked with: the package's own. */
 
+    /* ---- The files written before the commit -----------------------------
+     * Once the image is in and verified, the files block goes to AO_Storage
+     * and AppMgr_putting waits for it to be in place; only then is the
+     * directory committed. A put that fails or runs out of time ends the
+     * install with nothing committed. A package with no files never waits. */
+    bool        put_on;                        /**< AppMgr_putting owns the install.            */
+    bool        put_out;                       /**< The put is posted and its answer not yet in. */
+    uint8_t     put_after;                     /**< TIDY_AFTER_FLASH or TIDY_AFTER_ADOPT: how the
+                                                *   commit ends once the files are in.          */
+    char        put_stale[KDRV_SLOT_PROJECT_MAX]; /**< The project of a put given up on, whose
+                                                *   answer may still come; "" for none.         */
+
+    /* ---- The image's own name, against the name its files go by --------
+     * Every decode session of an app goes through the gate (gate_sink()):
+     * with a files block the image's first APPMGR_GATE_HEAD_LEN bytes are held
+     * in PSRAM until IDF's descriptor in them is read, and an image whose
+     * project is not files_project is refused before a byte of it reaches its
+     * sink. */
+    const kfw_sink_t *gate_inner;              /**< The sink behind the gate.                   */
+    uint8_t    *gate_head;                     /**< PSRAM: the image's first APPMGR_GATE_HEAD_LEN
+                                                *   bytes, held while judged; NULL otherwise.   */
+    uint32_t    gate_fill;                     /**< Bytes held in gate_head.                    */
+    bool        gate_check;                    /**< This session's image is judged.             */
+    bool        gate_misnamed;                 /**< The image's project is not files_project.   */
+
     /* ---- The CRC of the victims before an eviction ----------------------
      * One round per install: the first plan that names victims abandons the
      * transfer, AppMgr_keeping takes the CRC of each one's extent a piece a
@@ -745,6 +776,7 @@ static QState AppMgr_adopting(AppMgr * const me, QEvt const * const e);
 static QState AppMgr_keeping(AppMgr * const me, QEvt const * const e);
 static QState AppMgr_verifying(AppMgr * const me, QEvt const * const e);
 static QState AppMgr_planning(AppMgr * const me, QEvt const * const e);
+static QState AppMgr_putting(AppMgr * const me, QEvt const * const e);
 static QState AppMgr_busy(AppMgr * const me, QEvt const * const e);
 static QState AppMgr_asking(AppMgr * const me, QEvt const * const e);
 static QState AppMgr_finding(AppMgr * const me, QEvt const * const e);
@@ -771,6 +803,10 @@ static void          keep_pause(AppMgr * const me);
 static void          keep_clear(AppMgr * const me);
 static QState        files_ask(AppMgr * const me);
 static bool          files_owed_answer(AppMgr * const me);
+static bool          files_put_first(AppMgr * const me, uint8_t after);
+static bool          put_owed_answer(AppMgr * const me, AppFilesPutRspEvt const * const rsp);
+static void          flash_commit(AppMgr * const me);
+static void          adopt_commit(AppMgr * const me);
 static const kapps_entry_t *keep_entry(uint32_t seq);
 static bool          keep_owed_answer(AppMgr * const me, QEvt const * const e);
 static QState        evict_ask(AppMgr * const me, QEvt const * const e);
@@ -1239,6 +1275,8 @@ static void keep_clear(AppMgr * const me)
     me->files_count      = 0U;
     me->files_dest       = KFW_FL_DEST_AUTO;
     me->files_project[0] = '\0';
+    me->put_on           = false;   /* put_stale outlives the install */
+    me->put_out          = false;
 }
 
 /** @return The victim's index in the round, or -1. */
@@ -3173,24 +3211,33 @@ static void tidy_begin(AppMgr * const me, const char *name, uint8_t after)
 }
 
 /**
- * @brief Give back the block the decoder kept, for an install that ends
- *        between kfw_end() and tidy_begin().
+ * @brief Give back the blocks the decoder kept, the app-data block and the
+ *        files block, for a session whose blocks nobody uses: an install that
+ *        ends between kfw_end() and tidy_begin(), or a read-through.
  *
  * A block nobody takes stays in the decoder until the next kfw_begin() or
- * kfw_abort(), so an install that fails after kfw_end() answered KODE_OK
- * takes it and frees it on the spot.
+ * kfw_abort(), so a session that ended with KODE_OK and is not installed takes
+ * both and frees them on the spot. A files block already handed to AO_Storage
+ * is not the decoder's any more, and is not touched.
  */
 static void block_discard(void)
 {
     kfw_appdata_t ad;
+    kfw_files_t   fl;
 
     kfw_appdata_take(&ad);
     kfw_appdata_release(&ad);
+    kfw_files_take(&fl);
+    kfw_files_release(&fl);
 }
 
-/** @brief Where the AO goes once tidy_begin() or an answer has been dealt with. */
+/** @brief Where the AO goes once tidy_begin(), a put of files or an answer has been dealt with. */
 static QState tidy_state(AppMgr * const me)
 {
+    if ( me->put_on )
+    {
+        return Q_TRAN(&AppMgr_putting);
+    }
     if ( me->tidy_on )
     {
         return Q_TRAN(&AppMgr_tidying);
@@ -3631,6 +3678,166 @@ static void loans_return(AppMgr * const me)
     }
 }
 
+/* ---- The gate: the image's own name, against its files' ------------------
+ * A sink in front of the one a decode session writes to. With no files block
+ * it hands every byte straight on. With one, it holds the image's first
+ * APPMGR_GATE_HEAD_LEN bytes, reads IDF's descriptor in them, and refuses an image
+ * whose project is not the name its files were asked by: the files are put
+ * under that name, and the app is installed under the descriptor's. The
+ * session's context is the sink's behind it, so a session is still known by
+ * its owner's context (kfw_abort_owned()).
+ */
+
+/**
+ * @brief Judge the held head of the image: its descriptor's project against
+ *        files_project.
+ * @param me The AO, its gate holding APPMGR_GATE_HEAD_LEN bytes.
+ * @return true when they are the same.
+ */
+static bool gate_judge(AppMgr * const me)
+{
+    char       project[KDRV_SLOT_PROJECT_MAX];
+    bool const read = (kapp_project_name(me->gate_head, (size_t)APPMGR_GATE_HEAD_LEN,
+                                         project, sizeof(project)) == KODE_OK);
+    bool       same = false;
+
+    if ( read && (strcmp(project, me->files_project) == 0) )
+    {
+        same = true;
+    }
+    else
+    {
+        if ( !read )
+        {
+            project[0] = '\0';    /* no descriptor where IDF puts it */
+        }
+        me->gate_misnamed = true;
+        appmgr_inst_why(APPMGR_WHY_CORRUPT);    /* the package is not sound */
+        KLOG_E(TAG, "the package's files are named for '%s' but its image is "
+                    "'%s'; refused", me->files_project, project);
+    }
+    return same;
+}
+
+/** @brief Give back the held head of the image, if one is held. */
+static void gate_release(AppMgr * const me)
+{
+    if ( NULL != me->gate_head )
+    {
+        khal_free(me->gate_head);
+        me->gate_head = NULL;
+    }
+}
+
+/** @brief Open the sink behind the gate; the image is judged when the package brings files. */
+static kode_status_t gate_begin(void *ctx, uint32_t img_len)
+{
+    AppMgr * const me = &l_appMgr;
+
+    gate_release(me);
+    me->gate_fill     = 0U;
+    me->gate_misnamed = false;
+    me->gate_check    = (0U < me->files_len);
+    if ( me->gate_check )
+    {
+        /* cppcheck-suppress misra-c2012-11.5 ; a byte buffer from a void * allocator */
+        me->gate_head = (uint8_t *)khal_realloc_psram(NULL, (size_t)APPMGR_GATE_HEAD_LEN);
+        if ( NULL == me->gate_head )
+        {
+            appmgr_inst_why(APPMGR_WHY_OTHER);
+            KLOG_E(TAG, "no PSRAM to hold the image's head while its name is read");
+            return KODE_NO_RESOURCES;
+        }
+    }
+    return me->gate_inner->begin(ctx, img_len);
+}
+
+/** @brief Hand bytes on, the image's head held until it is judged. */
+static kode_status_t gate_write(void *ctx, const void *data, size_t len)
+{
+    AppMgr * const        me  = &l_appMgr;
+    const uint8_t * const src = (const uint8_t *)data;
+    size_t                at  = 0U;
+
+    if ( me->gate_check && (APPMGR_GATE_HEAD_LEN > me->gate_fill) )
+    {
+        size_t take = (size_t)APPMGR_GATE_HEAD_LEN - (size_t)me->gate_fill;
+
+        if ( len < take )
+        {
+            take = len;
+        }
+        (void)memcpy(&me->gate_head[me->gate_fill], src, take);
+        me->gate_fill += (uint32_t)take;
+        at = take;
+        if ( APPMGR_GATE_HEAD_LEN > me->gate_fill )
+        {
+            return KODE_OK;        /* held: the descriptor is not whole yet */
+        }
+        if ( !gate_judge(me) )
+        {
+            gate_release(me);
+            return KODE_ERROR;     /* nothing of the image reached the sink */
+        }
+        kode_status_t const st = me->gate_inner->write(ctx, me->gate_head,
+                                                       (size_t)APPMGR_GATE_HEAD_LEN);
+        gate_release(me);
+        if ( (KODE_OK != st) || (at == len) )
+        {
+            return st;
+        }
+    }
+    return me->gate_inner->write(ctx, &src[at], len - at);
+}
+
+/** @brief Close the sink behind the gate; an image too short to be judged is refused. */
+static kode_status_t gate_end(void *ctx)
+{
+    AppMgr * const me = &l_appMgr;
+
+    if ( me->gate_check && (0U < me->gate_fill)
+        && (APPMGR_GATE_HEAD_LEN > me->gate_fill) )
+    {
+        me->gate_misnamed = true;
+        appmgr_inst_why(APPMGR_WHY_CORRUPT);    /* the package is not sound */
+        KLOG_E(TAG, "the image ends before its descriptor: the files of '%s' "
+                    "cannot be its own; refused", me->files_project);
+        gate_release(me);
+        me->gate_inner->abort(ctx);
+        return KODE_ERROR;
+    }
+    gate_release(me);
+    return me->gate_inner->end(ctx);
+}
+
+/** @brief Abandon the sink behind the gate. */
+static void gate_abort(void *ctx)
+{
+    gate_release(&l_appMgr);
+    l_appMgr.gate_inner->abort(ctx);
+}
+
+/** @brief The gate, as a decoder's sink. */
+static const kfw_sink_t s_gate = { gate_begin, gate_write, gate_end, gate_abort };
+
+/**
+ * @brief Put the gate in front of @p inner for the next decode session.
+ * @param me    The AO.
+ * @param inner The sink the session writes to; may be NULL.
+ * @return The gate, or NULL for a NULL @p inner, which the decoder refuses.
+ */
+static const kfw_sink_t *gate_sink(AppMgr * const me, const kfw_sink_t *inner)
+{
+    if ( NULL == inner )
+    {
+        return NULL;
+    }
+    me->gate_inner    = inner;
+    me->gate_fill     = 0U;
+    me->gate_misnamed = false;
+    return &s_gate;
+}
+
 /**
  * @brief Open the transfer: the sink itself for a park, otherwise a decode session.
  *
@@ -3645,8 +3852,8 @@ static kode_status_t xfer_begin(AppMgr * const me, uint8_t want, uint32_t src_le
     {
         return me->sink->begin(&me->sink_ctx, src_len);
     }
-    return kfw_begin(me->sink, &me->sink_ctx, (kfw_target_t)want, src_len,
-                     appmgr_place, me);
+    return kfw_begin(gate_sink(me, me->sink), &me->sink_ctx, (kfw_target_t)want,
+                     src_len, appmgr_place, me);
 }
 
 /**
@@ -3736,6 +3943,9 @@ static void xfer_abort(AppMgr * const me)
 
 /**
  * @brief Close the write session, verify it, and install what it wrote.
+ *
+ * A package with files has them put first (files_put_first()); the commit
+ * then waits in AppMgr_putting.
  */
 static void flash_finish(AppMgr * const me)
 {
@@ -3792,6 +4002,23 @@ static void flash_finish(AppMgr * const me)
         return;
     }
 
+    if ( files_put_first(me, (uint8_t)TIDY_AFTER_FLASH) )
+    {
+        return;      /* the commit waits for the files, or the put was refused */
+    }
+    flash_commit(me);
+}
+
+/**
+ * @brief Put a written, verified image in the directory and start its tidy step.
+ *
+ * The package's files, when it brings any, are in place already
+ * (AppMgr_putting).
+ *
+ * @param me The AO.
+ */
+static void flash_commit(AppMgr * const me)
+{
     char name[32];   /* esp_app_desc_t.project_name is 32 bytes */
     const char *const why = region_install(me, (uint32_t)me->written,
                                            name, sizeof(name));
@@ -4074,6 +4301,12 @@ static bool consume_chunk(AppMgr * const me, const StorageDataEvt *d)
             return false;        /* deferred, not failed: the caller moves on */
         }
         xfer_why();
+        if ( me->gate_misnamed )
+        {
+            flash_fail(me, "the package's files are named for another app",
+                       KFAIL_WRITE);
+            return false;
+        }
         flash_fail(me, me->os_target ? "write to the kodeOS slot failed"
                                       : "write to the region failed",
                    KFAIL_WRITE);
@@ -4094,8 +4327,8 @@ static bool consume_chunk(AppMgr * const me, const StorageDataEvt *d)
  * @brief Close the adoption write session, verify it, and upsert the directory.
  *
  * An image that fails to verify consumes the mailbox: the same bytes fail the
- * same way at every boot. A failed directory write leaves the mailbox, so the
- * next boot tries again.
+ * same way at every boot. A package with files has them put first
+ * (files_put_first()); the commit then waits in AppMgr_putting.
  */
 static void adopt_finish(AppMgr * const me)
 {
@@ -4135,6 +4368,25 @@ static void adopt_finish(AppMgr * const me)
         return;
     }
 
+    if ( files_put_first(me, (uint8_t)TIDY_AFTER_ADOPT) )
+    {
+        return;      /* the commit waits for the files, or the put was refused */
+    }
+    adopt_commit(me);
+}
+
+/**
+ * @brief Upsert the adopted image in the directory, consume the mailbox and
+ *        start the tidy step.
+ *
+ * The package's files, when it brings any, are in place already
+ * (AppMgr_putting). A failed directory write leaves the mailbox, so the next
+ * boot tries again.
+ *
+ * @param me The AO.
+ */
+static void adopt_commit(AppMgr * const me)
+{
     /* upsert by name, ONE commit - same block flash_finish uses */
     kapps_entry_t const probe = {
         .offset = me->dst_offset,
@@ -5021,6 +5273,12 @@ static QState AppMgr_idle(AppMgr * const me, QEvt const * const e)
             /* Only a late answer about files given up on reaches this state:
              * spent here, or the next install's question would take it. */
             (void)files_owed_answer(me);
+            status = Q_HANDLED();
+            break;
+        }
+        case APPFILES_PUT_RSP_SIG: {
+            /* Likewise for the put of files given up on. */
+            (void)put_owed_answer(me, Q_EVT_CAST(AppFilesPutRspEvt));
             status = Q_HANDLED();
             break;
         }
@@ -5930,6 +6188,292 @@ static QState AppMgr_planning(AppMgr * const me, QEvt const * const e)
         case APP_CAT_REQ_SIG: {
             KLOG_W(TAG, "busy asking where the files of '%s' go; app_cat request "
                         "denied", me->files_project);
+            app_cat_deny(me);
+            status = Q_HANDLED();
+            break;
+        }
+        default: {
+            status = Q_SUPER(&AppMgr_busy);
+            break;
+        }
+    }
+    return status;
+}
+
+/* ---- The files, written before the install is committed --------------------
+ * Why is the block comment on AppMgr's put fields.
+ */
+
+/**
+ * @brief Spend an answer owed to a put of files given up on.
+ * @param me  The AO.
+ * @param rsp An APPFILES_PUT_RSP_SIG just in.
+ * @return true when @p rsp names the put given up on, and is now spent.
+ */
+static bool put_owed_answer(AppMgr * const me, AppFilesPutRspEvt const * const rsp)
+{
+    bool spent = false;
+
+    if ( ('\0' != me->put_stale[0]) && (strcmp(rsp->project, me->put_stale) == 0) )
+    {
+        me->put_stale[0] = '\0';
+        spent = true;
+    }
+    return spent;
+}
+
+/**
+ * @brief End the install over its files, with nothing committed.
+ *
+ * The image's extent was never put in the directory, so its room is free
+ * again; the apps its write never reached come back. A mailbox package is
+ * consumed; any other install ends as flash_fail() ends it.
+ *
+ * @param me     The AO.
+ * @param why    The install record's cause.
+ * @param phrase The log's phrase.
+ * @param reason What the glass is told (kfail_t).
+ */
+static void put_fail(AppMgr * const me, appmgr_inst_why_t why, const char *phrase,
+                     kfail_t reason)
+{
+    me->put_on  = false;
+    me->put_out = false;
+    block_discard();         /* the app-data block nobody installs */
+    appmgr_inst_why(why);
+    if ( (uint8_t)TIDY_AFTER_ADOPT == me->put_after )
+    {
+        KLOG_E(TAG, "adoption failed: %s; mailbox discarded (nothing installed)",
+               phrase);
+        (void)kdrv_apps_pending_consume();
+        appmgr_inst_failed((uint32_t)progress_pct(me));
+        me->os_target = false;
+        undo_restore(me);
+        keep_clear(me);
+        return;
+    }
+    flash_fail(me, phrase, reason);
+}
+
+/**
+ * @brief Hand the package's files to AO_Storage before its install is committed.
+ *
+ * Called once the image is in and verified. The decoder's files block is put
+ * under files_project, which is the image's own project (gate_judge()), on the
+ * medium the plan answered; the install then waits in AppMgr_putting. A put
+ * the door refuses ends the install here (put_fail()).
+ *
+ * @param me    The AO.
+ * @param after TIDY_AFTER_FLASH or TIDY_AFTER_ADOPT: how the commit ends.
+ * @return false when the package brings no files and the caller commits now;
+ *         true otherwise, put_on saying whether the commit waits or the
+ *         install has ended.
+ */
+static bool files_put_first(AppMgr * const me, uint8_t after)
+{
+    kfw_files_t fl;
+
+    if ( !me->files_asked )
+    {
+        return false;
+    }
+    me->put_after = after;
+    kfw_files_take(&fl);
+    if ( NULL == fl.buf )
+    {
+        put_fail(me, APPMGR_WHY_FILES_DAMAGED, "the decoder kept none of the "
+                                               "package's files", KFAIL_WRITE);
+        return true;
+    }
+    uint8_t const       count = fl.count;
+    kode_status_t const st    = appfiles_put_request(me->files_project, &fl,
+                                                     me->files_medium, &me->super);
+    if ( KODE_OK != st )
+    {
+        kfw_files_release(&fl);       /* a refusing door leaves the block here */
+        if ( KODE_NO_RESOURCES == st )
+        {
+            put_fail(me, APPMGR_WHY_BUSY, "AO_Storage had no room to take the "
+                                          "app's files; ask again", KFAIL_BUSY);
+        }
+        else
+        {
+            put_fail(me, APPMGR_WHY_OTHER, "AO_Storage refused the app's files",
+                     KFAIL_WRITE);
+        }
+        return true;
+    }
+    me->put_on  = true;
+    me->put_out = true;
+    KLOG_I(TAG, "the %u files of '%s' are written before the install is committed",
+           (unsigned)count, me->files_project);
+    return true;
+}
+
+/**
+ * @brief Why a put of files that did not end in KODE_OK ended the install.
+ *
+ * Busy: AO_Storage had no turn. Denied: a block or a name a files folder does
+ * not take. No room: the medium filled. An error that names a file: its bytes
+ * do not match its CRC. Anything else: the medium would not take a write.
+ *
+ * @param rsp The answer.
+ * @return The install record's cause.
+ */
+static appmgr_inst_why_t put_why(AppFilesPutRspEvt const * const rsp)
+{
+    appmgr_inst_why_t why = APPMGR_WHY_FILES_WRITE;
+
+    if ( KODE_DENIED == rsp->rc )
+    {
+        why = APPMGR_WHY_FILES_DAMAGED;
+        if ( rsp->busy )
+        {
+            why = APPMGR_WHY_BUSY;
+        }
+    }
+    else if ( KODE_NO_RESOURCES == rsp->rc )
+    {
+        why = APPMGR_WHY_FILES_ROOM;
+    }
+    else if ( (KODE_ERROR == rsp->rc) && ('\0' != rsp->failed[0]) )
+    {
+        why = APPMGR_WHY_FILES_DAMAGED;
+    }
+    else
+    {
+        /* the medium's own refusal */
+    }
+    return why;
+}
+
+/**
+ * @brief Judge AO_Storage's answer to the put: commit, or end the install.
+ * @param me  The AO, in AppMgr_putting, the put no longer out.
+ * @param rsp The answer.
+ * @return The QP status.
+ */
+static QState put_judge(AppMgr * const me, AppFilesPutRspEvt const * const rsp)
+{
+    char phrase[APPMGR_PUT_PHRASE_MAX];
+
+    if ( KODE_OK == rsp->rc )
+    {
+        me->put_on = false;
+        KLOG_N(TAG, "the %u files of '%s' are in place; the install is committed",
+               (unsigned)rsp->written, me->files_project);
+        if ( (uint8_t)TIDY_AFTER_ADOPT == me->put_after )
+        {
+            adopt_commit(me);
+            if ( !me->tidy_on )
+            {
+                undo_restore(me);   /* as AppMgr_adopting ends a failed adoption */
+                keep_clear(me);
+            }
+        }
+        else
+        {
+            flash_commit(me);
+        }
+        return tidy_state(me);
+    }
+    appmgr_inst_why_t const why    = put_why(rsp);
+    kfail_t                 reason = KFAIL_WRITE;
+
+    if ( APPMGR_WHY_BUSY == why )
+    {
+        reason = KFAIL_BUSY;
+    }
+    if ( '\0' != rsp->failed[0] )
+    {
+        (void)snprintf(phrase, sizeof(phrase), "the files of '%s' stopped at '%s' "
+                       "(code %d, %u in place before it)", me->files_project,
+                       rsp->failed, (int)rsp->rc, (unsigned)rsp->written);
+    }
+    else
+    {
+        (void)snprintf(phrase, sizeof(phrase), "the files of '%s' were not written "
+                       "(code %d)", me->files_project, (int)rsp->rc);
+    }
+    put_fail(me, why, phrase, reason);
+    return tidy_state(me);
+}
+
+/**
+ * @brief Waiting for AO_Storage to write the package's files, before the commit.
+ *
+ * The image is written and verified; its extent is not in the directory yet.
+ * The answer has APPMGR_FILES_PUT_TICKS: KODE_OK commits the install as an
+ * install with no files is committed, anything else or the budget running out
+ * ends it with nothing committed. A put given up on is remembered by its
+ * project (put_stale) and its answer spent wherever it arrives. Every other
+ * request is refused as busy; a cancel is not taken, the files being already
+ * AO_Storage's.
+ *
+ * @param me The AO.
+ * @param e  The event.
+ * @return The QP status.
+ */
+static QState AppMgr_putting(AppMgr * const me, QEvt const * const e)
+{
+    QState status;
+    switch ( e->sig )
+    {
+        case Q_ENTRY_SIG: {
+            (void)QTimeEvt_rearm(&me->idle, APPMGR_FILES_PUT_TICKS);
+            status = Q_HANDLED();
+            break;
+        }
+        case Q_EXIT_SIG: {
+            (void)QTimeEvt_disarm(&me->idle);
+            status = Q_HANDLED();
+            break;
+        }
+        case APPFILES_PUT_RSP_SIG: {
+            AppFilesPutRspEvt const * const rsp = Q_EVT_CAST(AppFilesPutRspEvt);
+
+            status = Q_HANDLED();
+            if ( put_owed_answer(me, rsp) )
+            {
+                /* the answer of a put given up on */
+            }
+            else if ( me->put_out && (strcmp(rsp->project, me->files_project) == 0) )
+            {
+                me->put_out = false;
+                status = put_judge(me, rsp);
+            }
+            else
+            {
+                KLOG_W(TAG, "an answer about the files of '%s' nobody put is "
+                            "ignored", rsp->project);
+            }
+            break;
+        }
+        case APP_RECV_IDLE_SIG: {
+            char phrase[APPMGR_PUT_PHRASE_MAX];
+
+            (void)snprintf(me->put_stale, sizeof(me->put_stale), "%s",
+                           me->files_project);    /* its answer may still come */
+            (void)snprintf(phrase, sizeof(phrase), "AO_Storage did not answer the "
+                           "put of the files of '%s'", me->files_project);
+            put_fail(me, APPMGR_WHY_FILES_WRITE, phrase, KFAIL_WRITE);
+            status = tidy_state(me);
+            break;
+        }
+        case FLASH_REQ_SIG:
+        case APP_RUN_REQ_SIG:
+        case APP_ERASE_REQ_SIG:
+        case APP_LIST_REQ_SIG:
+        case APP_RECV_REQ_SIG: {
+            KLOG_W(TAG, "busy writing the files of '%s'; request ignored",
+                   me->files_project);
+            busy_deny(e);
+            status = Q_HANDLED();
+            break;
+        }
+        case APP_CAT_REQ_SIG: {
+            KLOG_W(TAG, "busy writing the files of '%s'; app_cat request denied",
+                   me->files_project);
             app_cat_deny(me);
             status = Q_HANDLED();
             break;
@@ -8742,6 +9286,11 @@ static QState AppMgr_busy(AppMgr * const me, QEvt const * const e)
             status = Q_HANDLED();
             break;
         }
+        case APPFILES_PUT_RSP_SIG: {
+            (void)put_owed_answer(me, Q_EVT_CAST(AppFilesPutRspEvt));
+            status = Q_HANDLED();
+            break;
+        }
         case APP_ERASE_REQ_SIG: {
             /* A state under this one that names no refusal of its own. */
             KLOG_W(TAG, "busy; the erase of '%s' is refused",
@@ -9464,8 +10013,8 @@ static QState AppMgr_flashing(AppMgr * const me, QEvt const * const e)
  */
 static kode_status_t verify_begin(AppMgr * const me, uint32_t file_len)
 {
-    return kfw_begin(kdrv_image_check_sink(), me, KFW_TARGET_APP, file_len,
-                     NULL, NULL);
+    return kfw_begin(gate_sink(me, kdrv_image_check_sink()), me, KFW_TARGET_APP,
+                     file_len, NULL, NULL);
 }
 
 /**
@@ -9660,12 +10209,10 @@ static QState AppMgr_verifying(AppMgr * const me, QEvt const * const e)
                     status = verify_refused(me);
                     break;
                 }
-                /* A container's block is the install's to take, on its own
-                 * pass: the one this pass kept goes now, not at the next
+                /* A container's blocks are the install's to take, on its
+                 * own pass: the ones this pass kept go now, not at the next
                  * session's begin. */
-                kfw_appdata_t ad;
-                kfw_appdata_take(&ad);
-                kfw_appdata_release(&ad);
+                block_discard();
                 KLOG_I(TAG, "'%s' reads through whole", me->file);
                 if ( me->from_net )
                 {
@@ -9781,6 +10328,21 @@ static QState AppMgr_adopting(AppMgr * const me, QEvt const * const e)
                 status = Q_TRAN(&AppMgr_keeping);
                 break;
             }
+            if ( (KODE_OK == rst) && (KODE_OK != wst) && me->gate_misnamed )
+            {
+                /* Its files are named for another app: the same bytes fail
+                 * the same way at every boot. Nothing of the image reached
+                 * the region, so every app the plan evicted comes back. */
+                xfer_abort(me);
+                me->os_target = false;
+                undo_restore(me);
+                keep_clear(me);
+                KLOG_E(TAG, "adoption refused: the package's files are named for "
+                            "another app; mailbox discarded");
+                (void)kdrv_apps_pending_consume();
+                status = Q_TRAN(&AppMgr_idle);
+                break;
+            }
             if ( (KODE_OK != rst) || (KODE_OK != wst) )
             {
                 /* An I/O failure mid-copy says nothing of the image: the
@@ -9802,7 +10364,7 @@ static QState AppMgr_adopting(AppMgr * const me, QEvt const * const e)
                 break;
             }
             adopt_finish(me);
-            if ( !me->tidy_on )
+            if ( (!me->tidy_on) && (!me->put_on) )
             {
                 undo_restore(me);  /* a failed adoption gives back what its write never reached */
                 keep_clear(me);    /* every way adoption ends ends its round;
@@ -10090,6 +10652,14 @@ static QState recv_close(AppMgr * const me, bool ok, bool stalled)
         QACTIVE_PUBLISH(&s_recv_done_evt, &me->super);
         return Q_TRAN(&AppMgr_idle);
     }
+    if ( ok && me->files_asked )
+    {
+        /* The files go first; the commit, the `>ok` and the launch wait for
+         * them, and a put that fails says the console's `>err`. */
+        me->recv_owed = true;
+        (void)files_put_first(me, (uint8_t)TIDY_AFTER_FLASH);
+        return tidy_state(me);
+    }
     if ( ok )
     {
         char name[32];   /* esp_app_desc_t.project_name is 32 bytes */
@@ -10170,16 +10740,13 @@ static QState recv_close(AppMgr * const me, bool ok, bool stalled)
  */
 static QState recv_held(AppMgr * const me)
 {
-    kfw_appdata_t ad;
-
     if ( kfw_end() != KODE_OK )
     {
         KLOG_E(TAG, "install failed: %s", check_why());
         return recv_close(me, false, false);
     }
-    /* The block is the write's to take, on its own pass. */
-    kfw_appdata_take(&ad);
-    kfw_appdata_release(&ad);
+    /* The blocks are the write's to take, on its own pass. */
+    block_discard();
     me->staging     = false;
     me->verify_done = true;
     me->recv_owed   = true;
