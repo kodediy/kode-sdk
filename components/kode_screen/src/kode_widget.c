@@ -841,39 +841,21 @@ static bool screen_has_kind_room(const kept_t *k, uint8_t kind, uint32_t max, co
 }
 
 /**
- * @brief Whether a picture of @p w by @p h is the glass or fits a screen's body under its widgets.
- * @param k      The screen.
- * @param w      Width.
- * @param h      Height.
- * @param body_h Out: the tallest widget the body still holds.
- * @return true when it does; the caller holds s_screen_lock.
+ * @brief Whether a picture of @p w by @p h is no bigger than the glass.
+ *
+ * One larger than the screen's body that stays laid out is clipped by the body.
+ *
+ * @param w Width.
+ * @param h Height.
+ * @return true when it is.
  */
-static bool size_fits(const kept_t *k, uint32_t w, uint32_t h, uint32_t *body_h)
+static bool size_fits(uint32_t w, uint32_t h)
 {
-    uint32_t whole = KODE_CANVAS_BODY_H_BARE;
-    uint32_t taken = k->used_h;
-
-    if ( k->titled )
-    {
-        whole = KODE_CANVAS_BODY_H_TITLE;
-    }
-    if ( 0U < taken )
-    {
-        taken += KODE_SCREEN_GAP_H;
-    }
-    *body_h = 0U;
-    if ( taken < whole )
-    {
-        *body_h = whole - taken;
-    }
-    const bool glass = (KODE_CANVAS_WIDTH_MAX == w) && (KODE_CANVAS_HEIGHT_MAX == h);
-    const bool fits  = (1U <= w) && (KODE_CANVAS_BODY_W >= w) && (1U <= h) && (h <= *body_h);
-
-    return glass || fits;
+    return (1U <= w) && (KODE_CANVAS_WIDTH_MAX >= w) && (1U <= h) && (KODE_CANVAS_HEIGHT_MAX >= h);
 }
 
 /**
- * @brief What a picture that passed size_fits() takes in the body.
+ * @brief What a picture that passed size_fits() asks of the body.
  * @param w Width.
  * @param h Height.
  * @return @p h; 0 for the glass, which floats over the card.
@@ -890,22 +872,19 @@ static uint32_t size_taken(uint32_t w, uint32_t h)
 }
 
 /**
- * @brief Whether a canvas of @p w by @p h is the glass or fits a screen's body.
- * @param k The screen.
+ * @brief Whether a canvas of @p w by @p h is no bigger than the glass.
  * @param w Width.
  * @param h Height.
- * @return true when it does; false with the error set. The caller holds s_screen_lock.
+ * @return true when it is; false with the error set.
  */
-static bool canvas_size_ok(const kept_t *k, uint32_t w, uint32_t h)
+static bool canvas_size_ok(uint32_t w, uint32_t h)
 {
-    uint32_t       body_h;
-    const bool     ok = size_fits(k, w, h, &body_h);
+    const bool ok = size_fits(w, h);
 
     if ( !ok )
     {
-        kode_err_set("a canvas is %" PRIu32 " x %" PRIu32 " (the glass) or up to %" PRIu32
-                     " x %" PRIu32 " on this screen", (uint32_t)KODE_CANVAS_WIDTH_MAX,
-                     (uint32_t)KODE_CANVAS_HEIGHT_MAX, (uint32_t)KODE_CANVAS_BODY_W, body_h);
+        kode_err_set("a canvas is 1 to %" PRIu32 " wide and 1 to %" PRIu32 " high",
+                     (uint32_t)KODE_CANVAS_WIDTH_MAX, (uint32_t)KODE_CANVAS_HEIGHT_MAX);
     }
     return ok;
 }
@@ -932,7 +911,7 @@ static kode_canvas_t screen_canvas_add(uint32_t w, uint32_t h)
     {
         /* screen_built() said why */
     }
-    else if ( !canvas_size_ok(k, w, h) )
+    else if ( !canvas_size_ok(w, h) )
     {
         /* canvas_size_ok() said why */
     }
@@ -982,7 +961,6 @@ kode_canvas_t kode_screen_add_canvas(uint32_t width, uint32_t height)
 kode_widget_t kode_screen_image_add(const char *path, kode_png_t *png)
 {
     kode_widget_t image = 0U;
-    uint32_t   body_h;
     uint32_t   slot = KODE_SLOT_NONE;
 
     khal_mutex_lock(s_screen_lock);
@@ -992,12 +970,11 @@ kode_widget_t kode_screen_image_add(const char *path, kode_png_t *png)
     {
         /* screen_built() said why */
     }
-    else if ( !size_fits(k, png->w, png->h, &body_h) )
+    else if ( !size_fits(png->w, png->h) )
     {
-        kode_err_set("%s is %" PRIu32 " x %" PRIu32 ": an image is %" PRIu32 " x %" PRIu32
-                     " (the glass) or up to %" PRIu32 " x %" PRIu32 " on this screen", path, png->w,
-                     png->h, (uint32_t)KODE_CANVAS_WIDTH_MAX, (uint32_t)KODE_CANVAS_HEIGHT_MAX,
-                     (uint32_t)KODE_CANVAS_BODY_W, body_h);
+        kode_err_set("%s is %" PRIu32 " x %" PRIu32 ": an image is 1 to %" PRIu32 " wide and 1 to %" PRIu32
+                     " high", path, png->w, png->h, (uint32_t)KODE_CANVAS_WIDTH_MAX,
+                     (uint32_t)KODE_CANVAS_HEIGHT_MAX);
     }
     else if ( screen_has_room(k) && screen_has_kind_room(k, (uint8_t)KIND_IMAGE, KODE_IMAGE_MAX, "images") )
     {
@@ -1558,6 +1535,9 @@ bool kode_node_remove(kode_node_t n)
     return ok;
 }
 
+/** @brief The smallest width or height a placed widget is given, px. */
+#define KODE_NODE_SIZE_MIN 1.0f
+
 /** @brief Half a pixel: what rounds a float to the nearest whole one. */
 #define PLACE_HALF 0.5f
 
@@ -1613,7 +1593,7 @@ static bool position_ok(float v)
  */
 static bool size_ok(float v)
 {
-    const bool ok = (!isnan(v)) && (v >= 1.0f) && (v <= (float)KODE_NODE_POSITION_MAX);
+    const bool ok = (!isnan(v)) && (v >= KODE_NODE_SIZE_MIN) && (v <= (float)KODE_NODE_POSITION_MAX);
 
     if ( !ok )
     {

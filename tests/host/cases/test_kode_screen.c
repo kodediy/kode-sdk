@@ -980,30 +980,28 @@ static bool canvas_accepted(uint32_t w, uint32_t h)
     return ok;
 }
 
-TEST_CASE("a canvas is the glass or fits the body, with a title or without", "[kode_canvas_t]")
+TEST_CASE("a canvas is any size up to the glass, with a title or without", "[kode_canvas_t]")
 {
     screen_case();
 
-    static const char titled[] = "a canvas is 410 x 502 (the glass) or up to 346 x 264 on this screen";
-    static const char bare[]   = "a canvas is 410 x 502 (the glass) or up to 346 x 422 on this screen";
+    static const char words[] = "a canvas is 1 to 410 wide and 1 to 502 high";
 
     TEST_ASSERT_TRUE(kode_screen_new("Title"));
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_TRUE(canvas_accepted(KODE_CANVAS_BODY_W, KODE_CANVAS_BODY_H_TITLE));
+    TEST_ASSERT_TRUE(canvas_accepted(KODE_CANVAS_BODY_W + 1U, 10U));
+    TEST_ASSERT_TRUE(canvas_accepted(10U, KODE_CANVAS_BODY_H_TITLE + 1U));
+    TEST_ASSERT_TRUE(canvas_accepted(KODE_CANVAS_WIDTH_MAX, KODE_CANVAS_HEIGHT_MAX - 1U));
     TEST_ASSERT_TRUE(kode_screen_new("Title"));
     TEST_ASSERT_TRUE(seen_wait(1U));
-    TEST_ASSERT_FALSE(canvas_accepted(KODE_CANVAS_BODY_W + 1U, 10U));
-    TEST_ASSERT_EQUAL_STRING(titled, kode_error());
-    TEST_ASSERT_FALSE(canvas_accepted(10U, KODE_CANVAS_BODY_H_TITLE + 1U));
-    TEST_ASSERT_EQUAL_STRING(titled, kode_error());
     TEST_ASSERT_FALSE(canvas_accepted(0U, 5U));
+    TEST_ASSERT_EQUAL_STRING(words, kode_error());
     TEST_ASSERT_FALSE(canvas_accepted(5U, 0U));
     TEST_ASSERT_FALSE(canvas_accepted(UINT32_MAX, 1U));
-    TEST_ASSERT_FALSE(canvas_accepted(KODE_CANVAS_WIDTH_MAX, KODE_CANVAS_HEIGHT_MAX - 1U));
-    TEST_ASSERT_FALSE(canvas_accepted(KODE_CANVAS_WIDTH_MAX - 1U, KODE_CANVAS_HEIGHT_MAX));
-    TEST_ASSERT_FALSE(canvas_accepted(KODE_CANVAS_BODY_W, KODE_CANVAS_BODY_H_BARE));
+    TEST_ASSERT_FALSE(canvas_accepted(KODE_CANVAS_WIDTH_MAX + 1U, 1U));
+    TEST_ASSERT_EQUAL_STRING(words, kode_error());
+    TEST_ASSERT_FALSE(canvas_accepted(1U, KODE_CANVAS_HEIGHT_MAX + 1U));
     TEST_ASSERT_TRUE(canvas_accepted(1U, 1U));
-    /* The glass is a canvas on a screen with a title too. */
     TEST_ASSERT_TRUE(canvas_accepted(KODE_CANVAS_WIDTH_MAX, KODE_CANVAS_HEIGHT_MAX));
     const kode_raster_t glass = kode_canvasbuf_view(s_canvas);
 
@@ -1011,56 +1009,26 @@ TEST_CASE("a canvas is the glass or fits the body, with a title or without", "[k
     TEST_ASSERT_EQUAL_UINT32(502U, glass.h);
     TEST_ASSERT_TRUE(canvas_uniform(0U));
 
-    /* No header: the body is taller. */
+    /* No header, or an empty title: the same sizes. */
     TEST_ASSERT_TRUE(kode_screen_new(NULL));
     TEST_ASSERT_TRUE(seen_wait(1U));
-    TEST_ASSERT_FALSE(canvas_accepted(KODE_CANVAS_BODY_W, KODE_CANVAS_BODY_H_BARE + 1U));
-    TEST_ASSERT_EQUAL_STRING(bare, kode_error());
-    TEST_ASSERT_FALSE(canvas_accepted(KODE_CANVAS_BODY_W + 1U, 1U));
-    TEST_ASSERT_EQUAL_STRING(bare, kode_error());
-    TEST_ASSERT_TRUE(canvas_accepted(KODE_CANVAS_BODY_W, KODE_CANVAS_BODY_H_BARE));
-    TEST_ASSERT_TRUE(canvas_accepted(KODE_CANVAS_WIDTH_MAX, KODE_CANVAS_HEIGHT_MAX));
-
-    /* An empty title is no header either. */
+    TEST_ASSERT_TRUE(canvas_accepted(KODE_CANVAS_BODY_W, KODE_CANVAS_BODY_H_BARE + 1U));
+    TEST_ASSERT_FALSE(canvas_accepted(KODE_CANVAS_WIDTH_MAX + 1U, 1U));
     TEST_ASSERT_TRUE(kode_screen_new(""));
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_TRUE(canvas_accepted(KODE_CANVAS_BODY_W, KODE_CANVAS_BODY_H_BARE));
-    TEST_ASSERT_TRUE(kode_screen_new("Back"));
-    TEST_ASSERT_TRUE(seen_wait(1U));
-    TEST_ASSERT_FALSE(canvas_accepted(KODE_CANVAS_BODY_W, KODE_CANVAS_BODY_H_BARE));
 }
 
-TEST_CASE("a canvas under other widgets fits the height they leave", "[kode_canvas_t]")
+TEST_CASE("a canvas under other widgets is as big as the glass allows", "[kode_canvas_t]")
 {
-    char           want[WANT_MAX];
-    const uint32_t under_text  = KODE_CANVAS_BODY_H_TITLE - KODE_SCREEN_LINE_H - KODE_SCREEN_GAP_H;
-    const uint32_t under_three = KODE_CANVAS_BODY_H_BARE - (KODE_SCREEN_NUMBER_H + KODE_SCREEN_LINE_H)
-                                 - KODE_SCREEN_GAP_H - KODE_SCREEN_BUTTON_H - KODE_SCREEN_GAP_H;
-
     screen_case();
 
-    /* A line of text over a canvas as tall as the whole body would make the screen scroll. */
     TEST_ASSERT_TRUE(kode_screen_new("Score"));
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_text("Score"));
     TEST_ASSERT_TRUE(seen_wait(2U));
-    TEST_ASSERT_FALSE(canvas_accepted(KODE_CANVAS_BODY_W, KODE_CANVAS_BODY_H_TITLE));
-    (void)snprintf(want, sizeof(want), "a canvas is 410 x 502 (the glass) or up to 346 x %" PRIu32
-                   " on this screen", under_text);
-    TEST_ASSERT_EQUAL_STRING(want, kode_error());
-    TEST_ASSERT_TRUE(canvas_accepted(KODE_CANVAS_BODY_W, under_text));
-
-    /* A value with its unit, a button and the glass, which floats and takes no room. */
-    TEST_ASSERT_TRUE(kode_screen_new(NULL));
-    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_value("7", "km"));
-    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_button("Go"));
-    TEST_ASSERT_TRUE(seen_wait(3U));
+    TEST_ASSERT_TRUE(canvas_accepted(KODE_CANVAS_BODY_W, KODE_CANVAS_BODY_H_TITLE));
     TEST_ASSERT_TRUE(canvas_accepted(KODE_CANVAS_WIDTH_MAX, KODE_CANVAS_HEIGHT_MAX));
-    TEST_ASSERT_FALSE(canvas_accepted(KODE_CANVAS_BODY_W, under_three + 1U));
-    TEST_ASSERT_TRUE(canvas_accepted(KODE_CANVAS_BODY_W, under_three));
-
-    /* Nothing is left under a full body. */
-    TEST_ASSERT_FALSE(canvas_accepted(1U, 1U));
-    TEST_ASSERT_EQUAL_STRING("a canvas is 410 x 502 (the glass) or up to 346 x 0 on this screen", kode_error());
+    TEST_ASSERT_FALSE(canvas_accepted(KODE_CANVAS_WIDTH_MAX + 1U, KODE_CANVAS_HEIGHT_MAX));
 }
 
 TEST_CASE("every draw call reaches the canvas's pixels", "[kode_canvas_t]")
@@ -1831,32 +1799,32 @@ static bool image_accepted(uint32_t w, uint32_t h)
     return ok;
 }
 
-/** @brief The words for a picture of w by h that does not fit, on a screen of body height h_max. */
-static void expect_unfit(uint32_t w, uint32_t h, uint32_t h_max)
+/** @brief The words for a picture of w by h that is bigger than the glass. */
+static void expect_unfit(uint32_t w, uint32_t h)
 {
     char want[160];
 
     (void)snprintf(want, sizeof(want),
-                   "flash/a.png is %" PRIu32 " x %" PRIu32 ": an image is 410 x 502 (the glass) or up to 346 x %"
-                   PRIu32 " on this screen", w, h, h_max);
+                   "flash/a.png is %" PRIu32 " x %" PRIu32 ": an image is 1 to 410 wide and 1 to 502 high", w, h);
     TEST_ASSERT_EQUAL_STRING(want, kode_error());
 }
 
-TEST_CASE("an image is the glass or fits the body, with a title or without", "[kode_image]")
+TEST_CASE("an image is any size up to the glass, with a title or without", "[kode_image]")
 {
     screen_case();
 
     TEST_ASSERT_TRUE(kode_screen_new("Title"));
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_TRUE(image_accepted(KODE_CANVAS_BODY_W, KODE_CANVAS_BODY_H_TITLE));
+    TEST_ASSERT_TRUE(image_accepted(KODE_CANVAS_BODY_W + 1U, 10U));
+    TEST_ASSERT_TRUE(image_accepted(10U, KODE_CANVAS_BODY_H_TITLE + 1U));
+    TEST_ASSERT_TRUE(image_accepted(KODE_CANVAS_WIDTH_MAX, KODE_CANVAS_HEIGHT_MAX - 1U));
     TEST_ASSERT_TRUE(kode_screen_new("Title"));
     TEST_ASSERT_TRUE(seen_wait(1U));
-    TEST_ASSERT_FALSE(image_accepted(KODE_CANVAS_BODY_W + 1U, 10U));
-    expect_unfit(KODE_CANVAS_BODY_W + 1U, 10U, KODE_CANVAS_BODY_H_TITLE);
-    TEST_ASSERT_FALSE(image_accepted(10U, KODE_CANVAS_BODY_H_TITLE + 1U));
-    expect_unfit(10U, KODE_CANVAS_BODY_H_TITLE + 1U, KODE_CANVAS_BODY_H_TITLE);
-    TEST_ASSERT_FALSE(image_accepted(KODE_CANVAS_WIDTH_MAX, KODE_CANVAS_HEIGHT_MAX - 1U));
-    TEST_ASSERT_FALSE(image_accepted(KODE_CANVAS_BODY_W, KODE_CANVAS_BODY_H_BARE));
+    TEST_ASSERT_FALSE(image_accepted(KODE_CANVAS_WIDTH_MAX + 1U, 10U));
+    expect_unfit(KODE_CANVAS_WIDTH_MAX + 1U, 10U);
+    TEST_ASSERT_FALSE(image_accepted(10U, KODE_CANVAS_HEIGHT_MAX + 1U));
+    expect_unfit(10U, KODE_CANVAS_HEIGHT_MAX + 1U);
     TEST_ASSERT_TRUE(image_accepted(1U, 1U));
     TEST_ASSERT_TRUE(image_accepted(KODE_CANVAS_WIDTH_MAX, KODE_CANVAS_HEIGHT_MAX));
     uint32_t w = 0U;
@@ -1866,22 +1834,11 @@ TEST_CASE("an image is the glass or fits the body, with a title or without", "[k
     TEST_ASSERT_EQUAL_UINT32(410U, w);
     TEST_ASSERT_EQUAL_UINT32(502U, h);
 
-    /* No header: the body is taller. */
+    /* No header, and under a value: the same sizes. */
     TEST_ASSERT_TRUE(kode_screen_new(NULL));
-    TEST_ASSERT_TRUE(seen_wait(1U));
-    TEST_ASSERT_FALSE(image_accepted(KODE_CANVAS_BODY_W, KODE_CANVAS_BODY_H_BARE + 1U));
-    expect_unfit(KODE_CANVAS_BODY_W, KODE_CANVAS_BODY_H_BARE + 1U, KODE_CANVAS_BODY_H_BARE);
-    TEST_ASSERT_TRUE(image_accepted(KODE_CANVAS_BODY_W, KODE_CANVAS_BODY_H_BARE));
-
-    /* Under a value with no unit, the room its number leaves. */
-    const uint32_t under = KODE_CANVAS_BODY_H_TITLE - KODE_SCREEN_NUMBER_H - KODE_SCREEN_GAP_H;
-
-    TEST_ASSERT_TRUE(kode_screen_new("Pic"));
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_value("1", NULL));
     TEST_ASSERT_TRUE(seen_wait(2U));
-    TEST_ASSERT_FALSE(image_accepted(KODE_CANVAS_BODY_W, under + 1U));
-    expect_unfit(KODE_CANVAS_BODY_W, under + 1U, under);
-    TEST_ASSERT_TRUE(image_accepted(KODE_CANVAS_BODY_W, under));
+    TEST_ASSERT_TRUE(image_accepted(KODE_CANVAS_BODY_W, KODE_CANVAS_BODY_H_BARE + 1U));
 }
 
 TEST_CASE("a screen holds KODE_IMAGE_MAX images, and they count among its widgets", "[kode_image]")
@@ -3637,16 +3594,18 @@ TEST_CASE("move adds fractions on the app's side and posts rounded pixels", "[ko
     screen_drop(s);
 }
 
-TEST_CASE("a placed canvas of the glass's size is accepted on a screen with a title", "[kode_screen]")
+TEST_CASE("a placed canvas is any size up to the glass, on a screen with a title", "[kode_screen]")
 {
     screens_case();
     const kode_screen_t s = kode_screen_make("S");
-    const kode_canvas_t c = kode_screen_add_canvas(KODE_CANVAS_WIDTH_MAX, KODE_CANVAS_HEIGHT_MAX);
+    const kode_canvas_t c = kode_screen_add_canvas(KODE_CANVAS_WIDTH_MAX - 20U, KODE_CANVAS_HEIGHT_MAX - 40U);
 
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, c);
     TEST_ASSERT_TRUE(kode_node_set_position(c, 0.0f, 0.0f));
     TEST_ASSERT_TRUE(seen_wait(2U));
     TEST_ASSERT_EQUAL_INT32(KODE_NODE_PROP_POSITION, NODE_PROP);
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_canvas(KODE_CANVAS_WIDTH_MAX + 1U, 1U));
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_canvas(KODE_CANVAS_WIDTH_MAX, KODE_CANVAS_HEIGHT_MAX));
     screen_drop(s);
 }
 
@@ -3684,5 +3643,35 @@ TEST_CASE("a screen has no position, and a foreign handle or NaN is refused", "[
     TEST_ASSERT_FALSE(kode_node_set_position(a, NAN, 1.0f));
     TEST_ASSERT_EQUAL_STRING("a position is a number", kode_error());
     TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_node_get_x(s));
+    screen_drop(s);
+}
+
+TEST_CASE("position and size refusals leave nothing posted", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+    const kode_widget_t a = kode_screen_add_text("a");
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_TRUE(kode_node_set_position(a, 0.0f, 0.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_FALSE(kode_node_set_position(a, 4097.0f, 0.0f));
+    TEST_ASSERT_EQUAL_STRING("a position is within 4096 pixels of the corner", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_position(a, 0.0f, -4097.0f));
+    TEST_ASSERT_FALSE(kode_node_move(a, 5000.0f, 0.0f));
+    TEST_ASSERT_FALSE(kode_node_set_size(a, 0.0f, 10.0f));
+    TEST_ASSERT_EQUAL_STRING("a size is a number from 1 to 4096", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_size(a, 10.0f, 0.0f));
+    TEST_ASSERT_FALSE(kode_node_set_size(a, NAN, 10.0f));
+    TEST_ASSERT_EQUAL_STRING("a size is a number from 1 to 4096", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_size(a, 4097.0f, 10.0f));
+    TEST_ASSERT_FALSE(kode_node_set_size(s, 10.0f, 10.0f));
+    TEST_ASSERT_EQUAL_STRING("a screen has no size", kode_error());
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_node_get_y(s));
+    TEST_ASSERT_EQUAL_STRING("a screen has no position", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_node_get_x(a));
     screen_drop(s);
 }

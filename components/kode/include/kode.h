@@ -3072,7 +3072,9 @@ bool kode_node_set_visible(kode_node_t n, bool visible);
  * @brief Put a widget in front of or behind the others.
  *
  * A higher layer is in front; widgets of one layer stand in the order they
- * were added. The first layer of every widget is 0.
+ * were added. The first layer of every widget is 0. A layer orders the placed
+ * widgets among themselves and the laid-out widgets among themselves: a placed
+ * widget (see kode_node_set_position()) draws over the laid-out ones.
  *
  * @param n     A widget of a kept screen.
  * @param layer Its layer, any value.
@@ -3102,14 +3104,16 @@ bool kode_node_remove(kode_node_t n);
  * others are laid out as if it were not there and it does not count when the
  * look picks their size. It is drawn at one size, the face a screen with a
  * canvas or an image gives (see kode_node_set_size()). The position is kept
- * as a float and drawn rounded to the nearest pixel.
+ * as a float and drawn rounded to the nearest pixel. A placed widget draws
+ * over the laid-out ones; kode_node_set_layer() orders it among the placed ones.
  *
  * @param n A widget of a kept screen.
  * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX.
  * @param y Top edge, likewise.
  * @return true when the screen has it on its way; false with kode_error()
- *         saying why ("no such widget", "a screen has no position" or
- *         "a position is a number").
+ *         saying why ("no such widget", "a screen has no position",
+ *         "a position is a number" or "a position is within
+ *         KODE_NODE_POSITION_MAX pixels of the corner").
  */
 bool kode_node_set_position(kode_node_t n, float x, float y);
 
@@ -3150,7 +3154,9 @@ float kode_node_get_y(kode_node_t n);
  * @param w Width, 1 to KODE_NODE_POSITION_MAX.
  * @param h Height, likewise.
  * @return true when the screen has it on its way; false with kode_error()
- *         saying why ("this widget is laid out", "no such widget" or "a size is a number above 0").
+ *         saying why ("this widget is laid out", "no such widget",
+ *         "a screen has no size" or "a size is a number from 1 to
+ *         KODE_NODE_POSITION_MAX").
  */
 bool kode_node_set_size(kode_node_t n, float w, float h);
 
@@ -3246,7 +3252,8 @@ bool kode_widget_was_pressed(kode_widget_t w);
 /* ---- Canvas ---- */
 
 /* A canvas is a widget with pixels of its own: (0, 0) is its top-left corner.
- * It is the whole glass (header and all) or it fits the screen's body. The draw
+ * It is any size up to the whole glass (header and all); one larger than the
+ * screen's body that stays laid out is clipped by the body. The draw
  * calls run in the caller's task, clip to the canvas and show what was drawn
  * within a frame; draw over the old frame, as clearing first can show a blank
  * one. They fail, with kode_error() saying why, for a canvas of a removed screen.
@@ -3273,11 +3280,8 @@ typedef enum {
 
 /**
  * @brief Add a canvas under the screen's last widget.
- * @param width  KODE_CANVAS_WIDTH_MAX for the glass, else 1 to KODE_CANVAS_BODY_W.
- * @param height KODE_CANVAS_HEIGHT_MAX for the glass, else 1 to
- *               KODE_CANVAS_BODY_H_TITLE (a screen with a title) or
- *               KODE_CANVAS_BODY_H_BARE (none), less what the widgets above
- *               take (a text counts one line).
+ * @param width  1 to KODE_CANVAS_WIDTH_MAX.
+ * @param height 1 to KODE_CANVAS_HEIGHT_MAX.
  * @return The canvas; 0 with kode_error() saying why, also when the screen
  *         already holds KODE_WIDGETS_MAX widgets or KODE_CANVAS_MAX canvases.
  */
@@ -3442,8 +3446,8 @@ bool kode_draw_pixels(kode_canvas_t c, int32_t x, int32_t y, int32_t w, int32_t 
  * @brief Add a PNG file to the screen as a picture under the last widget.
  *
  * Reads and decodes the file in the caller's task, which waits for it. It
- * is the glass's size (KODE_CANVAS_WIDTH_MAX by KODE_CANVAS_HEIGHT_MAX) or fits
- * the screen's body like a canvas; transparency shows the screen. The same PNGs as
+ * is no bigger than the glass (KODE_CANVAS_WIDTH_MAX by KODE_CANVAS_HEIGHT_MAX),
+ * as a canvas is; transparency shows the screen. The same PNGs as
  * kode_draw_png().
  *
  * @param path "sd/..." or "flash/...".
