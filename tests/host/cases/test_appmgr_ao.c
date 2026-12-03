@@ -15683,3 +15683,95 @@ TEST_CASE("a late answer to the same app's put is not the retry's",
     TEST_ASSERT_FALSE(klog_has("nobody put"));
     files_end();
 }
+
+/** @brief Post fillers until exactly @p spaces slots of AO_Storage's queue are free. */
+static void storage_queue_fill_to(UBaseType_t spaces)
+{
+    static const QEvt filler = QEVT_INITIALIZER(Q_USER_SIG);
+
+    while ( uxQueueSpacesAvailable(AO_Storage->eQueue) > spaces )
+    {
+        QACTIVE_POST(AO_Storage, &filler, NULL);
+    }
+}
+
+/* The put's door refuses when AO_Storage's queue cannot take it: the block is
+ * the caller's still, released at once, and the install ends as busy. */
+TEST_CASE("a put the door refuses releases the files and ends the install as busy",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    fake_psram_reset();
+    uint32_t const len = container_files("putdoor", KFW_FL_DEST_FS);
+
+    files_answered("putdoor", len);
+    answer_data_bytes(s_fcont, len);
+    (void)files_seen();
+    storage_queue_fill_to((UBaseType_t)KQP_STORAGE_CMD_MARGIN);
+    answer_eof();
+    (void)storage_requests();
+    tidy_settle();
+
+    TEST_ASSERT_FALSE(named_installed("putdoor"));
+    TEST_ASSERT_EQUAL_UINT(1U, files_fails());
+    TEST_ASSERT_EQUAL_UINT(0U, files_puts().puts);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(fake_psram_alloc_count(), fake_psram_free_count(),
+        "the block the door refused was kept");
+    appmgr_inst_rec_t const got = inst_read(APPMGR_INST_KEY_APP);
+    TEST_ASSERT_EQUAL_UINT8(APPMGR_WHY_BUSY, got.why);
+    inst_says(&got, "why=busy");
+    files_end();
+}
+
+/**
+ * @brief Build in s_fcont a package with files whose image is cut to @p cut
+ *        bytes, the header naming that length.
+ * @return The package's length.
+ */
+static uint32_t container_files_cut(const char *project, uint32_t cut)
+{
+    uint32_t const ilen = image_named(project);
+    uint32_t const all  = container_files(project, KFW_FL_DEST_AUTO);
+    kfw_hdr_t      h;
+
+    (void)memcpy(&h, s_fcont, sizeof(h));
+    h.payload_len = cut;
+    h.image_len   = cut;
+    kfw_sha256(&s_fcont[all - ilen], cut, h.sha256);
+    h.crc = kfw_crc32(&h, offsetof(kfw_hdr_t, crc));
+    (void)memcpy(s_fcont, &h, sizeof(h));
+    return (all - ilen) + cut;
+}
+
+#define FILES_CUT_SHORT  88U   /**< Bytes a cut image lacks of its descriptor's end. */
+#define FILES_CUT_LEN    ((uint32_t)KAPP_DESC_OFF - FILES_CUT_SHORT) /**< The cut image's length. */
+
+/* An image that ends before its descriptor cannot be the app its files are
+ * named for: the mailbox's name pass refuses it before anything is planned. */
+TEST_CASE("a mailbox package with files whose image ends before its descriptor "
+          "is refused with nothing committed", "[appmgr_ao][files]")
+{
+    files_begin();
+    region_full_of_old();
+    fake_psram_reset();
+    uint32_t const len = container_files_cut("shortimg", FILES_CUT_LEN);
+    park_files(len);
+    uint32_t const gen = kdrv_apps_dir()->gen;
+
+    adopt_now();
+    TEST_ASSERT_EQUAL_UINT(1U, files_seen().asks);
+    plan_rsp("shortimg", KODE_OK, APPDATA_MEDIUM_FS, false);
+    run_ticks(FILES_ADOPT_TICKS);
+
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(gen, kdrv_apps_dir()->gen,
+        "the directory was committed for a cut image");
+    TEST_ASSERT_TRUE_MESSAGE(klog_has("ends before its descriptor"),
+        "the gate did not judge the cut image");
+    TEST_ASSERT_TRUE(old_installed());
+    TEST_ASSERT_FALSE(named_installed("shortimg"));
+    TEST_ASSERT_FALSE(kdrv_apps_pending_present(NULL, NULL));
+    TEST_ASSERT_EQUAL_UINT(0U, files_puts().puts);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(fake_psram_alloc_count(), fake_psram_free_count(),
+        "the gate's head or the files block was kept");
+    files_end();
+}
