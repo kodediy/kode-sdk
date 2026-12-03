@@ -500,7 +500,8 @@ typedef struct {
     uint8_t     files_count;                   /**< The block's count, as asked.               */
     kfw_fl_dest_t files_dest;                  /**< Where the block asks its files to go.      */
     uint8_t     files_tries;                   /**< Busy answers of the question in hand.      */
-    uint8_t     files_stale;                   /**< Answers still owed to questions given up on. */
+    char        files_stale[KDRV_SLOT_PROJECT_MAX]; /**< The project of a question given up on,
+                                                *   whose answer may still come; "" for none.   */
     uint32_t    files_len;                     /**< The block's total_len, as asked.           */
     char        files_project[KDRV_SLOT_PROJECT_MAX]; /**< The name asked with: the package's own. */
 
@@ -802,7 +803,8 @@ static void          xfer_abort(AppMgr * const me);
 static void          keep_pause(AppMgr * const me);
 static void          keep_clear(AppMgr * const me);
 static QState        files_ask(AppMgr * const me);
-static bool          files_owed_answer(AppMgr * const me);
+static bool          files_owed_answer(AppMgr * const me,
+                                       AppFilesPlanRspEvt const * const rsp);
 static bool          files_put_first(AppMgr * const me, uint8_t after);
 static bool          put_owed_answer(AppMgr * const me, AppFilesPutRspEvt const * const rsp);
 static void          flash_commit(AppMgr * const me);
@@ -5272,7 +5274,7 @@ static QState AppMgr_idle(AppMgr * const me, QEvt const * const e)
         case APPFILES_PLAN_RSP_SIG: {
             /* Only a late answer about files given up on reaches this state:
              * spent here, or the next install's question would take it. */
-            (void)files_owed_answer(me);
+            (void)files_owed_answer(me, Q_EVT_CAST(AppFilesPlanRspEvt));
             status = Q_HANDLED();
             break;
         }
@@ -5884,16 +5886,21 @@ static void install_again(AppMgr * const me)
 
 /**
  * @brief Spend an answer owed to a question about the files given up on.
- * @param me The AO.
- * @return true when an APPFILES_PLAN_RSP_SIG just in was such a late answer.
+ *
+ * Only an answer that names the question given up on is spent: one AO_Storage
+ * never sent leaves the next install's own answer alone.
+ *
+ * @param me  The AO.
+ * @param rsp An APPFILES_PLAN_RSP_SIG just in.
+ * @return true when @p rsp was such a late answer, and is now spent.
  */
-static bool files_owed_answer(AppMgr * const me)
+static bool files_owed_answer(AppMgr * const me, AppFilesPlanRspEvt const * const rsp)
 {
     bool spent = false;
 
-    if ( 0U < me->files_stale )
+    if ( ('\0' != me->files_stale[0]) && (strcmp(rsp->project, me->files_stale) == 0) )
     {
-        --me->files_stale;
+        me->files_stale[0] = '\0';
         spent = true;
     }
     return spent;
@@ -6112,7 +6119,7 @@ static QState AppMgr_planning(AppMgr * const me, QEvt const * const e)
             AppFilesPlanRspEvt const * const rsp = Q_EVT_CAST(AppFilesPlanRspEvt);
 
             status = Q_HANDLED();
-            if ( files_owed_answer(me) )
+            if ( files_owed_answer(me, rsp) )
             {
                 /* the answer of a question given up on */
             }
@@ -6131,7 +6138,8 @@ static QState AppMgr_planning(AppMgr * const me, QEvt const * const e)
         case APP_RECV_IDLE_SIG: {
             if ( me->files_out )
             {
-                ++me->files_stale;       /* its answer may still come */
+                (void)snprintf(me->files_stale, sizeof(me->files_stale), "%s",
+                               me->files_project);    /* its answer may still come */
                 me->files_out = false;
                 status = files_fail(me, APPMGR_WHY_OTHER, "AO_Storage did not say "
                                                           "where the app's files go",
@@ -6167,7 +6175,8 @@ static QState AppMgr_planning(AppMgr * const me, QEvt const * const e)
             }
             if ( me->files_out )
             {
-                ++me->files_stale;
+                (void)snprintf(me->files_stale, sizeof(me->files_stale), "%s",
+                               me->files_project);
                 me->files_out = false;
             }
             status = files_fail(me, APPMGR_WHY_CANCELLED, "the person went back",
@@ -9282,7 +9291,7 @@ static QState AppMgr_busy(AppMgr * const me, QEvt const * const e)
             break;
         }
         case APPFILES_PLAN_RSP_SIG: {
-            (void)files_owed_answer(me);   /* only a late answer reaches here */
+            (void)files_owed_answer(me, Q_EVT_CAST(AppFilesPlanRspEvt));   /* only a late answer reaches here */
             status = Q_HANDLED();
             break;
         }

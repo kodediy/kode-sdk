@@ -15418,3 +15418,43 @@ TEST_CASE("a mailbox package with files packed under another name is refused and
     TEST_ASSERT_EQUAL_UINT(0U, files_puts().puts);
     files_end();
 }
+
+/* AO_Storage may drop an answer on a dry pool: the one owed to a question
+ * given up on must not take the next install's own. */
+TEST_CASE("a late answer about the files is spent only by its own question",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    uint32_t len = container_files("dropped", KFW_FL_DEST_AUTO);
+
+    ask_flash_dst("dropped.kfw", (uint8_t)KFW_TARGET_APP);
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    TEST_ASSERT_EQUAL_UINT(1U, files_seen().asks);
+    run_ticks(APPMGR_OPEN_DEADLINE_TICKS + 50U);
+    TEST_ASSERT_EQUAL_UINT(1U, files_fails());
+    (void)storage_requests();
+    /* Its answer never comes. */
+
+    len = container_files("nextone", KFW_FL_DEST_AUTO);
+    ask_flash_dst("nextone.kfw", (uint8_t)KFW_TARGET_APP);
+    storage_expect(STORAGE_OPEN_REQ_SIG, "the next install never asked for its file");
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    TEST_ASSERT_EQUAL_UINT(1U, files_seen().asks);
+    plan_rsp("nextone", KODE_OK, APPDATA_MEDIUM_FS, false);
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    storage_expect(STORAGE_OPEN_REQ_SIG,
+        "the next install's answer was spent as the one given up on");
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    answer_eof();
+    tidy_settle();
+    TEST_ASSERT_TRUE(named_installed("nextone"));
+
+    /* The answer given up on still finds its own question. */
+    plan_rsp("dropped", KODE_OK, APPDATA_MEDIUM_FS, false);
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    TEST_ASSERT_EQUAL_UINT(0U, storage_requests());
+    files_end();
+}
