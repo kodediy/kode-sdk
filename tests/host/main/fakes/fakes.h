@@ -514,6 +514,12 @@ int fake_storage_libc_seek_whence(void);
 /** @brief How many lseek() calls since the last reset. */
 uint32_t fake_storage_libc_seeks(void);
 
+/**
+ * @brief Make remove() of every file named @p name fail with EIO, wherever
+ *        it lies; NULL or "" lets every remove() through.
+ */
+void fake_storage_libc_remove_fails(const char *name);
+
 /* ---- The SDMMC seam under kdrv_sd ----------------------------------------
  * kdrv_sd.c is compiled for real, so a case arranges the CARD rather than the
  * driver: what it says it is, how many data lines it will come up on, and

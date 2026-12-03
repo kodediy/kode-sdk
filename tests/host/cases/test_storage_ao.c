@@ -5250,6 +5250,37 @@ TEST_CASE("two files and one in a subfolder land with their bytes",
     TEST_ASSERT_EQUAL_INT_MESSAGE(4, fp_entries(), "a temporary was left");
 }
 
+TEST_CASE("a file of no bytes is written as an empty file",
+          "[storage_ao][appfiles][put]")
+{
+    FpFile const f[] = {
+        { "a.txt",     FP_A, sizeof(FP_A), false },
+        { "empty.txt", FP_A, 0U,           false },
+        { "sub/none",  FP_A, 0U,           false },
+    };
+    char got[8];
+
+    storage_fresh();
+    fake_psram_reset();
+    fake_media_put_fs_path(".kode/appsfiles/demo/empty.txt", FP_OLD, sizeof(FP_OLD));
+
+    post_files_put("demo", f, 3U, APPDATA_MEDIUM_FS);
+    drain_write();
+
+    const AppFilesPutRspEvt *r = take_files_put();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_UINT8(3U, r->written);
+    assert_put_bufs_freed();
+    assert_fp_file("a.txt", FP_A, sizeof(FP_A));
+    TEST_ASSERT_TRUE_MESSAGE(fp_there("empty.txt"), "the empty file is not there");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, (int)fs_read(".kode/appsfiles/demo/empty.txt",
+                                                  got, sizeof(got)),
+                                  "the old bytes stayed");
+    TEST_ASSERT_TRUE_MESSAGE(fp_there("sub/none"), "the empty file in a subfolder is not there");
+    TEST_ASSERT_EQUAL_INT(0, (int)fs_read(".kode/appsfiles/demo/sub/none", got, sizeof(got)));
+    TEST_ASSERT_FALSE_MESSAGE(fp_there("empty.txt.tmp"), "the temporary stayed");
+}
+
 TEST_CASE("a file already there under the same name is replaced",
           "[storage_ao][appfiles][put]")
 {
@@ -5909,6 +5940,36 @@ TEST_CASE("a folder deeper than the removal goes ends and says what stayed",
     TEST_ASSERT_TRUE_MESSAGE(log_says("'/storage/.kode/appsfiles/demo/s' "
                                       "did not empty"),
                              "the log does not name what stayed");
+}
+
+/* A file that will not go is named once for its folder, however many passes
+ * the removal makes over it. */
+TEST_CASE("a file that will not go is said once, not once a pass",
+          "[storage_ao][appfiles][appdata]")
+{
+    char rel[16];
+
+    storage_fresh();
+    fake_media_put_fs_path(".kode/appsdata/demo/app.json", JSON_OK,
+                           sizeof(JSON_OK) - 1U);
+    for ( unsigned i = 0U; i < 10U; ++i )
+    {
+        (void)snprintf(rel, sizeof(rel), "f%u.txt", i);
+        fr_put(false, "demo", rel);
+    }
+    fr_put(false, "demo", "stuck.txt");
+    fake_storage_libc_remove_fails("stuck.txt");
+    fake_klog_reset();
+
+    ask_folders_rm("demo");
+    const AppDataRmRspEvt * const r = take_folders_rm();
+    fake_storage_libc_remove_fails(NULL);
+
+    TEST_ASSERT_EQUAL_UINT8(KODE_IO_ERROR, r->status);
+    TEST_ASSERT_TRUE(fr_there(false, "demo", "stuck.txt"));
+    TEST_ASSERT_FALSE(fr_there(false, "demo", "f0.txt"));
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, log_count("stuck.txt' would not go"),
+                                   "the file was named once a pass");
 }
 
 /* An app may write more than a package carries: past the passes one removal
@@ -12100,6 +12161,32 @@ TEST_CASE("a files folder already there keeps its medium",
     TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_SD, (int)w.medium);
     TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(), ".kode"));
     kdrv_sd_unmount();
+}
+
+TEST_CASE("a files folder asked during a transfer waits for it and is made when it ends",
+          "[storage_ao][appfiles][turn]")
+{
+    StorageWaiter w;
+
+    storage_fresh();
+    fake_media_set_sd_present(false);
+    hold_reader();
+    (void)memset(&w, 0, sizeof(w));
+    w.done   = khal_sem_create();
+    w.rc     = 0xFFU;
+    w.medium = APPDATA_MEDIUM_NONE;
+
+    storage_appfiles_make_wait(&w, 1U, "demo");
+    settle_card();
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, w.ack, "answered while the transfer ran");
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(), ".kode/appsfiles/demo"));
+
+    release_reader();
+    settle_card();
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1U, w.ack, "the held request was never served");
+    TEST_ASSERT_EQUAL_INT(KODE_OK, (int)w.rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_FS, (int)w.medium);
+    TEST_ASSERT_TRUE(fake_media_file_exists(fake_media_fs_dir(), ".kode/appsfiles/demo"));
 }
 
 TEST_CASE("a files folder asked with no waiter is refused",

@@ -4472,7 +4472,9 @@ kode_status_t appdata_put_request(const char *project, uint8_t *buf,
 typedef struct {
     QEvt          super;
     char          project[KDRV_SLOT_PROJECT_MAX]; /**< The app's project name. */
-    uint32_t      files_len; /**< The files' bytes together, 0..KFW_FL_BYTES_MAX. */
+    uint32_t      files_len; /**< The block's total length, its header and
+                              *   table included, 0..KFW_FL_BYTES_MAX: no less
+                              *   than the files' bytes together.             */
     uint8_t       count;     /**< How many files: 1..KFW_FL_FILES_MAX.          */
     kfw_fl_dest_t dest;      /**< Where the block asks its files to go.         */
     QActive      *who;       /**< Where APPFILES_PLAN_RSP_SIG is posted.        */
@@ -4535,7 +4537,8 @@ typedef struct {
  * mount; KODE_NO_RESOURCES when the files fit nowhere asked.
  *
  * @param project   The app's project name, as the binary declares it.
- * @param files_len The files' bytes together, 0..KFW_FL_BYTES_MAX.
+ * @param files_len The block's total length, its header and table included,
+ *                  0..KFW_FL_BYTES_MAX: no less than the files' bytes together.
  * @param count     How many files, 1..KFW_FL_FILES_MAX.
  * @param dest      Where the block asks its files to go.
  * @param who       Where APPFILES_PLAN_RSP_SIG is posted. Never NULL.
@@ -4700,7 +4703,7 @@ typedef struct {
 typedef enum {
     APP_TREE_DATA = 0,   /**< The data folder: app.json and its icon.   */
     APP_TREE_FILES,      /**< The files folder: what the package carries. */
-    APP_TREE_COUNT
+    APP_TREE_COUNT       /**< How many trees: not a tree.                 */
 } AppTree;
 
 /**

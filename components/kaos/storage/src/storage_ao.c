@@ -18,7 +18,7 @@
 #include "kapp_data.h"
 #include "kapp_desc.h"
 #include "kbsp_board.h"
-#include "kdrv_kfw.h"        /* KFW_FL_*: the lengths a files block's names are held to */
+#include "kdrv_kfw.h"        /* KFW_FL_*: the lengths a files block's names are held to; KFW_CRC_SEED */
 #include "kdrv_c5.h"         /* KDRV_C5_PROJECT_NAME: the coprocessor's image is no app's */
 #include "kdrv_sd.h"
 #include "kdrv_slot.h"       /* kdrv_running_desc(): the running system's image is no app's */
@@ -664,7 +664,7 @@ typedef struct {
     uint8_t        f_written;      /**< Files put in place.                   */
     uint32_t       f_done;         /**< Bytes of the file in hand written.     */
     uint32_t       f_crc;          /**< Their running CRC.                    */
-    bool           f_open;         /**< The file in hand's temporary is open. */
+    bool           f_held;         /**< The file in hand's temporary is open. */
     bool           f_fresh;        /**< The put made the folder.              */
     bool           f_sub_made;     /**< The put made the file in hand's
                                     *   subfolder.                             */
@@ -2565,6 +2565,8 @@ typedef struct {
     uint8_t gone;  /**< Files the pass removed. */
     bool    cut;   /**< More entries than a pass holds, or a name too long. */
     bool    keep_pair; /**< Leave app.json and icon.k64 out of the pass. */
+    bool    said;  /**< A file of the folder in hand that would not go is
+                    *   named already: kept across the folder's passes. */
 } AppDataRmList;
 
 /** @brief The one pass's scratch: a delete or a put's sweep runs one at a time. */
@@ -2607,15 +2609,19 @@ static bool appdata_rm_entry(const char *name, bool is_dir, uint32_t size,
  * @param keep_pair Leave app.json and icon.k64 where they are: what a put
  *              has just put in place.
  * @return true when everything the pass listed is gone and it was not cut.
+ *         The first file that would not go is named in the log once for the
+ *         folder (AppDataRmList.said).
  */
 static bool appdata_rm_files(const char *dir, AppDataRmList *l, char *sub,
                              size_t sub_cap, bool keep_pair)
 {
-    char path[APPDATA_PATH_MAX];
-    bool all = true;
+    char       path[APPDATA_PATH_MAX];
+    bool       all  = true;
+    bool const said = l->said;
 
     (void)memset(l, 0, sizeof(*l));
     l->keep_pair = keep_pair;
+    l->said      = said;
     if ( kdrv_storage_list_path(dir, &appdata_rm_entry, l) != KODE_OK )
     {
         return false;
@@ -2645,7 +2651,11 @@ static bool appdata_rm_files(const char *dir, AppDataRmList *l, char *sub,
         }
         else if ( kdrv_storage_unlink(path) != KODE_OK )
         {
-            KLOG_W(TAG, "'%s' would not go", path);
+            if ( !l->said )
+            {
+                KLOG_W(TAG, "'%s' would not go", path);
+                l->said = true;
+            }
             all = false;
         }
         else
@@ -2680,6 +2690,7 @@ static bool appdata_rm_level(const char *dir, AppDataRmList *l, char *sub,
     {
         sub[0] = '\0';
     }
+    l->said = false;
     do
     {
         all   = appdata_rm_files(dir, l, sub, sub_cap, keep_pair);
@@ -2768,6 +2779,7 @@ static bool appfiles_rm_start(AppFilesRm * const r, AppDataMedium m,
         (void)snprintf(r->name, sizeof(r->name), "%s", name);
         r->sub[0] = '\0';
         r->passes = 0U;
+        l_appdata_list.said = false;   /* the passes share the list, one removal at a time */
     }
     return there;
 }
@@ -4617,11 +4629,12 @@ static uint64_t app_load_need(const AppLoad *load, uint32_t cluster)
 
     if ( APP_TREE_FILES == load->tree )
     {
-        uint64_t const n = (uint64_t)load->more;
+        uint64_t const n   = (uint64_t)load->more;
+        uint32_t const dir = APPFILES_DIR_BYTES;
 
         need = (((uint64_t)load->len + (n * (c - 1U))) / c) * c;
         need += n * c;
-        need += ((((uint64_t)APPFILES_DIR_BYTES + (c - 1U)) / c) * c) - c;
+        need += ((((uint64_t)dir + (c - 1U)) / c) * c) - c;
     }
     else
     {
@@ -4751,7 +4764,6 @@ static bool app_folder_there(AppDataMedium m, AppTree tree,
                              const char *project)
 {
     char        folder[APPDATA_FOLDER_MAX];
-    char        path[APPDATA_PATH_MAX];
     kdrv_stat_t st;
     bool        there = false;
 
@@ -4765,6 +4777,8 @@ static bool app_folder_there(AppDataMedium m, AppTree tree,
         }
         else
         {
+            char path[APPDATA_PATH_MAX];
+
             there = appdata_file_path(path, folder, APPDATA_JSON_NAME)
                  && (kdrv_storage_stat(path, &st) == KODE_OK) && st.exists
                  && !st.is_dir;
@@ -4788,11 +4802,12 @@ static bool app_folder_there(AppDataMedium m, AppTree tree,
  */
 static AppDataMedium app_holder(AppTree tree, const char *project)
 {
-    static const AppDataMedium ORDER[2] = { APPDATA_MEDIUM_FS,
-                                            APPDATA_MEDIUM_SD };
-    AppDataMedium              found    = APPDATA_MEDIUM_NONE;
+    static const AppDataMedium ORDER[] = { APPDATA_MEDIUM_FS,
+                                           APPDATA_MEDIUM_SD };
+    uint8_t const              count   = (uint8_t)(sizeof(ORDER) / sizeof(ORDER[0]));
+    AppDataMedium              found   = APPDATA_MEDIUM_NONE;
 
-    for ( uint8_t i = 0U; (2U > i) && (APPDATA_MEDIUM_NONE == found); ++i )
+    for ( uint8_t i = 0U; (count > i) && (APPDATA_MEDIUM_NONE == found); ++i )
     {
         if ( app_folder_there(ORDER[i], tree, project) )
         {
@@ -5059,7 +5074,7 @@ static void appfiles_plan_answer(QActive *who, const char *project,
  * @param me  The AO.
  * @param req The request.
  */
-static void appfiles_plan_begin(Storage * const me,
+static void appfiles_plan_begin(const Storage * const me,
                                 AppFilesPlanEvt const * const req)
 {
     char          folder[APPDATA_FOLDER_MAX];
@@ -5120,10 +5135,6 @@ static void appfiles_plan_begin(Storage * const me,
  * appdata_rm_files() a step. The answer goes when that is done.
  */
 
-/** @brief kfw_crc32()'s seed: khal_crc32() chained from it over a file's
- *         chunks gives the CRC its table entry holds. */
-#define APPFILES_CRC_SEED  UINT32_MAX
-
 /**
  * @brief The path of a file of a files folder, or of its temporary.
  *
@@ -5159,14 +5170,13 @@ static bool appfiles_path(char *out, const char *folder, const char *name,
  */
 static bool appfiles_sub_of(char *out, const char *name)
 {
-    const char * const cut = strchr(name, (int)'/');
-    bool               has = false;
+    size_t const len = strcspn(name, "/");
+    bool         has = false;
 
-    if ( (NULL != cut) && (cut != name)
-        && ((size_t)(cut - name) < (size_t)KAPP_DATA_ICON_MAX) )
+    if ( ('/' == name[len]) && (0U < len) && (len < (size_t)KAPP_DATA_ICON_MAX) )
     {
-        (void)memcpy(out, name, (size_t)(cut - name));
-        out[cut - name] = '\0';
+        (void)memcpy(out, name, len);
+        out[len] = '\0';
         has = true;
     }
     return has;
@@ -5336,8 +5346,8 @@ static void appfiles_put_begin(Storage * const me,
     me->f_next     = 0U;
     me->f_written  = 0U;
     me->f_done     = 0U;
-    me->f_crc      = APPFILES_CRC_SEED;
-    me->f_open     = false;
+    me->f_crc      = KFW_CRC_SEED;
+    me->f_held     = false;
     me->f_fresh    = false;
     me->f_sub_made = false;
     me->f_rc       = KODE_OK;
@@ -5400,9 +5410,9 @@ static kode_status_t appfiles_put_open(Storage * const me, const char *folder,
     }
     if ( KODE_OK == rc )
     {
-        me->f_open = true;
+        me->f_held = true;
         me->f_done = 0U;
-        me->f_crc  = APPFILES_CRC_SEED;
+        me->f_crc  = KFW_CRC_SEED;
     }
     return rc;
 }
@@ -5425,11 +5435,9 @@ static kode_status_t appfiles_put_place(Storage * const me, const char *folder,
                                         kfw_fl_entry_t const * const e,
                                         bool *bad)
 {
-    char          path[KFW_FL_PATH_MAX];
-    char          tmp[KFW_FL_PATH_MAX];
     kode_status_t rc;
 
-    me->f_open = false;
+    me->f_held = false;
     rc = kdrv_storage_close();
     if ( (KODE_OK == rc) && (me->f_crc != e->crc) )
     {
@@ -5441,6 +5449,9 @@ static kode_status_t appfiles_put_place(Storage * const me, const char *folder,
     }
     if ( KODE_OK == rc )
     {
+        char path[KFW_FL_PATH_MAX];
+        char tmp[KFW_FL_PATH_MAX];
+
         if ( appfiles_path(path, folder, e->name, false)
             && appfiles_path(tmp, folder, e->name, true) )
         {
@@ -5477,17 +5488,18 @@ static void appfiles_put_write(Storage * const me)
         return;
     }
     rc = KODE_OK;
-    if ( !me->f_open )
+    if ( !me->f_held )
     {
         rc = appfiles_put_open(me, folder, e->name);
     }
     if ( KODE_OK == rc )
     {
-        uint32_t now = e->len - me->f_done;
+        uint32_t const most = STORAGE_CHUNK;
+        uint32_t       now  = e->len - me->f_done;
 
-        if ( (uint32_t)STORAGE_CHUNK < now )
+        if ( most < now )
         {
-            now = (uint32_t)STORAGE_CHUNK;
+            now = most;
         }
         rc = kdrv_storage_write(&bytes[me->f_done], (size_t)now);
         if ( KODE_OK == rc )
@@ -5574,10 +5586,10 @@ static void appfiles_put_finish(Storage * const me)
 static void appfiles_put_fail(Storage * const me, kode_status_t rc,
                               const char *name, bool by_medium)
 {
-    if ( me->f_open )
+    if ( me->f_held )
     {
         kdrv_storage_discard();
-        me->f_open = false;
+        me->f_held = false;
     }
     if ( by_medium && (APPDATA_MEDIUM_SD == me->f_medium) )
     {
@@ -5599,14 +5611,15 @@ static void appfiles_put_fail(Storage * const me, kode_status_t rc,
  */
 static void appfiles_put_drop(Storage * const me)
 {
-    char folder[APPDATA_FOLDER_MAX];
-    char path[KFW_FL_PATH_MAX];
-    char sub[KAPP_DATA_ICON_MAX];
+    char       folder[APPDATA_FOLDER_MAX];
     bool const there = app_folder_path(folder, sizeof(folder), me->f_medium,
                                        APP_TREE_FILES, me->f_project);
 
     if ( there && ('\0' != me->f_failed[0]) )
     {
+        char path[KFW_FL_PATH_MAX];
+        char sub[KAPP_DATA_ICON_MAX];
+
         if ( appfiles_path(path, folder, me->f_failed, true) )
         {
             (void)kdrv_storage_unlink(path);   /* not there is as good as gone */
@@ -7379,8 +7392,8 @@ static void do_path_cat(Storage * const me, QActive *who, const char *path,
  * @param op      storage_path_op_t, for that refusal.
  * @param project The app's project name.
  */
-static void answer_path_appfiles(Storage * const me, QActive *who, uint8_t op,
-                                 const char *project)
+static void answer_path_appfiles(const Storage * const me, QActive *who,
+                                 uint8_t op, const char *project)
 {
     AppLoad const load   = { APP_TREE_FILES, 0U, 0U, KFW_FL_DEST_AUTO };
     AppDataPlan   plan   = { APPDATA_MEDIUM_FS, { false, 0U, 0U, 0U }, false,
@@ -10082,7 +10095,7 @@ void Storage_ctor(void)
     (void)memset(&me->f_files, 0, sizeof(me->f_files));   /* as g_buf */
     (void)memset(&me->fr, 0, sizeof(me->fr));
     me->f_stage    = APPFILES_WRITE;
-    me->f_open     = false;
+    me->f_held     = false;
     me->worker_up  = false;
     me->width_owed = false;
     me->remount_owed = false;
@@ -11571,7 +11584,7 @@ static bool turn_wanted(QEvt const * const e)
                 (storage_path_op_t)Q_EVT_CAST(StoragePathEvt)->op;
 
             wanted = (STORAGE_PATH_UNLINK == op) || (STORAGE_PATH_RMDIR == op)
-                  || (STORAGE_PATH_DELETE == op);
+                  || (STORAGE_PATH_DELETE == op) || (STORAGE_PATH_APPFILES == op);
             break;
         }
         case STORAGE_PAIR_REQ_SIG: {
