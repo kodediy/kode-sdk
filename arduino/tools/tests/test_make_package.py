@@ -334,7 +334,7 @@ class CoreArchive(unittest.TestCase):
         top = f"kode-esp32-{VERSION}/"
         with zipfile.ZipFile(path) as made:
             for name in ("mkkfw.py", "kappdata.py"):
-                self.assertEqual(made.read(f"{top}tools/{name}"), (make_package.SDK / "tools" / name).read_bytes())
+                self.assertEqual(made.read(f"{top}tools/{name}"), (make_package.PACKER_DIR / name).read_bytes())
             self.assertEqual(made.read(f"{top}tools/mkkfw.exe"), exe.read_bytes())
 
     def test_without_the_windows_packer_the_core_zip_holds_the_script_alone(self):

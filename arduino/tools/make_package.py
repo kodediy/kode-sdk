@@ -17,9 +17,10 @@ The platform is Espressif's core at the release arduino/pins.env pins, taken
 by the address and checksum Espressif's index gives, with five things of ours:
 boards.txt (the Kode Dot alone), variants/kodedot, libraries/Kode, three
 lines of platform.txt (the name, the version and the path of the libraries'
-tool), and the packer the board's post-objcopy hook runs: tools/mkkfw.py and
-tools/kappdata.py, which it imports, for macOS and Linux, and tools/mkkfw.exe,
-the same script built for Windows, given as --windows-packer. Only a local
+tool), and the packer the board's post-objcopy hook runs, kbsp's
+tools/mkkfw.py and tools/kappdata.py, which it imports, shipped in the
+platform's tools/ for macOS and Linux, and tools/mkkfw.exe, the same script
+built for Windows, given as --windows-packer. Only a local
 build goes without it, told so by --no-windows-packer. The archive written is
 read back, and any file under cores/ or Espressif's libraries/ that is not
 Espressif's stops the run.
@@ -58,8 +59,9 @@ BOARDS = ARDUINO / "boards.txt"
 VARIANT = ARDUINO / "variants" / "kodedot"
 LIBRARY = ARDUINO / "libraries" / "Kode"
 COMPONENT = SDK / "components" / "kode" / "idf_component.yml"
-# The packer the board's hook runs, and the module it imports, shipped in the platform's tools/.
-PACKER_FILES = (SDK / "tools" / "mkkfw.py", SDK / "tools" / "kappdata.py")
+# The packer the board's hook runs, and the module it imports: kbsp's, shipped in the platform's tools/.
+PACKER_DIR = SDK / "components" / "kbsp" / "tools"
+PACKER_FILES = (PACKER_DIR / "mkkfw.py", PACKER_DIR / "kappdata.py")
 PACKER_WINDOWS = "mkkfw.exe"
 TOOLS_DIR = "tools/"
 

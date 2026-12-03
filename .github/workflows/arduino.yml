@@ -32,8 +32,8 @@ name: arduino
 # files the variant reads, a component's manifest, which decides the
 # components both projects take and so the Kconfigs they read, or this file.
 # package: the two scripts that make it, the packer it ships
-# (tools/mkkfw.py and tools/kappdata.py), the pins it is built from, boards.txt,
-# the variant, the layer (arduino/libraries/Kode/src/) and gen_layer.py, which
+# (components/kbsp/tools/mkkfw.py and kappdata.py), the pins it is built
+# from, boards.txt, the variant, the layer (arduino/libraries/Kode/src/) and gen_layer.py, which
 # writes it and the sketch that calls all of it, the three files the
 # libraries are configured with (arduino/sdkconfig.sdk, sdkconfig.builder and
 # sdkconfig.keep), the sketches it compiles - the library's examples and
@@ -90,7 +90,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
           CONFIG_PATHS: '^(arduino/.*|components/kbsp/sdkconfig\.board|(.*/)?Kconfig|tests/target/sdkconfig\.[^/]*|tests/target/CMakeLists\.txt|components/[^/]+/idf_component\.yml|\.github/workflows/arduino\.yml)$'
-          PACKAGE_PATHS: '^(arduino/tools/(build_libs\.sh|make_package\.py|gen_layer\.py)|tools/(mkkfw|kappdata)\.py|arduino/pins\.env|arduino/boards\.txt|arduino/sdkconfig\.(sdk|builder|keep)|arduino/variants/.*|arduino/libraries/Kode/(src|examples)/.*|arduino/tests/sketches/.*|\.github/workflows/(arduino|release)\.yml)$'
+          PACKAGE_PATHS: '^(arduino/tools/(build_libs\.sh|make_package\.py|gen_layer\.py)|components/kbsp/tools/(mkkfw|kappdata)\.py|arduino/pins\.env|arduino/boards\.txt|arduino/sdkconfig\.(sdk|builder|keep)|arduino/variants/.*|arduino/libraries/Kode/(src|examples)/.*|arduino/tests/sketches/.*|\.github/workflows/(arduino|release)\.yml)$'
         run: |
           set -euo pipefail
           config=true
@@ -129,7 +129,7 @@ jobs:
             python3 arduino/tools/check_config.py tests/target/build_arduino/sdkconfig build_arduino_libs/lib-builder/sdkconfig arduino/sdkconfig.keep
 
   # The packer the board's post-objcopy hook runs, for Windows, whose IDE
-  # brings no Python: tools/mkkfw.py made one program by PyInstaller, as
+  # brings no Python: kbsp's tools/mkkfw.py made one program by PyInstaller, as
   # Espressif makes the core's own tools. It is tried on the bare-image path
   # before the package job ships it as tools/mkkfw.exe.
   windows-packer:
@@ -153,7 +153,8 @@ jobs:
           python -m pip install --disable-pip-version-check "pyinstaller==$PYINSTALLER"
           work="$RUNNER_TEMP/pyinstaller"
           python -m PyInstaller --onefile --name mkkfw --distpath dist \
-            --workpath "$work" --specpath "$work" --paths tools tools/mkkfw.py
+            --workpath "$work" --specpath "$work" --paths components/kbsp/tools \
+            components/kbsp/tools/mkkfw.py
           printf '\351' > "$work/image.bin"
           head -c 4095 /dev/zero >> "$work/image.bin"
           ./dist/mkkfw.exe --target app --files "$work/no-data" --bare-without-files \

@@ -1556,7 +1556,7 @@ static void hdr_build(uint8_t *h, uint8_t target, uint32_t n)
     hdr_seal(h);
 }
 
-/* Generated on the host by tools/mkkfw.py's own zlib: a 1024-byte image and
+/* Generated on the host by components/kbsp/tools/mkkfw.py's own zlib: a 1024-byte image and
  * the deflate stream it compresses to. Embedded because a deflate stream
  * cannot be built by hand in RAM the way a header can. */
 #define KFW_TV_IMG_LEN   1021U
@@ -1725,7 +1725,7 @@ static bool selftest_block(bool bad_crc, kfw_ad_kind_t want)
  * thirty conditions failed by not saying.
  *
  * This one cannot move. It carries a real 286-byte deflate stream produced by
- * tools/mkkfw.py's zlib, and inflating it needs a real tinfl_decompress: on
+ * components/kbsp/tools/mkkfw.py's zlib, and inflating it needs a real tinfl_decompress: on
  * the P4 that comes from ROM, and on a host it does not exist at all. The
  * suite supplies a controllable stand-in instead, which makes the plumbing
  * around inflate assertable but leaves a true round trip out of reach.

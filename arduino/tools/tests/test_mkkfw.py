@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for tools/mkkfw.py, the packer that wraps an image in a .kfw container.
+"""Tests for components/kbsp/tools/mkkfw.py, the packer that wraps an image in a .kfw container.
 
     python3 -m unittest discover -s arduino/tools/tests
 
@@ -21,7 +21,7 @@ from unittest import mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-TOOLS = Path(__file__).resolve().parent.parent.parent.parent / "tools"
+TOOLS = Path(__file__).resolve().parent.parent.parent.parent / "components" / "kbsp" / "tools"
 sys.path.insert(0, str(TOOLS))
 
 import mkkfw  # noqa: E402
