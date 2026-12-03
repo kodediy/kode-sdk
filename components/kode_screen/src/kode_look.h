@@ -180,20 +180,26 @@ size_t kode_look_mark(const char *text, uint32_t rgb, char *out, size_t cap);
 /** @brief Half the range of a time in microseconds cut to 32 bits: a difference past it is a time before, not after. */
 #define KODE_LOOK_TIME_HALF 0x80000000U
 
+/** @brief Periods after the last frame's due time past which a wait starts the frames' grid again. */
+#define KODE_LOOK_FRAME_BEHIND 2U
+
 /**
  * @brief When the next frame is due to its waiters, us.
  *
- * Frames fall on a fixed grid, one @p period apart. The next is due one
- * period after the last. When the loop is more than a period past that, it
- * has fallen behind, and the grid starts again at @p now. The grid is the
- * same whether a pass draws or the glass is parked.
+ * Frames fall on a fixed grid, one @p period apart from the last one's due
+ * time. The next is the first grid point after the last and at or after
+ * @p now, so two frames are never due less than a period apart and a loop
+ * that misses a slot stays on the grid. When @p now is more than
+ * KODE_LOOK_FRAME_BEHIND periods past the last, however long the gap and
+ * whatever the clock's wrap, the grid starts again at @p now. The grid is
+ * the same whether a pass draws or the glass is parked.
  *
  * @param last_due When the last frame was due, khal_time_us() cut to 32 bits.
  * @param now      Now, the same way.
  * @param known    A frame has been answered: @p last_due holds one.
  * @param period   One refresh of the panel, us.
- * @return When the next frame is due: @p now for the first, or when the
- *         loop fell behind.
+ * @return When the next frame is due, never more than a period after
+ *         @p now: @p now for the first, or after a gap.
  */
 uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, uint32_t period);
 

@@ -118,6 +118,9 @@ _Static_assert(KODE_LOOK_BODY_H >= KODE_CANVAS_BODY_H_TITLE, "a canvas fits the 
 /** @brief One QP tick, us: a frame's wait in the timer's terms. */
 #define FRAME_US_PER_TICK (1000000U / KQP_TICKS_PER_SEC)
 
+/** @brief The most ticks the frame's one-shot is armed for: one refresh, rounded up. */
+#define FRAME_TICKS_MAX ((KBSP_LCD_FRAME_US + FRAME_US_PER_TICK - 1U) / FRAME_US_PER_TICK)
+
 /** @brief One button's press, from the landing to the release. */
 typedef struct {
     uint32_t      slot;     /**< The kept screen the button is on.          */
@@ -2256,8 +2259,13 @@ static void render_pass(glass_t *g)
  */
 static void frame_fired(glass_t *g)
 {
-    const uint32_t ticks = kode_look_frame_ticks(g->frame_due, (uint32_t)khal_time_us(), FRAME_US_PER_TICK);
+    uint32_t ticks = kode_look_frame_ticks(g->frame_due, (uint32_t)khal_time_us(), FRAME_US_PER_TICK);
 
+    if ( FRAME_TICKS_MAX < ticks )
+    {
+        /* A due time is never more than a refresh ahead; a later one is armed for a refresh and checked again. */
+        ticks = FRAME_TICKS_MAX;
+    }
     if ( 0U != ticks )
     {
         QTimeEvt_armX(&g->frame, ticks, 0U);

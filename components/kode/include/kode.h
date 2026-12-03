@@ -3090,10 +3090,12 @@ bool kode_screen_remove(kode_screen_t s);
  * KODE_FRAME_HOLD_MS of its wait and never waits again has stopped: that
  * change waits for the next request that goes at once.
  *
- * Frames fall one refresh apart, 59.4 a second, on a fixed grid: a loop that
- * keeps up is answered at that rate, and one that falls more than a refresh
- * behind is answered at once and starts the grid again. The answer comes
- * after the frame's render pass, also while the glass sleeps.
+ * Frames fall one refresh apart, 59.4 a second, on a fixed grid, and two
+ * answers are never less than a refresh apart: a loop that keeps up is
+ * answered at that rate, one that misses a slot is answered at the next, and
+ * one that waits again more than two refreshes after the last frame is
+ * answered at once and starts the grid again. The answer comes after the
+ * frame's render pass, also while the glass sleeps.
  *
  * @return The seconds since the frame before the one this wait returns for,
  *         never 0 for a frame; one refresh for the app's first wait; 0 with

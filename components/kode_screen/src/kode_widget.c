@@ -523,11 +523,8 @@ static bool change_send(send_t *s, uint32_t gen)
         ok = frame_note(s, gen);
         if ( ok && (NULL != s_frame) && !frame_holds() )
         {
-            ok = frame_hand(KODE_WAIT_NONE);
-            if ( !ok )
-            {
-                kode_err_set("the screen is busy");
-            }
+            /* Refused, the change stays noted and goes with the next hand-over: it is still on its way. */
+            (void)frame_hand(KODE_WAIT_NONE);
         }
     }
     else

@@ -386,6 +386,15 @@ TEST_CASE("a colour is written as six hex digits", "[kode_look]")
 /** @brief What a loop a little late does between two waits, us: one refresh and a bit. */
 #define SLOW_US 20000U
 
+/** @brief One slow pass between two waits, us: more than a refresh, less than two. */
+#define SLOW_PASS_US 25000U
+
+/** @brief A pause of 40 minutes, us. */
+#define PAUSE_40_MIN_US 2400000000U
+
+/** @brief A pause of 71 minutes, us: under the 32-bit clock's wrap of about 71.6. */
+#define PAUSE_71_MIN_US 4260000000U
+
 /** @brief Where the cases' clock starts, us: not on a tick. */
 #define START_US 7123U
 
@@ -494,7 +503,7 @@ TEST_CASE("a loop that falls more than a refresh behind starts the grid again at
     TEST_ASSERT_EQUAL_UINT32(late + PERIOD_US, l.due);
 }
 
-TEST_CASE("a loop less than a refresh late keeps the grid", "[kode_look]")
+TEST_CASE("a loop less than two refreshes late snaps to the next grid point", "[kode_look]")
 {
     loop_t l = { 0U, false, 0U, 0U };
 
@@ -503,10 +512,57 @@ TEST_CASE("a loop less than a refresh late keeps the grid", "[kode_look]")
     const uint32_t slow = l.at + SLOW_US;
 
     loop_wait(&l, slow);
-    TEST_ASSERT_EQUAL_UINT32(START_US + PERIOD_US, l.due);
-    TEST_ASSERT_EQUAL_UINT32(slow, l.at);
-    loop_wait(&l, l.at + WORK_US);
     TEST_ASSERT_EQUAL_UINT32(START_US + (2U * PERIOD_US), l.due);
+    TEST_ASSERT_TRUE(l.at >= slow);
+    loop_wait(&l, l.at + WORK_US);
+    TEST_ASSERT_EQUAL_UINT32(START_US + (3U * PERIOD_US), l.due);
+}
+
+TEST_CASE("one slow frame then quick ones: frames stay a refresh apart and on the grid", "[kode_look]")
+{
+    loop_t   l        = { 0U, false, 0U, 0U };
+    uint32_t last_due = 0U;
+    uint32_t last_at  = 0U;
+
+    loop_wait(&l, START_US);
+    last_due = l.due;
+    last_at  = l.at;
+    loop_wait(&l, l.at + SLOW_PASS_US);
+    for ( uint32_t k = 0U; FRAMES > k; k++ )
+    {
+        TEST_ASSERT_TRUE((l.due - last_due) >= PERIOD_US);
+        TEST_ASSERT_EQUAL_UINT32(0U, (l.due - START_US) % PERIOD_US);
+        /* Answers fall on ticks: a refresh apart, give or take the tick. */
+        TEST_ASSERT_TRUE((l.at - last_at) > (PERIOD_US - TICK_US));
+        last_due = l.due;
+        last_at  = l.at;
+        loop_wait(&l, l.at + WORK_US);
+    }
+}
+
+/**
+ * @brief A wait after a pause of @p gap us is due within a period, and armed for no more.
+ * @param gap The pause after the last frame's due time.
+ */
+static void pause_case(uint32_t gap)
+{
+    const uint32_t last = START_US;
+    const uint32_t now  = last + gap;
+    const uint32_t due  = kode_look_frame_due(last, now, true, PERIOD_US);
+
+    TEST_ASSERT_TRUE((due - now) <= PERIOD_US);
+    TEST_ASSERT_TRUE(kode_look_frame_ticks(due, now, TICK_US) <= (((PERIOD_US + TICK_US) - 1U) / TICK_US));
+}
+
+TEST_CASE("a wait after a pause of any length is due within a refresh", "[kode_look]")
+{
+    pause_case(PAUSE_40_MIN_US);
+    pause_case(PAUSE_71_MIN_US);
+    pause_case(KODE_LOOK_TIME_HALF);
+    pause_case(KODE_LOOK_TIME_HALF - 1U);
+    pause_case(0xFFFFFFFFU);
+    pause_case(KODE_LOOK_FRAME_BEHIND * PERIOD_US);
+    pause_case((KODE_LOOK_FRAME_BEHIND * PERIOD_US) + 1U);
 }
 
 TEST_CASE("the grid runs on across the clock's wrap", "[kode_look]")

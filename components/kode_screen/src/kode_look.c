@@ -471,15 +471,21 @@ uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, uint32
 {
     uint32_t due = now;
 
-    if ( known )
+    if ( known && (0U != period) )
     {
-        const uint32_t next = last_due + period;
-        /* How far now is past the next due time; past half the range, it is before it. */
-        const uint32_t late = now - next;
+        /* Unsigned: a gap of any length, wrapped or not, is a number of us. */
+        const uint32_t since = now - last_due;
 
-        if ( (late <= period) || (late >= KODE_LOOK_TIME_HALF) )
+        if ( (KODE_LOOK_FRAME_BEHIND * period) >= since )
         {
-            due = next;
+            /* The first grid point after the last, at or after now. */
+            uint32_t steps = since / period;
+
+            if ( (0U == steps) || (0U != (since % period)) )
+            {
+                steps++;
+            }
+            due = last_due + (steps * period);
         }
     }
     return due;
