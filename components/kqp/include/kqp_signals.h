@@ -2512,6 +2512,14 @@ typedef enum {
                        *   written. No app was installed or touched: the
                        *   folder is how an app looks, never what lets it
                        *   install.                                           */
+    KFAIL_FILES_ROOM,  /**< The package's files fit on no medium they may go
+                        *   to. No app was installed or evicted.             */
+    KFAIL_FILES_WRITE, /**< The medium the package's files go to would not
+                        *   take them. No app was installed.                 */
+    KFAIL_FILES_DAMAGED, /**< The package's files are not sound: a file's
+                          *   bytes do not match its CRC, or the block names
+                          *   what a files folder does not take. No app was
+                          *   installed.                                    */
 } kfail_t;
 
 /**

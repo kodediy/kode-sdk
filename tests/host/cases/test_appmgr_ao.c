@@ -15156,7 +15156,11 @@ static void files_end(void)
     tidy_end_case();
 }
 
-/** @brief How many APP_FLASH_FAIL_SIGs the spy holds, the spy drained. */
+/** @brief The last APP_FLASH_FAIL_SIG's kfail_t files_fails() drained. */
+static uint8_t s_files_fail_why;
+
+/** @brief How many APP_FLASH_FAIL_SIGs the spy holds, the spy drained; the
+ *         last one's reason is kept in s_files_fail_why. */
 static unsigned files_fails(void)
 {
     unsigned n = 0U;
@@ -15165,6 +15169,7 @@ static unsigned files_fails(void)
     {
         if ( (enum_t)e->sig == APP_FLASH_FAIL_SIG )
         {
+            s_files_fail_why = ((AppFlashFailEvt const *)e)->why;
             ++n;
         }
     }
@@ -15584,6 +15589,69 @@ TEST_CASE("a silent AO_Storage ends the install at the budget with nothing commi
     files_end();
 }
 
+/** @brief Let the flashing's own deadline run out with its expiry left in
+ *         AO_AppMgr's queue, nothing dispatched. */
+static void idle_expiry_queued(void)
+{
+    for ( unsigned i = 0U; i <= QF_SUPPORT_STEPS(30000U); ++i )
+    {
+        (void)qf_support_pump(AO_AppMgr, 0U);
+    }
+}
+
+/* The flashing's deadline may run out while the chunk that ends it is
+ * dispatched: its expiry, queued already, belongs to the flashing and does
+ * not end the question about the files. */
+TEST_CASE("a flashing's expiry still queued does not end the question about the files",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    uint32_t const len = container_files("lateidle", KFW_FL_DEST_FS);
+
+    ask_flash_dst("lateidle.kfw", (uint8_t)KFW_TARGET_APP);
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    idle_expiry_queued();
+    answer_data_bytes(s_fcont, len);
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, files_fails(),
+        "the flashing's expiry ended the question about the files");
+    TEST_ASSERT_EQUAL_UINT(1U, files_seen().asks);
+
+    plan_rsp("lateidle", KODE_OK, APPDATA_MEDIUM_FS, false);
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    storage_expect(STORAGE_OPEN_REQ_SIG, "the answer did not let the install go on");
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    answer_eof();
+    TEST_ASSERT_EQUAL_UINT(1U, files_puts().puts);
+    fput_rsp("lateidle", KODE_OK, (uint8_t)FILES_N, "", false, false);
+    tidy_settle();
+    TEST_ASSERT_TRUE(named_installed("lateidle"));
+    files_end();
+}
+
+TEST_CASE("a flashing's expiry still queued does not end the put of the files",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    uint32_t const len = container_files("lateput", KFW_FL_DEST_FS);
+
+    files_answered("lateput", len);
+    answer_data_bytes(s_fcont, len);
+    idle_expiry_queued();
+    answer_eof();
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, files_fails(),
+        "the flashing's expiry ended the put of the files");
+    TEST_ASSERT_EQUAL_UINT(1U, files_puts().puts);
+
+    fput_rsp("lateput", KODE_OK, (uint8_t)FILES_N, "", false, false);
+    tidy_settle();
+    TEST_ASSERT_TRUE_MESSAGE(named_installed("lateput"),
+        "the put's answer did not commit the install");
+    files_end();
+}
+
 TEST_CASE("the verify pass releases the files block", "[appmgr_ao][files]")
 {
     files_begin();
@@ -15835,6 +15903,64 @@ TEST_CASE("a put the medium refused on a named file says files_write",
     got = put_ended("putio", KODE_IO_ERROR, "a.txt", false, false);
     TEST_ASSERT_EQUAL_UINT8(APPMGR_WHY_FILES_WRITE, got.why);
     inst_says(&got, "why=files_write");
+    files_end();
+}
+
+/* The glass is told why the files failed, one reason each: no room, a
+ * write the medium refused, files that are not sound. */
+TEST_CASE("a failed put tells the glass the files' own reason", "[appmgr_ao][files]")
+{
+    files_begin();
+    (void)put_ended("glassbad", KODE_ERROR, "lv/b.bin", false, true);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)KFAIL_FILES_DAMAGED, s_files_fail_why);
+
+    (void)put_ended("glasserr", KODE_IO_ERROR, "a.txt", false, false);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)KFAIL_FILES_WRITE, s_files_fail_why);
+
+    (void)put_ended("glassfull", KODE_NO_RESOURCES, "a.txt", false, false);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)KFAIL_FILES_ROOM, s_files_fail_why);
+
+    (void)put_ended("glassname", KODE_DENIED, "", false, false);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)KFAIL_FILES_DAMAGED, s_files_fail_why);
+
+    (void)put_ended("glassbusy", KODE_DENIED, "", true, false);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)KFAIL_BUSY, s_files_fail_why);
+    files_end();
+}
+
+/**
+ * @brief Ask for a file install of a package with files and answer its
+ *        question about the files with @p rc.
+ * @return The reason the glass was told.
+ */
+static uint8_t plan_ended(const char *project, kode_status_t rc)
+{
+    char           file[KDRV_SLOT_PROJECT_MAX + 8U];
+    uint32_t const len = container_files(project, KFW_FL_DEST_AUTO);
+
+    (void)snprintf(file, sizeof(file), "%s.kfw", project);
+    ask_flash_dst(file, (uint8_t)KFW_TARGET_APP);
+    answer_open(len, (uint8_t)KDRV_MEDIUM_FS);
+    answer_data_bytes(s_fcont, len);
+    TEST_ASSERT_EQUAL_UINT(1U, files_seen().asks);
+    plan_rsp(project, rc, APPDATA_MEDIUM_NONE, false);
+    (void)qf_support_pump(AO_AppMgr, 8U);
+    (void)storage_requests();                  /* the file let go at the end */
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, files_fails(), "the install did not end");
+    TEST_ASSERT_FALSE(named_installed(project));
+    return s_files_fail_why;
+}
+
+TEST_CASE("a plan that finds no room or no usable medium tells the glass so",
+          "[appmgr_ao][files]")
+{
+    files_begin();
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)KFAIL_FILES_ROOM,
+                            plan_ended("planfull", KODE_NO_RESOURCES));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)KFAIL_FILES_WRITE,
+                            plan_ended("planbad", KODE_ERROR));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)KFAIL_WRITE,
+                            plan_ended("plannot", KODE_DENIED));
     files_end();
 }
 

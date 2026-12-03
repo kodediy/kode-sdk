@@ -253,6 +253,17 @@ static const AppFlashFailEvt s_flash_fail_evt = {
 static const AppFlashFailEvt s_flash_busy_fail_evt = {
     QEVT_INITIALIZER(APP_FLASH_FAIL_SIG), (uint8_t)KFAIL_BUSY
 };
+/* An install ended over its files: they fit nowhere, the medium would not
+ * take them, or they are not sound. */
+static const AppFlashFailEvt s_flash_files_room_evt = {
+    QEVT_INITIALIZER(APP_FLASH_FAIL_SIG), (uint8_t)KFAIL_FILES_ROOM
+};
+static const AppFlashFailEvt s_flash_files_write_evt = {
+    QEVT_INITIALIZER(APP_FLASH_FAIL_SIG), (uint8_t)KFAIL_FILES_WRITE
+};
+static const AppFlashFailEvt s_flash_files_damaged_evt = {
+    QEVT_INITIALIZER(APP_FLASH_FAIL_SIG), (uint8_t)KFAIL_FILES_DAMAGED
+};
 static const QEvt s_recv_again_evt = QEVT_INITIALIZER(RECV_AGAIN_SIG);
 /* Posted to self, one per removed app's header (AppMgr_scrubbing): each erase
  * is a step of its own, so a request that arrives between two is answered. */
@@ -531,6 +542,9 @@ typedef struct {
     uint16_t    put_stale;                     /**< The tag of a put given up on, whose answer
                                                 *   may still come; APPMGR_TAG_NONE for none.   */
     uint16_t    tag_last;                      /**< The last tag handed out, plan or put.      */
+    bool        idle_stale;                    /**< An expiry of idle from the flashing that
+                                                *   handed over is still queued: AppMgr_planning
+                                                *   or AppMgr_putting drops it.                 */
 
     /* ---- The image's own name, against the name its files go by --------
      * Every decode session of an app goes through the gate (gate_sink()):
@@ -826,7 +840,7 @@ static kode_status_t xfer_end(AppMgr * const me);
 static void          xfer_abort(AppMgr * const me);
 static void          keep_pause(AppMgr * const me);
 static void          keep_clear(AppMgr * const me);
-static QState        files_ask(AppMgr * const me);
+static QState        files_ask(AppMgr * const me, bool live);
 static QState        files_resume(AppMgr * const me);
 static kode_status_t verify_begin(AppMgr * const me, uint32_t file_len);
 static bool          files_owed_answer(AppMgr * const me,
@@ -2606,6 +2620,35 @@ static void flash_cleanup(AppMgr * const me)
 }
 
 /**
+ * @brief The static failure that tells the glass @p reason.
+ * @param reason Why the write failed; KFAIL_BUSY is published by its own
+ *               callers and reads as KFAIL_WRITE here.
+ * @return The immutable event to publish.
+ */
+static const AppFlashFailEvt *fail_evt_of(kfail_t reason)
+{
+    const AppFlashFailEvt *evt = &s_flash_fail_evt;
+
+    if ( KFAIL_FILES_ROOM == reason )
+    {
+        evt = &s_flash_files_room_evt;
+    }
+    else if ( KFAIL_FILES_WRITE == reason )
+    {
+        evt = &s_flash_files_write_evt;
+    }
+    else if ( KFAIL_FILES_DAMAGED == reason )
+    {
+        evt = &s_flash_files_damaged_evt;
+    }
+    else
+    {
+        /* the write itself */
+    }
+    return evt;
+}
+
+/**
  * @brief Unwind the transfer and say it failed, and why.
  * @param me     The AO.
  * @param why    The log's phrase.
@@ -2651,7 +2694,7 @@ static void flash_fail(AppMgr * const me, const char *why, kfail_t reason)
         {
             QACTIVE_PUBLISH(&s_recv_fail_evt, &me->super);    /* the console's `>err` */
         }
-        QACTIVE_PUBLISH(&s_flash_fail_evt.super, &me->super);
+        QACTIVE_PUBLISH(&fail_evt_of(reason)->super, &me->super);
     }
 }
 
@@ -3128,19 +3171,20 @@ static bool tidy_advance(AppMgr * const me)
  */
 static bool tidy_rm_later(AppMgr * const me)
 {
-    if ( KODE_APPMGR_RM_TRIES <= me->tidy_tries )
+    uint32_t const tries = KODE_APPMGR_RM_TRIES;
+
+    if ( tries <= me->tidy_tries )
     {
         KLOG_W(TAG, "AO_Storage stayed busy for the folders of '%s' after %u "
                     "tries; they stay, and the rest goes on", tidy_who(me),
-               (unsigned)KODE_APPMGR_RM_TRIES);
+               (unsigned)tries);
         return false;
     }
     if ( 0U == me->tidy_tries )
     {
         KLOG_N(TAG, "AO_Storage is busy; the folders of '%s' are asked for "
                     "again every %u ms, %u times at most", tidy_who(me),
-               (unsigned)KODE_APPMGR_RM_RETRY_MS,
-               (unsigned)KODE_APPMGR_RM_TRIES);
+               (unsigned)KODE_APPMGR_RM_RETRY_MS, (unsigned)tries);
     }
     ++me->tidy_tries;
     me->tidy_step = (uint8_t)TIDY_STEP_RM_AGAIN;
@@ -3895,6 +3939,7 @@ static kode_status_t gate_begin(void *ctx, uint32_t img_len)
 static kode_status_t gate_write(void *ctx, const void *data, size_t len)
 {
     AppMgr * const        me  = &l_appMgr;
+    /* cppcheck-suppress misra-c2012-11.5 ; the sink's bytes come as void *, as kfw_sink_t's write takes them */
     const uint8_t * const src = (const uint8_t *)data;
     size_t                at  = 0U;
 
@@ -3958,9 +4003,6 @@ static void gate_abort(void *ctx)
     l_appMgr.gate_inner->abort(ctx);
 }
 
-/** @brief The gate, as a decoder's sink. */
-static const kfw_sink_t s_gate = { gate_begin, gate_write, gate_end, gate_abort };
-
 /**
  * @brief Put the gate in front of @p inner for the next decode session.
  * @param me    The AO.
@@ -3969,6 +4011,9 @@ static const kfw_sink_t s_gate = { gate_begin, gate_write, gate_end, gate_abort 
  */
 static const kfw_sink_t *gate_sink(AppMgr * const me, const kfw_sink_t *inner)
 {
+    /* The gate, as a decoder's sink. */
+    static const kfw_sink_t s_gate = { gate_begin, gate_write, gate_end, gate_abort };
+
     if ( NULL == inner )
     {
         return NULL;
@@ -5648,7 +5693,7 @@ static QState AppMgr_idle(AppMgr * const me, QEvt const * const e)
                 {
                     KLOG_I(TAG, "AO_Storage is asked where the files of '%s' go "
                                 "before the mailbox is adopted", me->files_project);
-                    status = files_ask(me);
+                    status = files_ask(me, false);
                     break;
                 }
                 /* The mailbox has no read-through: a package with files has
@@ -6083,7 +6128,7 @@ static bool files_owed_answer(AppMgr * const me, AppFilesPlanRspEvt const * cons
  * @param me The AO.
  * @return The tag.
  */
-static uint16_t tag_next(AppMgr * const me)
+static uint16_t files_tag_next(AppMgr * const me)
 {
     ++me->tag_last;
     if ( (uint16_t)APPMGR_TAG_NONE == me->tag_last )
@@ -6100,7 +6145,7 @@ static uint16_t tag_next(AppMgr * const me)
  */
 static kode_status_t files_post(AppMgr * const me)
 {
-    me->files_tag = tag_next(me);
+    me->files_tag = files_tag_next(me);
 
     kode_status_t const st = appfiles_plan_request(me->files_project, me->files_len,
                                                    me->files_count, me->files_dest,
@@ -6111,6 +6156,39 @@ static kode_status_t files_post(AppMgr * const me)
 }
 
 /**
+ * @brief What the glass is told of an install that ended over its files.
+ * @param why The install record's cause.
+ * @return KFAIL_BUSY for a busy AO_Storage, the files' own reason for room,
+ *         a write or files that are not sound, KFAIL_WRITE for the rest.
+ */
+static kfail_t files_reason(appmgr_inst_why_t why)
+{
+    kfail_t reason = KFAIL_WRITE;
+
+    if ( APPMGR_WHY_BUSY == why )
+    {
+        reason = KFAIL_BUSY;
+    }
+    else if ( APPMGR_WHY_FILES_ROOM == why )
+    {
+        reason = KFAIL_FILES_ROOM;
+    }
+    else if ( APPMGR_WHY_FILES_WRITE == why )
+    {
+        reason = KFAIL_FILES_WRITE;
+    }
+    else if ( (APPMGR_WHY_FILES_DAMAGED == why) || (APPMGR_WHY_CORRUPT == why) )
+    {
+        reason = KFAIL_FILES_DAMAGED;
+    }
+    else
+    {
+        /* a refusal, a silence or a cancel: the write's own reason */
+    }
+    return reason;
+}
+
+/**
  * @brief End the install over its files, with nothing given up.
  *
  * Nothing was planned or committed. A mailbox package is discarded when it is
@@ -6118,14 +6196,14 @@ static kode_status_t files_post(AppMgr * const me)
  * install ends as flash_fail() ends it.
  *
  * @param me      The AO.
- * @param why     The install record's cause.
+ * @param why     The install record's cause; the glass is told files_reason()
+ *                of it.
  * @param phrase  The log's phrase.
- * @param reason  What the glass is told (kfail_t).
  * @param consume The mailbox is discarded.
  * @return AppMgr_idle.
  */
 static QState files_fail(AppMgr * const me, appmgr_inst_why_t why,
-                         const char *phrase, kfail_t reason, bool consume)
+                         const char *phrase, bool consume)
 {
     appmgr_inst_why(why);
     if ( (uint8_t)APPMGR_ORIGIN_MAILBOX == me->origin )
@@ -6145,7 +6223,7 @@ static QState files_fail(AppMgr * const me, appmgr_inst_why_t why,
         keep_clear(me);
         return Q_TRAN(&AppMgr_idle);
     }
-    flash_fail(me, phrase, reason);
+    flash_fail(me, phrase, files_reason(why));
     return Q_TRAN(&AppMgr_idle);
 }
 
@@ -6161,7 +6239,7 @@ static QState files_busy(AppMgr * const me)
     {
         return files_fail(me, APPMGR_WHY_BUSY, "AO_Storage had no turn to say where "
                                                "the app's files go; ask again",
-                          KFAIL_BUSY, false);
+                          false);
     }
     ++me->files_tries;
     KLOG_N(TAG, "AO_Storage had no turn for the files of '%s'; asking again "
@@ -6172,15 +6250,42 @@ static QState files_busy(AppMgr * const me)
 }
 
 /**
+ * @brief Note whether the deadline of the state that hands over to
+ *        AppMgr_planning or AppMgr_putting expired with its event still queued.
+ * @param me   The AO.
+ * @param live The deadline was armed and its expiry not yet dispatched: true
+ *             from AppMgr_flashing, false from a state that does not arm it.
+ */
+static void idle_hand_over(AppMgr * const me, bool live)
+{
+    me->idle_stale = kqp_timer_stale(&me->idle, live);
+}
+
+/**
+ * @brief Whether the deadline's expiry just dispatched is the one the state
+ *        that handed over left queued; it is spent.
+ * @param me The AO.
+ * @return true when the expiry is not the waiting state's own.
+ */
+static bool idle_was_stale(AppMgr * const me)
+{
+    bool const stale = me->idle_stale;
+
+    me->idle_stale = false;
+    return stale;
+}
+
+/**
  * @brief Stop the install at its header and ask AO_Storage where its files go.
  *
  * The transfer was let go before the call (keep_pause()), or never began (the
  * mailbox).
  *
- * @param me The AO, with the question noted by files_defer().
+ * @param me   The AO, with the question noted by files_defer().
+ * @param live The caller's deadline is armed (idle_hand_over()).
  * @return AppMgr_planning; AppMgr_idle when the question is refused.
  */
-static QState files_ask(AppMgr * const me)
+static QState files_ask(AppMgr * const me, bool live)
 {
     me->files_pending = false;
     me->files_tries   = 0U;
@@ -6188,13 +6293,13 @@ static QState files_ask(AppMgr * const me)
     if ( KODE_DENIED == st )
     {
         return files_fail(me, APPMGR_WHY_OTHER, "AO_Storage refused the question "
-                                                "about the app's files",
-                          KFAIL_WRITE, true);
+                                                "about the app's files", true);
     }
     if ( KODE_OK != st )
     {
         me->files_tries = 1U;    /* no event to ask with: the pause counts as a try */
     }
+    idle_hand_over(me, live);
     return Q_TRAN(&AppMgr_planning);
 }
 
@@ -6256,18 +6361,15 @@ static QState files_judge(AppMgr * const me, AppFilesPlanRspEvt const * const rs
     if ( KODE_NO_RESOURCES == rsp->rc )
     {
         return files_fail(me, APPMGR_WHY_FILES_ROOM, "the app's files do not fit "
-                                                     "anywhere they may go",
-                          KFAIL_WRITE, true);
+                                                     "anywhere they may go", true);
     }
     if ( KODE_ERROR == rsp->rc )
     {
         return files_fail(me, APPMGR_WHY_FILES_WRITE, "the memory the app's files "
-                                                      "would go to cannot be used",
-                          KFAIL_WRITE, true);
+                                                      "would go to cannot be used", true);
     }
     return files_fail(me, APPMGR_WHY_OTHER, "AO_Storage refused the question "
-                                            "about the app's files",
-                      KFAIL_WRITE, true);
+                                            "about the app's files", true);
 }
 
 /**
@@ -6301,6 +6403,7 @@ static QState AppMgr_planning(AppMgr * const me, QEvt const * const e)
         }
         case Q_EXIT_SIG: {
             (void)QTimeEvt_disarm(&me->idle);
+            me->idle_stale = false;
             status = Q_HANDLED();
             break;
         }
@@ -6325,13 +6428,16 @@ static QState AppMgr_planning(AppMgr * const me, QEvt const * const e)
             break;
         }
         case APP_RECV_IDLE_SIG: {
-            if ( me->files_out )
+            if ( idle_was_stale(me) )
+            {
+                status = Q_HANDLED();    /* the flashing's, not this wait's */
+            }
+            else if ( me->files_out )
             {
                 me->files_stale = me->files_tag;    /* its answer may still come */
                 me->files_out = false;
                 status = files_fail(me, APPMGR_WHY_OTHER, "AO_Storage did not say "
-                                                          "where the app's files go",
-                                    KFAIL_WRITE, false);
+                                                          "where the app's files go", false);
             }
             else
             {
@@ -6345,8 +6451,7 @@ static QState AppMgr_planning(AppMgr * const me, QEvt const * const e)
                 else if ( KODE_DENIED == st )
                 {
                     status = files_fail(me, APPMGR_WHY_OTHER, "AO_Storage refused "
-                                        "the question about the app's files",
-                                        KFAIL_WRITE, true);
+                                        "the question about the app's files", true);
                 }
                 else
                 {
@@ -6366,8 +6471,7 @@ static QState AppMgr_planning(AppMgr * const me, QEvt const * const e)
                 me->files_stale = me->files_tag;
                 me->files_out = false;
             }
-            status = files_fail(me, APPMGR_WHY_CANCELLED, "the person went back",
-                                KFAIL_WRITE, false);
+            status = files_fail(me, APPMGR_WHY_CANCELLED, "the person went back", false);
             break;
         }
         case FLASH_REQ_SIG:
@@ -6427,12 +6531,11 @@ static bool put_owed_answer(AppMgr * const me, AppFilesPutRspEvt const * const r
  * consumed; any other install ends as flash_fail() ends it.
  *
  * @param me     The AO.
- * @param why    The install record's cause.
+ * @param why    The install record's cause; the glass is told files_reason()
+ *               of it.
  * @param phrase The log's phrase.
- * @param reason What the glass is told (kfail_t).
  */
-static void put_fail(AppMgr * const me, appmgr_inst_why_t why, const char *phrase,
-                     kfail_t reason)
+static void put_fail(AppMgr * const me, appmgr_inst_why_t why, const char *phrase)
 {
     me->put_on  = false;
     me->put_out = false;
@@ -6449,7 +6552,7 @@ static void put_fail(AppMgr * const me, appmgr_inst_why_t why, const char *phras
         keep_clear(me);
         return;
     }
-    flash_fail(me, phrase, reason);
+    flash_fail(me, phrase, files_reason(why));
 }
 
 /**
@@ -6479,11 +6582,11 @@ static bool files_put_first(AppMgr * const me, uint8_t after)
     if ( NULL == fl.buf )
     {
         put_fail(me, APPMGR_WHY_FILES_DAMAGED, "the decoder kept none of the "
-                                               "package's files", KFAIL_WRITE);
+                                               "package's files");
         return true;
     }
     uint8_t const       count = fl.count;
-    me->put_tag = tag_next(me);
+    me->put_tag = files_tag_next(me);
 
     kode_status_t const st    = appfiles_put_request(me->files_project, &fl,
                                                      me->files_medium, &me->super,
@@ -6494,17 +6597,17 @@ static bool files_put_first(AppMgr * const me, uint8_t after)
         if ( KODE_NO_RESOURCES == st )
         {
             put_fail(me, APPMGR_WHY_BUSY, "AO_Storage had no room to take the "
-                                          "app's files; ask again", KFAIL_BUSY);
+                                          "app's files; ask again");
         }
         else
         {
-            put_fail(me, APPMGR_WHY_OTHER, "AO_Storage refused the app's files",
-                     KFAIL_WRITE);
+            put_fail(me, APPMGR_WHY_OTHER, "AO_Storage refused the app's files");
         }
         return true;
     }
     me->put_on  = true;
     me->put_out = true;
+    idle_hand_over(me, (uint8_t)TIDY_AFTER_FLASH == after);
     KLOG_I(TAG, "the %u files of '%s' are written before the install is committed",
            (unsigned)count, me->files_project);
     return true;
@@ -6578,13 +6681,8 @@ static QState put_judge(AppMgr * const me, AppFilesPutRspEvt const * const rsp)
         }
         return tidy_state(me);
     }
-    appmgr_inst_why_t const why    = put_why(rsp);
-    kfail_t                 reason = KFAIL_WRITE;
+    appmgr_inst_why_t const why = put_why(rsp);
 
-    if ( APPMGR_WHY_BUSY == why )
-    {
-        reason = KFAIL_BUSY;
-    }
     if ( '\0' != rsp->failed[0] )
     {
         (void)snprintf(phrase, sizeof(phrase), "the files of '%s' stopped at '%s' "
@@ -6596,7 +6694,7 @@ static QState put_judge(AppMgr * const me, AppFilesPutRspEvt const * const rsp)
         (void)snprintf(phrase, sizeof(phrase), "the files of '%s' were not written "
                        "(code %d)", me->files_project, (int)rsp->rc);
     }
-    put_fail(me, why, phrase, reason);
+    put_fail(me, why, phrase);
     return tidy_state(me);
 }
 
@@ -6627,6 +6725,7 @@ static QState AppMgr_putting(AppMgr * const me, QEvt const * const e)
         }
         case Q_EXIT_SIG: {
             (void)QTimeEvt_disarm(&me->idle);
+            me->idle_stale = false;
             status = Q_HANDLED();
             break;
         }
@@ -6653,11 +6752,18 @@ static QState AppMgr_putting(AppMgr * const me, QEvt const * const e)
         case APP_RECV_IDLE_SIG: {
             char phrase[APPMGR_PUT_PHRASE_MAX];
 
-            me->put_stale = me->put_tag;    /* its answer may still come */
-            (void)snprintf(phrase, sizeof(phrase), "AO_Storage did not answer the "
-                           "put of the files of '%s'", me->files_project);
-            put_fail(me, APPMGR_WHY_FILES_WRITE, phrase, KFAIL_WRITE);
-            status = tidy_state(me);
+            if ( idle_was_stale(me) )
+            {
+                status = Q_HANDLED();    /* the flashing's, not this wait's */
+            }
+            else
+            {
+                me->put_stale = me->put_tag;    /* its answer may still come */
+                (void)snprintf(phrase, sizeof(phrase), "AO_Storage did not answer "
+                               "the put of the files of '%s'", me->files_project);
+                put_fail(me, APPMGR_WHY_FILES_WRITE, phrase);
+                status = tidy_state(me);
+            }
             break;
         }
         case FLASH_REQ_SIG:
@@ -10069,7 +10175,7 @@ static QState flashing_chunk(AppMgr * const me, StorageDataEvt const * const d, 
         if ( me->files_pending )
         {
             keep_pause(me);
-            return files_ask(me);
+            return files_ask(me, true);
         }
         if ( me->verify_pending )
         {
@@ -10892,6 +10998,8 @@ static kode_status_t recv_feed(AppMgr * const me)
  */
 static QState recv_close(AppMgr * const me, bool ok, bool stalled)
 {
+    bool good = ok;   /* the install's outcome, as each step below finds it */
+
     /* Open means announced: the session opens in the same step that
      * publishes the ready and its 0 %, so only an install the glass has
      * already seen start owes it a failure. A stream held back for a copy
@@ -10908,13 +11016,13 @@ static QState recv_close(AppMgr * const me, bool ok, bool stalled)
 
     if ( me->writing )
     {
-        if ( ok )
+        if ( good )
         {
             kode_status_t const st = xfer_end(me);
             me->writing = false;
             if ( KODE_OK != st )
             {
-                ok = false;
+                good = false;
                 xfer_why();
                 KLOG_E(TAG, "install failed: the written image did not verify");
             }
@@ -10931,7 +11039,7 @@ static QState recv_close(AppMgr * const me, bool ok, bool stalled)
         me->staging = false;
     }
 
-    if ( ok && me->os_target )
+    if ( good && me->os_target )
     {
         /* No directory, no upsert: the slot holds exactly one image, and
          * the bootloader's own PENDING_VERIFY/confirm dance protects it.
@@ -10951,7 +11059,7 @@ static QState recv_close(AppMgr * const me, bool ok, bool stalled)
         QACTIVE_PUBLISH(&s_recv_done_evt, &me->super);
         return Q_TRAN(&AppMgr_launching);
     }
-    if ( ok && me->bypass )
+    if ( good && me->bypass )
     {
         /* Parked, not installed, as flash_finish() says for a medium: the
          * mailbox has no directory and holds a container, not an image. */
@@ -10962,7 +11070,7 @@ static QState recv_close(AppMgr * const me, bool ok, bool stalled)
         QACTIVE_PUBLISH(&s_recv_done_evt, &me->super);
         return Q_TRAN(&AppMgr_idle);
     }
-    if ( ok && me->files_asked )
+    if ( good && me->files_asked )
     {
         /* Cannot happen: a wire whose package carries files is held in
          * `stage` and written from there (files_resume()), so the stream
@@ -10972,9 +11080,9 @@ static QState recv_close(AppMgr * const me, bool ok, bool stalled)
                     "nothing committed");
         appmgr_inst_why(APPMGR_WHY_OTHER);
         block_discard();
-        ok = false;
+        good = false;
     }
-    if ( ok )
+    if ( good )
     {
         char name[32];   /* esp_app_desc_t.project_name is 32 bytes */
         const char *const why = region_install(me, (uint32_t)me->written,
@@ -10983,7 +11091,7 @@ static QState recv_close(AppMgr * const me, bool ok, bool stalled)
         {
             KLOG_E(TAG, "install failed: %s", why);
             block_discard();
-            ok = false;
+            good = false;
         }
         else
         {
