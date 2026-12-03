@@ -250,6 +250,35 @@ def _collect(folder: str) -> list:
     return found
 
 
+def fat_collision(names: list) -> str:
+    """Return the first two names FAT takes for one, as "a and b", or "".
+
+    FAT does not tell case apart, so two files whose names differ only in
+    case, or a file whose name is a folder's in another case, are one entry
+    on the board. `names` are relative, with `/` between the parts.
+    """
+    seen = {}
+    for name in names:
+        parts = name.split("/")
+        for depth in range(1, len(parts)):
+            folder = "/".join(parts[:depth])
+            key = folder.casefold()
+            other = seen.get(key)
+            if other is not None and other[1] == "file":
+                return f"{other[0]} and {folder}/"
+            if other is None:
+                seen[key] = (folder, "folder")
+        key = name.casefold()
+        other = seen.get(key)
+        if other is not None:
+            shown = other[0]
+            if other[1] == "folder":
+                shown += "/"
+            return f"{shown} and {name}"
+        seen[key] = (name, "file")
+    return ""
+
+
 def files_block(folder: str, dest: int) -> bytes:
     """Return the files block for `folder`, or b"" when it has nothing to pack.
 
@@ -278,6 +307,10 @@ def files_block(folder: str, dest: int) -> bytes:
                              f"{FL_NAME_MAX}")
         entries.append((raw, path))
     entries.sort(key=lambda e: e[0])
+    clash = fat_collision(sorted(rel for rel, _ in found))
+    if clash:
+        raise ValueError(f"{clash}: one name on FAT, which does not tell "
+                         "case apart")
 
     total = FL_HDR_LEN + FL_ENTRY_LEN * len(entries)
     total += sum(os.path.getsize(path) for _, path in entries)
@@ -375,6 +408,9 @@ def main() -> int:
     ap.add_argument("output", help="the .kfw to write")
     a = ap.parse_args()
 
+    if os.path.realpath(a.output) == os.path.realpath(a.input):
+        return refuse(f"{a.output} is the input image, the output must be "
+                      "another file")
     try:
         os.remove(a.output)
     except FileNotFoundError:

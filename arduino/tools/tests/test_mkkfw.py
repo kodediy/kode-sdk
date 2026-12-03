@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 import zlib
+from unittest import mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -261,6 +262,29 @@ class FilesBlockTest(unittest.TestCase):
                 err = self.refused("--files", str(self.data))
                 self.assertIn(bad, err)
 
+    def test_names_that_differ_only_in_case_collide(self):
+        cases = ((["A.txt", "a.txt"], "A.txt and a.txt"),
+                 (["Sub/x", "sub/x"], "Sub/x and sub/x"),
+                 (["docs", "DOCS/a.txt"], "docs and DOCS/"),
+                 (["DOCS/a.txt", "docs"], "DOCS/ and docs"))
+        for names, clash in cases:
+            with self.subTest(names=names):
+                self.assertEqual(mkkfw.fat_collision(names), clash)
+
+    def test_names_FAT_tells_apart_do_not_collide(self):
+        self.assertEqual(mkkfw.fat_collision(["a.txt", "b.txt", "Sub/a.txt",
+                                              "Sub/b.txt", "sub2/a.txt"]), "")
+
+    def test_a_case_collision_is_refused_naming_both(self):
+        self.put("docs")
+        self.put("Sub/x")
+        listed = [("docs", str(self.data / "docs")),
+                  ("DOCS/a.txt", str(self.data / "Sub" / "x"))]
+        with mock.patch.object(mkkfw, "_collect", return_value=listed):
+            with self.assertRaises(ValueError) as caught:
+                mkkfw.files_block(str(self.data), DEST_AUTO)
+        self.assertIn("DOCS/ and docs", str(caught.exception))
+
     def test_a_symlink_is_refused_naming_it(self):
         self.put("real.txt")
         (self.data / "link.txt").symlink_to(self.data / "real.txt")
@@ -308,6 +332,20 @@ class FilesBlockTest(unittest.TestCase):
         self.assertTrue(out.exists())
         self.put("a/b/c.txt")
         self.refused("--files", str(self.data))
+
+    def test_an_output_over_its_input_is_refused_and_the_input_survives(self):
+        src = self.tmp / "in.bin"
+        src.write_bytes(self.image)
+        alias = self.tmp / "alias.bin"
+        alias.symlink_to(src)
+        for out in (src, alias):
+            with self.subTest(out=out.name):
+                run = subprocess.run([sys.executable, str(TOOLS / "mkkfw.py"),
+                                      "--target", "app", str(src), str(out)],
+                                     capture_output=True, text=True)
+                self.assertEqual(run.returncode, REFUSED, run.stderr)
+                self.assertEqual(len(run.stderr.strip().splitlines()), 1)
+                self.assertEqual(src.read_bytes(), self.image)
 
     def test_dest_sd_writes_1_and_flash_writes_2(self):
         self.put("one.txt")
