@@ -1279,3 +1279,613 @@ TEST_CASE("every block status has a name", "[kfw_decode]")
     TEST_ASSERT_EQUAL_STRING("syntax",   kfw_ad_status_name(KFW_AD_BAD_SYNTAX));
     TEST_ASSERT_EQUAL_STRING("revision", kfw_ad_status_name(KFW_AD_BAD_REVISION));
 }
+
+/* ---- The files block -------------------------------------------------------
+ * With KFW_FLAG_FILES a container for an app carries the files of its data/
+ * folder right after its header, before any app-data block and the payload.
+ * The decoder judges the block's header and tells the owner at once, so the
+ * owner hears within the stream's first 88 bytes; the table is judged when it
+ * is in, and the block is kept whole in PSRAM for the owner after kfw_end().
+ * A block it cannot believe ends the session.
+ */
+
+#define FL_DATA_MAX    256U    /**< Bytes of file data the cases' blocks carry at most. */
+#define FL_STREAM_MAX  (AD_STREAM_MAX + KFW_FL_HDR_LEN \
+                        + (KFW_FL_ENTRY_LEN * KFW_FL_FILES_MAX) + FL_DATA_MAX)
+#define FL_AT          KFW_HDR_LEN   /**< Where the files block starts: right after the header. */
+#define FL_CB_AT       (KFW_HDR_LEN + KFW_FL_HDR_LEN)   /**< Stream bytes in when the callback fires. */
+
+/** @brief One file a case packs. */
+typedef struct {
+    const char    *name;   /**< Written into the 40-byte field as it is. */
+    const uint8_t *data;   /**< Its bytes. */
+    uint32_t       len;    /**< How many. */
+} fl_file_t;
+
+static uint8_t s_fl_stream[FL_STREAM_MAX];
+
+static const uint8_t FL_A[] = { 'a', 'l', 'p', 'h', 'a' };
+static const uint8_t FL_B[] = { 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U, 10U, 11U };
+static const uint8_t FL_C[] = { 0xC0U, 0xFFU, 0xEEU };
+
+/** @brief Three files, one in a subfolder: the block the good cases carry. */
+static const fl_file_t FL_THREE[] = {
+    { "config.txt",     FL_A, (uint32_t)sizeof(FL_A) },
+    { "levels/one.bin", FL_B, (uint32_t)sizeof(FL_B) },
+    { "z.dat",          FL_C, (uint32_t)sizeof(FL_C) },
+};
+#define FL_THREE_N     3U
+#define FL_THREE_DATA  ((uint32_t)(sizeof(FL_A) + sizeof(FL_B) + sizeof(FL_C)))
+#define FL_THREE_TOTAL (KFW_FL_HDR_LEN + (KFW_FL_ENTRY_LEN * FL_THREE_N) + FL_THREE_DATA)
+
+/* What the header callback was told, and when. */
+static unsigned      s_cb_n;          /**< Times it fired. */
+static uint32_t      s_cb_img;        /**< img_len. */
+static uint32_t      s_cb_files_len;  /**< files_len. */
+static uint8_t       s_cb_count;      /**< files_count. */
+static kfw_fl_dest_t s_cb_dest;       /**< dest. */
+static unsigned      s_cb_sink_calls; /**< Sink calls made before it fired. */
+static size_t        s_cb_fed;        /**< Stream bytes fed when it fired. */
+static size_t        s_fed;           /**< Stream bytes fed so far, kept by the case. */
+
+static kode_status_t on_hdr_rec(void *ctx, uint32_t img_len, const char *name,
+                                uint32_t files_len, uint8_t files_count,
+                                kfw_fl_dest_t dest)
+{
+    (void)ctx;
+    (void)name;
+    ++s_cb_n;
+    s_cb_img        = img_len;
+    s_cb_files_len  = files_len;
+    s_cb_count      = files_count;
+    s_cb_dest       = dest;
+    s_cb_sink_calls = s_log_n;
+    s_cb_fed        = s_fed;
+    return KODE_OK;
+}
+
+/** @brief Fresh sink, PSRAM counters and callback record. */
+static void fl_fresh(void)
+{
+    ad_fresh();
+    s_cb_n          = 0U;
+    s_cb_img        = 0U;
+    s_cb_files_len  = 0xFFFFFFFFU;
+    s_cb_count      = 0xFFU;
+    s_cb_dest       = KFW_FL_DEST_COUNT;
+    s_cb_sink_calls = 0U;
+    s_cb_fed        = 0U;
+    s_fed           = 0U;
+}
+
+/**
+ * @brief Build a container for an app: header, files block, app-data block
+ *        when asked for, payload.
+ * @param out     Receives the stream.
+ * @param body    The image bytes.
+ * @param len     How many.
+ * @param with_ad Put an app-data block (AD_JSON, no icon) after the files.
+ * @param dest    The block's dest byte.
+ * @param files   The files, in table order; names are not judged here.
+ * @param count   How many.
+ * @return Total stream length.
+ */
+static size_t build_stream_fl(uint8_t *out, const uint8_t *body, uint32_t len,
+                              bool with_ad, uint8_t dest,
+                              const fl_file_t *files, uint8_t count)
+{
+    kfw_hdr_t      h;
+    kfw_fl_hdr_t   fh;
+    size_t const   table = FL_AT + KFW_FL_HDR_LEN;
+    size_t         data  = table + ((size_t)KFW_FL_ENTRY_LEN * count);
+
+    (void)memset(&h, 0, sizeof(h));
+    h.magic       = KFW_MAGIC;
+    h.hdr_version = 1U;
+    h.hdr_len     = KFW_HDR_LEN;
+    h.target      = (uint8_t)KFW_TARGET_APP;
+    h.comp        = (uint8_t)KFW_COMP_NONE;
+    h.flags       = KFW_FLAG_FILES;
+    if ( with_ad )
+    {
+        h.flags = (uint16_t)(KFW_FLAG_APPDATA | KFW_FLAG_FILES);
+    }
+    h.payload_len = len;
+    h.image_len   = len;
+    (void)snprintf(h.name, sizeof(h.name), "%s", "demo");
+    kfw_sha256(body, len, h.sha256);
+    h.crc = kfw_crc32(&h, HDR_CRC_LEN);
+    (void)memcpy(out, &h, sizeof(h));
+
+    for ( uint8_t i = 0U; count > i; ++i )
+    {
+        kfw_fl_entry_t e;
+
+        (void)memset(&e, 0, sizeof(e));
+        (void)memcpy(e.name, files[i].name,
+                     strnlen(files[i].name, sizeof(e.name)));
+        e.len = files[i].len;
+        e.crc = kfw_crc32(files[i].data, files[i].len);
+        (void)memcpy(&out[table + ((size_t)KFW_FL_ENTRY_LEN * i)], &e, sizeof(e));
+        (void)memcpy(&out[data], files[i].data, files[i].len);
+        data += files[i].len;
+    }
+
+    (void)memset(&fh, 0, sizeof(fh));
+    fh.magic     = KFW_FL_MAGIC;
+    fh.dest      = dest;
+    fh.count     = count;
+    fh.total_len = (uint32_t)(data - FL_AT);
+    fh.crc       = kfw_crc32(&out[table], (size_t)KFW_FL_ENTRY_LEN * count);
+    (void)memcpy(&out[FL_AT], &fh, sizeof(fh));
+
+    if ( with_ad )
+    {
+        kfw_ad_hdr_t   ad;
+        uint16_t const jl = (uint16_t)strlen(AD_JSON);
+
+        (void)memcpy(&out[data + KFW_AD_HDR_LEN], AD_JSON, jl);
+        (void)memset(&ad, 0, sizeof(ad));
+        ad.magic    = KFW_AD_MAGIC;
+        ad.json_len = jl;
+        ad.icon_len = 0U;
+        ad.crc      = kfw_crc32(&out[data + KFW_AD_HDR_LEN], jl);
+        (void)memcpy(&out[data], &ad, sizeof(ad));
+        data += KFW_AD_HDR_LEN + jl;
+    }
+
+    (void)memcpy(&out[data], body, len);
+    return data + len;
+}
+
+/** @brief Re-seal the table CRC of a block a case changed. */
+static void fl_reseal(uint8_t *out)
+{
+    kfw_fl_hdr_t fh;
+
+    (void)memcpy(&fh, &out[FL_AT], sizeof(fh));
+    fh.crc = kfw_crc32(&out[FL_AT + KFW_FL_HDR_LEN],
+                       (size_t)KFW_FL_ENTRY_LEN * fh.count);
+    (void)memcpy(&out[FL_AT], &fh, sizeof(fh));
+}
+
+/** @brief Feed @p n bytes of @p s one at a time, keeping s_fed. */
+static kode_status_t fl_feed_bytes(const uint8_t *s, size_t n)
+{
+    kode_status_t rc = KODE_OK;
+
+    for ( size_t i = 0U; (n > i) && (KODE_OK == rc); ++i )
+    {
+        ++s_fed;                 /* the byte the callback may fire on counts */
+        rc = kfw_feed(&s[i], 1U);
+    }
+    return rc;
+}
+
+/** @brief Assert the session handed over no files, and nothing is held. */
+static void fl_expect_none(void)
+{
+    kfw_files_t fl;
+
+    kfw_files_take(&fl);
+    TEST_ASSERT_NULL(fl.buf);
+    TEST_ASSERT_EQUAL_UINT32(0U, fl.len);
+    TEST_ASSERT_EQUAL_UINT8(0U, fl.count);
+    TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}
+
+/** @brief Run a whole stream through a session; return what kfw_feed() said. */
+static kode_status_t fl_run(const uint8_t *s, size_t n)
+{
+    TEST_ASSERT_EQUAL_INT(KODE_OK,
+        kfw_begin(&RECORDER, NULL, KFW_TARGET_APP, 0U, on_hdr_rec, NULL));
+    s_fed = n;
+    return kfw_feed(s, n);
+}
+
+TEST_CASE("a files block is taken whole and the image still decodes",
+          "[kfw_decode]")
+{
+    kfw_files_t fl;
+    size_t      n;
+
+    fl_fresh();
+    n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                        (uint8_t)KFW_FL_DEST_SD, FL_THREE, FL_THREE_N);
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK, fl_run(s_fl_stream, n));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kfw_end());
+    TEST_ASSERT_EQUAL_UINT32(sizeof(s_ad_body), s_got_n);
+    TEST_ASSERT_EQUAL_MEMORY(s_ad_body, s_got, sizeof(s_ad_body));
+    TEST_ASSERT_TRUE(sink_saw(SINK_END));
+
+    kfw_files_take(&fl);
+    TEST_ASSERT_NOT_NULL(fl.buf);
+    TEST_ASSERT_EQUAL_UINT32(FL_THREE_TOTAL - KFW_FL_HDR_LEN, fl.len);
+    TEST_ASSERT_EQUAL_UINT8(FL_THREE_N, fl.count);
+    TEST_ASSERT_EQUAL_INT((int)KFW_FL_DEST_SD, (int)fl.dest);
+    for ( uint8_t i = 0U; FL_THREE_N > i; ++i )
+    {
+        const kfw_fl_entry_t *const e = kfw_files_entry(&fl, i);
+        TEST_ASSERT_NOT_NULL(e);
+        TEST_ASSERT_EQUAL_STRING(FL_THREE[i].name, e->name);
+        TEST_ASSERT_EQUAL_UINT32(FL_THREE[i].len, e->len);
+        TEST_ASSERT_EQUAL_HEX32(kfw_crc32(FL_THREE[i].data, FL_THREE[i].len),
+                                e->crc);
+        TEST_ASSERT_EQUAL_MEMORY(FL_THREE[i].data, kfw_files_bytes(&fl, i),
+                                 FL_THREE[i].len);
+    }
+    TEST_ASSERT_NULL(kfw_files_entry(&fl, FL_THREE_N));
+    TEST_ASSERT_NULL(kfw_files_bytes(&fl, FL_THREE_N));
+
+    kfw_files_release(&fl);
+    TEST_ASSERT_NULL(fl.buf);
+    TEST_ASSERT_EQUAL_UINT(1U, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_UINT(1U, fake_psram_free_count());
+    fl_expect_none();     /* taken once: a second take gets nothing */
+}
+
+TEST_CASE("the callback gets the block's length, count and destination",
+          "[kfw_decode]")
+{
+    static uint8_t stream[KFW_HDR_LEN + AD_BODY_LEN];
+    size_t         n;
+
+    fl_fresh();
+    n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                        (uint8_t)KFW_FL_DEST_FS, FL_THREE, FL_THREE_N);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, fl_run(s_fl_stream, n));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kfw_end());
+    TEST_ASSERT_EQUAL_UINT(1U, s_cb_n);
+    TEST_ASSERT_EQUAL_UINT32(sizeof(s_ad_body), s_cb_img);
+    TEST_ASSERT_EQUAL_UINT32(FL_THREE_TOTAL, s_cb_files_len);
+    TEST_ASSERT_EQUAL_UINT8(FL_THREE_N, s_cb_count);
+    TEST_ASSERT_EQUAL_INT((int)KFW_FL_DEST_FS, (int)s_cb_dest);
+
+    /* With no block: no length, no files, automatic. */
+    fl_fresh();
+    n = build_stream(stream, s_ad_body, sizeof(s_ad_body), false);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, fl_run(stream, n));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kfw_end());
+    TEST_ASSERT_EQUAL_UINT(1U, s_cb_n);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_cb_files_len);
+    TEST_ASSERT_EQUAL_UINT8(0U, s_cb_count);
+    TEST_ASSERT_EQUAL_INT((int)KFW_FL_DEST_AUTO, (int)s_cb_dest);
+    fl_expect_none();
+}
+
+TEST_CASE("the callback fires after the files header and before the table",
+          "[kfw_decode]")
+{
+    kfw_files_t fl;
+    size_t      n;
+
+    fl_fresh();
+    n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                        (uint8_t)KFW_FL_DEST_AUTO, FL_THREE, FL_THREE_N);
+    TEST_ASSERT_EQUAL_INT(KODE_OK,
+        kfw_begin(&RECORDER, NULL, KFW_TARGET_APP, 0U, on_hdr_rec, NULL));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, fl_feed_bytes(s_fl_stream, FL_CB_AT - 1U));
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, s_cb_n, "fired before the files header was in");
+    TEST_ASSERT_EQUAL_INT(KODE_OK, fl_feed_bytes(&s_fl_stream[s_fed], 1U));
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, s_cb_n, "did not fire on the files header's last byte");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, s_cb_sink_calls,
+                                   "the sink was called before the callback");
+    TEST_ASSERT_TRUE(sink_saw(SINK_BEGIN));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, fl_feed_bytes(&s_fl_stream[s_fed], n - s_fed));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kfw_end());
+
+    TEST_ASSERT_EQUAL_UINT(1U, s_cb_n);
+    TEST_ASSERT_EQUAL_UINT(FL_CB_AT, s_cb_fed);
+    TEST_ASSERT_EQUAL_INT((int)SINK_BEGIN, (int)s_log[0]);
+    TEST_ASSERT_EQUAL_MEMORY(s_ad_body, s_got, sizeof(s_ad_body));
+
+    kfw_files_take(&fl);
+    TEST_ASSERT_EQUAL_MEMORY(FL_C, kfw_files_bytes(&fl, 2U), sizeof(FL_C));
+    kfw_files_release(&fl);
+}
+
+/** @brief When a broken block is found: at its header, or at its table after the callback. */
+typedef enum { FL_BAD_AT_HDR, FL_BAD_AT_TABLE } fl_bad_at_t;
+
+/**
+ * @brief Run a broken stream: the feed ends the session as malformed, the
+ *        owner's abort aborts the sink, and nothing is held.
+ * @param n     The stream's length.
+ * @param at    Where the block is found broken.
+ * @param what  The case's name, for the messages.
+ */
+static void fl_expect_malformed(size_t n, fl_bad_at_t at, const char *what)
+{
+    TEST_ASSERT_EQUAL_INT_MESSAGE(KODE_ERROR, fl_run(s_fl_stream, n), what);
+    TEST_ASSERT_TRUE_MESSAGE(kfw_malformed(), what);
+    if ( FL_BAD_AT_HDR == at )
+    {
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, s_cb_n, what);
+        TEST_ASSERT_FALSE_MESSAGE(sink_saw(SINK_BEGIN), what);
+    }
+    else
+    {
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, s_cb_n, what);
+        TEST_ASSERT_TRUE_MESSAGE(sink_saw(SINK_BEGIN), what);
+    }
+    TEST_ASSERT_FALSE_MESSAGE(sink_saw(SINK_WRITE), what);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(KODE_ERROR, kfw_feed(s_ad_body, 1U), what);
+    kfw_abort();                               /* what an owner does with a refused feed */
+    TEST_ASSERT_TRUE_MESSAGE(sink_saw(SINK_ABORT), what);
+    TEST_ASSERT_FALSE(kfw_busy());
+    fl_expect_none();
+}
+
+TEST_CASE("a bad table CRC after the callback ends the session and aborts the sink",
+          "[kfw_decode]")
+{
+    size_t n;
+
+    fl_fresh();
+    n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                        (uint8_t)KFW_FL_DEST_AUTO, FL_THREE, FL_THREE_N);
+    s_fl_stream[FL_AT + KFW_FL_HDR_LEN + 2U] ^= 0x01U;   /* a name byte */
+    fl_expect_malformed(n, FL_BAD_AT_TABLE, "table crc");
+}
+
+TEST_CASE("a count over 64 ends the session", "[kfw_decode]")
+{
+    size_t n;
+
+    fl_fresh();
+    n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                        (uint8_t)KFW_FL_DEST_AUTO, FL_THREE, FL_THREE_N);
+    s_fl_stream[FL_AT + KFW_FL_OFS_COUNT] = (uint8_t)(KFW_FL_FILES_MAX + 1U);
+    fl_expect_malformed(n, FL_BAD_AT_HDR, "count 65");
+    TEST_ASSERT_EQUAL_UINT(0U, fake_psram_alloc_count());
+
+    /* And none at all is no block. */
+    fl_fresh();
+    n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                        (uint8_t)KFW_FL_DEST_AUTO, FL_THREE, FL_THREE_N);
+    s_fl_stream[FL_AT + KFW_FL_OFS_COUNT] = 0U;
+    fl_expect_malformed(n, FL_BAD_AT_HDR, "count 0");
+}
+
+TEST_CASE("a total over 4 MiB ends the session", "[kfw_decode]")
+{
+    uint32_t const big = KFW_FL_BYTES_MAX + 1U;
+    size_t         n;
+
+    fl_fresh();
+    n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                        (uint8_t)KFW_FL_DEST_AUTO, FL_THREE, FL_THREE_N);
+    (void)memcpy(&s_fl_stream[FL_AT + KFW_FL_OFS_TOTAL], &big, sizeof(big));
+    fl_expect_malformed(n, FL_BAD_AT_HDR, "total");
+    TEST_ASSERT_EQUAL_UINT(0U, fake_psram_alloc_count());
+}
+
+TEST_CASE("a bad magic, destination or reserved field ends the session at the header",
+          "[kfw_decode]")
+{
+    size_t n;
+
+    fl_fresh();
+    n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                        (uint8_t)KFW_FL_DEST_COUNT, FL_THREE, FL_THREE_N);
+    fl_expect_malformed(n, FL_BAD_AT_HDR, "dest");
+
+    fl_fresh();
+    n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                        (uint8_t)KFW_FL_DEST_AUTO, FL_THREE, FL_THREE_N);
+    s_fl_stream[FL_AT + KFW_FL_OFS_RESERVED] = 1U;
+    fl_expect_malformed(n, FL_BAD_AT_HDR, "reserved");
+
+    fl_fresh();
+    n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                        (uint8_t)KFW_FL_DEST_AUTO, FL_THREE, FL_THREE_N);
+    s_fl_stream[FL_AT + KFW_FL_OFS_MAGIC] ^= 0xFFU;
+    fl_expect_malformed(n, FL_BAD_AT_HDR, "magic");
+    TEST_ASSERT_EQUAL_UINT(0U, fake_psram_alloc_count());
+}
+
+TEST_CASE("a name with no NUL, a leading slash, a .. part or two slashes ends the session",
+          "[kfw_decode]")
+{
+    static const char *const bad[] = {
+        "0123456789012345678901234567890123456789",   /* 40 bytes, no NUL */
+        "/abs.txt",
+        "../up.txt",
+        "a/../b.txt",
+        "a/b/c.txt",
+        "a//b.txt",
+        "dir/",
+        "./a.txt",
+        "a\\b.txt",
+        "",
+        "01234567890123456789012345678901234",        /* KFW_FL_NAME_MAX + 1 */
+    };
+
+    for ( size_t k = 0U; (sizeof(bad) / sizeof(bad[0])) > k; ++k )
+    {
+        fl_file_t files[FL_THREE_N];
+        size_t    n;
+
+        (void)memcpy(files, FL_THREE, sizeof(files));
+        files[1].name = bad[k];
+        fl_fresh();
+        n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                            (uint8_t)KFW_FL_DEST_AUTO, files, FL_THREE_N);
+        fl_expect_malformed(n, FL_BAD_AT_TABLE, bad[k]);
+    }
+
+    /* The longest name that fits is taken. */
+    {
+        static const char longest[] = "0123456789012345678901234567890123";
+        fl_file_t   files[FL_THREE_N];
+        kfw_files_t fl;
+        size_t      n;
+
+        TEST_ASSERT_EQUAL_UINT(KFW_FL_NAME_MAX, strlen(longest));
+        (void)memcpy(files, FL_THREE, sizeof(files));
+        files[1].name = longest;
+        fl_fresh();
+        n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                            (uint8_t)KFW_FL_DEST_AUTO, files, FL_THREE_N);
+        TEST_ASSERT_EQUAL_INT(KODE_OK, fl_run(s_fl_stream, n));
+        TEST_ASSERT_EQUAL_INT(KODE_OK, kfw_end());
+        kfw_files_take(&fl);
+        TEST_ASSERT_EQUAL_STRING(longest, kfw_files_entry(&fl, 1U)->name);
+        kfw_files_release(&fl);
+    }
+}
+
+TEST_CASE("lengths that do not add up to the total end the session",
+          "[kfw_decode]")
+{
+    kfw_fl_entry_t e;
+    size_t const   ent = FL_AT + KFW_FL_HDR_LEN + KFW_FL_ENTRY_LEN;
+    size_t         n;
+
+    fl_fresh();
+    n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                        (uint8_t)KFW_FL_DEST_AUTO, FL_THREE, FL_THREE_N);
+    (void)memcpy(&e, &s_fl_stream[ent], sizeof(e));
+    e.len += 1U;
+    (void)memcpy(&s_fl_stream[ent], &e, sizeof(e));
+    fl_reseal(s_fl_stream);
+    fl_expect_malformed(n, FL_BAD_AT_TABLE, "one byte more");
+
+    /* A total shorter than the table itself is refused at the header. */
+    fl_fresh();
+    n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                        (uint8_t)KFW_FL_DEST_AUTO, FL_THREE, FL_THREE_N);
+    {
+        uint32_t const short_total = KFW_FL_HDR_LEN + KFW_FL_ENTRY_LEN;
+        (void)memcpy(&s_fl_stream[FL_AT + KFW_FL_OFS_TOTAL], &short_total,
+                     sizeof(short_total));
+    }
+    fl_expect_malformed(n, FL_BAD_AT_HDR, "total under the table");
+    TEST_ASSERT_EQUAL_UINT(0U, fake_psram_alloc_count());
+}
+
+TEST_CASE("a stream that ends inside the table or inside a file is refused by "
+          "kfw_end and frees the buffer", "[kfw_decode]")
+{
+    size_t const in_table = FL_AT + KFW_FL_HDR_LEN + 10U;
+    size_t const in_file  = FL_AT + KFW_FL_HDR_LEN
+                          + (KFW_FL_ENTRY_LEN * FL_THREE_N) + 7U;
+
+    fl_fresh();
+    (void)build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                          (uint8_t)KFW_FL_DEST_AUTO, FL_THREE, FL_THREE_N);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, fl_run(s_fl_stream, in_table));
+    TEST_ASSERT_EQUAL_UINT(1U, fake_psram_alloc_count());
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, kfw_end());
+    TEST_ASSERT_TRUE(kfw_malformed());
+    TEST_ASSERT_TRUE(sink_saw(SINK_ABORT));
+    fl_expect_none();
+
+    fl_fresh();
+    (void)build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                          (uint8_t)KFW_FL_DEST_AUTO, FL_THREE, FL_THREE_N);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, fl_run(s_fl_stream, in_file));
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, kfw_end());
+    TEST_ASSERT_TRUE(kfw_malformed());
+    TEST_ASSERT_TRUE(sink_saw(SINK_ABORT));
+    TEST_ASSERT_EQUAL_UINT(1U, fake_psram_alloc_count());
+    fl_expect_none();
+}
+
+TEST_CASE("a refused PSRAM allocation ends the session with KODE_NO_RESOURCES",
+          "[kfw_decode]")
+{
+    size_t n;
+
+    fl_fresh();
+    n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                        (uint8_t)KFW_FL_DEST_AUTO, FL_THREE, FL_THREE_N);
+    fake_psram_refuse(1U);
+    TEST_ASSERT_EQUAL_INT(KODE_NO_RESOURCES, fl_run(s_fl_stream, n));
+    TEST_ASSERT_EQUAL_UINT(0U, s_cb_n);
+    TEST_ASSERT_FALSE(sink_saw(SINK_BEGIN));
+    TEST_ASSERT_EQUAL_INT(KODE_ERROR, kfw_feed(s_ad_body, 1U));   /* the session is over */
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, kfw_end());
+    fl_expect_none();
+}
+
+TEST_CASE("a block nobody took is freed by the next kfw_begin", "[kfw_decode]")
+{
+    static uint8_t stream[KFW_HDR_LEN + AD_BODY_LEN];
+    size_t         n;
+
+    fl_fresh();
+    n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), false,
+                        (uint8_t)KFW_FL_DEST_AUTO, FL_THREE, FL_THREE_N);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, fl_run(s_fl_stream, n));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kfw_end());
+    TEST_ASSERT_EQUAL_UINT(1U, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_UINT(0U, fake_psram_free_count());   /* still held */
+
+    n = build_stream(stream, s_ad_body, sizeof(s_ad_body), false);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, fl_run(stream, n));
+    TEST_ASSERT_EQUAL_UINT(1U, fake_psram_free_count());
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kfw_end());
+    fl_expect_none();
+}
+
+TEST_CASE("app data and files together are both taken", "[kfw_decode]")
+{
+    kfw_appdata_t ad;
+    kfw_files_t   fl;
+    size_t        n;
+
+    fl_fresh();
+    n = build_stream_fl(s_fl_stream, s_ad_body, sizeof(s_ad_body), true,
+                        (uint8_t)KFW_FL_DEST_SD, FL_THREE, FL_THREE_N);
+    TEST_ASSERT_EQUAL_INT(KODE_OK,
+        kfw_begin(&RECORDER, NULL, KFW_TARGET_APP, 0U, on_hdr_rec, NULL));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, fl_feed_bytes(s_fl_stream, n));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kfw_end());
+    TEST_ASSERT_EQUAL_UINT(1U, s_cb_n);
+    TEST_ASSERT_EQUAL_UINT(FL_CB_AT, s_cb_fed);
+    TEST_ASSERT_EQUAL_UINT32(FL_THREE_TOTAL, s_cb_files_len);
+    TEST_ASSERT_EQUAL_MEMORY(s_ad_body, s_got, sizeof(s_ad_body));
+
+    kfw_appdata_take(&ad);
+    TEST_ASSERT_EQUAL_INT((int)KFW_AD_BLOCK, (int)ad.kind);
+    TEST_ASSERT_EQUAL_MEMORY(AD_JSON, ad.buf, ad.json_len);
+    kfw_appdata_release(&ad);
+
+    kfw_files_take(&fl);
+    TEST_ASSERT_EQUAL_UINT8(FL_THREE_N, fl.count);
+    TEST_ASSERT_EQUAL_STRING("levels/one.bin", kfw_files_entry(&fl, 1U)->name);
+    TEST_ASSERT_EQUAL_MEMORY(FL_B, kfw_files_bytes(&fl, 1U), sizeof(FL_B));
+    kfw_files_release(&fl);
+    TEST_ASSERT_EQUAL_UINT(2U, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_UINT(2U, fake_psram_free_count());
+}
+
+/* A container with no files block tells its owner at the header, before the
+ * app-data block, as it always has: an owner that places the image on the
+ * first chunk still can, whatever the icon's size. */
+TEST_CASE("an app-data-only package fires the callback at the header as before",
+          "[kfw_decode]")
+{
+    kfw_appdata_t ad;
+    size_t        n;
+
+    fl_fresh();
+    n = build_stream_ad(s_ad_stream, s_ad_body, sizeof(s_ad_body), AD_JSON,
+                        (uint16_t)strlen(AD_JSON), s_ad_icon,
+                        (uint16_t)KFW_AD_ICON_LEN, false);
+    TEST_ASSERT_EQUAL_INT(KODE_OK,
+        kfw_begin(&RECORDER, NULL, KFW_TARGET_APP, 0U, on_hdr_rec, NULL));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, fl_feed_bytes(s_ad_stream, n));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kfw_end());
+    TEST_ASSERT_EQUAL_UINT(1U, s_cb_n);
+    TEST_ASSERT_EQUAL_UINT(KFW_HDR_LEN, s_cb_fed);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_cb_files_len);
+    TEST_ASSERT_EQUAL_UINT(0U, s_cb_sink_calls);
+
+    kfw_appdata_take(&ad);
+    TEST_ASSERT_EQUAL_INT((int)KFW_AD_BLOCK, (int)ad.kind);
+    kfw_appdata_release(&ad);
+    fl_expect_none();
+}

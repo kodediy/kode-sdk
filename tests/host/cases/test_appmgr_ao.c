@@ -8168,6 +8168,30 @@ TEST_CASE("an evicted app that was not kept loses its folder",
     tidy_end_case();
 }
 
+/* The decoder places an image with no files block at its header, so a
+ * terminal install whose plan evicts is held from its first chunk even when
+ * a 128 px icon makes the app-data block several chunks long. */
+TEST_CASE("a terminal install with an icon that has to evict still places on the first chunk",
+          "[appmgr_ao][tidy]")
+{
+    tidy_begin_case();
+    region_full_of_old();
+    uint32_t const len = container_named("fresh", true, true);
+
+    TEST_ASSERT_TRUE(len > KODE_RECV_CHUNK);
+    install_container(len, false);
+    stage_write();
+    TEST_ASSERT_FALSE_MESSAGE(klog_has("header came after its first chunk"),
+        "the install was placed after its first chunk and refused");
+    const QEvt * const put = storage_take(APPDATA_PUT_REQ_SIG);
+    TEST_ASSERT_NOT_NULL_MESSAGE(put, "the new app's folder was never asked for");
+    put_done(put);
+    put_rsp("fresh", KODE_OK);
+    rm_rsp("old", KODE_OK);
+    TEST_ASSERT_EQUAL_UINT(1U, spy_ends().flash_done);
+    tidy_end_case();
+}
+
 /* A container is read through like a bare image, and the second read primed
  * for it is served ahead of the close and the open of the pass that follows:
  * its chunk lands in AppMgr_opening before the open's answer, and is nobody's. */

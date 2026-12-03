@@ -3192,9 +3192,14 @@ static void tidy_answered(AppMgr * const me)
  * The decoder calls it before it opens the sink. A compressed container's file
  * size is not the image's, so the region cannot be planned any earlier.
  */
-static kode_status_t appmgr_place(void *ctx, uint32_t img_len, const char *name)
+static kode_status_t appmgr_place(void *ctx, uint32_t img_len, const char *name,
+                                  uint32_t files_len, uint8_t files_count,
+                                  kfw_fl_dest_t dest)
 {
     AppMgr * const me = (AppMgr *)ctx;
+    (void)files_len;
+    (void)files_count;
+    (void)dest;
 
     if ( 0U == img_len )
     {
