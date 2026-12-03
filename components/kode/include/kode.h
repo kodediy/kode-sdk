@@ -3383,9 +3383,9 @@ bool kode_widget_add_row(kode_widget_t list, const char *text);
  *        chosen row, held between -1 (none) and its last.
  *
  * The screen shows it as kode_widget_set_text() changes go, waiting for the
- * frame when the app waits for frames. It sends no signal. The glass shows
- * the last value the screen applied, the app's or a finger's, and
- * kode_widget_get_value() follows the glass.
+ * frame when the app waits for frames. It sends no signal.
+ * kode_widget_get_value() answers it at once, and then follows the values
+ * the screen applies, the app's and a finger's, in the screen's order.
  *
  * @param w     A switch, a slider, a progress bar or a list of a kept screen.
  * @param value The value.
@@ -3398,9 +3398,9 @@ bool kode_widget_set_value(kode_widget_t w, int32_t value);
  * @brief A widget's value: a switch's 1 for on and 0 for off; a slider's or a progress bar's
  *        number; a list's chosen row, from 0, or -1 before any.
  *
- * It is the value on the glass: the last one the screen applied, the app's
- * kode_widget_set_value() or a finger's change. A set still waiting for its
- * frame is not in it yet.
+ * It is the value the app set with kode_widget_set_value() until the screen
+ * applies another, a finger's change; the copy follows the screen's order, so
+ * once the screen has applied everything sent it is the value on the glass.
  *
  * @param w A switch, a slider, a progress bar or a list of a kept screen.
  * @return The value; 0 with kode_error() saying why ("no such widget", or

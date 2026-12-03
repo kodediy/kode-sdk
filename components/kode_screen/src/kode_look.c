@@ -547,6 +547,7 @@ void kode_look_slider(kode_look_mode_t mode, kode_look_slider_t *out)
     out->number_h = 0;
     out->track_w  = 0;
     out->overhang = 0;
+    out->box_w    = 0;
     out->stacked  = false;
     out->row      = false;
     out->track    = KODE_LOOK_LEVEL_TRACK;
@@ -577,11 +578,22 @@ void kode_look_slider(kode_look_mode_t mode, kode_look_slider_t *out)
         out->h        = out->number_h + out->gap + out->track + (2 * out->knob_pad);
         out->track_w  = KODE_LOOK_SLIDER_TRACK_W;
         out->overhang = (out->track / 2) + out->knob_pad;
+        out->box_w    = out->track_w + (2 * out->overhang);
     }
     else
     {
         out->h = KODE_LOOK_LINE_ROW_H;
     }
+}
+
+void kode_look_body(kode_look_mode_t mode, kode_look_body_t *out)
+{
+    kode_look_slider_t sl;
+
+    kode_look_slider(mode, &sl);
+    out->pad = sl.overhang;
+    out->x   = KODE_LOOK_BODY_X - sl.overhang;
+    out->w   = KODE_LOOK_BODY_W + (2 * sl.overhang);
 }
 
 int32_t kode_look_value_clamp(int32_t min, int32_t max, int32_t v)

@@ -229,7 +229,9 @@ void kode_look_switch(kode_look_mode_t mode, kode_look_switch_t *out);
 #define KODE_LOOK_SLIDER_FEW_GAP     14   /**< Among two or three: between the number and the level.                */
 #define KODE_LOOK_SLIDER_ROW_GAP     14   /**< In a row: between the number and the level.                          */
 #define KODE_LOOK_SLIDER_ROW_END     20   /**< In a row: from the level to the row's right edge.                    */
-#define KODE_LOOK_SLIDER_TRACK_W     346  /**< Alone and among few: the track's width, the body's.                  */
+#define KODE_LOOK_BODY_X             32   /**< The body's content from the glass's left: the kit's KUI_SCREEN_SIDE.  */
+#define KODE_LOOK_BODY_W             346  /**< The body's content width.                                             */
+#define KODE_LOOK_SLIDER_TRACK_W     KODE_LOOK_BODY_W /**< Alone and among few: the track's width, the body's.     */
 
 /** @brief How a slider is drawn in a mode. */
 typedef struct {
@@ -241,6 +243,7 @@ typedef struct {
     int32_t end;       /**< In a row: from the level to the row's right edge; 0 otherwise.       */
     int32_t track_w;   /**< Stacked: the track's width; 0 in a row, where it fills the rest.     */
     int32_t overhang;  /**< Stacked: how far the knob stands past each end of the track; 0 in a row. */
+    int32_t box_w;     /**< Stacked: its box, the track and the overhang on each side; 0 in a row. */
     bool    stacked;   /**< The number over the level, both as wide as the body.               */
     bool    row;       /**< In a row's box: the number at its left, the level filling the rest. */
 } kode_look_slider_t;
@@ -254,6 +257,25 @@ typedef struct {
  * @param out  Its room and its parts.
  */
 void kode_look_slider(kode_look_mode_t mode, kode_look_slider_t *out);
+
+/** @brief Where the body stands across the glass. */
+typedef struct {
+    int32_t x;    /**< Its left edge on the glass.                                   */
+    int32_t w;    /**< Its width, padding included.                                  */
+    int32_t pad;  /**< Its padding on each side: the content stays KODE_LOOK_BODY_X and KODE_LOOK_BODY_W. */
+} kode_look_body_t;
+
+/**
+ * @brief Where the body stands across the glass in a mode.
+ *
+ * It is wider by a stacked slider's overhang on each side, padded by as
+ * much, so the knob at either end of the track stays inside the body's clip
+ * and under its touch while every widget keeps its place.
+ *
+ * @param mode The screen's mode.
+ * @param out  Its place, width and padding.
+ */
+void kode_look_body(kode_look_mode_t mode, kode_look_body_t *out);
 
 /**
  * @brief A value held between its ends.

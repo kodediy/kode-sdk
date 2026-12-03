@@ -626,6 +626,7 @@ TEST_CASE("a slider is its number over a big level alone, a smaller one among fe
     TEST_ASSERT_EQUAL_INT32(12, sl.knob_pad);
     TEST_ASSERT_EQUAL_INT32(346, sl.track_w);
     TEST_ASSERT_EQUAL_INT32(20, sl.overhang);
+    TEST_ASSERT_EQUAL_INT32(386, sl.box_w);
     TEST_ASSERT_TRUE(sl.stacked);
     TEST_ASSERT_FALSE(sl.row);
 
@@ -637,6 +638,7 @@ TEST_CASE("a slider is its number over a big level alone, a smaller one among fe
     TEST_ASSERT_EQUAL_INT32(8, sl.knob_pad);
     TEST_ASSERT_EQUAL_INT32(346, sl.track_w);
     TEST_ASSERT_EQUAL_INT32(14, sl.overhang);
+    TEST_ASSERT_EQUAL_INT32(374, sl.box_w);
     TEST_ASSERT_TRUE(sl.stacked);
 
     kode_look_slider(KODE_LOOK_MANY, &sl);
@@ -655,6 +657,31 @@ TEST_CASE("a slider is its number over a big level alone, a smaller one among fe
     kode_look_slider(KODE_LOOK_PLAIN, &plain);
     TEST_ASSERT_EQUAL_INT32(sl.h, plain.h);
     TEST_ASSERT_TRUE(plain.row);
+}
+
+TEST_CASE("the body is wider by a stacked slider's overhang on each side, its content where it was", "[kode_look]")
+{
+    kode_look_body_t b;
+
+    kode_look_body(KODE_LOOK_ONE, &b);
+    TEST_ASSERT_EQUAL_INT32(12, b.x);
+    TEST_ASSERT_EQUAL_INT32(386, b.w);
+    TEST_ASSERT_EQUAL_INT32(20, b.pad);
+
+    kode_look_body(KODE_LOOK_FEW, &b);
+    TEST_ASSERT_EQUAL_INT32(18, b.x);
+    TEST_ASSERT_EQUAL_INT32(374, b.w);
+    TEST_ASSERT_EQUAL_INT32(14, b.pad);
+
+    kode_look_body(KODE_LOOK_MANY, &b);
+    TEST_ASSERT_EQUAL_INT32(32, b.x);
+    TEST_ASSERT_EQUAL_INT32(346, b.w);
+    TEST_ASSERT_EQUAL_INT32(0, b.pad);
+
+    kode_look_body(KODE_LOOK_PLAIN, &b);
+    TEST_ASSERT_EQUAL_INT32(32, b.x);
+    TEST_ASSERT_EQUAL_INT32(346, b.w);
+    TEST_ASSERT_EQUAL_INT32(0, b.pad);
 }
 
 TEST_CASE("a value is held between its ends, and a drag counts only when its whole number moves", "[kode_look]")

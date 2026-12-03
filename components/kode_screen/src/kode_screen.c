@@ -38,7 +38,8 @@ _Static_assert((KODE_CANVAS_BODY_W + (2U * (uint32_t)KUI_SCREEN_SIDE)) == KBSP_L
 _Static_assert(KODE_CANVAS_BODY_H_BARE == (KBSP_LCD_V_RES - (uint32_t)KUI_SCREEN_TOP - (uint32_t)KUI_SCREEN_BOTTOM),
                "a canvas fits the body of a screen with no header");
 _Static_assert(KODE_SCREEN_GAP_H == (uint32_t)KUI_SPACE_LG, "the body's widgets are KUI_SPACE_LG apart");
-_Static_assert((uint32_t)KODE_LOOK_SLIDER_TRACK_W == KODE_CANVAS_BODY_W, "a stacked slider's track is the body's width");
+_Static_assert(((uint32_t)KODE_LOOK_BODY_W == KODE_CANVAS_BODY_W) && (KODE_LOOK_BODY_X == KUI_SCREEN_SIDE),
+               "the look's body is the screen's");
 _Static_assert(KODE_LOOK_ROW_GAP == (uint32_t)KUI_SPACE_MD, "rows are KUI_SPACE_MD apart");
 _Static_assert(KODE_LOOK_BODY_H == (KBSP_LCD_V_RES - KODE_LOOK_BODY_Y - (uint32_t)KUI_SCREEN_BOTTOM),
                "under a title the body runs down to KUI_SCREEN_BOTTOM");
@@ -1289,35 +1290,6 @@ static void list_create(screen_t *s, uint32_t i)
 }
 
 /**
- * @brief Let a stacked slider's knob stand past its track's ends: the box and
- *        the body draw that far outside themselves.
- * @param e LV_EVENT_REFR_EXT_DRAW_SIZE; its user data is the screen.
- */
-static void slider_overhang_cb(lv_event_t *e)
-{
-    const screen_t *const s = (const screen_t *)lv_event_get_user_data(e);
-    kode_look_slider_t    w;
-
-    kode_look_slider(s->mode, &w);
-    lv_event_set_ext_draw_size(e, w.overhang);
-}
-
-/**
- * @brief Let @p obj draw a stacked slider's knob past its own sides, once.
- * @param s   The screen.
- * @param obj The slider's box or the body.
- */
-static void slider_overhang(screen_t *s, lv_obj_t *obj)
-{
-    if ( !lv_obj_is_overflow_visible(obj) )
-    {
-        lv_obj_set_overflow_visible(obj, true);
-        (void)lv_obj_add_event_cb(obj, &slider_overhang_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, s);
-        lv_obj_refresh_ext_draw_size(obj);
-    }
-}
-
-/**
  * @brief Put a slider on the glass as its mode draws it: alone or among few,
  *        its number over a level as wide as the body; else a row with the
  *        number at its left and the level filling the rest.
@@ -1349,9 +1321,9 @@ static void slider_create(screen_t *s, uint32_t i)
     lv_obj_set_scrollable(box, false);
     if ( w.stacked )
     {
-        /* The track is the body's width; the knob at either end stands past it. */
-        slider_overhang(s, box);
-        slider_overhang(s, s->body);
+        /* The track is the body's width; the box and the body are wider by the knob's overhang. */
+        lv_obj_set_width(box, w.box_w);
+        lv_obj_set_style_pad_hor(box, w.overhang, LV_PART_MAIN);
     }
     if ( KODE_LOOK_ONE == s->mode )
     {
@@ -1835,8 +1807,13 @@ static lv_obj_t *page_create(lv_obj_t *parent, const char *title, kode_look_mode
     lv_obj_t *const column = kui_flex_create(root, LV_FLEX_FLOW_COLUMN, gap, 0U, LV_FLEX_ALIGN_START,
                                              LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    lv_obj_set_pos(column, KUI_SCREEN_SIDE, top);
-    lv_obj_set_size(column, (int32_t)KODE_CANVAS_BODY_W, tall);
+    kode_look_body_t across;
+
+    kode_look_body(mode, &across);
+    lv_obj_set_pos(column, across.x, top);
+    lv_obj_set_size(column, across.w, tall);
+    lv_obj_set_style_pad_hor(column, across.pad, LV_PART_MAIN);
+    lv_obj_set_scroll_dir(column, LV_DIR_VER);
     lv_obj_add_style(column, &kui_style_scrollbar_hidden, LV_PART_SCROLLBAR);
     *body = column;
     return root;
