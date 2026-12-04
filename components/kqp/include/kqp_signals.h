@@ -3048,6 +3048,7 @@ typedef struct {
     char    display[KODE_APP_DISPLAY_MAX];       /**< Empty when unmanifested.   */
     char    category[KODE_APP_CATEGORY_MAX];     /**< Empty when none is named.  */
     uint8_t build[KODE_APP_BUILD_LEN];           /**< The image's build id; zero when it has none. */
+    uint16_t chip;                               /**< The image header's chip id (kapp_desc.h's KAPP_CHIP_*); 0 when the file is no image. */
     uint8_t status;                              /**< kode_status_t of the read. */
 } StorageDescRspEvt;
 

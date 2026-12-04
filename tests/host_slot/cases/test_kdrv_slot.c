@@ -17,6 +17,9 @@
 #include "kdrv_slot.h"
 #include "kdrv_bounce.h"
 
+/** @brief How deep the fake mutex is held (fake_khal_sync.c): 0 when every lock was given back. */
+extern int32_t g_fake_mutex_depth;
+
 /** @brief A handle value that is not zero; every use of it is mocked. */
 static esp_ota_handle_t s_handle = (esp_ota_handle_t)0x1234U;
 
@@ -1117,7 +1120,14 @@ static esp_err_t image_of(const esp_partition_t *p, esp_app_desc_t *desc, int ca
     return ESP_ERR_NOT_FOUND;
 }
 
-/** @brief Start a dump case: running from ota_0, ota_1 and factory holding their images. */
+/**
+ * @brief Start a dump case: running from ota_0, ota_1 and factory holding their
+ *        images, and the partition unread, as a boot finds it.
+ *
+ * The driver keeps its answer for the rest of the boot; an erase is what makes
+ * it read the partition again, so each case erases first, whatever the case
+ * before it left.
+ */
 static void dump_fresh(void)
 {
     slot_fresh(ESP_PARTITION_SUBTYPE_APP_OTA_0);
@@ -1126,6 +1136,8 @@ static void dump_fresh(void)
     s_images[KDRV_SLOT_ID_OTA_0]   = esp_app_get_description();
     s_images[KDRV_SLOT_ID_OTA_1]   = &OTHER_IMAGE;
     esp_ota_get_partition_description_Stub(&image_of);
+    esp_core_dump_image_erase_ExpectAndReturn(ESP_OK);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_slot_coredump_erase());
 }
 
 /** @brief Finish a dump case, checking both mocks saw what they were told to expect. */
@@ -1198,6 +1210,63 @@ TEST_CASE("a dump of the running image is a kodeOS dump", "[kdrv_slot]")
     TEST_ASSERT_EQUAL_STRING("5e1f0a7c9", cd.sha);
     TEST_ASSERT_EQUAL_STRING("Net", cd.task);
     TEST_ASSERT_EQUAL_HEX32(0x40001234U, cd.pc);
+
+    dump_done();
+}
+
+/* Proving the checksum walks the whole dump, and asked in a loop that starved
+ * the other CPU until the task watchdog reset the board. The mock refuses a
+ * second esp_core_dump_image_check() or get_summary(). */
+TEST_CASE("the dump is read once a boot, however often it is asked about", "[kdrv_slot]")
+{
+    kdrv_coredump_t first;
+    kdrv_coredump_t again;
+
+    dump_fresh();
+    expect_dump("5e1f0a7c9");
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_slot_coredump(&first));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_slot_coredump(&again));
+    TEST_ASSERT_TRUE(again.present);
+    TEST_ASSERT_TRUE(again.kodeos);
+    TEST_ASSERT_EQUAL_MEMORY(&first, &again, sizeof(first));
+    TEST_ASSERT_EQUAL_INT32_MESSAGE(0, g_fake_mutex_depth, "every lock is given back");
+
+    dump_done();
+}
+
+TEST_CASE("an erased dump is read again", "[kdrv_slot]")
+{
+    kdrv_coredump_t cd;
+
+    dump_fresh();
+    expect_dump("5e1f0a7c9");
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_slot_coredump(&cd));
+    TEST_ASSERT_TRUE(cd.present);
+
+    esp_core_dump_image_erase_ExpectAndReturn(ESP_OK);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_slot_coredump_erase());
+    esp_core_dump_image_check_ExpectAndReturn(ESP_ERR_NOT_FOUND);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_slot_coredump(&cd));
+    TEST_ASSERT_FALSE(cd.present);
+
+    dump_done();
+}
+
+/* Half erased is not erased: what is left is read again, not taken on trust. */
+TEST_CASE("a dump whose erase failed is read again", "[kdrv_slot]")
+{
+    kdrv_coredump_t cd;
+
+    dump_fresh();
+    expect_dump("5e1f0a7c9");
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_slot_coredump(&cd));
+
+    esp_core_dump_image_erase_ExpectAndReturn(ESP_FAIL);
+    TEST_ASSERT_EQUAL_INT(KODE_ERROR, kdrv_slot_coredump_erase());
+    expect_dump("5e1f0a7c9");
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_slot_coredump(&cd));
+    TEST_ASSERT_TRUE(cd.present);
 
     dump_done();
 }

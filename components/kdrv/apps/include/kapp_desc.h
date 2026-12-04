@@ -162,6 +162,8 @@ kode_status_t kapp_image_chip(const uint8_t *prefix, size_t len,
 #define KAPP_IMAGE_MAGIC     0xE9U
 /** @brief ESP_CHIP_ID_ESP32P4, the chip id an image for kodeOS or its apps carries. */
 #define KAPP_CHIP_ESP32P4    0x0012U
+/** @brief ESP_CHIP_ID_ESP32C5, the chip id of the radio coprocessor's images. */
+#define KAPP_CHIP_ESP32C5    0x0017U
 
 /**
  * @brief Declare this firmware's manifest. Optional; omit it and the app is

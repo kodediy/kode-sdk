@@ -12,9 +12,11 @@ idf_component_register(
     SRCS "runner.c"
          "log_stub.c"
          "app_desc_stub.c"
+         "fake_khal_sync.c"
          ${CASE_SOURCES}
          "${SDK_DIR}/components/kdrv/apps/src/kdrv_slot.c"
          "${SDK_DIR}/components/khal/crc32/src/khal_crc32_esp.c"
+         "${SDK_DIR}/components/khal/sync/src/khal_once.c"
     INCLUDE_DIRS "."
                  "${SDK_DIR}/components/kdrv/audio/include"
                  "${SDK_DIR}/components/kdrv/buttons/include"

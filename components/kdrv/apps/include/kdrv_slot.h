@@ -282,6 +282,11 @@ typedef struct {
  * SHA-256 against this image's own, @p out->kodeos against the description
  * of each of the three app partitions, over KDRV_COREDUMP_SHA_HEX digits.
  *
+ * The partition is read once a boot, by the first call from any task; later
+ * calls answer what it held, until kdrv_slot_coredump_erase(). Proving the
+ * checksum walks the whole dump, and asked in a loop it starved the other
+ * CPU until the task watchdog reset the board.
+ *
  * @param out Filled on KODE_OK; @p out->present is false when flash holds
  *            no dump.
  * @return KODE_DENIED when @p out is NULL or this firmware was not built
@@ -329,6 +334,9 @@ kode_status_t kdrv_slot_coredump_read(uint8_t *buf, size_t cap, size_t *len, uin
 
 /**
  * @brief Erase the dump, so flash holds none.
+ *
+ * The next kdrv_slot_coredump() reads the partition again, whether the erase
+ * worked or not.
  *
  * @return KODE_OK; KODE_ERROR when the erase fails; KODE_DENIED in a build
  *         with no core dump.

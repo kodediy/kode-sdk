@@ -40,6 +40,8 @@ _Static_assert(KAPPS_KFW_MAGIC == KFW_MAGIC, "kapps_fmt.h and kdrv_kfw.h must na
  * them, so the two are held equal here. */
 _Static_assert(KAPP_CHIP_ESP32P4 == (unsigned)ESP_CHIP_ID_ESP32P4,
                "KAPP_CHIP_ESP32P4 is not esp_app_format.h's ESP32-P4");
+_Static_assert(KAPP_CHIP_ESP32C5 == (unsigned)ESP_CHIP_ID_ESP32C5,
+               "KAPP_CHIP_ESP32C5 is not esp_app_format.h's ESP32-C5");
 
 /* The files folder is named after the project IDF's descriptor carries. */
 _Static_assert(KFW_FL_PROJECT_LEN == (KAPP_IDF_NAME_MAX - 1U),

@@ -10657,6 +10657,7 @@ static QState Storage_serve(Storage * const me, QEvt const * const e)
                 (void)memset(rsp->display, 0, sizeof(rsp->display));
                 (void)memset(rsp->category, 0, sizeof(rsp->category));
                 (void)memset(rsp->build, 0, sizeof(rsp->build));
+                rsp->chip = 0U;
                 (void)snprintf(rsp->name, sizeof(rsp->name), "%s", req->name);
                 rsp->status = (uint8_t)st;
 
@@ -10669,6 +10670,8 @@ static QState Storage_serve(Storage * const me, QEvt const * const e)
                     (void)kapp_idf_desc(prefix, got, NULL, 0U, rsp->version,
                                         sizeof(rsp->version), NULL, 0U, NULL, 0U);
                     (void)kapp_build_id(prefix, got, rsp->build);
+                    /* Left at 0 when the front is no image header. */
+                    (void)kapp_image_chip(prefix, got, &rsp->chip);
                     kapp_desc_t man;
                     if ( kapp_desc_parse(prefix, got, &man) == KODE_OK )
                     {

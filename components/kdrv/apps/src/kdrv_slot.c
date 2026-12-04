@@ -30,6 +30,8 @@
  * this file for real, fails to find it regardless of the Kconfig value. */
 #if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
 #include "esp_core_dump.h"
+#include "khal_once.h"
+#include "khal_sync.h"
 #endif
 #ifndef CONFIG_IDF_TARGET_LINUX
 #include "esp_image_format.h"
@@ -625,6 +627,81 @@ static bool coredump_is_kodeos(const char *sha)
     }
     return found;
 }
+
+/* What the coredump partition holds, read once a boot. Proving a dump's
+ * checksum walks it 32 bytes at a time, and each flash read parks the other
+ * CPU: `info` asked in a loop starved IDLE0 until the task watchdog reset the
+ * board. A dump appears only with a panic, which ends the boot, and leaves
+ * only by kdrv_slot_coredump_erase(), so the answer holds until one of them.
+ * The console, AO_Boot, AO_Net and kgui ask from their own tasks. */
+static khal_mutex_t s_dump_lock;   /**< Guards s_dump_known and kdrv_slot_coredump()'s answer; made by coredump_lock(). */
+static bool         s_dump_known;  /**< kdrv_slot_coredump() holds this boot's answer. */
+
+/** @brief Make the dump's lock. @return true when it exists. */
+static bool coredump_lock_make(void)
+{
+    s_dump_lock = khal_mutex_create();
+    return NULL != s_dump_lock;
+}
+
+/**
+ * @brief Take the dump's lock, made by the first caller of the boot.
+ * @return true with the lock held; false when there is no memory for one.
+ */
+static bool coredump_lock(void)
+{
+    static khal_once_t lock_once;   /* the one-shot the lock is made by */
+    bool const         made = khal_once_try(&lock_once, &coredump_lock_make);
+
+    if ( made )
+    {
+        khal_mutex_lock(s_dump_lock);
+    }
+    return made;
+}
+
+/**
+ * @brief Read the coredump partition: whether a dump waits there, and whose.
+ * @param out Zeroed by the caller; filled as kdrv_slot_coredump() describes.
+ */
+static void coredump_scan(kdrv_coredump_t *out)
+{
+    /* image_check() proves the checksum before anything else reads the
+     * partition. ESP_ERR_NOT_FOUND is the one code that means the partition
+     * really holds nothing - answer "none". Every other error (this build
+     * verifies a SHA-256 image; a sketch's dump, from the Arduino core's IDF
+     * v5.5.5 libraries, carries a CRC32 checksum instead, so image_check()
+     * answers ESP_ERR_INVALID_CRC or ESP_ERR_INVALID_SIZE for it) means a
+     * dump sits there that this build cannot decode: answer "present" and
+     * stop, with nothing else claimed - get_summary() would be reading the
+     * same bytes image_check() just refused. */
+    esp_err_t const         chk     = esp_core_dump_image_check();
+    esp_core_dump_summary_t summary = { 0 };
+
+    if ( ESP_ERR_NOT_FOUND != chk )
+    {
+        out->present = true;
+        /* A good checksum whose summary still cannot be built (no crashed
+         * TCB found) is a dump too, and not claimable either. */
+        if ( (ESP_OK == chk) && (esp_core_dump_get_summary(&summary) == ESP_OK) )
+        {
+            (void)snprintf(out->task, sizeof(out->task), "%s", summary.exc_task);
+            out->pc = summary.exc_pc;
+
+            /* app_elf_sha256 is a hex string, not raw digest bytes - both here
+             * and from esp_app_get_elf_sha256(), which is why a plain memcmp
+             * over the summary's own field width is enough: same encoding,
+             * same length. */
+            char running[sizeof(summary.app_elf_sha256)];
+            (void)esp_app_get_elf_sha256(running, sizeof(running));
+            out->mine = (memcmp(summary.app_elf_sha256, running, sizeof(running)) == 0);
+
+            (void)snprintf(out->sha, sizeof(out->sha), "%.*s", (int)KDRV_COREDUMP_SHA_HEX,
+                           (const char *)summary.app_elf_sha256);
+            out->kodeos = coredump_is_kodeos(out->sha);
+        }
+    }
+}
 #endif /* CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH */
 
 kode_status_t kdrv_slot_coredump(kdrv_coredump_t *out)
@@ -636,48 +713,24 @@ kode_status_t kdrv_slot_coredump(kdrv_coredump_t *out)
     (void)memset(out, 0, sizeof(*out));
 
 #if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
-    /* image_check() proves the checksum before anything else reads the
-     * partition. ESP_ERR_NOT_FOUND is the one code that means the partition
-     * really holds nothing - answer "none". Every other error (this build
-     * verifies a SHA-256 image; a sketch's dump, from the Arduino core's IDF
-     * v5.5.5 libraries, carries a CRC32 checksum instead, so image_check()
-     * answers ESP_ERR_INVALID_CRC or ESP_ERR_INVALID_SIZE for it) means a
-     * dump sits there that this build cannot decode: answer "present" and
-     * stop, with nothing else claimed - get_summary() would be reading the
-     * same bytes image_check() just refused. */
-    esp_err_t const chk = esp_core_dump_image_check();
-    if ( ESP_ERR_NOT_FOUND == chk )
-    {
-        return KODE_OK;
-    }
-    if ( ESP_OK != chk )
-    {
-        out->present = true;
-        return KODE_OK;
-    }
+    static kdrv_coredump_t dump;   /* the answer, while s_dump_known */
 
-    esp_core_dump_summary_t summary = { 0 };
-    if ( esp_core_dump_get_summary(&summary) != ESP_OK )
+    if ( coredump_lock() )
     {
-        /* The checksum is good but the summary could not be built (no
-         * crashed TCB found) - still a dump, still not claimable. */
-        out->present = true;
-        return KODE_OK;
+        if ( !s_dump_known )
+        {
+            (void)memset(&dump, 0, sizeof(dump));
+            coredump_scan(&dump);
+            s_dump_known = true;
+        }
+        *out = dump;
+        khal_mutex_unlock(s_dump_lock);
     }
-    out->present = true;
-    (void)snprintf(out->task, sizeof(out->task), "%s", summary.exc_task);
-    out->pc = summary.exc_pc;
-
-    /* app_elf_sha256 is a hex string, not raw digest bytes - both here and
-     * from esp_app_get_elf_sha256(), which is why a plain memcmp over the
-     * summary's own field width is enough: same encoding, same length. */
-    char running[sizeof(summary.app_elf_sha256)];
-    (void)esp_app_get_elf_sha256(running, sizeof(running));
-    out->mine = (memcmp(summary.app_elf_sha256, running, sizeof(running)) == 0);
-
-    (void)snprintf(out->sha, sizeof(out->sha), "%.*s", (int)KDRV_COREDUMP_SHA_HEX,
-                   (const char *)summary.app_elf_sha256);
-    out->kodeos = coredump_is_kodeos(out->sha);
+    else
+    {
+        /* No memory for the lock: read it every time, as with nothing kept. */
+        coredump_scan(out);
+    }
     return KODE_OK;
 #else
     /* Apps built from the SDK do not turn this on: whether a firmware keeps
@@ -685,6 +738,7 @@ kode_status_t kdrv_slot_coredump(kdrv_coredump_t *out)
     return KODE_DENIED;
 #endif
 }
+
 
 kode_status_t kdrv_slot_coredump_reason(char *buf, size_t len)
 {
@@ -766,6 +820,12 @@ kode_status_t kdrv_slot_coredump_erase(void)
 #if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
     esp_err_t const err = esp_core_dump_image_erase();
 
+    /* Erased or half erased, the partition is read again on the next ask. */
+    if ( coredump_lock() )
+    {
+        s_dump_known = false;
+        khal_mutex_unlock(s_dump_lock);
+    }
     if ( ESP_OK != err )
     {
         KLOG_E(TAG, "the core dump could not be erased (%s)", esp_err_to_name(err));

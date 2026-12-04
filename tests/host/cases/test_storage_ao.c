@@ -6453,6 +6453,66 @@ TEST_CASE("a manifest read answers with the image's build id",
     TEST_ASSERT_EQUAL_UINT8_ARRAY(want, r->build, KAPP_BUILD_LEN);
 }
 
+/**
+ * @brief Put a file whose front is an ESP image header for @p chip, and a
+ *        descriptor naming @p project.
+ * @param name    The file, on the internal volume.
+ * @param project Its project name.
+ * @param chip    The header's chip id.
+ */
+static void put_chip_image(const char *name, const char *project, uint16_t chip)
+{
+    static uint8_t prefix[KAPP_PREFIX_LEN];
+    esp_app_desc_t desc;
+
+    (void)memset(prefix, 0xFF, sizeof(prefix));
+    prefix[0] = KAPP_IMAGE_MAGIC;
+    prefix[KAPP_IMAGE_CHIP_OFF]      = (uint8_t)(chip & 0xFFU);
+    prefix[KAPP_IMAGE_CHIP_OFF + 1U] = (uint8_t)(chip >> 8U);
+    (void)memset(&desc, 0, sizeof(desc));
+    desc.magic_word = ESP_APP_DESC_MAGIC_WORD;
+    (void)snprintf(desc.project_name, sizeof(desc.project_name), "%s", project);
+    (void)memcpy(&prefix[KAPP_IDF_DESC_OFF], &desc, sizeof(desc));
+    fake_media_put_fs_path(name, prefix, sizeof(prefix));
+}
+
+/* The project names an image; the chip says which processor it is for. A
+ * kodeOS image and the radio's are told apart from an app by both. */
+TEST_CASE("a manifest read answers with the chip the image is for",
+          "[storage_ao][appdata][read]")
+{
+    storage_fresh();
+    put_chip_image("os.bin", "kodeos", (uint16_t)KAPP_CHIP_ESP32P4);
+    put_chip_image("radio.bin", "kode_c5", (uint16_t)KAPP_CHIP_ESP32C5);
+
+    storage_desc_request("os.bin", ao_spy());
+    (void)qf_support_pump(AO_Storage, 8U);
+    const StorageDescRspEvt *r = take_desc();
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)KODE_OK, r->status);
+    TEST_ASSERT_EQUAL_STRING("kodeos", r->project);
+    TEST_ASSERT_EQUAL_HEX16(KAPP_CHIP_ESP32P4, r->chip);
+
+    storage_desc_request("radio.bin", ao_spy());
+    (void)qf_support_pump(AO_Storage, 8U);
+    r = take_desc();
+    TEST_ASSERT_EQUAL_STRING("kode_c5", r->project);
+    TEST_ASSERT_EQUAL_HEX16(KAPP_CHIP_ESP32C5, r->chip);
+}
+
+TEST_CASE("a manifest read of a file that is no image answers no chip",
+          "[storage_ao][appdata][read]")
+{
+    static uint8_t junk[KAPP_PREFIX_LEN];
+
+    storage_fresh();
+    (void)memset(junk, 0x12, sizeof(junk));
+    fake_media_put_fs_path("junk.bin", junk, sizeof(junk));
+
+    storage_desc_request("junk.bin", ao_spy());
+    (void)qf_support_pump(AO_Storage, 8U);
+    TEST_ASSERT_EQUAL_HEX16(0U, take_desc()->chip);
+}
+
 /* A path names its volume: the file read is that one, and not the namesake a
  * bare name's search finds first. */
 TEST_CASE("a manifest read by path reads that file and no namesake",

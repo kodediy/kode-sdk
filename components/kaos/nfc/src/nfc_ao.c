@@ -1385,6 +1385,7 @@ static char sweep_type_ch(knfc_mfc_key_t t)
  * @param who   Who asked.
  * @param block The block it was to open.
  */
+/* cppcheck-suppress misra-c2012-2.7 ; @p me is the post's sender, which only a QS build reads */
 static void sweep_refuse(Nfc * const me, QActive *who, uint8_t block)
 {
     NfcKeysRspEvt *ev = NULL;
