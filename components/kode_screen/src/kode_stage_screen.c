@@ -1,0 +1,555 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/**
+ * @file kode_stage_screen.c
+ * @brief A kept screen's stage as the Active Object holds it, with no LVGL.
+ */
+#include "kode_stage_screen.h"
+
+#include <stddef.h>
+#include <string.h>
+
+#include "kdrv_compose.h"
+#include "khal_system.h"
+#include "kode_screen_priv.h"
+#include "kode_stage_int.h"
+#include "kstage_px.h"
+
+#define HOLD_ALIGN 8U /**< Alignment asked for a holder's block. */
+
+_Static_assert(KODE_STAGE_REFUSED_GLASS > (uint32_t)KODE_STAGE_WHY_MEMORY, "a refusal of the screen's is no frame's reason");
+_Static_assert(KODE_STAGE_REFUSED_LAYER <= KODE_STAGE_REFUSAL_WHY_MASK, "every reason fits its bits");
+
+/* ---- The refusal ---- */
+
+bool kode_stage_refusal_note(kode_stage_refusal_t *r, uint32_t why)
+{
+    bool const fresh = (!r->on) || (why != r->why);
+
+    if ( fresh )
+    {
+        r->serial++;
+        r->why = why & KODE_STAGE_REFUSAL_WHY_MASK;
+        r->on  = true;
+    }
+    return fresh;
+}
+
+void kode_stage_refusal_clear(kode_stage_refusal_t *r)
+{
+    r->on = false;
+}
+
+uint32_t kode_stage_refusal_word(const kode_stage_refusal_t *r)
+{
+    uint32_t word = 0U;
+
+    if ( 0U != r->serial )
+    {
+        word = (r->serial << KODE_STAGE_REFUSAL_WHY_BITS) | r->why;
+    }
+    return word;
+}
+
+const char *kode_stage_why_text(uint32_t why)
+{
+    const char *t = "the frame was not shown";
+
+    switch ( why )
+    {
+        case (uint32_t)KODE_STAGE_WHY_ARGS: {
+            t = "the stage has no frame to give";
+            break;
+        }
+        case (uint32_t)KODE_STAGE_WHY_SIDE: {
+            t = "the stage or a canvas is larger than the accelerator reads";
+            break;
+        }
+        case (uint32_t)KODE_STAGE_WHY_FIT: {
+            t = "the stage is too large for the glass";
+            break;
+        }
+        case (uint32_t)KODE_STAGE_WHY_SCALE: {
+            t = "a node is scaled past what the accelerator scales";
+            break;
+        }
+        case (uint32_t)KODE_STAGE_WHY_PASSES: {
+            t = "the stage draws more passes than a frame holds";
+            break;
+        }
+        case (uint32_t)KODE_STAGE_WHY_MEMORY: {
+            t = "no memory for the stage's frame";
+            break;
+        }
+        case KODE_STAGE_REFUSED_GLASS: {
+            t = "the display did not take the frame";
+            break;
+        }
+        case KODE_STAGE_REFUSED_NODE: {
+            t = "the screen could not take a stage node or its texture";
+            break;
+        }
+        case KODE_STAGE_REFUSED_LAYER: {
+            t = "no memory for the widgets over the stage";
+            break;
+        }
+        default: {
+            /* the phrase above */
+            break;
+        }
+    }
+    return t;
+}
+
+/* ---- Textures ---- */
+
+uint32_t kode_stage_tex_word(uint32_t w, uint32_t h, kstage_fmt_t fmt)
+{
+    return (w & KODE_STAGE_TEX_SIDE_MASK) | ((h & KODE_STAGE_TEX_SIDE_MASK) << KODE_STAGE_TEX_H_SHIFT)
+           | ((((uint32_t)fmt + 1U) & KODE_STAGE_TEX_FMT_MASK) << KODE_STAGE_TEX_FMT_SHIFT);
+}
+
+bool kode_stage_tex_unword(uint32_t word, uint32_t *w, uint32_t *h, kstage_fmt_t *fmt)
+{
+    uint32_t const f  = (word >> KODE_STAGE_TEX_FMT_SHIFT) & KODE_STAGE_TEX_FMT_MASK;
+    bool const     ok = (0U != f) && ((f - 1U) < (uint32_t)KSTAGE_FMT_COUNT);
+
+    if ( ok )
+    {
+        *w   = word & KODE_STAGE_TEX_SIDE_MASK;
+        *h   = (word >> KODE_STAGE_TEX_H_SHIFT) & KODE_STAGE_TEX_SIDE_MASK;
+        *fmt = (kstage_fmt_t)(f - 1U);
+    }
+    return ok;
+}
+
+kode_status_t kode_stage_screen_tex(kode_stages_t *e, const char *key, void *pixels, uint32_t word, uint32_t *id)
+{
+    kstage_tex_table_t *const t  = kode_stages_tex(e);
+    kode_status_t             st = KODE_DENIED;
+    uint32_t                  w  = 0U;
+    uint32_t                  h  = 0U;
+    kstage_fmt_t              f  = KSTAGE_FMT_RGB565;
+    uint32_t                  held;
+
+    *id = KSTAGE_TEX_NONE;
+    if ( NULL == t )
+    {
+        khal_free(pixels);
+    }
+    else
+    {
+        held = kstage_tex_find(t, key);
+        if ( KSTAGE_TEX_NONE != held )
+        {
+            /* The block a caller decoded again for a key held already is not needed. */
+            khal_free(pixels);
+            st = kstage_tex_ref(t, held);
+            if ( KODE_OK == st )
+            {
+                *id = held;
+            }
+        }
+        else if ( (NULL != pixels) && kode_stage_tex_unword(word, &w, &h, &f) )
+        {
+            st = kstage_tex_add(t, key, pixels, w, h, f, id);
+            if ( KODE_EXISTS == st )
+            {
+                st = KODE_DENIED;
+            }
+        }
+        else
+        {
+            khal_free(pixels);
+        }
+    }
+    return st;
+}
+
+/* ---- The holder ---- */
+
+kode_stage_screen_t *kode_stage_screen_make(kode_stages_t *e, uint32_t slot, uint32_t w, uint32_t h)
+{
+    kode_stage_screen_t *s = NULL;
+
+    if ( NULL != e )
+    {
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a holder */
+        s = (kode_stage_screen_t *)khal_alloc_psram(HOLD_ALIGN, sizeof(kode_stage_screen_t));
+    }
+    if ( NULL != s )
+    {
+        (void)memset(s, 0, sizeof(*s));
+        s->e      = e;
+        s->slot   = slot;
+        s->w      = w;
+        s->h      = h;
+        s->bg_rgb = KSTAGE_RGB_BLACK;
+        s->bg_tex = KSTAGE_TEX_NONE;
+    }
+    return s;
+}
+
+void kode_stage_screen_free(kode_stage_screen_t *s)
+{
+    if ( NULL != s )
+    {
+        kode_stage_free(s->stage);
+        kstage_tex_unref(kode_stages_tex(s->e), s->bg_tex);
+        khal_free(s);
+    }
+}
+
+kode_stage_t *kode_stage_screen_stage(const kode_stage_screen_t *s)
+{
+    kode_stage_t *st = NULL;
+
+    if ( NULL != s )
+    {
+        st = s->stage;
+    }
+    return st;
+}
+
+bool kode_stage_screen_owed(const kode_stage_screen_t *s)
+{
+    bool owed = false;
+
+    if ( (NULL != s) && (NULL != s->stage) )
+    {
+        owed = s->stage->force || kstage_changed(s->stage->stage);
+    }
+    return owed;
+}
+
+/**
+ * @brief Make the stage, with the size and background kept for it.
+ * @param s The holder, with no stage.
+ * @return KODE_OK; KODE_NO_RESOURCES with no PSRAM.
+ */
+static kode_status_t stage_start(kode_stage_screen_t *s)
+{
+    kode_status_t st = KODE_NO_RESOURCES;
+
+    s->stage = kode_stage_make(s->e, s->w, s->h);
+    if ( NULL != s->stage )
+    {
+        st = kode_stage_set_bg_rgb(s->stage, s->bg_rgb);
+        if ( KSTAGE_TEX_NONE != s->bg_tex )
+        {
+            /* The stage takes the reference over, refused or not. */
+            (void)kode_stage_set_bg_tex(s->stage, s->bg_tex);
+            s->bg_tex = KSTAGE_TEX_NONE;
+        }
+    }
+    return st;
+}
+
+/**
+ * @brief The stage node a handle of this screen names.
+ * @param s    The holder, with a stage.
+ * @param node The handle.
+ * @return The node; KSTAGE_NODE_NONE for a handle of another screen, a free
+ *         place, or a generation that is not the place's.
+ */
+static uint32_t node_of(const kode_stage_screen_t *s, uint32_t node)
+{
+    uint32_t slot  = KODE_SLOT_NONE;
+    uint32_t gen   = 0U;
+    uint32_t place = 0U;
+    uint32_t found = KSTAGE_NODE_NONE;
+
+    if ( kode_stage_node_split(node, &slot, &gen, &place) && (slot == s->slot) && (0U != gen)
+         && (gen == s->place[place].gen) )
+    {
+        found = s->place[place].node;
+    }
+    return found;
+}
+
+/**
+ * @brief Free every place whose node the stage no longer holds: what a
+ *        removal took with it.
+ * @param s The holder, with a stage.
+ */
+static void places_sweep(kode_stage_screen_t *s)
+{
+    const kstage_t *const k = kode_stage_read(s->stage);
+
+    for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+    {
+        if ( (0U != s->place[i].gen) && (NULL == kstage_node_get(k, s->place[i].node)) )
+        {
+            s->place[i].node = KSTAGE_NODE_NONE;
+            s->place[i].gen  = 0U;
+        }
+    }
+}
+
+kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint32_t gen, kstage_kind_t kind,
+                                    uint32_t parent, uint32_t tex)
+{
+    kode_status_t st   = KODE_DENIED;
+    uint32_t      up   = KSTAGE_NODE_NONE;
+    uint32_t      node = KSTAGE_NODE_NONE;
+    bool          ok   = (NULL != s) && (KSTAGE_NODES_MAX > place) && (0U != gen);
+
+    if ( ok )
+    {
+        ok = (0U == s->place[place].gen);
+    }
+    if ( ok && (NULL == s->stage) )
+    {
+        st = stage_start(s);
+        ok = (KODE_OK == st);
+    }
+    if ( ok && (0U != parent) )
+    {
+        up = node_of(s, parent);
+        ok = (KSTAGE_NODE_NONE != up);
+        st = KODE_DENIED;
+    }
+    if ( ok )
+    {
+        st = kode_stage_add(s->stage, kind, up, &node);
+        ok = (KODE_OK == st);
+    }
+    if ( ok && (KSTAGE_TEX_NONE != tex) )
+    {
+        st  = kode_stage_set_texture(s->stage, node, tex);
+        tex = KSTAGE_TEX_NONE;
+        if ( KODE_OK != st )
+        {
+            (void)kode_stage_remove(s->stage, node);
+            ok = false;
+        }
+    }
+    if ( ok )
+    {
+        s->place[place].node = node;
+        s->place[place].gen  = gen;
+    }
+    if ( (KSTAGE_TEX_NONE != tex) && (NULL != s) )
+    {
+        kstage_tex_unref(kode_stages_tex(s->e), tex);
+    }
+    return st;
+}
+
+/**
+ * @brief Apply a property to a node of the stage.
+ * @param s    The holder, with a stage.
+ * @param node The stage node.
+ * @param prop The property.
+ * @param a    Its first value.
+ * @param b    Its second value.
+ * @return As the stage's setter; KODE_DENIED for a property no stage node has.
+ */
+static kode_status_t prop_apply(kode_stage_screen_t *s, uint32_t node, uint32_t prop, int32_t a, int32_t b)
+{
+    kode_stage_t *const k  = s->stage;
+    kode_status_t       st = KODE_DENIED;
+    uint32_t            up = KSTAGE_NODE_NONE;
+
+    switch ( prop )
+    {
+        case KODE_NODE_PROP_VISIBLE: {
+            st = kode_stage_set_visible(k, node, 0 != a);
+            break;
+        }
+        case KODE_NODE_PROP_LAYER: {
+            st = kode_stage_set_layer(k, node, a);
+            break;
+        }
+        case KODE_NODE_PROP_POSITION: {
+            st = kode_stage_set_pos(k, node, kode_bits_f32(a), kode_bits_f32(b));
+            break;
+        }
+        case KODE_NODE_PROP_SIZE: {
+            st = kode_stage_set_shape(k, node, kode_bits_f32(a), kode_bits_f32(b));
+            break;
+        }
+        case KODE_NODE_PROP_COLOR: {
+            st = kode_stage_set_rgb(k, node, (uint32_t)a & KODE_TEXT_RGB_MASK);
+            break;
+        }
+        case KODE_NODE_PROP_PARENT: {
+            if ( 0 != a )
+            {
+                up = node_of(s, (uint32_t)a);
+            }
+            if ( (0 == a) || (KSTAGE_NODE_NONE != up) )
+            {
+                st = kode_stage_set_parent(k, node, up);
+            }
+            break;
+        }
+        case KODE_NODE_PROP_SCALE: {
+            st = kode_stage_set_scale(k, node, kode_bits_f32(a));
+            break;
+        }
+        case KODE_NODE_PROP_MIRROR: {
+            st = kode_stage_set_mirror(k, node, 0 != a, 0 != b);
+            break;
+        }
+        case KODE_NODE_PROP_TURN: {
+            st = kode_stage_set_turn(k, node, kode_bits_f32(a));
+            break;
+        }
+        case KODE_NODE_PROP_OPACITY: {
+            if ( (0 <= a) && ((int32_t)KSTAGE_OPAQUE >= a) )
+            {
+                st = kode_stage_set_opacity(k, node, (uint8_t)a);
+            }
+            break;
+        }
+        case KODE_NODE_PROP_RADIUS: {
+            st = kode_stage_set_radius(k, node, kode_bits_f32(a));
+            break;
+        }
+        case KODE_NODE_PROP_REMOVE: {
+            st = kode_stage_remove(k, node);
+            if ( KODE_OK == st )
+            {
+                places_sweep(s);
+            }
+            break;
+        }
+        default: {
+            /* no stage node has it */
+            break;
+        }
+    }
+    return st;
+}
+
+kode_status_t kode_stage_screen_set(kode_stage_screen_t *s, uint32_t node, uint32_t prop, int32_t a, int32_t b)
+{
+    kode_status_t st = KODE_ERROR;
+    uint32_t      n  = KSTAGE_NODE_NONE;
+
+    if ( (NULL != s) && (NULL != s->stage) )
+    {
+        n = node_of(s, node);
+    }
+    if ( KSTAGE_NODE_NONE != n )
+    {
+        st = prop_apply(s, n, prop, a, b);
+    }
+    return st;
+}
+
+kode_status_t kode_stage_screen_size(kode_stage_screen_t *s, uint32_t w, uint32_t h)
+{
+    kode_status_t st = KODE_DENIED;
+
+    if ( (NULL != s) && (0U != w) && (0U != h) && (KSTAGE_SIDE_MAX >= w) && (KSTAGE_SIDE_MAX >= h) )
+    {
+        st = KODE_OK;
+        if ( NULL != s->stage )
+        {
+            st = kode_stage_set_size(s->stage, w, h);
+        }
+        if ( KODE_OK == st )
+        {
+            s->w = w;
+            s->h = h;
+        }
+    }
+    return st;
+}
+
+kode_status_t kode_stage_screen_bg_rgb(kode_stage_screen_t *s, uint32_t rgb)
+{
+    kode_status_t st = KODE_DENIED;
+
+    if ( NULL != s )
+    {
+        s->bg_rgb = rgb & KODE_TEXT_RGB_MASK;
+        st        = KODE_OK;
+        if ( NULL != s->stage )
+        {
+            st = kode_stage_set_bg_rgb(s->stage, s->bg_rgb);
+        }
+    }
+    return st;
+}
+
+kode_status_t kode_stage_screen_bg_tex(kode_stage_screen_t *s, uint32_t tex)
+{
+    kode_status_t st = KODE_DENIED;
+
+    if ( NULL == s )
+    {
+        /* nothing to hand a reference back to */
+    }
+    else if ( NULL != s->stage )
+    {
+        st = kode_stage_set_bg_tex(s->stage, tex);
+    }
+    else
+    {
+        const kstage_tex_t *const t = kstage_tex_get(kode_stages_tex(s->e), tex);
+
+        if ( (KSTAGE_TEX_NONE != tex) && ((NULL == t) || (KSTAGE_FMT_A8 == t->fmt)) )
+        {
+            /* A mask, or no texture: refused, as the stage refuses it. */
+            kstage_tex_unref(kode_stages_tex(s->e), tex);
+        }
+        else
+        {
+            kstage_tex_unref(kode_stages_tex(s->e), s->bg_tex);
+            s->bg_tex = tex;
+            st        = KODE_OK;
+        }
+    }
+    return st;
+}
+
+kode_status_t kode_stage_screen_frame(kode_stage_screen_t *s, const kdrv_compose_pic_t *layer, uint32_t glass_w,
+                                      uint32_t glass_h, kdrv_compose_frame_t *out, kode_stage_why_t *why)
+{
+    kode_status_t    st = KODE_DENIED;
+    kode_stage_dst_t dst;
+
+    *why = KODE_STAGE_WHY_ARGS;
+    (void)memset(&dst, 0, sizeof(dst));
+    dst.pic.w = (uint16_t)glass_w;
+    dst.pic.h = (uint16_t)glass_h;
+    dst.to    = (uint8_t)KDRV_COMPOSE_TO_BACK;
+    dst.flip  = true;
+    if ( NULL != layer )
+    {
+        dst.spare = 1U;
+    }
+    if ( (NULL == s) || (NULL == s->stage) || (NULL == out) )
+    {
+        /* no stage, no frame */
+    }
+    else if ( (NULL != layer) && (((uint32_t)layer->w != glass_w) || ((uint32_t)layer->h != glass_h)
+                                  || ((uint8_t)KDRV_COMPOSE_FMT_BGRA8888 != layer->fmt)) )
+    {
+        /* a layer of another size or layout */
+    }
+    else
+    {
+        st = kode_stage_frame(s->stage, &dst, out, why);
+    }
+    if ( (KODE_OK == st) && (KODE_STAGE_WHY_NONE == *why) && (NULL != layer) )
+    {
+        kdrv_compose_pass_t *const p = &out->pass[out->count];
+
+        (void)memset(p, 0, sizeof(*p));
+        p->kind   = (uint8_t)KDRV_COMPOSE_PASS_BLEND;
+        p->into   = (uint8_t)KDRV_COMPOSE_INTO_DST;
+        p->src    = *layer;
+        p->from.w = layer->w;
+        p->from.h = layer->h;
+        p->clip.w = layer->w;
+        p->clip.h = layer->h;
+        p->sx     = (uint16_t)KDRV_COMPOSE_SCALE_ONE;
+        p->sy     = (uint16_t)KDRV_COMPOSE_SCALE_ONE;
+        p->opa    = (uint8_t)KDRV_COMPOSE_OPA_MAX;
+        out->count++;
+    }
+    return st;
+}

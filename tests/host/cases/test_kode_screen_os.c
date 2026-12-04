@@ -63,6 +63,10 @@
 #define kode_screen_add_list           kode_screen_add_list_os
 #define kode_widget_add_row            kode_widget_add_row_os
 #define kode_screen_add_icon           kode_screen_add_icon_os
+#define kode_screen_lock_enter         kode_screen_lock_enter_os
+#define kode_screen_lock_leave         kode_screen_lock_leave_os
+#define kode_screen_send               kode_screen_send_os
+#define kode_screen_change_send        kode_screen_change_send_os
 #include "kode_standard_ao.c"
 #include "kode_widget.c"
 

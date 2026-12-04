@@ -3103,11 +3103,20 @@ bool kode_screen_remove(kode_screen_t s);
  * answered at that rate, one that misses a slot is answered at the next, and
  * one that waits again more than two refreshes after the last frame is
  * answered at once and starts the grid again. The answer comes after the
- * frame's render pass, also while the glass sleeps.
+ * frame's render pass, also while the glass sleeps. A screen whose frame
+ * takes longer than a refresh is answered every second, third or fourth
+ * refresh instead, the same length each time, and back at every refresh once
+ * its frames fit again.
+ *
+ * A frame the screen could not show leaves the last one on the glass; the
+ * wait still answers, and sets kode_error() to why, once for each such
+ * refusal: the frames after it that the same refusal keeps off the glass say
+ * nothing more. An app that never waits finds each refusal in the log, once.
  *
  * @return The seconds since the frame before the one this wait returns for,
- *         never 0 for a frame; one refresh for the app's first wait; 0 with
- *         kode_error() saying why ("the screen is busy").
+ *         never 0 for a frame, also for one not shown; one refresh for the
+ *         app's first wait; 0 with kode_error() saying why ("the screen is
+ *         busy").
  */
 float kode_screen_wait_frame(void);
 

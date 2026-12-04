@@ -30,6 +30,8 @@
 #include "kui_glyph_names.h"
 #include "kui_gesture.h"
 #include "kode_screen_priv.h"
+#include "kode_stage_screen.h"
+#include "kstage_tex.h"
 #include "kode_standard_ao.h"
 #include "kode_sys.h"
 #include "kode_sys_priv.h"
@@ -255,6 +257,7 @@ static _Atomic uint32_t  s_park_n;              /**< DISPLAY_PARK_SIG the fake w
 static _Atomic uint32_t  s_park_seq;            /**< The number the last park carried.   */
 static _Atomic uint32_t  s_crit_n;              /**< POWER_CRITICAL_SIG the fake was handed. */
 static atomic_bool       s_crit;                /**< What the last one said.             */
+static _Atomic uint32_t  s_refused;             /**< The refusal word the fake answers a frame with. */
 
 /** @brief The fake's prepare: the screen's memory, or none. */
 static bool fake_prepare(void)
@@ -354,6 +357,11 @@ static bool fake_event(QEvt const *e)
                 s_bg_px[s_last.slot] = s_last.pixels;
             }
         }
+        else if ( ((uint8_t)KODE_SCREEN_OP_STAGE_ADD == s_last.op) || ((uint8_t)KODE_SCREEN_OP_STAGE_BG == s_last.op) )
+        {
+            /* What the real table does with a texture's pixels: they are the screen's. */
+            khal_free(s_last.pixels);
+        }
         else if ( (uint8_t)KODE_SCREEN_OP_SHOW == s_last.op )
         {
             fake_glass_turn((uint32_t)s_last.slot, s_slot_gen[s_last.slot]);
@@ -444,7 +452,7 @@ static bool fake_event(QEvt const *e)
             }
             s_frame_due  = due;
             s_frame_once = true;
-            kode_widget_frame_done((uint32_t)s_last.num[3], at);
+            kode_widget_frame_done((uint32_t)s_last.num[3], at, atomic_load(&s_refused));
         }
         handled = true;
     }
@@ -5319,4 +5327,158 @@ TEST_CASE("backgrounds posted before the screen handles any are each freed once 
     TEST_ASSERT_EQUAL_UINT32(base + 1U, held());
     screen_drop(s);
     TEST_ASSERT_EQUAL_UINT32(base - 1U, held());            /* its kept record goes too */
+}
+
+/* ---- A screen's stage: the app's half ---------------------------------------- */
+
+/** @brief Bytes of a test texture's pixels: 4x4 BGRA8888. */
+#define STAGE_TEX_BYTES 64U
+
+/** @brief Side of a test texture. */
+#define STAGE_TEX_SIDE 4U
+
+/** @brief Bytes of a test texture's key. */
+#define STAGE_KEY_MAX 24U
+
+/** @brief The frame refusal a waiter hears: a serial over a reason (kode_stage_refusal_word()). */
+#define STAGE_REFUSAL(serial) (((uint32_t)(serial) << KODE_STAGE_REFUSAL_WHY_BITS) | KODE_STAGE_REFUSED_GLASS)
+
+/** @brief A sprite's texture, its pixels from the fake PSRAM. */
+static kode_stage_tex_in_t stage_tex(const char *key)
+{
+    kode_stage_tex_in_t t;
+
+    t.key    = key;
+    t.pixels = khal_alloc_psram(4U, STAGE_TEX_BYTES);
+    t.w      = STAGE_TEX_SIDE;
+    t.h      = STAGE_TEX_SIDE;
+    t.fmt    = KSTAGE_FMT_BGRA8888;
+    TEST_ASSERT_NOT_NULL(t.pixels);
+    return t;
+}
+
+TEST_CASE("a stage holds 256 nodes and the call for the next is refused", "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+    {
+        const kode_node_t n = kode_stage_node_add("kode_stage_add", KSTAGE_NODE_RECT, 0U, NULL);
+
+        TEST_ASSERT_NOT_EQUAL_UINT32(0U, n);
+        TEST_ASSERT_TRUE(kode_stage_node_split(n, NULL, NULL, NULL));
+        TEST_ASSERT_TRUE(seen_wait(1U));
+        TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_ADD, s_last.op);
+    }
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_node_add("kode_stage_add", KSTAGE_NODE_RECT, 0U, NULL));
+    TEST_ASSERT_EQUAL_STRING("a stage holds 256 nodes at most", kode_error());
+    frame_quiet(before);
+    screen_drop(s);
+}
+
+TEST_CASE("a removed stage node is refused at the call, and its place is taken again", "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const kode_node_t top   = kode_stage_node_add("kode_stage_add", KSTAGE_NODE_RECT, 0U, NULL);
+    const kode_node_t under = kode_stage_node_add("kode_stage_add", KSTAGE_NODE_RECT, top, NULL);
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_EQUAL_INT32((int32_t)top, s_last.num[2]);
+    TEST_ASSERT_TRUE(kode_stage_node_remove("kode_stage_remove", top));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_SET, s_last.op);
+    TEST_ASSERT_EQUAL_INT32(KODE_NODE_PROP_REMOVE, s_last.num[0]);
+    TEST_ASSERT_FALSE(kode_stage_node_set("kode_stage_set_layer", under, KODE_NODE_PROP_LAYER, 1, 0));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+
+    const kode_node_t again = kode_stage_node_add("kode_stage_add", KSTAGE_NODE_RECT, 0U, NULL);
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_NOT_EQUAL_UINT32(top, again);
+    screen_drop(s);
+}
+
+TEST_CASE("the screens hold 64 textures; a held one needs no pixels, the 65th is refused at the call", "[kode_stage]")
+{
+    char key[STAGE_KEY_MAX];
+
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    for ( uint32_t i = 0U; i < KSTAGE_TEX_MAX; i++ )
+    {
+        (void)snprintf(key, sizeof(key), "t%" PRIu32 ".png", i);
+        kode_stage_tex_in_t t = stage_tex(key);
+
+        TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_stage_node_add("kode_stage_add_sprite", KSTAGE_NODE_SPRITE, 0U, &t));
+        TEST_ASSERT_NULL(t.pixels);
+        TEST_ASSERT_TRUE(seen_wait(1U));
+    }
+    TEST_ASSERT_TRUE(kode_stage_tex_held("t0.png"));
+    TEST_ASSERT_FALSE(kode_stage_tex_held("t64.png"));
+
+    /* A key held: no pixels needed, none posted. */
+    kode_stage_tex_in_t held = { "t0.png", NULL, STAGE_TEX_SIDE, STAGE_TEX_SIDE, KSTAGE_FMT_BGRA8888 };
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_stage_node_add("kode_stage_add_sprite", KSTAGE_NODE_SPRITE, 0U, &held));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_NULL(s_last.pixels);
+    TEST_ASSERT_EQUAL_STRING("t0.png", s_last.text);
+
+    const uint32_t before = atomic_load(&s_req_n);
+    kode_stage_tex_in_t full = stage_tex("t64.png");
+
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_node_add("kode_stage_add_sprite", KSTAGE_NODE_SPRITE, 0U, &full));
+    TEST_ASSERT_EQUAL_STRING("the screens hold 64 textures at most", kode_error());
+    TEST_ASSERT_NULL(full.pixels);
+
+    /* A key held by none and no pixels; a label's texture that is no mask. */
+    kode_stage_tex_in_t none = { "gone.png", NULL, STAGE_TEX_SIDE, STAGE_TEX_SIDE, KSTAGE_FMT_BGRA8888 };
+
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_node_add("kode_stage_add_sprite", KSTAGE_NODE_SPRITE, 0U, &none));
+    TEST_ASSERT_EQUAL_STRING("no texture is held under 'gone.png'", kode_error());
+    kode_stage_tex_in_t lab = { "t1.png", NULL, STAGE_TEX_SIDE, STAGE_TEX_SIDE, KSTAGE_FMT_BGRA8888 };
+
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_node_add("kode_stage_add_label", KSTAGE_NODE_LABEL, 0U, &lab));
+    TEST_ASSERT_EQUAL_STRING("a label's texture is a mask (KSTAGE_FMT_A8)", kode_error());
+    frame_quiet(before);
+
+    /* The screen gone, its textures are let go with it. */
+    screen_drop(s);
+    TEST_ASSERT_FALSE(kode_stage_tex_held("t0.png"));
+}
+
+TEST_CASE("a frame not shown is said once in the waiter's error, and dt still comes", "[kode_stage]")
+{
+    screens_case();
+    (void)frame_wait();
+
+    atomic_store(&s_refused, STAGE_REFUSAL(1U));
+    float dt = kode_screen_wait_frame();
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(dt > 0.0f);
+    TEST_ASSERT_EQUAL_STRING("the frame was not shown: the display did not take the frame",
+                             kode_error());
+
+    /* The same refusal lasting is not said again. */
+    dt = frame_wait();
+    TEST_ASSERT_TRUE(dt > 0.0f);
+
+    /* A new one is. */
+    atomic_store(&s_refused, STAGE_REFUSAL(2U));
+    (void)kode_screen_wait_frame();
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_NOT_EQUAL(0, strncmp("", kode_error(), 1U));
+
+    atomic_store(&s_refused, 0U);
+    (void)frame_wait();
 }

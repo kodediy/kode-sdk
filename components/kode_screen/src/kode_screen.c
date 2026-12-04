@@ -11,8 +11,11 @@
 #include <string.h>
 
 #include "kode.h"
+#include "kdrv_compose_frame.h"
 #include "kode_look.h"
 #include "kode_log.h"
+#include "kode_stage.h"
+#include "kode_stage_screen.h"
 #include "khal_system.h"
 #include "khal_time.h"
 #include "kqp.h"
@@ -22,6 +25,10 @@
 #include "kui_gesture.h"
 
 #define TAG "kode.screen"
+
+#if !LV_USE_SNAPSHOT
+#error "kode_screen draws the widgets over a stage with lv_snapshot: set CONFIG_LV_USE_SNAPSHOT"
+#endif
 
 #if !LV_USE_CANVAS
 #error "kode_screen draws canvases with lv_canvas: set CONFIG_LV_USE_CANVAS"
@@ -211,6 +218,7 @@ typedef struct {
     lv_obj_t *name;                                          /**< The name over a text read as a number; NULL for none. */
     lv_obj_t *widget[KODE_WIDGETS_MAX];                        /**< The label a change sets: a line, or a number; a button's pill; a canvas's lv_canvas. */
     lv_obj_t *unit_obj[KODE_WIDGETS_MAX];                      /**< The unit beside a number; NULL for a widget with none. */
+    kode_stage_screen_t *stage;                              /**< Its stage nodes; NULL until its first stage request. */
 } screen_t;
 
 /** @brief The glass: kscreen, the kept screens and what the screen on it shares with the sheet over it. */
@@ -229,6 +237,14 @@ typedef struct {
     uint32_t  frame_due;                                     /**< While armed: when the next frame is due, the same way. */
     uint32_t  waiters;                                       /**< Callers waiting for the next frame. */
     uint32_t  waiter[KODE_WAIT_SLOTS];                       /**< Their wait words, as their requests carried them. */
+    kode_stages_t        *stages;                            /**< The stages' engine; NULL until the first stage request. */
+    kdrv_compose_frame_t *fr;                                /**< A stage's frame block, PSRAM; NULL until the first frame,
+                                                              *   and after one the accelerator never answered. */
+    kscreen_layer_t      *layer;                             /**< The widgets over a stage; NULL while none is drawn. */
+    kode_look_pace_t      pace;                              /**< Refreshes a stage's frame takes. */
+    kode_stage_refusal_t  refusal;                           /**< The refusal the log said last. */
+    uint32_t              told;                              /**< The refusal word the next answer carries; 0 for none. */
+    const kode_stage_screen_t *framed;                       /**< The stage the last frame drew; NULL for none. */
 } glass_t;
 
 /** @brief The glass; taken by prepare(), then the Active Object's thread alone touches it. */
@@ -2631,15 +2647,26 @@ static void text_request(screen_t *s, KodeScreenReqEvt const *r)
 
 /**
  * @brief Draw a screen's background on its LVGL screen: the colour, and the
- *        picture in the middle over it, behind the page.
+ *        picture in the middle over it, behind the page. A screen with a stage
+ *        has none: the stage is under its widgets.
  * @param s The screen; its LVGL screen exists.
  */
 static void background_show(screen_t *s)
 {
+    const bool staged = (NULL != kode_stage_screen_stage(s->stage));
+
     if ( NULL != s->bg_obj )
     {
         lv_obj_delete(s->bg_obj);
         s->bg_obj = NULL;
+    }
+    if ( staged )
+    {
+        lv_obj_set_style_bg_opa(s->scr, LV_OPA_TRANSP, LV_PART_MAIN);
+    }
+    else
+    {
+        (void)lv_obj_remove_local_style_prop(s->scr, LV_STYLE_BG_OPA, LV_PART_MAIN);
     }
     if ( s->bg_color_set )
     {
@@ -2649,7 +2676,7 @@ static void background_show(screen_t *s)
     {
         (void)lv_obj_remove_local_style_prop(s->scr, LV_STYLE_BG_COLOR, LV_PART_MAIN);
     }
-    if ( NULL != s->bg )
+    if ( (NULL != s->bg) && !staged )
     {
         lv_obj_t *const cv = lv_canvas_create(s->scr);
 
@@ -2776,6 +2803,8 @@ static screen_t *screen_take(glass_t *g, uint32_t slot)
 static void screen_start(screen_t *s, KodeScreenReqEvt const *r)
 {
     rows_free(s);
+    kode_stage_screen_free(s->stage);
+    s->stage = NULL;
     background_reset(s);
     (void)memcpy(s->title, r->text, sizeof(s->title));
     s->title[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
@@ -2951,6 +2980,7 @@ static void screen_remove(glass_t *g, uint32_t slot)
         kode_canvasbuf_retire(slot, s->gen);
         khal_free(s->bg);
         rows_free(s);
+        kode_stage_screen_free(s->stage);
         g->kept[slot] = NULL;
         khal_free(s);
     }
@@ -3234,11 +3264,205 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
     }
 }
 
+/* ---- A screen's stage: its requests ---- */
+
+/**
+ * @brief Say a refusal of a stage once in the log, and keep it for the next answer.
+ * @param g   The glass.
+ * @param why Its reason (kode_stage_why_text()).
+ */
+static void stage_refuse(glass_t *g, uint32_t why)
+{
+    if ( kode_stage_refusal_note(&g->refusal, why) )
+    {
+        KLOG_W(TAG, "stage: %s; the glass keeps the last frame", kode_stage_why_text(why));
+    }
+    g->told = kode_stage_refusal_word(&g->refusal);
+}
+
+/**
+ * @brief A kept screen's stage, held from its first stage request on, with the engine made at the first of all.
+ * @param g The glass.
+ * @param s The screen; may be NULL.
+ * @return The holder; NULL, logged, for no screen or no PSRAM.
+ */
+static kode_stage_screen_t *stage_hold(glass_t *g, screen_t *s)
+{
+    kode_stage_screen_t *h = NULL;
+
+    if ( NULL != s )
+    {
+        if ( NULL == g->stages )
+        {
+            g->stages = kode_stages_create();
+        }
+        if ( (NULL == s->stage) && (NULL != g->stages) )
+        {
+            s->stage = kode_stage_screen_make(g->stages, s->slot, (uint32_t)KBSP_LCD_H_RES,
+                                              (uint32_t)KBSP_LCD_V_RES);
+        }
+        h = s->stage;
+    }
+    if ( NULL == h )
+    {
+        KLOG_D(TAG, "a stage request finds no screen, or no memory for its stage");
+    }
+    return h;
+}
+
+/**
+ * @brief Apply a KODE_SCREEN_OP_STAGE_ADD: its texture into the engine's
+ *        table, then the node; the screen's stage made at its first.
+ *
+ * The request's pixels are the screen's on every outcome. A refusal is said
+ * as the frames' are: the app's side refused all it could know of.
+ *
+ * @param g The glass.
+ * @param s The kept screen at the request's slot; may be NULL.
+ * @param r The request.
+ */
+static void stage_add(glass_t *g, screen_t *s, KodeScreenReqEvt const *r)
+{
+    kode_stage_screen_t *const h      = stage_hold(g, s);
+    uint32_t                   tex    = KSTAGE_TEX_NONE;
+    kode_status_t              st     = KODE_DENIED;
+    const bool                 staged = (NULL != kode_stage_screen_stage(h));
+
+    if ( NULL == h )
+    {
+        khal_free(r->pixels);
+    }
+    else if ( 0 != r->num[3] )
+    {
+        st = kode_stage_screen_tex(h->e, r->text, r->pixels, (uint32_t)r->num[3], &tex);
+    }
+    else
+    {
+        khal_free(r->pixels);
+        st = KODE_OK;
+    }
+    if ( (KODE_OK == st) && ((0 > r->num[0]) || ((int32_t)KSTAGE_NODE_KIND_COUNT <= r->num[0])) )
+    {
+        kstage_tex_unref(kode_stages_tex(h->e), tex);
+        st = KODE_DENIED;
+    }
+    else if ( KODE_OK == st )
+    {
+        st = kode_stage_screen_add(h, r->widget, (uint32_t)r->num[1], (kstage_kind_t)r->num[0],
+                                   (uint32_t)r->num[2], tex);
+    }
+    else
+    {
+        /* the texture was refused */
+    }
+    if ( KODE_OK != st )
+    {
+        KLOG_D(TAG, "stage node %" PRIu32 " of screen %" PRIu32 " refused (status %d)", r->widget,
+               (uint32_t)r->slot, (int)st);
+        stage_refuse(g, KODE_STAGE_REFUSED_NODE);
+    }
+    else if ( !staged && (NULL != s->scr) )
+    {
+        /* The first node: the screen's own background gives way to the stage. */
+        background_show(s);
+    }
+    else
+    {
+        /* added */
+    }
+}
+
+/**
+ * @brief Apply a stage property change: a request's, or a frame's.
+ *
+ * A change that names a removed node, or one of another screen, is dropped:
+ * its generation is not its place's.
+ *
+ * @param g    The glass.
+ * @param node The node's handle.
+ * @param prop KODE_NODE_PROP_*.
+ * @param a    Its first value.
+ * @param b    Its second value.
+ */
+static void stage_change(const glass_t *g, uint32_t node, uint32_t prop, int32_t a, int32_t b)
+{
+    uint32_t        slot = KODE_SLOT_NONE;
+    const screen_t *s    = NULL;
+    kode_status_t   st   = KODE_ERROR;
+
+    if ( kode_stage_node_split(node, &slot, NULL, NULL) )
+    {
+        s = screen_at(g, slot);
+    }
+    if ( NULL != s )
+    {
+        st = kode_stage_screen_set(s->stage, node, prop, a, b);
+    }
+    if ( KODE_OK != st )
+    {
+        KLOG_D(TAG, "stage node %08" PRIx32 " property %" PRIu32 " dropped (status %d)", node, prop, (int)st);
+    }
+}
+
+/**
+ * @brief Apply a request for a screen's stage: a node, a property, its size or its background.
+ * @param g The glass.
+ * @param r The request.
+ */
+static void stage_request(glass_t *g, KodeScreenReqEvt const *r)
+{
+    screen_t *const      s  = screen_at(g, r->slot);
+    kode_stage_screen_t *h  = NULL;
+    kode_status_t        st = KODE_OK;
+    uint32_t             tex = KSTAGE_TEX_NONE;
+
+    if ( KODE_SCREEN_OP_STAGE_ADD == r->op )
+    {
+        stage_add(g, s, r);
+    }
+    else if ( KODE_SCREEN_OP_STAGE_SET == r->op )
+    {
+        stage_change(g, (uint32_t)r->num[3], (uint32_t)r->num[0], r->num[1], r->num[2]);
+    }
+    else
+    {
+        h = stage_hold(g, s);
+        if ( NULL == h )
+        {
+            khal_free(r->pixels);
+            st = KODE_NO_RESOURCES;
+        }
+        else if ( KODE_SCREEN_OP_STAGE_SIZE == r->op )
+        {
+            st = kode_stage_screen_size(h, (uint32_t)r->num[0], (uint32_t)r->num[1]);
+        }
+        else if ( 0 == r->num[3] )
+        {
+            st = kode_stage_screen_bg_rgb(h, (uint32_t)r->num[0]);
+        }
+        else
+        {
+            st = kode_stage_screen_tex(h->e, r->text, r->pixels, (uint32_t)r->num[3], &tex);
+            if ( KODE_OK == st )
+            {
+                st = kode_stage_screen_bg_tex(h, tex);
+            }
+        }
+        if ( KODE_OK != st )
+        {
+            KLOG_D(TAG, "a stage request %" PRIu32 " of screen %" PRIu32 " refused (status %d)",
+                   (uint32_t)r->op, (uint32_t)r->slot, (int)st);
+            stage_refuse(g, KODE_STAGE_REFUSED_NODE);
+        }
+    }
+}
+
 /**
  * @brief Apply one change of a frame through the request it stands for.
  *
  * A change for a screen that is no longer kept, or for an older screen of the
- * slot, is dropped; a widget's removal is dropped by node_set()'s own check.
+ * slot, is dropped; a widget's removal is dropped by node_set()'s own check. A
+ * stage node's goes to its screen's stage.
  *
  * @param g       The glass.
  * @param f       The frame.
@@ -3257,7 +3481,11 @@ static void change_apply(const glass_t *g, const kode_frame_t *f, const kode_fra
     {
         s = screen_at(g, slot);
     }
-    if ( (NULL == s) || (gen != s->gen) || (KODE_NODE_PLACE_ROOT == place) )
+    if ( kode_stage_node_split(c->node, NULL, NULL, NULL) )
+    {
+        stage_change(g, c->node, c->prop, c->a, c->b);
+    }
+    else if ( (NULL == s) || (gen != s->gen) || (KODE_NODE_PLACE_ROOT == place) )
     {
         KLOG_D(TAG, "a frame's change for node %" PRIu32 " finds no screen of it; dropped", c->node);
     }
@@ -3307,7 +3535,8 @@ static void frame_fired(glass_t *g);
 
 /**
  * @brief Arm the frame's one-shot for the next frame's due time on the
- *        frames' grid (kode_look_frame_due()); one already due is run now.
+ *        frames' grid (kode_look_frame_due()), a stage's frame's length
+ *        apart (kode_look_pace_period()); one already due is run now.
  * @param g The glass.
  */
 static void frame_arm(glass_t *g)
@@ -3315,14 +3544,15 @@ static void frame_arm(glass_t *g)
     if ( !g->frame_armed )
     {
         g->frame_due   = kode_look_frame_due(g->frame_last, (uint32_t)khal_time_us(), g->frame_once,
-                                             KBSP_LCD_FRAME_US);
+                                             kode_look_pace_period(&g->pace, KBSP_LCD_FRAME_US));
         g->frame_armed = true;
         frame_fired(g);
     }
 }
 
 /**
- * @brief Answer every caller waiting for a frame with the time it is answered at.
+ * @brief Answer every caller waiting for a frame with the time it is answered
+ *        at, and the refusal said since the last answer or lasting still.
  * @param g The glass.
  */
 static void glass_frame_answer(glass_t *g)
@@ -3331,9 +3561,13 @@ static void glass_frame_answer(glass_t *g)
 
     for ( uint32_t i = 0U; i < g->waiters; i++ )
     {
-        kode_widget_frame_done(g->waiter[i], at);
+        kode_widget_frame_done(g->waiter[i], at, g->told);
     }
     g->waiters = 0U;
+    if ( !g->refusal.on )
+    {
+        g->told = 0U;
+    }
 }
 
 /**
@@ -3402,11 +3636,238 @@ static void render_pass(glass_t *g)
     kscreen_tick(&g->screen);
 }
 
+/* ---- A screen's stage on the glass ---- */
+
+/**
+ * @brief The stage of the screen on the glass.
+ * @param g The glass.
+ * @return Its holder, once a node made its stage; NULL otherwise.
+ */
+static kode_stage_screen_t *stage_shown(const glass_t *g)
+{
+    const screen_t *const s = screen_at(g, g->shown);
+    kode_stage_screen_t  *h = NULL;
+
+    if ( (NULL != s) && (NULL != kode_stage_screen_stage(s->stage)) )
+    {
+        h = s->stage;
+    }
+    return h;
+}
+
+/**
+ * @brief Give the glass back to LVGL: the screen on it has no stage.
+ * @param g The glass.
+ */
+static void stage_leave(glass_t *g)
+{
+    if ( g->screen.staging )
+    {
+        kscreen_present_end(&g->screen);
+    }
+    kscreen_layer_delete(g->layer);
+    g->layer  = NULL;
+    g->framed = NULL;
+    kode_look_pace_init(&g->pace);
+}
+
+/**
+ * @brief Whether the screen over a stage shows anything LVGL draws: a title,
+ *        a widget, the calibration's page or the critical notice.
+ * @param g The glass.
+ * @param s The screen on it.
+ * @return true when the frame needs the widget layer.
+ */
+static bool stage_layer_needed(const glass_t *g, const screen_t *s)
+{
+    bool need = ('\0' != s->title[0]) || (NULL != g->compass.root) || (NULL != g->screen.critical);
+
+    for ( uint32_t i = 0U; (!need) && (i < s->count); i++ )
+    {
+        need = widget_live(s, i);
+    }
+    return need;
+}
+
+/**
+ * @brief Draw the widget layer, when the screen needs one and LVGL owes it.
+ *
+ * The layer is taken when the first widget shows and given back when the last
+ * goes; either way the stage is drawn whole, its old frame under them gone.
+ *
+ * @param g The glass, staging.
+ * @param s The screen on it.
+ * @param h Its stage.
+ * @return true when the frame may go: the layer is drawn, or none is needed.
+ */
+static bool stage_layer(glass_t *g, const screen_t *s, kode_stage_screen_t *h)
+{
+    const bool need  = stage_layer_needed(g, s);
+    bool       ok    = true;
+    bool       force = (h != g->framed);
+
+    if ( need && (NULL == g->layer) )
+    {
+        g->layer = kscreen_layer_create();
+        force    = true;
+        ok       = (NULL != g->layer);
+    }
+    else if ( (!need) && (NULL != g->layer) )
+    {
+        kscreen_layer_delete(g->layer);
+        g->layer = NULL;
+        kode_stage_redraw_all(kode_stage_screen_stage(h));
+    }
+    else
+    {
+        /* as it was */
+    }
+    if ( !ok )
+    {
+        stage_refuse(g, KODE_STAGE_REFUSED_LAYER);
+    }
+    else if ( need )
+    {
+        if ( kscreen_layer_draw(&g->screen, g->layer, s->scr, force) )
+        {
+            /* What the widgets covered shows again where they moved. */
+            kode_stage_redraw_all(kode_stage_screen_stage(h));
+        }
+    }
+    else
+    {
+        (void)kscreen_layer_draw(&g->screen, NULL, s->scr, false);
+    }
+    return ok;
+}
+
+/**
+ * @brief Draw the stage of the screen on the glass, with its widgets over
+ *        it, and show it: one frame, run while the step waits for it.
+ *
+ * A frame the stage or the accelerator's owner refuses leaves the glass as it
+ * was, is said once (stage_refuse()) and is tried again at the next frame; a
+ * frame shown ends the refusal and paces the next by what this one cost.
+ *
+ * @param g The glass.
+ */
+static void stage_present(glass_t *g)
+{
+    kode_stage_screen_t *const h     = stage_shown(g);
+    const uint32_t             start = (uint32_t)khal_time_us();
+    kode_stage_why_t           why   = KODE_STAGE_WHY_NONE;
+    kode_status_t              st    = KODE_DENIED;
+    const kdrv_compose_pic_t  *layer = NULL;
+
+    if ( (NULL == h) || !g->open || !kscreen_stage_ready(&g->screen) )
+    {
+        /* nothing to draw, or no glass to draw it on */
+    }
+    else
+    {
+        const screen_t *const s = screen_at(g, g->shown);
+
+        if ( !g->screen.staging )
+        {
+            kscreen_stage_take(&g->screen);
+            kode_stage_redraw_all(kode_stage_screen_stage(h));
+        }
+        if ( h != g->framed )
+        {
+            kode_stage_redraw_all(kode_stage_screen_stage(h));
+        }
+        if ( NULL == g->fr )
+        {
+            /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a frame */
+            g->fr = (kdrv_compose_frame_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, sizeof(kdrv_compose_frame_t));
+        }
+        if ( NULL == g->fr )
+        {
+            stage_refuse(g, KODE_STAGE_WHY_MEMORY);
+        }
+        else if ( stage_layer(g, s, h) )
+        {
+            kdrv_compose_pic_t pic;
+
+            if ( NULL != g->layer )
+            {
+                pic.px    = (uint8_t *)g->layer->buf.data;
+                pic.bytes = g->layer->buf.data_size;
+                pic.w     = (uint16_t)g->layer->buf.header.w;
+                pic.h     = (uint16_t)g->layer->buf.header.h;
+                pic.fmt   = (uint8_t)KDRV_COMPOSE_FMT_BGRA8888;
+                layer     = &pic;
+            }
+            st = kode_stage_screen_frame(h, layer, (uint32_t)KBSP_LCD_H_RES, (uint32_t)KBSP_LCD_V_RES, g->fr, &why);
+            if ( KODE_STAGE_WHY_SAME == why )
+            {
+                /* nothing changed: the glass shows it already */
+            }
+            else if ( (KODE_OK != st) || (KODE_STAGE_WHY_NONE != why) )
+            {
+                stage_refuse(g, (uint32_t)why);
+            }
+            else
+            {
+                st = kscreen_stage_frame(&g->screen, g->fr);
+                if ( KODE_OK == st )
+                {
+                    g->framed = h;
+                    kode_stage_refusal_clear(&g->refusal);
+                    kode_look_pace_note(&g->pace, (uint32_t)khal_time_us() - start, KBSP_LCD_FRAME_US);
+                }
+                else
+                {
+                    if ( KODE_IO_ERROR == st )
+                    {
+                        /* The frame and the layer it reads are the accelerator's for good. */
+                        g->fr    = NULL;
+                        g->layer = NULL;
+                    }
+                    stage_refuse(g, KODE_STAGE_REFUSED_GLASS);
+                    kode_stage_redraw_all(kode_stage_screen_stage(h));
+                }
+            }
+        }
+        else
+        {
+            /* the layer was refused, and said */
+        }
+    }
+}
+
+/**
+ * @brief After every step: a stage's frame owed is armed, and a screen with no
+ *        stage gives the glass back to LVGL.
+ * @param g The glass.
+ */
+static void stage_owe(glass_t *g)
+{
+    kode_stage_screen_t *const h = stage_shown(g);
+
+    if ( NULL == h )
+    {
+        if ( g->screen.staging || (NULL != g->layer) )
+        {
+            stage_leave(g);
+        }
+    }
+    else if ( g->open && kscreen_stage_ready(&g->screen)
+              && ((!g->screen.staging) || g->screen.layer_owed || (h != g->framed) || kode_stage_screen_owed(h)) )
+    {
+        frame_arm(g);
+    }
+    else
+    {
+        /* nothing owed */
+    }
+}
+
 /**
  * @brief The frame's one-shot, or a frame due when it was asked for: before
- *        its due time, armed again for it; at or past it, a render pass, then
- *        the waiters answered once the pass returns, also while the glass
- *        draws nothing.
+ *        its due time, armed again for it; at or past it, a render pass and
+ *        the stage's frame, then the waiters answered once they return, also
+ *        while the glass draws nothing.
  * @param g The glass.
  */
 static void frame_fired(glass_t *g)
@@ -3428,6 +3889,7 @@ static void frame_fired(glass_t *g)
         g->frame_last  = g->frame_due;
         g->frame_once  = true;
         render_pass(g);
+        stage_present(g);
         glass_frame_answer(g);
     }
 }
@@ -3463,6 +3925,13 @@ static void request_apply(glass_t *g, KodeScreenReqEvt const *r)
         }
         case KODE_SCREEN_OP_FRAME: {
             frame_request(g, r);
+            break;
+        }
+        case KODE_SCREEN_OP_STAGE_ADD:
+        case KODE_SCREEN_OP_STAGE_SET:
+        case KODE_SCREEN_OP_STAGE_SIZE:
+        case KODE_SCREEN_OP_STAGE_BG: {
+            stage_request(g, r);
             break;
         }
         case KODE_SCREEN_OP_COMPASS: {
@@ -3501,6 +3970,7 @@ static bool screen_prepare(void)
         if ( NULL != s_glass )
         {
             s_glass->shown = KODE_SLOT_NONE;
+            kode_look_pace_init(&s_glass->pace);
         }
     }
     return (NULL != s_glass) && cover_prepare();
@@ -3553,6 +4023,8 @@ static bool screen_event(QEvt const *e)
             }
             case DISPLAY_REPAINT_SIG: {
                 kscreen_repaint(&g->screen);
+                /* The panel's memory was lost: the stage is drawn whole again. */
+                g->framed = NULL;
                 break;
             }
             case DISPLAY_PARK_SIG: {
@@ -3579,6 +4051,10 @@ static bool screen_event(QEvt const *e)
                 handled = false;
                 break;
             }
+        }
+        if ( handled )
+        {
+            stage_owe(g);
         }
     }
     return handled;

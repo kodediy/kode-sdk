@@ -480,4 +480,46 @@ uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, uint32
  */
 uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick);
 
+/** @brief The longest a frame is paced to: one every fourth refresh. */
+#define KODE_LOOK_PACE_DIV_MAX 4U
+
+/** @brief Frames in a row that fit fewer refreshes before the pace steps back to them. */
+#define KODE_LOOK_PACE_SETTLE 30U
+
+/**
+ * @brief How many refreshes a frame takes: the frames' grid is that many periods apart.
+ *
+ * A frame that fits one refresh keeps the panel's rate; one that takes
+ * longer moves the grid at once to the exact division of the refresh it
+ * needs, so every frame stays the same length. The grid steps back only
+ * after KODE_LOOK_PACE_SETTLE frames in a row fit a shorter one.
+ */
+typedef struct {
+    uint32_t div;  /**< Refreshes a frame takes, 1 to KODE_LOOK_PACE_DIV_MAX. */
+    uint32_t fits; /**< Frames in a row that fit fewer refreshes than @c div. */
+} kode_look_pace_t;
+
+/**
+ * @brief A pace of one refresh a frame.
+ * @param p The pace.
+ */
+void kode_look_pace_init(kode_look_pace_t *p);
+
+/**
+ * @brief Note what one frame cost and pace the next.
+ * @param p       The pace.
+ * @param cost_us The frame's cost, us: from its build to the accelerator's answer.
+ * @param period  One refresh of the panel, us; 0 changes nothing.
+ * @return Refreshes a frame takes from now, 1 to KODE_LOOK_PACE_DIV_MAX.
+ */
+uint32_t kode_look_pace_note(kode_look_pace_t *p, uint32_t cost_us, uint32_t period);
+
+/**
+ * @brief The frames' period at this pace.
+ * @param p      The pace.
+ * @param period One refresh of the panel, us.
+ * @return @p period times the refreshes a frame takes.
+ */
+uint32_t kode_look_pace_period(const kode_look_pace_t *p, uint32_t period);
+
 #endif /* KODE_LOOK_H_ */

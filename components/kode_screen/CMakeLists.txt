@@ -16,7 +16,8 @@
 # app that draws through kode.h never names an LVGL type.
 idf_component_register(
     SRCS "src/kode_widget.c" "src/kode_canvas.c" "src/kode_png.c" "src/kode_compass.c" "src/kode_look.c"
-         "src/kode_stage.c" "src/kode_stage_frame.c" "src/kode_screen.c"
+         "src/kode_stage.c" "src/kode_stage_frame.c" "src/kode_stage_screen.c"
+         "src/kode_stage_app.c" "src/kode_screen.c"
     PRIV_INCLUDE_DIRS "src"
     REQUIRES kode
     PRIV_REQUIRES kscreen kstage kui kbsp kdrv khal klog kqp

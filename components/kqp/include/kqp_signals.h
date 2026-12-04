@@ -7774,6 +7774,23 @@ typedef struct {
                                    *   centred, @c num[1] wide and @c num[2] high, whose pixels are
                                    *   @c pixels; they replace the picture it had, which is let go,
                                    *   and the colour stays under it.                    */
+#define KODE_SCREEN_OP_STAGE_ADD 24U /**< A stage node on the screen at @c slot, at place @c widget
+                                   *   (0 to 255): @c num[0] its kstage kind, @c num[1] its
+                                   *   generation, @c num[2] its parent's handle or 0, @c num[3]
+                                   *   its texture's size and layout, 0 for none (kode_screen_priv.h,
+                                   *   KODE_STAGE_TEX_*). @c text the texture's key, "" for an
+                                   *   anonymous one; @c pixels the decoded texture, which the
+                                   *   screen takes, or NULL for a key the screen holds already. */
+#define KODE_SCREEN_OP_STAGE_SET 25U /**< A property of a stage node: @c num[0] the KODE_NODE_PROP_*,
+                                   *   @c num[1] and @c num[2] its values (a float's bits for a
+                                   *   position, a size, a scale, a turn or a radius), @c num[3]
+                                   *   the node's handle. KODE_NODE_PROP_REMOVE removes it and
+                                   *   every node under it.                             */
+#define KODE_SCREEN_OP_STAGE_SIZE 26U /**< The size of the stage of the screen at @c slot: @c num[0]
+                                   *   wide, @c num[1] high, pixels.                    */
+#define KODE_SCREEN_OP_STAGE_BG 27U /**< The background of the stage of the screen at @c slot:
+                                   *   @c num[0] its colour, 0xRRGGBB, with @c num[3] 0; or a
+                                   *   texture over it, as KODE_SCREEN_OP_STAGE_ADD's.   */
 
 /** @brief Which property a KODE_SCREEN_OP_NODE changes. */
 #define KODE_NODE_PROP_VISIBLE 1U /**< @c num[1] is 1 to show the node, 0 to hide it.  */
@@ -7784,6 +7801,12 @@ typedef struct {
 #define KODE_NODE_PROP_TEXT    6U /**< A frame's change only: the node says the change's text (KODE_SCREEN_OP_SET). */
 #define KODE_NODE_PROP_COLOR   7U /**< A frame's change only: the node is painted the change's first value (KODE_SCREEN_OP_COLOR). */
 #define KODE_NODE_PROP_VALUE   8U /**< A frame's change only: the node's value is the change's first value (KODE_SCREEN_OP_VALUE_SET). */
+#define KODE_NODE_PROP_PARENT  9U /**< A stage node's parent: the first value its handle, 0 for the stage. */
+#define KODE_NODE_PROP_SCALE   10U /**< A stage node's scale: the first value a float's bits, 1 its own size. */
+#define KODE_NODE_PROP_MIRROR  11U /**< A stage node's mirrors: the first value 1 left for right, the second 1 top for bottom. */
+#define KODE_NODE_PROP_TURN    12U /**< A stage node's turn: the first value a float's bits, degrees clockwise. */
+#define KODE_NODE_PROP_OPACITY 13U /**< A stage node's opacity: the first value, 0 to 255. */
+#define KODE_NODE_PROP_RADIUS  14U /**< A stage circle's radius: the first value a float's bits. */
 
 /** @brief A frame's changes: a block of PSRAM the screen's two halves agree on (kode_screen_priv.h). */
 struct kode_frame;
@@ -7811,7 +7834,9 @@ typedef struct {
                                                  *   so the screen reads nothing of the app's side. */
     uint8_t *pixels;                            /**< KODE_SCREEN_OP_BACKGROUND's picture: w * h * 4 bytes of ARGB8888 from
                                                  *   khal_alloc_psram() with KODE_CANVAS_ALIGN, which the screen frees,
-                                                 *   also when it drops the request; NULL for a colour and every other op. */
+                                                 *   also when it drops the request; KODE_SCREEN_OP_STAGE_ADD's and
+                                                 *   _STAGE_BG's texture, which the screen takes likewise; NULL for a
+                                                 *   colour and every other op. */
 } KodeScreenReqEvt;
 
 /** @brief One line of console input (CONSOLE_LINE_SIG): published by AO_Log

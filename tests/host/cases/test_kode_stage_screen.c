@@ -1,0 +1,357 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/**
+ * @file test_kode_stage_screen.c
+ * @brief A kept screen's stage as the Active Object holds it: its places and
+ *        their generations, the textures two screens share, the frame with the
+ *        widget layer over it, the refusal said once, and the frames' pace.
+ */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "unity.h"
+
+#include "fakes.h"
+#include "kdrv_compose.h"
+#include "kdrv_compose_frame.h"
+#include "khal_system.h"
+#include "kode_look.h"
+#include "kode_screen_priv.h"
+#include "kode_stage.h"
+#include "kode_stage_screen.h"
+#include "kstage_tex.h"
+
+#define GLASS_W   410U    /**< The glass's width. */
+#define GLASS_H   502U    /**< The glass's height. */
+#define SIDE      16U     /**< A texture's side. */
+#define SMALL     200U    /**< A smaller stage's side. */
+#define TEX_ALIGN 4U      /**< Alignment asked of the fake PSRAM. */
+#define SLOT_A    0U      /**< One kept screen. */
+#define SLOT_B    1U      /**< Another. */
+#define GEN_A     5U      /**< A generation the app gave a node. */
+#define GEN_B     6U      /**< Another. */
+#define GEN_C     7U      /**< A third. */
+#define PLACE_0   0U      /**< A place. */
+#define PLACE_1   1U      /**< Another. */
+#define PLACE_2   2U      /**< A third. */
+#define AT_X      12.5f   /**< A position. */
+#define AT_Y      30.0f   /**< Another. */
+#define HALF_OPA  128     /**< Half opacity. */
+#define FRAME_US  16835U  /**< The panel's refresh, us. */
+#define FIT_US    10000U  /**< A frame that fits one refresh. */
+#define TWO_US    20000U  /**< A frame that takes two. */
+#define LONG_US   70000U  /**< A frame past four. */
+#define WHY_A     3U      /**< A refusal's reason. */
+#define WHY_B     5U      /**< Another. */
+
+/** @brief The frame, off the stack: it is tens of kilobytes. */
+static kdrv_compose_frame_t s_frame;
+
+/** @brief A texture's pixels from the fake PSRAM, BGRA8888. */
+static void *pixels(void)
+{
+    void *const px = khal_alloc_psram(TEX_ALIGN, (size_t)SIDE * SIDE * KSTAGE_BGRA_BYTES);
+
+    TEST_ASSERT_NOT_NULL(px);
+    return px;
+}
+
+/** @brief A texture of the engine's table, one reference for the caller. */
+static uint32_t texture(kode_stages_t *e, const char *key)
+{
+    uint32_t id = KSTAGE_TEX_NONE;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_tex(e, key, pixels(),
+                                                     kode_stage_tex_word(SIDE, SIDE, KSTAGE_FMT_BGRA8888), &id));
+    TEST_ASSERT_NOT_EQUAL(KSTAGE_TEX_NONE, id);
+    return id;
+}
+
+/** @brief An engine, the counts of PSRAM fresh. */
+static kode_stages_t *engine(void)
+{
+    fake_psram_reset();
+    kode_stages_t *const e = kode_stages_create();
+
+    TEST_ASSERT_NOT_NULL(e);
+    return e;
+}
+
+/** @brief A holder of a glass-sized stage for @p slot. */
+static kode_stage_screen_t *holder(kode_stages_t *e, uint32_t slot)
+{
+    kode_stage_screen_t *const h = kode_stage_screen_make(e, slot, GLASS_W, GLASS_H);
+
+    TEST_ASSERT_NOT_NULL(h);
+    return h;
+}
+
+/** @brief A rectangle at a place, with the generation the app gave it. */
+static uint32_t rect(kode_stage_screen_t *h, uint32_t place, uint32_t gen, uint32_t parent)
+{
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(h, place, gen, KSTAGE_NODE_RECT, parent, KSTAGE_TEX_NONE));
+    return kode_stage_node_make(h->slot, gen, place);
+}
+
+/** @brief A float as a change carries it. */
+static int32_t bits(float f)
+{
+    return kode_f32_bits(f);
+}
+
+TEST_CASE("a stage handle keeps the screen's handles apart and splits back", "[kode_stage_screen]")
+{
+    uint32_t slot  = 0U;
+    uint32_t gen   = 0U;
+    uint32_t place = 0U;
+    const kode_node_t n = kode_stage_node_make(SLOT_B, KODE_STAGE_GEN_MASK, KSTAGE_NODES_MAX - 1U);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, n);
+    TEST_ASSERT_TRUE(kode_stage_node_split(n, &slot, &gen, &place));
+    TEST_ASSERT_EQUAL_UINT32(SLOT_B, slot);
+    TEST_ASSERT_EQUAL_UINT32(KODE_STAGE_GEN_MASK, gen);
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODES_MAX - 1U, place);
+    /* A widget's handle is no stage node's, and a stage node's no widget's. */
+    TEST_ASSERT_FALSE(kode_node_split(n, &slot, &gen, &place));
+    TEST_ASSERT_FALSE(kode_stage_node_split(kode_node_make(SLOT_B, 1U, 1U), &slot, &gen, &place));
+    TEST_ASSERT_FALSE(kode_stage_node_split(0U, &slot, &gen, &place));
+}
+
+TEST_CASE("a texture word carries a size and a layout, and 0 none", "[kode_stage_screen]")
+{
+    uint32_t     w   = 0U;
+    uint32_t     h   = 0U;
+    kstage_fmt_t fmt = KSTAGE_FMT_RGB565;
+    const uint32_t word = kode_stage_tex_word(KSTAGE_TEX_SIDE_MAX, 1U, KSTAGE_FMT_A8);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, word);
+    TEST_ASSERT_LESS_THAN_UINT32(0x80000000UL, word);
+    TEST_ASSERT_TRUE(kode_stage_tex_unword(word, &w, &h, &fmt));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_TEX_SIDE_MAX, w);
+    TEST_ASSERT_EQUAL_UINT32(1U, h);
+    TEST_ASSERT_EQUAL(KSTAGE_FMT_A8, fmt);
+    TEST_ASSERT_FALSE(kode_stage_tex_unword(0U, &w, &h, &fmt));
+}
+
+TEST_CASE("no stage node, no stage and no frame; the first node makes it with its size and colour", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e   = engine();
+    kode_stage_screen_t *const h   = holder(e, SLOT_A);
+    kode_stage_why_t           why = KODE_STAGE_WHY_NONE;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_size(h, SMALL, SMALL));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_bg_rgb(h, 0x123456UL));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_screen_size(h, 0U, SMALL));
+    TEST_ASSERT_NULL(kode_stage_screen_stage(h));
+    TEST_ASSERT_FALSE(kode_stage_screen_owed(h));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_screen_frame(h, NULL, GLASS_W, GLASS_H, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_ARGS, why);
+
+    (void)rect(h, PLACE_0, GEN_A, 0U);
+    TEST_ASSERT_NOT_NULL(kode_stage_screen_stage(h));
+    TEST_ASSERT_EQUAL_UINT32(SMALL, kode_stage_read(kode_stage_screen_stage(h))->w);
+    TEST_ASSERT_EQUAL_UINT32(0x123456UL, kode_stage_read(kode_stage_screen_stage(h))->bg_rgb);
+    TEST_ASSERT_TRUE(kode_stage_screen_owed(h));
+
+    /* A held place, a generation of 0 and a place past the stage are refused. */
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_screen_add(h, PLACE_0, GEN_B, KSTAGE_NODE_RECT, 0U, KSTAGE_TEX_NONE));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_screen_add(h, PLACE_1, 0U, KSTAGE_NODE_RECT, 0U, KSTAGE_TEX_NONE));
+    TEST_ASSERT_EQUAL(KODE_DENIED,
+                      kode_stage_screen_add(h, KSTAGE_NODES_MAX, GEN_B, KSTAGE_NODE_RECT, 0U, KSTAGE_TEX_NONE));
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("a change reaches its node, and one of a removed or foreign node is dropped", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e  = engine();
+    kode_stage_screen_t *const h  = holder(e, SLOT_A);
+    const uint32_t             n  = rect(h, PLACE_0, GEN_A, 0U);
+    const kstage_node_t       *k  = NULL;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, n, KODE_NODE_PROP_POSITION, bits(AT_X), bits(AT_Y)));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, n, KODE_NODE_PROP_LAYER, 3, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, n, KODE_NODE_PROP_OPACITY, HALF_OPA, 0));
+    k = kstage_node_get(kode_stage_read(kode_stage_screen_stage(h)), h->place[PLACE_0].node);
+    TEST_ASSERT_NOT_NULL(k);
+    TEST_ASSERT_EQUAL_FLOAT(AT_X, k->x);
+    TEST_ASSERT_EQUAL_FLOAT(AT_Y, k->y);
+    TEST_ASSERT_EQUAL_INT32(3, k->layer);
+    TEST_ASSERT_EQUAL_UINT8(HALF_OPA, k->opacity);
+
+    /* An opacity past whole, another generation, another screen: refused or dropped. */
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_screen_set(h, n, KODE_NODE_PROP_OPACITY, 256, 0));
+    TEST_ASSERT_EQUAL(KODE_ERROR, kode_stage_screen_set(h, kode_stage_node_make(SLOT_A, GEN_B, PLACE_0),
+                                                        KODE_NODE_PROP_LAYER, 1, 0));
+    TEST_ASSERT_EQUAL(KODE_ERROR, kode_stage_screen_set(h, kode_stage_node_make(SLOT_B, GEN_A, PLACE_0),
+                                                        KODE_NODE_PROP_LAYER, 1, 0));
+    TEST_ASSERT_EQUAL_INT32(3, k->layer);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, n, KODE_NODE_PROP_REMOVE, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_ERROR, kode_stage_screen_set(h, n, KODE_NODE_PROP_LAYER, 1, 0));
+    /* Its place is free for a node of a new generation. */
+    (void)rect(h, PLACE_0, GEN_B, 0U);
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("removing a node frees the places of the nodes under it", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e      = engine();
+    kode_stage_screen_t *const h      = holder(e, SLOT_A);
+    const uint32_t             top    = rect(h, PLACE_0, GEN_A, 0U);
+    const uint32_t             child  = rect(h, PLACE_1, GEN_B, top);
+    const uint32_t             beside = rect(h, PLACE_2, GEN_C, 0U);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, top, KODE_NODE_PROP_REMOVE, 0, 0));
+    TEST_ASSERT_EQUAL_UINT32(0U, h->place[PLACE_0].gen);
+    TEST_ASSERT_EQUAL_UINT32(0U, h->place[PLACE_1].gen);
+    TEST_ASSERT_EQUAL(KODE_ERROR, kode_stage_screen_set(h, child, KODE_NODE_PROP_LAYER, 1, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, beside, KODE_NODE_PROP_LAYER, 1, 0));
+    /* A parent that names no node is refused, and the place stays free. */
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_screen_add(h, PLACE_1, GEN_A, KSTAGE_NODE_RECT, top, KSTAGE_TEX_NONE));
+    TEST_ASSERT_EQUAL_UINT32(0U, h->place[PLACE_1].gen);
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("two screens share a texture by its key; freeing one keeps it for the other", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e   = engine();
+    kode_stage_screen_t *const one = holder(e, SLOT_A);
+    kode_stage_screen_t *const two = holder(e, SLOT_B);
+    const uint32_t             id  = texture(e, "data/ship.png");
+    uint32_t                   again = KSTAGE_TEX_NONE;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(one, PLACE_0, GEN_A, KSTAGE_NODE_SPRITE, 0U, id));
+    /* The key held: the pixels decoded again are freed, a reference is taken. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_tex(e, "data/ship.png", pixels(),
+                                                     kode_stage_tex_word(SIDE, SIDE, KSTAGE_FMT_BGRA8888), &again));
+    TEST_ASSERT_EQUAL_UINT32(id, again);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(two, PLACE_0, GEN_B, KSTAGE_NODE_SPRITE, 0U, again));
+    TEST_ASSERT_EQUAL_UINT32(2U, kstage_tex_get(kode_stages_tex(e), id)->refs);
+
+    kode_stage_screen_free(one);
+    TEST_ASSERT_NOT_NULL(kstage_tex_get(kode_stages_tex(e), id));
+    TEST_ASSERT_EQUAL_UINT32(1U, kstage_tex_get(kode_stages_tex(e), id)->refs);
+
+    /* A key held by none with no pixels is refused. */
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_screen_tex(e, "data/none.png", NULL, 0U, &again));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_TEX_NONE, again);
+
+    kode_stage_screen_free(two);
+    TEST_ASSERT_NULL(kstage_tex_get(kode_stages_tex(e), id));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("a stage's frame flips the back framebuffer, the layer blended whole last", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e     = engine();
+    kode_stage_screen_t *const h     = holder(e, SLOT_A);
+    kode_stage_why_t           why   = KODE_STAGE_WHY_ARGS;
+    kdrv_compose_pic_t         layer;
+
+    (void)memset(&layer, 0, sizeof(layer));
+    layer.bytes = GLASS_W * GLASS_H * KSTAGE_BGRA_BYTES;
+    layer.px    = (uint8_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, layer.bytes);
+    layer.w     = (uint16_t)GLASS_W;
+    layer.h     = (uint16_t)GLASS_H;
+    layer.fmt   = (uint8_t)KDRV_COMPOSE_FMT_BGRA8888;
+    TEST_ASSERT_NOT_NULL(layer.px);
+    (void)rect(h, PLACE_0, GEN_A, 0U);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_frame(h, &layer, GLASS_W, GLASS_H, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_TO_BACK, s_frame.to);
+    TEST_ASSERT_TRUE(s_frame.flip);
+    TEST_ASSERT_GREATER_THAN_UINT16(1U, s_frame.count);
+
+    const kdrv_compose_pass_t *const last = &s_frame.pass[s_frame.count - 1U];
+
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, last->kind);
+    TEST_ASSERT_EQUAL_PTR(layer.px, last->src.px);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_W, last->clip.w);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_H, last->clip.h);
+    TEST_ASSERT_EQUAL_UINT16(0U, last->x);
+    TEST_ASSERT_EQUAL_UINT16(0U, last->y);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_OPA_MAX, last->opa);
+
+    /* Nothing changed: no frame. Drawn whole: one, with no layer no last blend. */
+    TEST_ASSERT_FALSE(kode_stage_screen_owed(h));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_frame(h, &layer, GLASS_W, GLASS_H, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SAME, why);
+    kode_stage_redraw_all(kode_stage_screen_stage(h));
+    TEST_ASSERT_TRUE(kode_stage_screen_owed(h));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_frame(h, NULL, GLASS_W, GLASS_H, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
+    TEST_ASSERT_NOT_EQUAL(layer.px, s_frame.pass[s_frame.count - 1U].src.px);
+
+    /* A layer of another size is refused. */
+    layer.w = (uint16_t)SMALL;
+    kode_stage_redraw_all(kode_stage_screen_stage(h));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_screen_frame(h, &layer, GLASS_W, GLASS_H, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_ARGS, why);
+
+    khal_free(layer.px);
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("a refusal is new once, and again only for another reason or after a frame shown", "[kode_stage_screen]")
+{
+    kode_stage_refusal_t r;
+
+    (void)memset(&r, 0, sizeof(r));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_refusal_word(&r));
+    TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, WHY_A));
+    const uint32_t first = kode_stage_refusal_word(&r);
+
+    TEST_ASSERT_EQUAL_UINT32(WHY_A, first & KODE_STAGE_REFUSAL_WHY_MASK);
+    TEST_ASSERT_FALSE(kode_stage_refusal_note(&r, WHY_A));
+    TEST_ASSERT_EQUAL_UINT32(first, kode_stage_refusal_word(&r));
+
+    TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, WHY_B));
+    const uint32_t second = kode_stage_refusal_word(&r);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(first, second);
+    TEST_ASSERT_EQUAL_UINT32(WHY_B, second & KODE_STAGE_REFUSAL_WHY_MASK);
+
+    kode_stage_refusal_clear(&r);
+    TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, WHY_B));
+    TEST_ASSERT_NOT_EQUAL_UINT32(second, kode_stage_refusal_word(&r));
+
+    /* Every reason has words. */
+    TEST_ASSERT_NOT_NULL(kode_stage_why_text(KODE_STAGE_REFUSED_GLASS));
+    TEST_ASSERT_NOT_EQUAL(kode_stage_why_text(KODE_STAGE_REFUSED_GLASS), kode_stage_why_text(KODE_STAGE_REFUSED_LAYER));
+}
+
+TEST_CASE("the frames' pace steps up at once and back down after frames that fit", "[kode_look]")
+{
+    kode_look_pace_t p;
+
+    kode_look_pace_init(&p);
+    TEST_ASSERT_EQUAL_UINT32(FRAME_US, kode_look_pace_period(&p, FRAME_US));
+    (void)kode_look_pace_note(&p, TWO_US, FRAME_US);
+    TEST_ASSERT_EQUAL_UINT32(2U * FRAME_US, kode_look_pace_period(&p, FRAME_US));
+
+    for ( uint32_t i = 1U; i < KODE_LOOK_PACE_SETTLE; i++ )
+    {
+        (void)kode_look_pace_note(&p, FIT_US, FRAME_US);
+        TEST_ASSERT_EQUAL_UINT32(2U * FRAME_US, kode_look_pace_period(&p, FRAME_US));
+    }
+    /* One that needs two again starts the count over. */
+    (void)kode_look_pace_note(&p, TWO_US, FRAME_US);
+    for ( uint32_t i = 1U; i < KODE_LOOK_PACE_SETTLE; i++ )
+    {
+        (void)kode_look_pace_note(&p, FIT_US, FRAME_US);
+    }
+    TEST_ASSERT_EQUAL_UINT32(2U * FRAME_US, kode_look_pace_period(&p, FRAME_US));
+    (void)kode_look_pace_note(&p, FIT_US, FRAME_US);
+    TEST_ASSERT_EQUAL_UINT32(FRAME_US, kode_look_pace_period(&p, FRAME_US));
+
+    /* Never slower than every fourth refresh. */
+    (void)kode_look_pace_note(&p, LONG_US, FRAME_US);
+    TEST_ASSERT_EQUAL_UINT32(KODE_LOOK_PACE_DIV_MAX * FRAME_US, kode_look_pace_period(&p, FRAME_US));
+}
