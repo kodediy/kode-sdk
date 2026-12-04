@@ -175,23 +175,17 @@ static void *s_frame_waiter;
 /** @brief khal_time_ms() when the last wait returned; guarded by s_screen_lock. */
 static uint32_t s_waited_ms;
 
-/** @brief The newest frame a wait has returned for, us; guarded by s_screen_lock. */
-static uint32_t s_frame_at;
-
-/** @brief The frame before s_frame_at, us; guarded by s_screen_lock. */
-static uint32_t s_frame_before;
-
-/** @brief s_frame_at holds a frame: a wait has returned since the first. Guarded by s_screen_lock. */
+/** @brief frame_dt()'s newest frame is known: a wait has returned since the first. Guarded by s_screen_lock. */
 static bool s_frame_known;
 
-/** @brief s_frame_before holds a frame. Guarded by s_screen_lock. */
+/** @brief frame_dt()'s frame before the newest is known. Guarded by s_screen_lock. */
 static bool s_frame_two;
 
 /**
  * @brief Make the lock, take the screen's memory and attach it: what the first call runs.
  * @return true when both are done; false with the task's error set.
  */
-static bool wait_screen_start(void)
+static bool widget_screen_start(void)
 {
     bool ok = true;
 
@@ -260,7 +254,7 @@ static bool screen_enter(const char *name)
 
     if ( ok )
     {
-        ok = khal_once_try(&once, &wait_screen_start);
+        ok = khal_once_try(&once, &widget_screen_start);
     }
     return ok;
 }
@@ -636,19 +630,19 @@ static kept_t *kept_slot_take(uint32_t *slot)
  */
 static kode_screen_t screen_keep(kept_t *k, uint32_t slot, uint32_t gen, const char *t)
 {
-    k->count    = 0U;
-    k->placed   = 0U;
+    k->count  = 0U;
+    k->placed = 0U;
     (void)memset(k->x, 0, sizeof(k->x));
     (void)memset(k->y, 0, sizeof(k->y));
-    k->titled   = ('\0' != t[0]);
+    k->titled = ('\0' != t[0]);
     khal_mutex_lock(s_conn_lock);
-    k->gen       = gen;
+    k->gen = gen;
     (void)memset(k->conn, 0, sizeof(k->conn));
     s_kept_screens[slot] = k;
     khal_mutex_unlock(s_conn_lock);
-    s_gen_last  = gen;
-    s_built     = slot;
-    s_made      = true;
+    s_gen_last = gen;
+    s_built    = slot;
+    s_made     = true;
     kode_canvasbuf_screen_changed(slot, gen);
     return kode_node_make(slot, gen, KODE_NODE_PLACE_ROOT);
 }
@@ -1782,7 +1776,9 @@ bool kode_draw_text(kode_canvas_t c, int32_t x, int32_t y, const char *text, kod
  */
 static float frame_dt(uint32_t at_us)
 {
-    uint32_t us = KBSP_LCD_FRAME_US;
+    static uint32_t s_frame_at;     /* the newest frame a wait has returned for, us */
+    static uint32_t s_frame_before; /* the frame before s_frame_at, us */
+    uint32_t        us = KBSP_LCD_FRAME_US;
 
     if ( !s_frame_known )
     {
@@ -1807,8 +1803,8 @@ static float frame_dt(uint32_t at_us)
     {
         /* An older frame than the newest returned for: one refresh. */
     }
-    s_frame_waiter    = khal_task_self();
-    s_waited_ms = khal_time_ms();
+    s_frame_waiter = khal_task_self();
+    s_waited_ms    = khal_time_ms();
     return (float)us / FRAME_US_PER_S;
 }
 
@@ -1872,9 +1868,9 @@ void kode_widget_frame_forget(void)
         khal_free(s_frame);
         s_frame = NULL;
     }
-    s_frame_known = false;
-    s_frame_two   = false;
-    s_frame_waiter      = NULL;
+    s_frame_known  = false;
+    s_frame_two    = false;
+    s_frame_waiter = NULL;
     if ( NULL != s_screen_lock )
     {
         khal_mutex_unlock(s_screen_lock);
