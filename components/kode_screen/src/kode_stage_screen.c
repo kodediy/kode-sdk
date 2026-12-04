@@ -21,14 +21,33 @@ _Static_assert(KODE_STAGE_REFUSED_LAYER <= KODE_STAGE_REFUSAL_WHY_MASK, "every r
 
 /* ---- The refusal ---- */
 
+/** @brief The bits of a refusal word's serial. */
+#define REFUSAL_SERIAL_MASK (UINT32_MAX >> KODE_STAGE_REFUSAL_WHY_BITS)
+
+bool kode_stage_refusal_is_frame(uint32_t why)
+{
+    return KODE_STAGE_REFUSED_NODE != why;
+}
+
 bool kode_stage_refusal_note(kode_stage_refusal_t *r, uint32_t why)
 {
-    bool const fresh = (!r->on) || (why != r->why);
+    uint32_t const w     = why & KODE_STAGE_REFUSAL_WHY_MASK;
+    bool const     frame = kode_stage_refusal_is_frame(w);
+    bool const     fresh = (!frame) || (!r->on) || (w != r->why);
 
     if ( fresh )
     {
-        r->serial++;
-        r->why = why & KODE_STAGE_REFUSAL_WHY_MASK;
+        r->serial = (r->serial + 1U) & REFUSAL_SERIAL_MASK;
+        if ( 0U == r->serial )
+        {
+            /* A word of 0 is no refusal. */
+            r->serial = 1U;
+        }
+        r->told = (r->serial << KODE_STAGE_REFUSAL_WHY_BITS) | w;
+    }
+    if ( fresh && frame )
+    {
+        r->why = w;
         r->on  = true;
     }
     return fresh;
@@ -39,15 +58,45 @@ void kode_stage_refusal_clear(kode_stage_refusal_t *r)
     r->on = false;
 }
 
-uint32_t kode_stage_refusal_word(const kode_stage_refusal_t *r)
+uint32_t kode_stage_refusal_answer(kode_stage_refusal_t *r)
 {
-    uint32_t word = 0U;
+    uint32_t const word = r->told;
 
-    if ( 0U != r->serial )
+    if ( !r->on )
     {
-        word = (r->serial << KODE_STAGE_REFUSAL_WHY_BITS) | r->why;
+        r->told = 0U;
     }
     return word;
+}
+
+bool kode_stage_screen_wants_frame(const kode_stage_screen_t *s, bool staging, bool layer, bool framed)
+{
+    bool want = false;
+
+    if ( NULL != kode_stage_screen_stage(s) )
+    {
+        want = (!staging) || layer || (!framed) || kode_stage_screen_owed(s);
+    }
+    return want;
+}
+
+uint32_t kode_stage_step_cost(kode_stage_why_t why, uint32_t build, uint32_t run)
+{
+    uint32_t cost = 0U;
+
+    if ( KODE_STAGE_WHY_SAME != why )
+    {
+        cost = build + run;
+    }
+    return cost;
+}
+
+bool kode_stage_held(uint32_t until, uint32_t now)
+{
+    const uint32_t past = now - until;
+
+    /* The difference read as signed: a time past the clock's wrap is still ahead. */
+    return 0 > (int32_t)past;
 }
 
 const char *kode_stage_why_text(uint32_t why)
@@ -81,15 +130,15 @@ const char *kode_stage_why_text(uint32_t why)
             break;
         }
         case KODE_STAGE_REFUSED_GLASS: {
-            t = "the display did not take the frame";
+            t = "the display did not take the frame, or shows no stage";
             break;
         }
         case KODE_STAGE_REFUSED_NODE: {
-            t = "the screen could not take a stage node or its texture";
+            t = "the screen refused a stage node: no memory for it, its texture or its stage";
             break;
         }
         case KODE_STAGE_REFUSED_LAYER: {
-            t = "no memory for the widgets over the stage";
+            t = "the widgets over the stage could not be drawn";
             break;
         }
         default: {
@@ -117,7 +166,9 @@ bool kode_stage_tex_unword(uint32_t word, uint32_t *w, uint32_t *h, kstage_fmt_t
     {
         *w   = word & KODE_STAGE_TEX_SIDE_MASK;
         *h   = (word >> KODE_STAGE_TEX_H_SHIFT) & KODE_STAGE_TEX_SIDE_MASK;
-        *fmt = (kstage_fmt_t)(f - 1U);
+        const uint32_t i = f - 1U;
+
+        *fmt = (kstage_fmt_t)i;
     }
     return ok;
 }
@@ -129,7 +180,6 @@ kode_status_t kode_stage_screen_tex(kode_stages_t *e, const char *key, void *pix
     uint32_t                  w  = 0U;
     uint32_t                  h  = 0U;
     kstage_fmt_t              f  = KSTAGE_FMT_RGB565;
-    uint32_t                  held;
 
     *id = KSTAGE_TEX_NONE;
     if ( NULL == t )
@@ -138,7 +188,8 @@ kode_status_t kode_stage_screen_tex(kode_stages_t *e, const char *key, void *pix
     }
     else
     {
-        held = kstage_tex_find(t, key);
+        const uint32_t held = kstage_tex_find(t, key);
+
         if ( KSTAGE_TEX_NONE != held )
         {
             /* The block a caller decoded again for a key held already is not needed. */
@@ -291,6 +342,7 @@ kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint
     kode_status_t st   = KODE_DENIED;
     uint32_t      up   = KSTAGE_NODE_NONE;
     uint32_t      node = KSTAGE_NODE_NONE;
+    uint32_t      owed = tex;
     bool          ok   = (NULL != s) && (KSTAGE_NODES_MAX > place) && (0U != gen);
 
     if ( ok )
@@ -316,7 +368,7 @@ kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint
     if ( ok && (KSTAGE_TEX_NONE != tex) )
     {
         st  = kode_stage_set_texture(s->stage, node, tex);
-        tex = KSTAGE_TEX_NONE;
+        owed = KSTAGE_TEX_NONE;
         if ( KODE_OK != st )
         {
             (void)kode_stage_remove(s->stage, node);
@@ -328,9 +380,9 @@ kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint
         s->place[place].node = node;
         s->place[place].gen  = gen;
     }
-    if ( (KSTAGE_TEX_NONE != tex) && (NULL != s) )
+    if ( (KSTAGE_TEX_NONE != owed) && (NULL != s) )
     {
-        kstage_tex_unref(kode_stages_tex(s->e), tex);
+        kstage_tex_unref(kode_stages_tex(s->e), owed);
     }
     return st;
 }
@@ -348,7 +400,6 @@ static kode_status_t prop_apply(kode_stage_screen_t *s, uint32_t node, uint32_t 
 {
     kode_stage_t *const k  = s->stage;
     kode_status_t       st = KODE_DENIED;
-    uint32_t            up = KSTAGE_NODE_NONE;
 
     switch ( prop )
     {
@@ -373,6 +424,8 @@ static kode_status_t prop_apply(kode_stage_screen_t *s, uint32_t node, uint32_t 
             break;
         }
         case KODE_NODE_PROP_PARENT: {
+            uint32_t up = KSTAGE_NODE_NONE;
+
             if ( 0 != a )
             {
                 up = node_of(s, (uint32_t)a);

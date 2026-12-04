@@ -299,32 +299,118 @@ TEST_CASE("a stage's frame flips the back framebuffer, the layer blended whole l
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
 }
 
-TEST_CASE("a refusal is new once, and again only for another reason or after a frame shown", "[kode_stage_screen]")
+TEST_CASE("a frames' refusal is said once until a frame is shown, or its reason changes", "[kode_stage_screen]")
 {
     kode_stage_refusal_t r;
 
     (void)memset(&r, 0, sizeof(r));
-    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_refusal_word(&r));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_refusal_answer(&r));
     TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, WHY_A));
-    const uint32_t first = kode_stage_refusal_word(&r);
+    const uint32_t first = kode_stage_refusal_answer(&r);
 
     TEST_ASSERT_EQUAL_UINT32(WHY_A, first & KODE_STAGE_REFUSAL_WHY_MASK);
+    /* Lasting, it is the same word at every answer, and is not said again. */
     TEST_ASSERT_FALSE(kode_stage_refusal_note(&r, WHY_A));
-    TEST_ASSERT_EQUAL_UINT32(first, kode_stage_refusal_word(&r));
+    TEST_ASSERT_EQUAL_UINT32(first, kode_stage_refusal_answer(&r));
 
     TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, WHY_B));
-    const uint32_t second = kode_stage_refusal_word(&r);
+    const uint32_t second = kode_stage_refusal_answer(&r);
 
     TEST_ASSERT_NOT_EQUAL_UINT32(first, second);
     TEST_ASSERT_EQUAL_UINT32(WHY_B, second & KODE_STAGE_REFUSAL_WHY_MASK);
 
+    /* A frame shown: the word is given once more, then none; the same
+     * reason after it is a new refusal. */
     kode_stage_refusal_clear(&r);
+    TEST_ASSERT_EQUAL_UINT32(second, kode_stage_refusal_answer(&r));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_refusal_answer(&r));
     TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, WHY_B));
-    TEST_ASSERT_NOT_EQUAL_UINT32(second, kode_stage_refusal_word(&r));
+    TEST_ASSERT_NOT_EQUAL_UINT32(second, kode_stage_refusal_answer(&r));
+}
 
-    /* Every reason has words. */
-    TEST_ASSERT_NOT_NULL(kode_stage_why_text(KODE_STAGE_REFUSED_GLASS));
+TEST_CASE("a refused node is a refusal each time and leaves the frames' refusal lasting", "[kode_stage_screen]")
+{
+    kode_stage_refusal_t r;
+
+    (void)memset(&r, 0, sizeof(r));
+    TEST_ASSERT_FALSE(kode_stage_refusal_is_frame(KODE_STAGE_REFUSED_NODE));
+    TEST_ASSERT_TRUE(kode_stage_refusal_is_frame(KODE_STAGE_REFUSED_GLASS));
+    TEST_ASSERT_TRUE(kode_stage_refusal_is_frame(WHY_A));
+
+    TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, KODE_STAGE_REFUSED_NODE));
+    const uint32_t node = kode_stage_refusal_answer(&r);
+
+    TEST_ASSERT_EQUAL_UINT32(KODE_STAGE_REFUSED_NODE, node & KODE_STAGE_REFUSAL_WHY_MASK);
+    /* Heard once: no frames' refusal lasts, so the next answer carries none. */
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_refusal_answer(&r));
+    TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, KODE_STAGE_REFUSED_NODE));
+    TEST_ASSERT_NOT_EQUAL_UINT32(node, kode_stage_refusal_answer(&r));
+
+    /* A frames' refusal lasting, then a node's: the frames' is not said again after it. */
+    TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, WHY_A));
+    TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, KODE_STAGE_REFUSED_NODE));
+    TEST_ASSERT_FALSE(kode_stage_refusal_note(&r, WHY_A));
+    /* Two between two answers: the answer carries the last. */
+    TEST_ASSERT_EQUAL_UINT32(KODE_STAGE_REFUSED_NODE, kode_stage_refusal_answer(&r) & KODE_STAGE_REFUSAL_WHY_MASK);
+
+    /* Every reason has words, a node's its own. */
     TEST_ASSERT_NOT_EQUAL(kode_stage_why_text(KODE_STAGE_REFUSED_GLASS), kode_stage_why_text(KODE_STAGE_REFUSED_LAYER));
+    TEST_ASSERT_NOT_EQUAL(kode_stage_why_text(KODE_STAGE_REFUSED_GLASS), kode_stage_why_text(KODE_STAGE_REFUSED_NODE));
+}
+
+TEST_CASE("a screen with no stage node is owed no frame; one with a stage is, until it is drawn", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e = engine();
+    kode_stage_screen_t *const h = holder(e, SLOT_A);
+    kode_stage_why_t           why = KODE_STAGE_WHY_NONE;
+
+    TEST_ASSERT_FALSE(kode_stage_screen_wants_frame(NULL, false, true, false));
+    TEST_ASSERT_FALSE(kode_stage_screen_wants_frame(h, false, true, false));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_size(h, SMALL, SMALL));
+    TEST_ASSERT_FALSE(kode_stage_screen_wants_frame(h, true, true, false));
+
+    (void)rect(h, PLACE_0, GEN_A, 0U);
+    TEST_ASSERT_TRUE(kode_stage_screen_wants_frame(h, false, false, true));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_frame(h, NULL, GLASS_W, GLASS_H, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
+    /* Drawn, taken, the layer drawn: nothing owed, but for another stage's last frame. */
+    TEST_ASSERT_FALSE(kode_stage_screen_wants_frame(h, true, false, true));
+    TEST_ASSERT_TRUE(kode_stage_screen_wants_frame(h, true, true, true));
+    TEST_ASSERT_TRUE(kode_stage_screen_wants_frame(h, true, false, false));
+    TEST_ASSERT_TRUE(kode_stage_screen_wants_frame(h, false, false, true));
+
+    /* Its last node removed, the stage stays and still draws its background. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, kode_stage_node_make(SLOT_A, GEN_A, PLACE_0),
+                                                     KODE_NODE_PROP_REMOVE, 0, 0));
+    TEST_ASSERT_NOT_NULL(kode_stage_screen_stage(h));
+    TEST_ASSERT_TRUE(kode_stage_screen_wants_frame(h, true, false, true));
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("a step's cost is the layer, the passes and the run, and nothing for a frame unchanged", "[kode_stage_screen]")
+{
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_step_cost(KODE_STAGE_WHY_SAME, TWO_US, TWO_US));
+    TEST_ASSERT_EQUAL_UINT32(FIT_US + TWO_US, kode_stage_step_cost(KODE_STAGE_WHY_NONE, FIT_US, TWO_US));
+    TEST_ASSERT_TRUE(kode_stage_held(1000U, 999U));
+    TEST_ASSERT_FALSE(kode_stage_held(1000U, 1000U));
+    /* Across the clock's wrap. */
+    TEST_ASSERT_TRUE(kode_stage_held(10U, UINT32_MAX - 10U));
+    TEST_ASSERT_FALSE(kode_stage_held(UINT32_MAX - 10U, 10U));
+}
+
+TEST_CASE("after a heavy frame, steps where nothing changed bring the pace back to every refresh", "[kode_look]")
+{
+    kode_look_pace_t p;
+
+    kode_look_pace_init(&p);
+    (void)kode_look_pace_note(&p, kode_stage_step_cost(KODE_STAGE_WHY_NONE, TWO_US, FIT_US), FRAME_US);
+    TEST_ASSERT_EQUAL_UINT32(2U * FRAME_US, kode_look_pace_period(&p, FRAME_US));
+    for ( uint32_t i = 0U; i < KODE_LOOK_PACE_SETTLE; i++ )
+    {
+        (void)kode_look_pace_note(&p, kode_stage_step_cost(KODE_STAGE_WHY_SAME, TWO_US, FIT_US), FRAME_US);
+    }
+    TEST_ASSERT_EQUAL_UINT32(FRAME_US, kode_look_pace_period(&p, FRAME_US));
 }
 
 TEST_CASE("the frames' pace steps up at once and back down after frames that fit", "[kode_look]")

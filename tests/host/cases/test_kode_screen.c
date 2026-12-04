@@ -5399,9 +5399,15 @@ TEST_CASE("a removed stage node is refused at the call, and its place is taken a
     TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
 
     const kode_node_t again = kode_stage_node_add("kode_stage_add", KSTAGE_NODE_RECT, 0U, NULL);
+    uint32_t          was   = KSTAGE_NODES_MAX;
+    uint32_t          now   = KSTAGE_NODES_MAX;
 
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_NOT_EQUAL_UINT32(top, again);
+    TEST_ASSERT_TRUE(kode_stage_node_split(top, NULL, NULL, &was));
+    TEST_ASSERT_TRUE(kode_stage_node_split(again, NULL, NULL, &now));
+    TEST_ASSERT_EQUAL_UINT32(was, now);
+    TEST_ASSERT_EQUAL_UINT32(now, s_last.widget);
     screen_drop(s);
 }
 
@@ -5466,7 +5472,7 @@ TEST_CASE("a frame not shown is said once in the waiter's error, and dt still co
 
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_TRUE(dt > 0.0f);
-    TEST_ASSERT_EQUAL_STRING("the frame was not shown: the display did not take the frame",
+    TEST_ASSERT_EQUAL_STRING("the frame was not shown: the display did not take the frame, or shows no stage",
                              kode_error());
 
     /* The same refusal lasting is not said again. */
@@ -5481,4 +5487,49 @@ TEST_CASE("a frame not shown is said once in the waiter's error, and dt still co
 
     atomic_store(&s_refused, 0U);
     (void)frame_wait();
+}
+
+TEST_CASE("a frame keeps parent changes in the order the app made them", "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const kode_node_t a = kode_stage_node_add("kode_stage_add", KSTAGE_NODE_RECT, 0U, NULL);
+    const kode_node_t b = kode_stage_node_add("kode_stage_add", KSTAGE_NODE_RECT, a, NULL);
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    (void)frame_wait();
+
+    /* B under A; A to the stage, B to the stage, A under B: each right when
+     * it is made. A frame that merged A's two changes would put A under B
+     * while B is still under A. */
+    TEST_ASSERT_TRUE(kode_stage_node_set("kode_stage_set_parent", a, KODE_NODE_PROP_PARENT, 0, 0));
+    TEST_ASSERT_TRUE(kode_stage_node_set("kode_stage_set_parent", b, KODE_NODE_PROP_PARENT, 0, 0));
+    TEST_ASSERT_TRUE(kode_stage_node_set("kode_stage_set_parent", a, KODE_NODE_PROP_PARENT, (int32_t)b, 0));
+    (void)frame_wait();
+
+    TEST_ASSERT_EQUAL_UINT32(3U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT32(a, s_frame.change[0].node);
+    TEST_ASSERT_EQUAL_INT32(0, s_frame.change[0].a);
+    TEST_ASSERT_EQUAL_UINT32(b, s_frame.change[1].node);
+    TEST_ASSERT_EQUAL_INT32(0, s_frame.change[1].a);
+    TEST_ASSERT_EQUAL_UINT32(a, s_frame.change[2].node);
+    TEST_ASSERT_EQUAL_INT32((int32_t)b, s_frame.change[2].a);
+    for ( uint32_t i = 0U; i < s_frame.count; i++ )
+    {
+        TEST_ASSERT_EQUAL_UINT32(KODE_NODE_PROP_PARENT, s_frame.change[i].prop);
+    }
+    screen_drop(s);
+}
+
+TEST_CASE("a question of a held texture leaves the caller's error as it was", "[kode_stage]")
+{
+    screens_case();
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_node_add("kode_stage_add", KSTAGE_NODE_CANVAS, 0U, NULL));
+    TEST_ASSERT_EQUAL_STRING("no stage node of that kind", kode_error());
+    TEST_ASSERT_FALSE(kode_stage_tex_held("none.png"));
+    TEST_ASSERT_EQUAL_STRING("no stage node of that kind", kode_error());
+    TEST_ASSERT_FALSE(kode_stage_bg_tex_set("kode_stage_set_bg_texture", NULL));
+    TEST_ASSERT_EQUAL_STRING("a background's texture is needed", kode_error());
 }

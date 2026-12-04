@@ -47,42 +47,62 @@ _Static_assert((KODE_STAGE_TEX_FMT_SHIFT + 3U) < 32U, "a texture word stays a po
  * @brief Why a stage's frame was not shown, as the log says it and a waiter
  *        hears it: a kode_stage_why_t the frame gave, or one of these.
  */
-#define KODE_STAGE_REFUSED_GLASS   16U /**< The accelerator's owner refused or failed the frame. */
-#define KODE_STAGE_REFUSED_NODE    17U /**< The screen could not take a stage node, its texture or the stage. */
-#define KODE_STAGE_REFUSED_LAYER   18U /**< No PSRAM for the widget layer. */
+#define KODE_STAGE_REFUSED_GLASS   16U /**< The accelerator's owner refused or failed the frame, or the glass shows no stage. */
+#define KODE_STAGE_REFUSED_NODE    17U /**< The screen could not take a stage node, its texture or the stage: no frame's reason. */
+#define KODE_STAGE_REFUSED_LAYER   18U /**< No PSRAM for the widget layer, or LVGL did not draw it. */
 
 /** @brief Bits of a refusal word under its serial: the reason. */
 #define KODE_STAGE_REFUSAL_WHY_BITS 8U
 /** @brief Mask of the reason. */
 #define KODE_STAGE_REFUSAL_WHY_MASK (((uint32_t)1U << KODE_STAGE_REFUSAL_WHY_BITS) - 1U)
 
-/** @brief A refusal, said once: the same reason in a row is the same refusal. */
+/**
+ * @brief The refusals of a glass, each said once.
+ *
+ * A frames' refusal lasts until a frame is shown: the same reason in a row
+ * is the same refusal. A refused node (KODE_STAGE_REFUSED_NODE) is a refusal
+ * of its own each time, and leaves the frames' refusal as it was. A waiter
+ * hears the word of the last refusal noted before its answer: two noted
+ * between two answers reach it as the second alone.
+ */
 typedef struct {
-    uint32_t serial; /**< Bumped when a new refusal starts. */
-    uint32_t why;    /**< The reason of the last one. */
-    bool     on;     /**< It lasts: no frame was shown since. */
+    uint32_t serial; /**< The number of the last refusal noted. */
+    uint32_t why;    /**< The reason of the frames' refusal. */
+    bool     on;     /**< The frames' refusal lasts: no frame was shown since. */
+    uint32_t told;   /**< The word the next answer carries; 0 for none. */
 } kode_stage_refusal_t;
 
 /**
+ * @brief Whether a reason is a frame's: its frame was not shown.
+ * @param why The reason, as a refusal word's low byte holds it.
+ * @return false for KODE_STAGE_REFUSED_NODE alone.
+ */
+bool kode_stage_refusal_is_frame(uint32_t why);
+
+/**
  * @brief Note a refusal.
- * @param r   The refusal.
+ * @param r   The refusals.
  * @param why Its reason: a kode_stage_why_t other than NONE and SAME, or a KODE_STAGE_REFUSED_*.
- * @return true when it is a new one, to be said: none lasted, or one of another reason did.
+ * @return true when it is a new one, to be said: a refused node, no frames'
+ *         refusal lasting, or one of another reason.
  */
 bool kode_stage_refusal_note(kode_stage_refusal_t *r, uint32_t why);
 
 /**
- * @brief A frame was shown: the refusal that lasted ends.
- * @param r The refusal.
+ * @brief A frame was shown: the frames' refusal that lasted ends.
+ * @param r The refusals.
  */
 void kode_stage_refusal_clear(kode_stage_refusal_t *r);
 
 /**
- * @brief The refusal as a waiter hears it: its serial over its reason.
- * @param r The refusal.
- * @return The word; 0 for none noted yet.
+ * @brief The word a frame's answer carries: the serial of the last refusal
+ *        over its reason. Once given, it is given again only while a
+ *        frames' refusal lasts, which a waiter tells from a new one by the
+ *        same word.
+ * @param r The refusals.
+ * @return The word; 0 for none.
  */
-uint32_t kode_stage_refusal_word(const kode_stage_refusal_t *r);
+uint32_t kode_stage_refusal_answer(kode_stage_refusal_t *r);
 
 /**
  * @brief Words for a refusal's reason.
@@ -90,6 +110,26 @@ uint32_t kode_stage_refusal_word(const kode_stage_refusal_t *r);
  * @return A phrase, never NULL.
  */
 const char *kode_stage_why_text(uint32_t why);
+
+/**
+ * @brief What a step cost the frames' pace (kode_look_pace_note()).
+ *
+ * The wait for the flip before it is the panel's, not the step's.
+ *
+ * @param why   What the stage said of its frame.
+ * @param build Microseconds the step spent before the accelerator: the layer and the passes.
+ * @param run   Microseconds the accelerator spent in the passes.
+ * @return 0 for a step where nothing changed, which fits any pace; else @p build plus @p run.
+ */
+uint32_t kode_stage_step_cost(kode_stage_why_t why, uint32_t build, uint32_t run);
+
+/**
+ * @brief Whether a back-off still holds.
+ * @param until When it ends, khal_time_us() cut to 32 bits.
+ * @param now   Now, the same way.
+ * @return true before @p until; wraps as the clock does.
+ */
+bool kode_stage_held(uint32_t until, uint32_t now);
 
 /**
  * @brief A texture word: a texture's size and layout as a request carries them.
@@ -176,6 +216,17 @@ kode_stage_t *kode_stage_screen_stage(const kode_stage_screen_t *s);
  * @return false with no stage.
  */
 bool kode_stage_screen_owed(const kode_stage_screen_t *s);
+
+/**
+ * @brief Whether a shown screen's stage is owed a frame.
+ * @param s       The screen's holder; may be NULL.
+ * @param staging The glass is the stage's (kscreen_stage_take()).
+ * @param layer   The widget layer is owed a draw.
+ * @param framed  The last frame drawn is this stage's.
+ * @return false with no stage; true when the glass is not taken yet, the
+ *         layer or the stage changed, or another stage drew the glass last.
+ */
+bool kode_stage_screen_wants_frame(const kode_stage_screen_t *s, bool staging, bool layer, bool framed);
 
 /**
  * @brief Add a node at a place, making the stage at the first.

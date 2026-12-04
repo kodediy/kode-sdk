@@ -56,9 +56,6 @@ static app_stage_t *s_stages[KODE_SCREENS_MAX];
 /** @brief The textures, from khal_alloc_psram() at the first; NULL before. */
 static app_tex_t *s_tex;
 
-/** @brief The last generation given to a stage node. */
-static uint32_t s_node_gen;
-
 /**
  * @brief A slot's table, taken when it has none.
  * @param slot The kept screen.
@@ -173,7 +170,7 @@ static uint32_t tex_take(kode_stage_tex_in_t *tex, kstage_kind_t kind, uint32_t 
 
     if ( ok && (KSTAGE_TEX_KEY_MAX <= strlen(key)) )
     {
-        kode_err_set("a texture's path is longer than %" PRIu32 " bytes", (uint32_t)(KSTAGE_TEX_KEY_MAX - 1U));
+        kode_err_set("a texture's path is longer than %" PRIu32 " bytes", (uint32_t)KSTAGE_TEX_KEY_MAX - 1U);
         ok = false;
     }
     if ( ok && (TEX_NONE != i) )
@@ -335,7 +332,9 @@ static void places_remove(app_stage_t *t, uint32_t top)
  */
 static uint32_t node_gen_next(void)
 {
-    uint32_t gen = (s_node_gen + 1U) & KODE_STAGE_GEN_MASK;
+    /** @brief The last generation given to a stage node. */
+    static uint32_t s_node_gen;
+    uint32_t        gen = (s_node_gen + 1U) & KODE_STAGE_GEN_MASK;
 
     if ( 0U == gen )
     {
@@ -349,7 +348,7 @@ bool kode_stage_tex_held(const char *key)
 {
     bool held = false;
 
-    if ( kode_screen_lock_enter("kode_stage_tex_held") )
+    if ( kode_screen_lock_quiet() )
     {
         held = (TEX_NONE != tex_find(key));
         kode_screen_lock_leave();
@@ -481,7 +480,7 @@ kode_node_t kode_stage_node_add(const char *who, kstage_kind_t kind, kode_node_t
             s.text   = key;
             if ( NULL != tex )
             {
-                s.pixels = (uint8_t *)tex->pixels;
+                s.pixels = tex->pixels;
             }
             ok = kode_screen_send(&s);
             if ( ok )
@@ -648,9 +647,9 @@ bool kode_stage_node_setf(const char *who, kode_node_t n, uint32_t prop, float a
 
     if ( ok )
     {
-        uint32_t           slot  = KODE_SLOT_NONE;
-        uint32_t           place = 0U;
-        app_stage_t *const t     = node_find(n, &slot, &place);
+        uint32_t                 slot  = KODE_SLOT_NONE;
+        uint32_t                 place = 0U;
+        const app_stage_t *const t     = node_find(n, &slot, &place);
 
         ok = (NULL != t);
         if ( ok && (KODE_NODE_PROP_POSITION != prop) && (KODE_NODE_PROP_SIZE != prop)
@@ -724,11 +723,12 @@ bool kode_stage_bg_set(const char *who, kode_color_t rgb)
 
     if ( ok )
     {
-        kode_send_t s;
+        kode_send_t    s;
+        const uint32_t bg = (uint32_t)rgb & KODE_TEXT_RGB_MASK;
 
         (void)memset(&s, 0, sizeof(s));
         s.op     = KODE_SCREEN_OP_STAGE_BG;
-        s.num[0] = (int32_t)((uint32_t)rgb & KODE_TEXT_RGB_MASK);
+        s.num[0] = (int32_t)bg;
         s.text   = "";
         ok       = built_post(&s);
         kode_screen_lock_leave();
@@ -740,7 +740,16 @@ bool kode_stage_bg_tex_set(const char *who, kode_stage_tex_in_t *tex)
 {
     bool ok = kode_screen_lock_enter(who);
 
-    if ( !ok )
+    if ( NULL == tex )
+    {
+        if ( ok )
+        {
+            kode_err_set("a background's texture is needed");
+            kode_screen_lock_leave();
+        }
+        ok = false;
+    }
+    else if ( !ok )
     {
         khal_free(tex->pixels);
         tex->pixels = NULL;
@@ -777,7 +786,7 @@ bool kode_stage_bg_tex_set(const char *who, kode_stage_tex_in_t *tex)
             s.slot   = slot;
             s.num[3] = (int32_t)word;
             s.text   = s_tex[i].key;
-            s.pixels = (uint8_t *)tex->pixels;
+            s.pixels = tex->pixels;
             ok       = kode_screen_send(&s);
             if ( ok )
             {

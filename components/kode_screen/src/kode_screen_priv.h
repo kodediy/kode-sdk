@@ -197,6 +197,7 @@ static inline int32_t kode_f32_bits(float v)
 {
     int32_t bits = 0;
 
+    /* cppcheck-suppress misra-c2012-21.15 ; a float's bits are copied whole into a word of its size */
     (void)memcpy(&bits, &v, sizeof(bits));
     return bits;
 }
@@ -210,6 +211,7 @@ static inline float kode_bits_f32(int32_t bits)
 {
     float v = 0.0f;
 
+    /* cppcheck-suppress misra-c2012-21.15 ; a float's bits are copied whole into a word of its size */
     (void)memcpy(&v, &bits, sizeof(v));
     return v;
 }
@@ -554,7 +556,7 @@ void kode_widget_text_done(uint32_t wait, bool drawn);
  * @param wait    The request's num[3], as the caller made it.
  * @param at_us   The frame's time: khal_time_us() when it was answered, cut to 32 bits.
  * @param refused The refusal that kept a stage's frame off the glass since the
- *                last answer, kode_stage_refusal_word(); 0 for none.
+ *                last answer, kode_stage_refusal_answer(); 0 for none.
  */
 void kode_widget_frame_done(uint32_t wait, uint32_t at_us, uint32_t refused);
 
@@ -616,7 +618,14 @@ typedef struct {
  */
 bool kode_screen_lock_enter(const char *name);
 
-/** @brief Give back the lock kode_screen_lock_enter() took. */
+/**
+ * @brief Take the screen lock for a question that changes nothing, leaving
+ *        the caller's kode_error() as it is.
+ * @return true when held; false when no screen call has run yet.
+ */
+bool kode_screen_lock_quiet(void);
+
+/** @brief Give back the lock kode_screen_lock_enter() or kode_screen_lock_quiet() took. */
 void kode_screen_lock_leave(void);
 
 /**
@@ -634,19 +643,30 @@ bool kode_screen_send(kode_send_t *s);
  *        posted by itself, or noted in the frame once the app has waited for one.
  *
  * The caller holds the screen lock. A change of a property the frame holds
- * already takes its place.
+ * already takes its place, except a parent's, which keeps its order.
  *
  * @param s The request, already checked.
  * @return true when posted or noted; false with the error set.
  */
 bool kode_screen_change_send(kode_send_t *s);
 
-/* ---- A screen's stage: the app's half (kode_stage_app.c) ---- */
+/* ---- A screen's stage: the app's half (kode_stage_app.c) ----
+ *
+ * What the app sees of a stage:
+ * - A screen's stage is made with its first node and kept while the screen
+ *   is kept: once its last node is removed it still draws its background,
+ *   and the glass stays the stage's.
+ * - What the Active Object alone can refuse (a frame's passes, the display,
+ *   the widget layer's memory, a node it has no memory for) is said once in
+ *   the log and once to the next kode_screen_wait_frame(): two refusals
+ *   between two waits reach it as the second alone. A node the Active
+ *   Object refused keeps its handle here; its changes are dropped there.
+ */
 
 /** @brief A texture handed with a stage node or a background, decoded in the caller's task. */
 typedef struct {
     const char  *key;    /**< The file's path; NULL or "" for an anonymous texture, which is never shared. */
-    void        *pixels; /**< @c w by @c h pixels of @c fmt from khal_alloc_psram(), taken on every
+    uint8_t     *pixels; /**< @c w by @c h pixels of @c fmt from khal_alloc_psram(), taken on every
                               outcome; NULL to show the texture held under @c key. */
     uint32_t     w;      /**< Width, 1 to KSTAGE_TEX_SIDE_MAX. */
     uint32_t     h;      /**< Height, 1 to KSTAGE_TEX_SIDE_MAX. */

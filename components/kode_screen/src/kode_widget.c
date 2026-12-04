@@ -154,7 +154,7 @@ static atomic_uint_least32_t s_wait_done[KODE_WAIT_SLOTS];
 /** @brief The time of the frame the screen last answered the slot with, us; written before the answer. */
 static atomic_uint_least32_t s_wait_at[KODE_WAIT_SLOTS];
 
-/** @brief The refusal the screen last answered the slot's frame with (kode_stage_refusal_word()); written before the answer. */
+/** @brief The refusal the screen last answered the slot's frame with (kode_stage_refusal_answer()); written before the answer. */
 static atomic_uint_least32_t s_wait_why[KODE_WAIT_SLOTS];
 
 /** @brief The last refusal a wait said, so each is said once; guarded by s_screen_lock. */
@@ -346,6 +346,17 @@ bool kode_screen_lock_enter(const char *name)
     return ok;
 }
 
+bool kode_screen_lock_quiet(void)
+{
+    const bool started = (NULL != s_screen_lock);
+
+    if ( started )
+    {
+        khal_mutex_lock(s_screen_lock);
+    }
+    return started;
+}
+
 void kode_screen_lock_leave(void)
 {
     khal_mutex_unlock(s_screen_lock);
@@ -464,7 +475,9 @@ static bool frame_room(const kode_frame_t *f, bool text)
 /**
  * @brief Note a property change in the frame; the caller holds s_screen_lock.
  *
- * A change of a property the frame holds already takes its place. A frame
+ * A change of a property the frame holds already takes its place, except a
+ * stage node's parent: a parent's change keeps its order among the others,
+ * as the app's side checked it against them. A frame
  * with no room for a new one is handed over first; with no memory for a
  * frame the change is posted by itself.
  *
@@ -481,7 +494,10 @@ static bool frame_note(send_t *s, uint32_t gen)
 
     if ( NULL != s_frame )
     {
-        i = frame_find(s_frame, c.node, c.prop);
+        if ( KODE_NODE_PROP_PARENT != c.prop )
+        {
+            i = frame_find(s_frame, c.node, c.prop);
+        }
         if ( (KODE_FRAME_CHANGES_MAX == i) && !frame_room(s_frame, text) )
         {
             ok = frame_hand(KODE_WAIT_NONE);
@@ -1893,9 +1909,17 @@ float kode_screen_wait_frame(void)
             if ( (0U != refused) && (refused != s_refusal_said) )
             {
                 /* Said once a refusal: the frames after it that the same one keeps off the glass say nothing. */
+                const uint32_t why = refused & KODE_STAGE_REFUSAL_WHY_MASK;
+
                 s_refusal_said = refused;
-                kode_err_set("the frame was not shown: %s",
-                             kode_stage_why_text(refused & KODE_STAGE_REFUSAL_WHY_MASK));
+                if ( kode_stage_refusal_is_frame(why) )
+                {
+                    kode_err_set("the frame was not shown: %s", kode_stage_why_text(why));
+                }
+                else
+                {
+                    kode_err_set("%s", kode_stage_why_text(why));
+                }
             }
             khal_mutex_unlock(s_screen_lock);
         }
