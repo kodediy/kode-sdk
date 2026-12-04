@@ -1055,19 +1055,22 @@ bool kstage_px_turned_size(uint32_t w, uint32_t h, float deg, float scale, uint3
 
 /**
  * @brief Whether a turn's arguments can draw.
- * @param out The picture.
- * @param src The source.
- * @param deg The angle.
+ * @param out  The picture.
+ * @param land Where the whole turned picture lies, in the picture's pixels.
+ * @param src  The source.
+ * @param deg  The angle.
  * @return true for a source and a picture with pixels, of formats that go
- *         together, and a finite angle.
+ *         together, a landing of some size and a finite angle.
  */
-static bool turn_ok(const kstage_px_pic_t *out, const kstage_px_src_t *src, float deg)
+static bool turn_ok(const kstage_px_pic_t *out, const kstage_px_rect_t *land,
+                    const kstage_px_src_t *src, float deg)
 {
-    bool ok = (NULL != out) && (NULL != src) && (NULL != out->px) && (NULL != src->px) &&
-              (0U != out->w) && (0U != out->h) && (0U != src->w) && (0U != src->h) &&
-              (src->stride >= src->w) && (KSTAGE_TEX_SIDE_MAX >= src->stride) &&
+    bool ok = (NULL != out) && (NULL != land) && (NULL != src) && (NULL != out->px) &&
+              (NULL != src->px) && (0U != out->w) && (0U != out->h) && (0U != src->w) &&
+              (0U != src->h) && (src->stride >= src->w) && (KSTAGE_TEX_SIDE_MAX >= src->stride) &&
               (KSTAGE_TEX_SIDE_MAX >= src->h) && (KSTAGE_TEX_SIDE_MAX >= out->w) &&
-              (KSTAGE_TEX_SIDE_MAX >= out->h) && (0 != isfinite(deg));
+              (KSTAGE_TEX_SIDE_MAX >= out->h) && (0 < land->w) && (0 < land->h) &&
+              (0 != isfinite(deg));
 
     if ( ok )
     {
@@ -1131,26 +1134,26 @@ static void turn_put(const kstage_px_pic_t *out, size_t at, const kstage_px_src_
     }
 }
 
-void kstage_px_turn(const kstage_px_pic_t *out, const kstage_px_src_t *src, bool across, bool down,
-                    float deg)
+void kstage_px_turn(const kstage_px_pic_t *out, const kstage_px_rect_t *land,
+                    const kstage_px_src_t *src, bool across, bool down, float deg)
 {
-    if ( turn_ok(out, src, deg) )
+    if ( turn_ok(out, land, src, deg) )
     {
         turn_t const t  = turn_of(deg);
         float const  sw = (float)src->w;
         float const  sh = (float)src->h;
         float const  fw = (sw * t.ac) + (sh * t.as);
         float const  fh = (sw * t.as) + (sh * t.ac);
-        float const  kx = fw / (float)out->w;
-        float const  ky = fh / (float)out->h;
+        float const  kx = fw / (float)land->w;
+        float const  ky = fh / (float)land->h;
 
         for ( uint32_t j = 0U; j < out->h; j++ )
         {
-            float const qy = ((((float)j + PX_CENTRE) * ky) - (fh * PX_CENTRE));
+            float const qy = (((((float)j - (float)land->y) + PX_CENTRE) * ky) - (fh * PX_CENTRE));
 
             for ( uint32_t i = 0U; i < out->w; i++ )
             {
-                float const qx = ((((float)i + PX_CENTRE) * kx) - (fw * PX_CENTRE));
+                float const qx = (((((float)i - (float)land->x) + PX_CENTRE) * kx) - (fw * PX_CENTRE));
                 /* The turn undone, then the mirror: the source point under the centre. */
                 float u   = ((qx * t.c) + (qy * t.s)) + (sw * PX_CENTRE);
                 float v   = ((qy * t.c) - (qx * t.s)) + (sh * PX_CENTRE);

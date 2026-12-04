@@ -267,37 +267,50 @@ TEST_CASE("a picture turns by any angle into its turned box, mirrored first", "[
     TEST_ASSERT_FALSE(kstage_px_turned_size(10U, 10U, 45.0f, 0.0f, &w, &h));
 
     /* A quarter clockwise: the left end lands on top. */
-    kstage_px_pic_t const tall = { out, 1U, 3U, KSTAGE_FMT_A8 };
+    kstage_px_pic_t const  tall    = { out, 1U, 3U, KSTAGE_FMT_A8 };
+    kstage_px_rect_t const tall_at = { 0, 0, 1, 3 };
 
-    kstage_px_turn(&tall, &src, false, false, 90.0f);
+    kstage_px_turn(&tall, &tall_at, &src, false, false, 90.0f);
     TEST_ASSERT_EQUAL_UINT8(10U, out[0]);
     TEST_ASSERT_EQUAL_UINT8(20U, out[1]);
     TEST_ASSERT_EQUAL_UINT8(30U, out[2]);
 
     /* Mirrored, then the same turn: the right end lands on top. */
-    kstage_px_turn(&tall, &src, true, false, 90.0f);
+    kstage_px_turn(&tall, &tall_at, &src, true, false, 90.0f);
     TEST_ASSERT_EQUAL_UINT8(30U, out[0]);
     TEST_ASSERT_EQUAL_UINT8(10U, out[2]);
 
     /* Scaled up three times, no turn: each pixel three wide. */
-    kstage_px_pic_t const wide = { out, 9U, 1U, KSTAGE_FMT_A8 };
+    kstage_px_pic_t const  wide    = { out, 9U, 1U, KSTAGE_FMT_A8 };
+    kstage_px_rect_t const wide_at = { 0, 0, 9, 1 };
 
-    kstage_px_turn(&wide, &src, false, false, 0.0f);
+    kstage_px_turn(&wide, &wide_at, &src, false, false, 0.0f);
     TEST_ASSERT_EQUAL_UINT8(10U, out[2]);
     TEST_ASSERT_EQUAL_UINT8(20U, out[3]);
     TEST_ASSERT_EQUAL_UINT8(30U, out[8]);
+
+    /* The same landing, only its last three columns held: the right end alone. */
+    kstage_px_pic_t const  part    = { out, 3U, 1U, KSTAGE_FMT_A8 };
+    kstage_px_rect_t const part_at = { -6, 0, 9, 1 };
+
+    (void)memset(out, 0, sizeof(out));
+    kstage_px_turn(&part, &part_at, &src, false, false, 0.0f);
+    TEST_ASSERT_EQUAL_UINT8(30U, out[0]);
+    TEST_ASSERT_EQUAL_UINT8(30U, out[2]);
+    TEST_ASSERT_EQUAL_UINT8(0U, out[3]);
 
     /* An RGB565 source turns into opaque BGRA8888; a mask's format into BGRA does nothing. */
     static const uint16_t red = 0xF800U;
     uint8_t               bgra[KSTAGE_BGRA_BYTES] = { 0U, 0U, 0U, 0U };
     kstage_px_src_t const one = { &red, 1U, 1U, 1U, KSTAGE_FMT_RGB565 };
     kstage_px_pic_t const dot = { bgra, 1U, 1U, KSTAGE_FMT_BGRA8888 };
+    kstage_px_rect_t const dot_at = { 0, 0, 1, 1 };
 
-    kstage_px_turn(&dot, &one, false, false, 180.0f);
+    kstage_px_turn(&dot, &dot_at, &one, false, false, 180.0f);
     TEST_ASSERT_EQUAL_UINT8(0xFFU, bgra[KSTAGE_BGRA_R]);
     TEST_ASSERT_EQUAL_UINT8(0U, bgra[KSTAGE_BGRA_B]);
     TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, bgra[KSTAGE_BGRA_A]);
     (void)memset(bgra, 0, sizeof(bgra));
-    kstage_px_turn(&dot, &src, false, false, 0.0f);
+    kstage_px_turn(&dot, &dot_at, &src, false, false, 0.0f);
     TEST_ASSERT_EQUAL_UINT8(0U, bgra[KSTAGE_BGRA_A]);
 }

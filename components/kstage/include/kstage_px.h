@@ -191,22 +191,27 @@ bool kstage_px_turned_size(uint32_t w, uint32_t h, float deg, float scale, uint3
 
 /**
  * @brief Draw a source mirrored, then turned by any angle about its centre,
- *        into a picture its turned bounding box fills.
+ *        and scaled so its turned bounding box fills a landing: the part of
+ *        the landing a picture covers.
  *
  * Every pixel of @p out is written: the source pixel under its centre,
  * nearest neighbour, or nothing (coverage or alpha 0) outside the source. An
  * A8 source draws into an A8 picture; an RGB565 source into BGRA8888 as
  * opaque, a BGRA8888 one as it is. Nothing is drawn into a picture of the
- * other format, for a NULL argument or for an angle that is not finite.
+ * other format, for a NULL argument, a landing of no size or an angle that
+ * is not finite.
  *
  * @param out    The picture.
+ * @param land   The whole turned picture, in @p out's pixels: @c x and @c y
+ *               below 0 when the picture starts inside it; {0, 0, w, h} for
+ *               a picture that holds all of it.
  * @param src    The source; all of it is drawn.
  * @param across Mirror left for right.
  * @param down   Mirror top for bottom.
  * @param deg    Degrees clockwise.
  */
-void kstage_px_turn(const kstage_px_pic_t *out, const kstage_px_src_t *src, bool across, bool down,
-                    float deg);
+void kstage_px_turn(const kstage_px_pic_t *out, const kstage_px_rect_t *land,
+                    const kstage_px_src_t *src, bool across, bool down, float deg);
 
 #ifdef __cplusplus
 }
