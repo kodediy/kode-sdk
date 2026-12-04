@@ -287,11 +287,12 @@ void kscreen_pic_delete(kscreen_pic_t *pic);
  *         picture of another size, with the glass asleep or in a build
  *         without CONFIG_KODE_COMPOSE;
  *         KODE_NO_RESOURCES on a panel with a single framebuffer, with the
- *         link down, with no accelerator or with no room in AO_Display's
- *         queue; KODE_TIMEOUT when AO_Display did not take the request in
- *         500 ms; KODE_ERROR when the accelerator refused; KODE_IO_ERROR
- *         when a pass it started never ended. The same for every call below,
- *         each failure logged.
+ *         link down, with no accelerator, with no room in AO_Display's
+ *         queue or with no PSRAM for the renderer's frame of passes;
+ *         KODE_TIMEOUT when AO_Display did not take the request in 500 ms;
+ *         KODE_ERROR when the accelerator refused; KODE_IO_ERROR when a pass
+ *         it started never ended. The same for every call below, each
+ *         failure logged.
  */
 kode_status_t kscreen_pic_grab(const kscreen_t *s, kscreen_pic_t *dst);
 
@@ -337,7 +338,7 @@ kode_status_t kscreen_pic_blend(kscreen_pic_t *dst, int32_t x, int32_t y, const 
                                 const lv_area_t *from, lv_opa_t opa);
 
 /**
- * @brief Write @p src into @p dst, dimmed towards black. Two passes.
+ * @brief Write @p src into @p dst, dimmed towards black. Two passes, one request.
  *
  * @param dst   The picture written; never @p src.
  * @param src   The picture read, the same size.
@@ -387,10 +388,10 @@ lv_obj_t *kscreen_frame_create(lv_obj_t *parent, const kscreen_pic_t *pic);
  * @brief Show one frame a software renderer drew: @p pic scaled, centred on
  *        the glass, the rest of the glass @p border.
  *
- * For an app that draws its whole frame itself, a game. One pass of the
- * accelerator scales the picture straight into the panel's back framebuffer
- * and the panel flips to it at its next refresh: no full-screen picture in
- * between and no LVGL pass. The call returns once the flip is posted, and
+ * For an app that draws its whole frame itself, a game. One request to the
+ * accelerator's owner paints the strips still owed, scales the picture
+ * straight into the panel's back framebuffer and flips the panel to it at its
+ * next refresh: no full-screen picture in between and no LVGL pass. The call returns once the flip is posted, and
  * the picture may be drawn again at once; the next present waits for that
  * flip before it writes.
  *

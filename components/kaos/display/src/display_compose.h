@@ -13,20 +13,29 @@
 #include "kqp.h"
 
 #if defined(CONFIG_KODE_COMPOSE)
+/** @brief Make the queue frames wait in. Once, from AO_Display's constructor. */
+void display_compose_init(void);
+
 /**
- * @brief Run a request's pass and answer it. AO_Display's step.
+ * @brief Take a frame's request. AO_Display's step.
  *
- * A request whose asker stopped waiting is dropped unanswered. With the
- * glass asleep the pass is refused, KODE_DENIED, and not run.
+ * With no frame running it is taken, its passes checked, and run in steps of
+ * about one pass over the glass each; while one runs it waits its turn, and
+ * with DISPLAY_COMPOSE_WAIT_MAX waiting it is refused, KODE_NO_RESOURCES. A
+ * request whose asker stopped waiting is dropped unanswered. With the glass
+ * asleep the frame is refused, KODE_DENIED, and nothing of it runs.
  *
  * @param q The request.
  */
-void display_compose_answer(DisplayComposeReqEvt const *q);
+void display_compose_request(DisplayComposeReqEvt const *q);
+
+/** @brief Run the next passes of the frame running (DISPLAY_COMPOSE_MORE_SIG). AO_Display's step. */
+void display_compose_more(void);
 #endif
 
 #if defined(CONFIG_KODEOS_AUTOTEST) && defined(CONFIG_KODE_COMPOSE)
 /**
- * @brief The `compose` row: three passes judged by their pixels, then frames timed.
+ * @brief The `compose` row: three kinds of pass judged by their pixels, then frames timed.
  *
  * Runs on AO_Autotest's thread and asks AO_Display as an app's renderer
  * does. Answers one `>|compose` record.

@@ -96,34 +96,39 @@ static void supply_answered(kdrv_tca6408a_field_t f, int32_t value)
 }
 
 /**
- * @brief Ask for a compose pass while the panel's supply is still being asked for.
+ * @brief Ask for a compose frame while the panel's supply is still being asked for.
  *
- * Dispatched as the request arrives, its asker's state on this frame: the pass
- * is run and answered in the same step.
+ * Dispatched as the request arrives, its asker's state on this stack frame:
+ * the frame is run and answered in the same step.
  */
 static void compose_asked_while_powering(void)
 {
-    static uint8_t       px[64];
+    static uint8_t              px[64] __attribute__((aligned(KDRV_COMPOSE_ALIGN)));
+    static kdrv_compose_frame_t frame;
     DisplayComposeReqEvt q;
     display_ask_t        ask = { .done = khal_sem_create(), .gen = 1U, .rc = UINT32_MAX };
     unsigned const       woken = fake_sem_signals();
 
+    (void)memset(&frame, 0, sizeof(frame));
+    frame.dst.px              = px;
+    frame.dst.bytes           = (uint32_t)sizeof(px);
+    frame.dst.w               = 8U;
+    frame.dst.h               = 4U;
+    frame.count               = 1U;
+    frame.pass[0].kind        = (uint8_t)KDRV_COMPOSE_PASS_FILL;
+    frame.pass[0].from.w      = 8U;
+    frame.pass[0].from.h      = 4U;
+    TEST_ASSERT_TRUE(kdrv_compose_pass_whole(&frame.pass[0]));
     (void)memset(&q, 0, sizeof(q));
-    q.super         = (QEvt)QEVT_INITIALIZER(DISPLAY_COMPOSE_REQ_SIG);
-    q.job.op        = DISPLAY_COMPOSE_FILL;
-    q.job.dst.px    = px;
-    q.job.dst.bytes = (uint32_t)sizeof(px);
-    q.job.dst.w     = 8U;
-    q.job.dst.h     = 4U;
-    q.job.w         = 8U;
-    q.job.h         = 4U;
-    q.ask           = &ask;
-    q.gen           = 1U;
+    q.super = (QEvt)QEVT_INITIALIZER(DISPLAY_COMPOSE_REQ_SIG);
+    q.frame = &frame;
+    q.ask   = &ask;
+    q.gen   = 1U;
 
-    kdrv_compose_fill_ExpectAnyArgsAndReturn(KODE_OK);
+    kdrv_compose_pass_run_ExpectAnyArgsAndReturn(KODE_OK);
     QASM_DISPATCH(AO_Display, &q.super, 0U);
     TEST_ASSERT_EQUAL_UINT32_MESSAGE((uint32_t)KODE_OK, ask.rc,
-                                     "a pass asked before the panel is up is run");
+                                     "a frame asked before the panel is up is run");
     TEST_ASSERT_EQUAL_UINT32(1U, ask.ack);
     TEST_ASSERT_EQUAL_UINT_MESSAGE(woken + 1U, fake_sem_signals(), "and its asker is woken");
 }
@@ -2958,18 +2963,60 @@ TEST_CASE("a glass the app slept is not a lost glass", "[display_ao][sleep]")
 }
 
 /* ---- Composing: the accelerator behind its owner -----------------------------
- * A renderer never calls the accelerator: it asks AO_Display, which runs the
- * pass in its own step and wakes the asker. The asker sleeps on a semaphore
- * meanwhile, so each case runs AO_Display's step from inside that wait. */
+ * A renderer never calls the accelerator: it asks AO_Display for a frame of
+ * passes, which AO_Display checks whole, runs in its own steps and answers
+ * once. The asker sleeps on a semaphore meanwhile, so each case runs
+ * AO_Display's steps from inside that wait. kdrv_compose_pass_run() is
+ * stubbed by cp_pass(), which says what it was asked and how long it took. */
 
 #define CP_W      32U   /* pictures of 32 by 8: 512 bytes, whole cache lines */
 #define CP_H      8U
 #define CP_BYTES  (CP_W * CP_H * 2U)
 #define CP_WAIT   500U  /* a renderer's bound, ms */
+#define CP_RUNS   16U   /* passes cp_pass() remembers */
+#define CP_NEVER  UINT32_MAX  /* cp_fail_at when no pass fails */
+#define CP_STEP_US 4000U /* AO_Display's step of passes, us; repeated, not imported */
 
-static uint8_t s_cp_dst[CP_BYTES];
-static uint8_t s_cp_src[CP_BYTES];
-static display_ask_t s_cp_ask;
+static uint8_t s_cp_dst[CP_BYTES] __attribute__((aligned(KDRV_COMPOSE_ALIGN)));
+static uint8_t s_cp_src[CP_BYTES] __attribute__((aligned(KDRV_COMPOSE_ALIGN)));
+static uint8_t s_cp_back[KDRV_DISPLAY_FB_BYTES] __attribute__((aligned(KDRV_COMPOSE_ALIGN)));
+static display_ask_t        s_cp_ask;
+static kdrv_compose_frame_t s_cp_frame;
+
+static unsigned        s_cp_runs;              /**< Passes run. */
+static uint8_t         s_cp_kind[CP_RUNS];     /**< Each one's kind, in order. */
+static uint8_t const  *s_cp_dst_px[CP_RUNS];   /**< Each one's destination. */
+static uint8_t const  *s_cp_glass_px;          /**< The glass the last one was handed. */
+static uint32_t        s_cp_fail_at;           /**< The pass that fails, or CP_NEVER. */
+static kode_status_t   s_cp_fail_rc;           /**< What it answers. */
+static uint32_t        s_cp_pass_us;           /**< How long each pass takes. */
+
+/** @brief The accelerator: says what it ran, and takes its time. */
+static kode_status_t cp_pass(const kdrv_compose_pic_t *dst, const kdrv_compose_pass_t *pass,
+                             const kdrv_compose_pic_t *glass, int calls)
+{
+    unsigned const n  = s_cp_runs;
+    kode_status_t  rc = KODE_OK;
+
+    (void)calls;
+    if ( CP_RUNS > n )
+    {
+        s_cp_kind[n]   = pass->kind;
+        s_cp_dst_px[n] = dst->px;
+    }
+    s_cp_glass_px = NULL;
+    if ( NULL != glass )
+    {
+        s_cp_glass_px = glass->px;
+    }
+    fake_time_advance_us(s_cp_pass_us);
+    if ( (uint32_t)n == s_cp_fail_at )
+    {
+        rc = s_cp_fail_rc;
+    }
+    s_cp_runs++;
+    return rc;
+}
 
 /** @brief AO_Display takes what is in its queue, while the asker sleeps. */
 static void cp_owner_runs(void)
@@ -2989,27 +3036,43 @@ static void cp_owner_runs_two(void)
     (void)qf_support_pump(AO_Display, 2U);
 }
 
-/** @brief A pass over the two small pictures, the whole of each. */
-static display_compose_t cp_job(uint8_t op)
+/** @brief A frame into the small destination, no pass yet. */
+static kdrv_compose_frame_t *cp_frame(void)
 {
-    display_compose_t job;
+    kdrv_compose_frame_t * const f = &s_cp_frame;
 
-    (void)memset(&job, 0, sizeof(job));
-    job.op        = op;
-    job.dst.px    = s_cp_dst;
-    job.dst.bytes = CP_BYTES;
-    job.dst.w     = (uint16_t)CP_W;
-    job.dst.h     = (uint16_t)CP_H;
-    job.src.px    = s_cp_src;
-    job.src.bytes = CP_BYTES;
-    job.src.w     = (uint16_t)CP_W;
-    job.src.h     = (uint16_t)CP_H;
-    job.w         = (uint16_t)CP_W;
-    job.h         = (uint16_t)CP_H;
-    return job;
+    (void)memset(f, 0, sizeof(*f));
+    f->dst.px    = s_cp_dst;
+    f->dst.bytes = CP_BYTES;
+    f->dst.w     = (uint16_t)CP_W;
+    f->dst.h     = (uint16_t)CP_H;
+    f->to        = (uint8_t)KDRV_COMPOSE_TO_PIC;
+    return f;
 }
 
-/** @brief The mocks a compose case needs, and a fresh asker. */
+/** @brief Add a pass over the whole small source, landing whole at 0, 0. */
+static kdrv_compose_pass_t *cp_add(kdrv_compose_frame_t *f, uint8_t kind)
+{
+    kdrv_compose_pass_t * const p = &f->pass[f->count];
+
+    (void)memset(p, 0, sizeof(*p));
+    p->kind      = kind;
+    p->src.px    = s_cp_src;
+    p->src.bytes = CP_BYTES;
+    p->src.w     = (uint16_t)CP_W;
+    p->src.h     = (uint16_t)CP_H;
+    p->from.w    = (uint16_t)CP_W;
+    p->from.h    = (uint16_t)CP_H;
+    p->sx        = (uint16_t)KDRV_COMPOSE_SCALE_ONE;
+    p->sy        = (uint16_t)KDRV_COMPOSE_SCALE_ONE;
+    p->opa       = 128U;
+    p->colour    = 0xFFFF0000U;
+    TEST_ASSERT_TRUE(kdrv_compose_pass_whole(p));
+    f->count++;
+    return p;
+}
+
+/** @brief The mocks a compose case needs, a fresh asker and a quick accelerator. */
 static void cp_setup(void)
 {
     Mockkdrv_display_Init();
@@ -3020,170 +3083,401 @@ static void cp_setup(void)
     qf_support_margin_queue(AO_Display);
     fake_sem_reset();
     (void)memset(&s_cp_ask, 0, sizeof(s_cp_ask));
+    s_cp_runs     = 0U;
+    s_cp_glass_px = NULL;
+    s_cp_fail_at  = CP_NEVER;
+    s_cp_fail_rc  = KODE_OK;
+    s_cp_pass_us  = 100U;
+    kdrv_compose_pass_run_StubWithCallback(&cp_pass);
 }
 
-/** @brief Every expected pass was made, and no other. */
+/** @brief Every expected call was made, and no other. */
 static void cp_done(void)
 {
     /* A wait that never came leaves its hook armed for somebody else's. */
     fake_sem_wait_hook(NULL);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, (unsigned)uxQueueMessagesWaiting(AO_Display->eQueue),
+                                   "nothing is left in AO_Display's queue");
     Mockkdrv_compose_Verify();
     Mockkdrv_compose_Destroy();
     Mockkdrv_display_Destroy();
 }
 
-TEST_CASE("a compose pass is run by the accelerator's owner, and its answer wakes the asker",
+TEST_CASE("a frame's passes run in order into its destination, and one answer wakes the asker",
           "[display_ao][compose]")
 {
-    kdrv_compose_pic_t const  dst  = { s_cp_dst, CP_BYTES, (uint16_t)CP_W, (uint16_t)CP_H };
-    kdrv_compose_pic_t const  src  = { s_cp_src, CP_BYTES, (uint16_t)CP_W, (uint16_t)CP_H };
-    kdrv_compose_rect_t const half = { 4U, 2U, 16U, 4U };
-    kdrv_compose_rect_t const all  = { 0U, 0U, (uint16_t)CP_W, (uint16_t)CP_H };
-    display_compose_t         job;
-    uint32_t                  us   = UINT32_MAX;
+    kdrv_compose_frame_t *f;
 
     cp_setup();
     TEST_ASSERT_EQUAL_STRING_MESSAGE("AO_Display", kbsp_owner_name(KBSP_RES_PPA),
                                      "the accelerator is AO_Display's");
 
-    /* A scale: a block of the source, to a point of the destination. */
-    job         = cp_job(DISPLAY_COMPOSE_SCALE);
-    job.x       = half.x;
-    job.y       = half.y;
-    job.w       = half.w;
-    job.h       = half.h;
-    job.dst_x   = 8U;
-    job.dst_y   = 6U;
-    job.scale_x = 8U;
-    job.scale_y = 4U;
-    kdrv_compose_scale_ExpectAndReturn(&dst, 8U, 6U, &src, &half, 8U, 4U, 0U, KODE_OK);
+    f = cp_frame();
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_COPY);
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_BLEND);
     fake_sem_wait_hook(&cp_owner_runs);
-    TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, &job, CP_WAIT, &us));
-    TEST_ASSERT_NOT_EQUAL_MESSAGE(UINT32_MAX, us, "the pass's time is answered");
+    TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, f, CP_WAIT));
     TEST_ASSERT_EQUAL_UINT32(CP_WAIT, fake_sem_last_wait_ms());
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, fake_sem_signals(), "one answer for the frame");
 
-    /* A fill: the block is the destination's. */
-    job        = cp_job(DISPLAY_COMPOSE_FILL);
-    job.colour = 0xFFFF0000U;
-    kdrv_compose_fill_ExpectAndReturn(&dst, &all, 0xFFFF0000U, KODE_OK);
-    fake_sem_wait_hook(&cp_owner_runs);
-    TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
+    TEST_ASSERT_EQUAL_UINT(3U, s_cp_runs);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_FILL, s_cp_kind[0]);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_cp_kind[1]);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_cp_kind[2]);
+    TEST_ASSERT_EQUAL_PTR(s_cp_dst, s_cp_dst_px[2]);
+    TEST_ASSERT_NULL_MESSAGE(s_cp_glass_px, "a frame that does not read the glass is not handed it");
 
-    /* A blend, and the accelerator's refusal reaches the asker as it is. */
-    job     = cp_job(DISPLAY_COMPOSE_BLEND);
-    job.opa = 128U;
-    kdrv_compose_blend_ExpectAndReturn(&dst, 0U, 0U, &src, &all, 128U, KODE_ERROR);
+    TEST_ASSERT_EQUAL_UINT16(3U, f->done);
+    TEST_ASSERT_EQUAL_UINT16(KDRV_COMPOSE_NO_PASS, f->failed);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_NONE, f->why);
+    TEST_ASSERT_FALSE(f->owed);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(300U, f->us, "the passes' time is answered");
+
+    cp_done();
+}
+
+TEST_CASE("a frame is checked whole before any pass runs, and a bad one names its pass",
+          "[display_ao][compose]")
+{
+    kdrv_compose_frame_t *f;
+    kdrv_compose_pass_t  *p;
+
+    cp_setup();
+
+    /* The third pass would write past the destination. */
+    f = cp_frame();
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_COPY);
+    p = cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_BLEND);
+    p->clip.x = 1U;
     fake_sem_wait_hook(&cp_owner_runs);
-    TEST_ASSERT_EQUAL(KODE_ERROR, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
+    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, s_cp_runs, "nothing runs of a frame refused");
+    TEST_ASSERT_EQUAL_UINT16(2U, f->failed);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_CLIP, f->why);
+    TEST_ASSERT_EQUAL_UINT16(0U, f->done);
+    TEST_ASSERT_TRUE(fake_klog_saw("refused at pass 2"));
+
+    /* A pass of no kind there is. */
+    f = cp_frame();
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
+    p = cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
+    p->kind = 0x7FU;
+    fake_sem_wait_hook(&cp_owner_runs);
+    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_EQUAL_UINT16(1U, f->failed);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_KIND, f->why);
+
+    /* More passes than a frame holds: the frame's own fault, no pass named. */
+    f = cp_frame();
+    f->count = (uint16_t)(KDRV_COMPOSE_FRAME_MAX + 1U);
+    fake_sem_wait_hook(&cp_owner_runs);
+    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_EQUAL_UINT16(KDRV_COMPOSE_NO_PASS, f->failed);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_COUNT, f->why);
+
+    /* A flip of a frame that writes a picture of the caller's. */
+    f = cp_frame();
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
+    f->flip = true;
+    fake_sem_wait_hook(&cp_owner_runs);
+    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_FLIP, f->why);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, s_cp_runs, "none of them reached the accelerator");
+
+    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run(NULL, f, CP_WAIT));
+    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run(&s_cp_ask, NULL, CP_WAIT));
+
+    cp_done();
+}
+
+TEST_CASE("a pass the accelerator refuses stops the frame there, and the answer names it",
+          "[display_ao][compose]")
+{
+    kdrv_compose_frame_t *f;
+
+    cp_setup();
+
+    f = cp_frame();
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_BLEND);
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_COPY);
+    s_cp_fail_at = 1U;
+    s_cp_fail_rc = KODE_ERROR;
+    fake_sem_wait_hook(&cp_owner_runs);
+    TEST_ASSERT_EQUAL(KODE_ERROR, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(2U, s_cp_runs, "the pass after it never runs");
+    TEST_ASSERT_EQUAL_UINT16(1U, f->done);
+    TEST_ASSERT_EQUAL_UINT16(1U, f->failed);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_REFUSED, f->why);
+
+    /* No accelerator for this kind of pass: its answer reaches the asker. */
+    s_cp_runs    = 0U;
+    s_cp_fail_at = 0U;
+    s_cp_fail_rc = KODE_NO_RESOURCES;
+    fake_sem_wait_hook(&cp_owner_runs);
+    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_EQUAL_UINT16(0U, f->failed);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_REFUSED, f->why);
 
     cp_done();
 }
 
 TEST_CASE("the frame on the glass is a source only its owner can name", "[display_ao][compose]")
 {
-    static uint8_t            front[64];
-    kdrv_compose_pic_t const  dst   = { s_cp_dst, CP_BYTES, (uint16_t)CP_W, (uint16_t)CP_H };
-    kdrv_compose_pic_t const  glass = { front, (uint32_t)KDRV_DISPLAY_FB_BYTES,
-                                        (uint16_t)KBSP_LCD_H_RES, (uint16_t)KBSP_LCD_V_RES };
-    kdrv_compose_rect_t const from  = { 0U, 0U, 16U, 8U };
-    display_compose_t         job;
+    static uint8_t        front[64] __attribute__((aligned(KDRV_COMPOSE_ALIGN)));
+    kdrv_compose_frame_t *f;
+    kdrv_compose_pass_t  *p;
 
     cp_setup();
 
-    job         = cp_job(DISPLAY_COMPOSE_SCALE);
-    job.glass   = true;
-    job.src.px  = NULL;
-    job.w       = from.w;
-    job.h       = from.h;
-    job.scale_x = 16U;
-    job.scale_y = 16U;
-    /* Turned on its way, for a glass that is: the turn reaches the pass. */
-    job.turns   = 3U;
+    /* Read once to check the frame, and again for the step that runs it. */
+    f = cp_frame();
+    p = cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_COPY);
+    p->src.px = NULL;
+    p->flags  = (uint8_t)KDRV_COMPOSE_GLASS;
+    p->turns  = 3U;
+    p->from.w = 8U;
+    p->from.h = 8U;
+    TEST_ASSERT_TRUE(kdrv_compose_pass_whole(p));
     kdrv_display_front_buffer_ExpectAndReturn(front);
-    kdrv_compose_scale_ExpectAndReturn(&dst, 0U, 0U, &glass, &from, 16U, 16U, 3U, KODE_OK);
+    kdrv_display_front_buffer_ExpectAndReturn(front);
     fake_sem_wait_hook(&cp_owner_runs);
-    TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
+    TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_EQUAL_PTR(front, s_cp_glass_px);
 
     /* A panel with one framebuffer, or a link that is down: nothing to read. */
+    s_cp_runs = 0U;
     kdrv_display_front_buffer_ExpectAndReturn(NULL);
     fake_sem_wait_hook(&cp_owner_runs);
-    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
+    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_GLASS, f->why);
+    TEST_ASSERT_EQUAL_UINT16(0U, f->failed);
 
     /* The glass is read, never blended from or filled. */
-    job.op = DISPLAY_COMPOSE_BLEND;
+    p->kind  = (uint8_t)KDRV_COMPOSE_PASS_BLEND;
+    p->turns = 0U;
     kdrv_display_front_buffer_ExpectAndReturn(front);
     fake_sem_wait_hook(&cp_owner_runs);
-    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
+    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, s_cp_runs, "neither reached the accelerator");
 
     cp_done();
 }
 
-TEST_CASE("a pass nobody can run is refused, not waited out", "[display_ao][compose]")
+/** @brief AO_Display's steps of a long frame, watched one by one while the asker sleeps. */
+static void cp_owner_runs_in_steps(void)
 {
-    display_compose_t job;
+    TEST_ASSERT_EQUAL_UINT(1U, qf_support_pump(AO_Display, 1U));
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(2U, s_cp_runs, "a step stops once its time is spent");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, fake_sem_signals(), "and answers nothing yet");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, (unsigned)uxQueueMessagesWaiting(AO_Display->eQueue),
+                                   "it asks itself for the next");
+
+    /* Something else arrives meanwhile: it is served between two steps. */
+    display_state_request();
+    TEST_ASSERT_EQUAL_UINT(1U, qf_support_pump(AO_Display, 1U));
+    TEST_ASSERT_EQUAL_UINT(4U, s_cp_runs);
+    TEST_ASSERT_EQUAL_UINT(1U, qf_support_pump(AO_Display, 1U));
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(4U, s_cp_runs, "the state asked for is served in turn");
+    TEST_ASSERT_EQUAL_UINT(1U, qf_support_pump(AO_Display, 1U));
+    TEST_ASSERT_EQUAL_UINT(6U, s_cp_runs);
+    TEST_ASSERT_EQUAL_UINT(1U, fake_sem_signals());
+}
+
+TEST_CASE("a long frame runs in steps of about a pass over the glass, and others are served between",
+          "[display_ao][compose]")
+{
+    kdrv_compose_frame_t *f;
 
     cp_setup();
+    ao_spy_drain();
 
-    /* No accelerator for this kind of pass: its answer reaches the asker. */
-    job = cp_job(DISPLAY_COMPOSE_FILL);
-    kdrv_compose_fill_ExpectAnyArgsAndReturn(KODE_NO_RESOURCES);
-    fake_sem_wait_hook(&cp_owner_runs);
-    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
-
-    /* A pass that is none of the three. */
-    job = cp_job(0x7FU);
-    fake_sem_wait_hook(&cp_owner_runs);
-    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
-
-    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run(NULL, &job, CP_WAIT, NULL));
-    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run(&s_cp_ask, NULL, CP_WAIT, NULL));
+    f = cp_frame();
+    for ( unsigned i = 0U; 6U > i; i++ )
+    {
+        (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
+    }
+    /* Two passes spend a step's time. */
+    s_cp_pass_us = (CP_STEP_US / 2U) + 1U;
+    fake_sem_wait_hook(&cp_owner_runs_in_steps);
+    TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_EQUAL_UINT16(6U, f->done);
+    TEST_ASSERT_EQUAL_UINT32(6U * s_cp_pass_us, f->us);
+    ao_spy_drain();
 
     cp_done();
 }
 
-/* The owner did not answer in time: the asker goes on, and the request it
- * left behind must not run later into pictures it may have freed. No
- * expectation is the assertion: CMock fails a pass nobody asked for. */
-TEST_CASE("a compose pass its asker stopped waiting for is never run", "[display_ao][compose]")
+/** @brief A request of a frame, posted as display_compose_run() posts it, with its own asker. */
+static void cp_post(DisplayComposeReqEvt *q, kdrv_compose_frame_t *f, display_ask_t *ask)
 {
-    display_compose_t job;
+    (void)memset(q, 0, sizeof(*q));
+    q->super = (QEvt)QEVT_INITIALIZER(DISPLAY_COMPOSE_REQ_SIG);
+    q->frame = f;
+    q->ask   = ask;
+    q->gen   = 1U;
+    ask->done = khal_sem_create();
+    ask->gen  = 1U;
+    ask->rc   = UINT32_MAX;
+    ask->ack  = 0U;
+}
+
+TEST_CASE("frames asked while one runs wait their turn, and one too many is refused",
+          "[display_ao][compose]")
+{
+    enum { CP_ASKERS = 6 };
+    static kdrv_compose_frame_t frames[CP_ASKERS];
+    static display_ask_t        asks[CP_ASKERS];
+    static DisplayComposeReqEvt reqs[CP_ASKERS];
 
     cp_setup();
 
-    job = cp_job(DISPLAY_COMPOSE_FILL);
-    TEST_ASSERT_EQUAL(KODE_TIMEOUT, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
+    /* The first frame spends a step's time at once and goes on. */
+    for ( unsigned i = 0U; CP_ASKERS > i; i++ )
+    {
+        kdrv_compose_frame_t * const f = cp_frame();
+
+        (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
+        if ( 0U == i )
+        {
+            (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
+        }
+        frames[i] = *f;
+        cp_post(&reqs[i], &frames[i], &asks[i]);
+    }
+    s_cp_pass_us = CP_STEP_US;
+    QASM_DISPATCH(AO_Display, &reqs[0].super, 0U);
+    TEST_ASSERT_EQUAL_UINT(1U, s_cp_runs);
+
+    /* Four wait; the fifth finds no room and is answered at once. */
+    for ( unsigned i = 1U; CP_ASKERS > i; i++ )
+    {
+        QASM_DISPATCH(AO_Display, &reqs[i].super, 0U);
+    }
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_NO_RESOURCES, asks[5].rc);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_BUSY, frames[5].why);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(UINT32_MAX, asks[1].rc, "the others are not answered yet");
+
+    /* Each step ends one frame and begins the next. */
+    (void)qf_support_pump(AO_Display, 16U);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(6U, s_cp_runs, "every frame that waited ran, once");
+    for ( unsigned i = 0U; (CP_ASKERS - 1U) > i; i++ )
+    {
+        TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK, asks[i].rc);
+        TEST_ASSERT_EQUAL_UINT16(frames[i].count, frames[i].done);
+    }
+    TEST_ASSERT_TRUE(fake_klog_saw("4 wait already"));
+
+    cp_done();
+}
+
+static const void *s_cp_flushed;      /**< What the flip handed the panel. */
+static bool        s_cp_flush_whole;  /**< It was the whole glass, and the last flush. */
+
+/** @brief The panel: says what it was handed. */
+static kode_status_t cp_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2, const void *pixels,
+                              bool last, int calls)
+{
+    (void)calls;
+    s_cp_flushed     = pixels;
+    s_cp_flush_whole = (0 == x1) && (0 == y1) && ((int32_t)KBSP_LCD_H_RES == x2)
+                       && ((int32_t)KBSP_LCD_V_RES == y2) && last;
+    return KODE_OK;
+}
+
+TEST_CASE("a frame into the back framebuffer ends with the panel's flip, and the answer says it is owed",
+          "[display_ao][compose]")
+{
+    kdrv_compose_frame_t *f;
+
+    cp_setup();
+
+    f = cp_frame();
+    f->to = (uint8_t)KDRV_COMPOSE_TO_BACK;
+    (void)memset(&f->dst, 0, sizeof(f->dst));
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_COPY);
+    f->flip = true;
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
+    fake_sem_wait_hook(&cp_owner_runs);
+    TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_EQUAL_PTR_MESSAGE(s_cp_back, s_cp_dst_px[1], "the passes write the back framebuffer");
+    TEST_ASSERT_TRUE_MESSAGE(f->owed, "the flip's completion is the asker's to wait for");
+
+    /* The flip is AO_Display's own flush, served as a renderer's. */
+    TEST_ASSERT_EQUAL_UINT(1U, (unsigned)uxQueueMessagesWaiting(AO_Display->eQueue));
+    kdrv_display_flush_StubWithCallback(&cp_flush);
+    TEST_ASSERT_EQUAL_UINT(1U, qf_support_pump(AO_Display, 1U));
+    TEST_ASSERT_EQUAL_PTR(s_cp_back, s_cp_flushed);
+    TEST_ASSERT_TRUE_MESSAGE(s_cp_flush_whole, "the whole glass, as the frame's last flush");
+
+    /* No back framebuffer: refused before any pass, nothing owed. */
+    s_cp_runs = 0U;
+    kdrv_display_back_buffer_ExpectAndReturn(NULL);
+    fake_sem_wait_hook(&cp_owner_runs);
+    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_DST, f->why);
+    TEST_ASSERT_FALSE(f->owed);
+    TEST_ASSERT_EQUAL_UINT(0U, s_cp_runs);
+
+    /* A pass that fails: no flip, nothing owed. */
+    s_cp_fail_at = 0U;
+    s_cp_fail_rc = KODE_ERROR;
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
+    fake_sem_wait_hook(&cp_owner_runs);
+    TEST_ASSERT_EQUAL(KODE_ERROR, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_FALSE(f->owed);
+
+    cp_done();
+}
+
+/* The owner did not answer in time: the asker goes on, and the frame it left
+ * behind must never be read later: it may have been freed. */
+TEST_CASE("a compose frame its asker stopped waiting for is never run", "[display_ao][compose]")
+{
+    kdrv_compose_frame_t *f;
+
+    cp_setup();
+
+    f = cp_frame();
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
+    TEST_ASSERT_EQUAL(KODE_TIMEOUT, display_compose_run(&s_cp_ask, f, CP_WAIT));
     TEST_ASSERT_TRUE(fake_klog_saw("did not answer within"));
 
+    /* The asker reuses its block at once: whatever is in it is not read. */
+    f->count = (uint16_t)(KDRV_COMPOSE_FRAME_MAX + 7U);
     TEST_ASSERT_EQUAL_UINT(1U, qf_support_pump(AO_Display, 1U));
     TEST_ASSERT_TRUE(fake_klog_saw("stopped waiting"));
     TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, fake_sem_signals(), "nobody is woken for a stale tag");
+    TEST_ASSERT_EQUAL_UINT16_MESSAGE(KDRV_COMPOSE_NO_PASS, f->failed, "nothing is written into it");
+    TEST_ASSERT_EQUAL_UINT(0U, s_cp_runs);
 
     /* The next request is answered as if nothing had happened. */
-    kdrv_compose_fill_ExpectAnyArgsAndReturn(KODE_OK);
+    f->count = 1U;
     fake_sem_wait_hook(&cp_owner_runs);
-    TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
+    TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, f, CP_WAIT));
 
     /* An abandoned request still in the queue when the next one joins it:
      * AO_Display drops the first unread and runs the second, once. */
-    TEST_ASSERT_EQUAL(KODE_TIMEOUT, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
-    kdrv_compose_fill_ExpectAnyArgsAndReturn(KODE_OK);
+    TEST_ASSERT_EQUAL(KODE_TIMEOUT, display_compose_run(&s_cp_ask, f, CP_WAIT));
     fake_sem_wait_hook(&cp_owner_runs_two);
-    TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
-    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, (unsigned)uxQueueMessagesWaiting(AO_Display->eQueue),
-                                   "both were taken from the queue");
+    TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_EQUAL_UINT(2U, s_cp_runs);
 
     cp_done();
 }
 
 /* A glass that sleeps has its link down, and its framebuffers may be gone.
- * The renderer was parked before that and has nothing to compose for; a pass
- * asked all the same is refused at once, with its reason, and never reaches
- * the accelerator. No expectation is the assertion: CMock fails a pass nobody
- * asked for. */
-TEST_CASE("a compose pass asked with the glass asleep is refused, and served again once it wakes",
+ * The renderer was parked before that and has nothing to compose for; a
+ * frame asked all the same is refused at once, with its reason, and never
+ * reaches the accelerator. */
+TEST_CASE("a compose frame asked with the glass asleep is refused, and served again once it wakes",
           "[display_ao][compose][sleep]")
 {
-    display_compose_t job;
+    kdrv_compose_frame_t *f;
+    kdrv_compose_pass_t  *p;
 
     Mockkdrv_display_Init();
     Mockkdrv_compose_Init();
@@ -3192,38 +3486,43 @@ TEST_CASE("a compose pass asked with the glass asleep is refused, and served aga
     qf_support_margin_queue(AO_Display);
     fake_sem_reset();
     (void)memset(&s_cp_ask, 0, sizeof(s_cp_ask));
+    s_cp_runs    = 0U;
+    s_cp_fail_at = CP_NEVER;
+    s_cp_pass_us = 100U;
+    kdrv_compose_pass_run_StubWithCallback(&cp_pass);
 
     sleep_asked(true);
     ao_spy_drain();
     TEST_ASSERT_TRUE_MESSAGE(display_asleep(), "the glass sleeps for the app");
     fake_klog_reset();
 
-    job = cp_job(DISPLAY_COMPOSE_FILL);
+    f = cp_frame();
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
     fake_sem_wait_hook(&cp_owner_runs);
-    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
+    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run(&s_cp_ask, f, CP_WAIT));
     TEST_ASSERT_TRUE_MESSAGE(fake_klog_saw("the glass is asleep"), "the refusal says why");
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_ASLEEP, f->why);
 
     /* The frame on the glass is not read either: nobody is asked for it. */
-    job         = cp_job(DISPLAY_COMPOSE_SCALE);
-    job.glass   = true;
-    job.scale_x = 16U;
-    job.scale_y = 16U;
+    p = cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_COPY);
+    p->flags = (uint8_t)KDRV_COMPOSE_GLASS;
     fake_sem_wait_hook(&cp_owner_runs);
-    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
+    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_EQUAL_UINT(0U, s_cp_runs);
 
     sleep_asked(false);
     ao_spy_drain();
     TEST_ASSERT_FALSE(display_asleep());
-    job = cp_job(DISPLAY_COMPOSE_FILL);
-    kdrv_compose_fill_ExpectAnyArgsAndReturn(KODE_OK);
+    f = cp_frame();
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
     fake_sem_wait_hook(&cp_owner_runs);
-    TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
+    TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, f, CP_WAIT));
 
     cp_done();
 }
 
-/* ---- A deadline that falls inside a pass -------------------------------------
- * The asker's time can run out while AO_Display is already inside the pass:
+/* ---- A deadline that falls inside a frame ------------------------------------
+ * The asker's time can run out while AO_Display is already inside the frame:
  * the accelerator is then writing the destination by DMA. Giving up there
  * would let the asker free pictures a pass still writes. So the request is
  * claimed: once AO_Display has taken it, the asker can no longer abandon it
@@ -3237,7 +3536,7 @@ static void cp_answer_arrives(void)
     khal_sem_signal(s_cp_ask.done);
 }
 
-/** @brief AO_Display runs the pass, but its signal has not reached the asker
+/** @brief AO_Display runs the frame, but its signal has not reached the asker
  *         when the first wait runs out; it comes during the second. */
 static void cp_owner_runs_late(void)
 {
@@ -3246,49 +3545,49 @@ static void cp_owner_runs_late(void)
     fake_sem_wait_hook(&cp_answer_arrives);
 }
 
-/** @brief AO_Display takes the pass and its answer never reaches the asker. */
+/** @brief AO_Display takes the frame and its answer never reaches the asker. */
 static void cp_owner_runs_never_heard(void)
 {
     (void)qf_support_pump(AO_Display, 1U);
     fake_sem_reset();
 }
 
-TEST_CASE("a deadline that falls inside a pass waits for the pass, and answers what it did",
+TEST_CASE("a deadline that falls inside a frame waits for the frame, and answers what it did",
           "[display_ao][compose]")
 {
-    display_compose_t job;
+    kdrv_compose_frame_t *f;
 
     cp_setup();
 
-    job = cp_job(DISPLAY_COMPOSE_FILL);
-    kdrv_compose_fill_ExpectAnyArgsAndReturn(KODE_OK);
+    f = cp_frame();
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
     fake_sem_wait_hook(&cp_owner_runs_late);
-    TEST_ASSERT_EQUAL_MESSAGE(KODE_OK, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL),
-                              "the pass ran: its answer, not a timeout");
+    TEST_ASSERT_EQUAL_MESSAGE(KODE_OK, display_compose_run(&s_cp_ask, f, CP_WAIT),
+                              "the frame ran: its answer, not a timeout");
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(CP_PASS_MAX, fake_sem_last_wait_ms(),
-                                     "the second wait is the pass's own bound");
+                                     "the second wait is the frame's own bound");
 
     /* The accelerator never finishes: said as a fault of the device, so
-     * nobody takes it for a pass that was never started. */
-    kdrv_compose_fill_ExpectAnyArgsAndReturn(KODE_OK);
+     * nobody takes it for a frame that was never started. */
     fake_sem_wait_hook(&cp_owner_runs_never_heard);
-    TEST_ASSERT_EQUAL(KODE_IO_ERROR, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
+    TEST_ASSERT_EQUAL(KODE_IO_ERROR, display_compose_run(&s_cp_ask, f, CP_WAIT));
     TEST_ASSERT_TRUE(fake_klog_saw("may still be writing"));
 
-    /* The stuck pass ends at last, long after its asker left, and its signal
+    /* The stuck frame ends at last, long after its asker left, and its signal
      * is still owed when the next request waits. That wait wakes on it at
      * once, finds an answer that is not its own, and goes on waiting: what it
-     * returns is its own pass's word (an error here), not the old pass's. */
+     * returns is its own frame's word (an error here), not the old one's. */
     khal_sem_signal(s_cp_ask.done);
-    kdrv_compose_fill_ExpectAnyArgsAndReturn(KODE_ERROR);
+    s_cp_fail_at = s_cp_runs;
+    s_cp_fail_rc = KODE_ERROR;
     fake_sem_wait_hook(&cp_owner_runs_next_wait);
-    TEST_ASSERT_EQUAL_MESSAGE(KODE_ERROR, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL),
+    TEST_ASSERT_EQUAL_MESSAGE(KODE_ERROR, display_compose_run(&s_cp_ask, f, CP_WAIT),
                               "a late signal is not this request's answer");
 
     /* And the request after it is served as ever. */
-    kdrv_compose_fill_ExpectAnyArgsAndReturn(KODE_OK);
+    s_cp_fail_at = CP_NEVER;
     fake_sem_wait_hook(&cp_owner_runs);
-    TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
+    TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, f, CP_WAIT));
 
     cp_done();
 }
@@ -3299,8 +3598,8 @@ TEST_CASE("a deadline that falls inside a pass waits for the pass, and answers w
 TEST_CASE("a compose request leaves AO_Display's queue its margin, and is refused when it cannot",
           "[display_ao][compose]")
 {
-    display_compose_t job;
-    const QEvt       *left = NULL;
+    kdrv_compose_frame_t *f;
+    const QEvt           *left = NULL;
 
     cp_setup();
     while ( uxQueueSpacesAvailable(AO_Display->eQueue) > (UBaseType_t)KQP_DISPLAY_CMD_MARGIN )
@@ -3308,8 +3607,10 @@ TEST_CASE("a compose request leaves AO_Display's queue its margin, and is refuse
         display_state_request();
     }
 
-    job = cp_job(DISPLAY_COMPOSE_FILL);
-    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, display_compose_run(&s_cp_ask, &job, CP_WAIT, NULL));
+    f = cp_frame();
+    (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
+    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_BUSY, f->why);
     TEST_ASSERT_EQUAL_UINT_MESSAGE((unsigned)KQP_DISPLAY_CMD_MARGIN,
                                    (unsigned)uxQueueSpacesAvailable(AO_Display->eQueue),
                                    "nothing was queued");
@@ -3702,7 +4003,7 @@ TEST_CASE("a round of the board during the supply's way back takes it away again
 /* ---- JPEG: the codec behind its owner ----------------------------------------
  * A task that has a picture or a JPEG of its own asks AO_Display, which runs
  * the codec in its own step, into the asker's memory. The waiting, the giving
- * up and the tags are the compose passes': here, what is asked of the codec
+ * up and the tags are the compose frames': here, what is asked of the codec
  * and what comes back. */
 
 #define JP_W      35U   /* not a whole number of squares: the rows are cropped */

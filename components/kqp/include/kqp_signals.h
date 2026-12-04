@@ -2017,10 +2017,14 @@ enum KodeSignals {
                                  *   through the JPEG codec
                                  *   (DisplayJpegReqEvt), display_jpeg_encode(),
                                  *   display_jpeg_decode().                   */
-    DISPLAY_COMPOSE_REQ_SIG,    /**< AO_Display: run one pass of the pixel
-                                 *   accelerator on the requester's pictures
+    DISPLAY_COMPOSE_REQ_SIG,    /**< AO_Display: run a frame of the pixel
+                                 *   accelerator's passes on the requester's
+                                 *   pictures and answer once
                                  *   (DisplayComposeReqEvt),
                                  *   display_compose_run().                   */
+    DISPLAY_COMPOSE_MORE_SIG,   /**< AO_Display private, self-posted: run the
+                                 *   next passes of the frame it has begun.
+                                 *   No payload.                              */
 
     NET_SHOT_REQ_SIG,           /**< AO_Net (direct post, from
                                  *   net_shot_request()): upload the glass to
@@ -6219,7 +6223,7 @@ typedef struct {
 
 /**
  * @brief An asker's own state for a blocking request of AO_Display: a compose
- *        pass or a picture through the JPEG codec. One per asking thread.
+ *        frame or a picture through the JPEG codec. One per asking thread.
  *
  * Static storage, zeroed, for the life of the image: AO_Display may still
  * read and write it for a request the asker stopped waiting for, and the
@@ -6235,7 +6239,7 @@ typedef struct {
     uint32_t   gen;   /**< The tag of the request waited on now.                    */
     uint32_t   ack;   /**< The tag AO_Display answered last.                        */
     uint32_t   rc;    /**< The answer's kode_status_t.                              */
-    uint32_t   out;   /**< What the answer carries: a pass's microseconds, a
+    uint32_t   out;   /**< What the answer carries: a frame's microseconds, a
                        *   JPEG's bytes.                                            */
 } display_ask_t;
 
@@ -6277,52 +6281,26 @@ typedef struct {
 } DisplayJpegReqEvt;
 #endif
 
-#define DISPLAY_COMPOSE_FILL   0U  /**< Paint a block of @c dst one colour.          */
-#define DISPLAY_COMPOSE_SCALE  1U  /**< Copy a block of @c src into @c dst, scaled.  */
-#define DISPLAY_COMPOSE_BLEND  2U  /**< Lay a block of @c src over @c dst.           */
-
-/** @brief A picture a compose pass reads or writes: RGB565, @c w * 2 bytes a row. */
-typedef struct {
-    uint8_t *px;     /**< The pixels: the requester's, held until the answer. */
-    uint32_t bytes;  /**< The allocation's size.                              */
-    uint16_t w;      /**< Width in pixels.                                    */
-    uint16_t h;      /**< Height in pixels.                                   */
-} display_pic_t;
-
-/** @brief What display_compose_run() runs: one pass, as kdrv_compose.h takes it. */
-typedef struct {
-    uint8_t       op;       /**< DISPLAY_COMPOSE_*.                              */
-    bool          glass;    /**< The source is the frame on the glass, not
-                             *   @c src: a scale only.                           */
-    display_pic_t dst;      /**< The picture written.                            */
-    display_pic_t src;      /**< The picture read; unused by a fill.             */
-    uint16_t      dst_x;    /**< Column of @c dst the block lands on.            */
-    uint16_t      dst_y;    /**< Row of @c dst the block lands on.               */
-    uint16_t      x;        /**< The block's first column: of @c src, or of
-                             *   @c dst for a fill.                              */
-    uint16_t      y;        /**< The block's first row, likewise.                */
-    uint16_t      w;        /**< The block's columns.                            */
-    uint16_t      h;        /**< The block's rows.                               */
-    uint16_t      scale_x;  /**< A scale's horizontal factor, in sixteenths.     */
-    uint16_t      scale_y;  /**< Its vertical factor.                            */
-    uint32_t      colour;   /**< A fill's colour, 0xAARRGGBB; the alpha is not
-                             *   used.                                           */
-    uint8_t       opa;      /**< A blend's opacity, 0..255.                      */
-    uint8_t       turns;    /**< A scale's quarter turns counter-clockwise, 0..3. */
-} display_compose_t;
-
 #if defined(CONFIG_KODE_COMPOSE)
+/* The frame's layout is kdrv_compose_frame.h's: the event names it and carries it. */
+struct kdrv_compose_frame;
+
 /**
- * @brief Run one pass of the pixel accelerator (DISPLAY_COMPOSE_REQ_SIG).
+ * @brief Run a frame of the pixel accelerator's passes (DISPLAY_COMPOSE_REQ_SIG).
  *
- * The blocking request of a renderer inside its own pass, or of a worker:
- * AO_Display owns the accelerator and runs the pass in its step.
+ * The blocking request of a renderer, or of a worker: AO_Display owns the
+ * accelerator. The frame is a PSRAM block of the requester's; it is
+ * AO_Display's from the moment it takes the request to its answer, which it
+ * writes into the frame, and the requester's again after.
  */
 typedef struct {
-    QEvt              super;
-    display_compose_t job;  /**< The pass.                                   */
-    display_ask_t    *ask;  /**< The requester: where the answer lands.      */
-    uint32_t          gen;  /**< The requester's tag for this request.       */
+    QEvt                       super;
+    struct kdrv_compose_frame *frame;  /**< The passes, their destination,
+                                        *   and the answer.               */
+    display_ask_t             *ask;    /**< The requester: where the answer
+                                        *   lands.                        */
+    uint32_t                   gen;    /**< The requester's tag for this
+                                        *   request.                      */
 } DisplayComposeReqEvt;
 #endif
 

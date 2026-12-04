@@ -13,6 +13,7 @@
 #include "kqp.h"
 #include "khal_sync.h"
 #include "kode_log.h"
+#include "kdrv_compose_frame.h"  /* display_compose_run()'s frame */
 #include "kdrv_slot.h"
 #include "kdrv_qmc5883p.h"
 #include "kdrv_radio.h"
@@ -1512,9 +1513,9 @@ kode_status_t ir_last_ask(QActive *who);
  * from the DMA ISR (cache disabled, so no callback) because LVGL waits inside its
  * render call (kdrv_display_flush_wait()); and kdrv_display's shutdown handler
  * resets the panel inside esp_restart(), in the restarting task. The first
- * covers a compose pass too (display_compose_run()): the renderer hands the
- * pass over by event and waits for it on a semaphore, inside its own render
- * work, bounded, and AO_Display never waits for the renderer.
+ * covers a compose frame too (display_compose_run()): the renderer hands the
+ * frame over by event and waits for its answer on a semaphore, inside its own
+ * render work, bounded, and AO_Display never waits for the renderer.
  */
 extern QActive * const AO_Display;  /**< The panel owner AO. */
 void Display_ctor(void);            /**< Construct it; kaos_display_start() calls it. */
@@ -1773,36 +1774,48 @@ kode_status_t display_jpeg_decode(display_ask_t *ask, const uint8_t *jpeg, uint3
                                   uint32_t cap, uint32_t timeout_ms, uint16_t *w, uint16_t *h);
 
 /**
- * @brief Run one pass of the pixel accelerator on the caller's pictures, and wait for it.
+ * @brief Run a frame of the pixel accelerator's passes, and wait for its one answer.
  *
- * AO_Display owns the accelerator and runs the pass in its step. A blocking
- * request, asked by the renderer's AO inside its own pass (kscreen), by
- * AO_Autotest's bench row or by a worker task; the call holds that AO's step
- * for up to @p timeout_ms plus two seconds.
- * Built with CONFIG_KODE_COMPOSE; without it every pass is refused, logged.
- * The pictures stay the caller's and must outlive the call. A request is
- * either given up before AO_Display takes it (KODE_TIMEOUT: no pass runs for
- * it, then or later) or waited for until its pass is over, two seconds more
- * at most. Only KODE_IO_ERROR leaves a pass that may still be writing its
- * destination: the pictures of that request are not freed.
+ * AO_Display owns the accelerator. It checks every pass before any runs, then
+ * runs them in order into the frame's destination, a picture of the caller's
+ * or the panel's back framebuffer, in steps of about one pass over the glass,
+ * and with @c flip hands the back framebuffer to the panel once every pass
+ * ran. A blocking request, asked by the renderer's AO inside its own pass
+ * (kscreen), by AO_Autotest's bench row or by a worker task; the call holds
+ * that AO's step for up to @p timeout_ms plus two seconds.
+ * Built with CONFIG_KODE_COMPOSE; without it every frame is refused, logged.
+ *
+ * The frame is a PSRAM block of the caller's, lent with the request: it and
+ * the pictures it names must outlive the call. A request is either given up
+ * before AO_Display takes it (KODE_TIMEOUT: nothing of it is read, then or
+ * later) or waited for until its last pass is over, two seconds more at most.
+ * Only KODE_IO_ERROR leaves a frame that may still be read and a pass that
+ * may still be writing its destination: that frame and its pictures are not
+ * freed or reused.
+ *
+ * The answer is written into the frame: @c done, the passes that ran;
+ * @c failed, the pass refused or stopped, KDRV_COMPOSE_NO_PASS for the frame
+ * itself; @c why; @c owed, a flip whose completion kdrv_display_flush_wait()
+ * is to take before the back framebuffer is drawn again; @c us, the
+ * microseconds inside the passes.
  *
  * @param ask        The caller's state, in static storage; never shared
  *                   between threads.
- * @param job        The pass; copied into the request.
- * @param timeout_ms How long to wait for the answer.
- * @param us         Receives the microseconds the pass took; may be NULL.
- * @return KODE_OK; KODE_DENIED for a NULL argument, a malformed or oversized
- *         picture, a block that does not fit, a glass that is asleep
+ * @param frame      The frame.
+ * @param timeout_ms How long to wait for AO_Display to take it.
+ * @return KODE_OK; KODE_DENIED for a NULL argument, a frame or a pass
+ *         kdrv_compose_frame_check() refuses, a glass that is asleep
  *         (display_asleep()) or a build without CONFIG_KODE_COMPOSE;
- *         KODE_NO_RESOURCES with no accelerator, no
- *         event to carry the request, no room in AO_Display's queue or no
- *         frame on the glass to read;
+ *         KODE_NO_RESOURCES with no event to carry the request, no room in
+ *         AO_Display's queue, or as many frames waiting as may wait (all
+ *         three KDRV_COMPOSE_WHY_BUSY), no back framebuffer, no frame on
+ *         the glass to read, no accelerator or no event to carry the flip;
  *         KODE_TIMEOUT when AO_Display did not take the request in time;
- *         KODE_ERROR when the accelerator refused the pass; KODE_IO_ERROR
- *         when a pass it started never ended.
+ *         KODE_ERROR when the accelerator refused a pass; KODE_IO_ERROR when a
+ *         frame it took never ended.
  */
-kode_status_t display_compose_run(display_ask_t *ask, display_compose_t const *job,
-                                  uint32_t timeout_ms, uint32_t *us);
+kode_status_t display_compose_run(display_ask_t *ask, kdrv_compose_frame_t *frame,
+                                  uint32_t timeout_ms);
 
 /* ---- Mirror: the panel, live -------------------------------------------
  * A live stream of small JPEG frames from the panel's framebuffer, paced by a

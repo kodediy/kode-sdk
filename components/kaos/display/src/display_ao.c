@@ -508,6 +508,9 @@ void Display_ctor(void)
 {
     QActive_ctor(&l_display.super, Q_STATE_CAST(&Display_initial));
     QEQueue_init(&l_display.deferq, l_display.defer_sto, Q_DIM(l_display.defer_sto));
+#if defined(CONFIG_KODE_COMPOSE)
+    display_compose_init();
+#endif
     l_display.supply_step = 0U;
     l_display.retries = 0U;
     l_display.cycle = 0U;
@@ -1994,9 +1997,14 @@ static QState Display_powering(Display * const me, QEvt const * const e)
         }
 #if defined(CONFIG_KODE_COMPOSE)
         case DISPLAY_COMPOSE_REQ_SIG: {
-            /* The accelerator does not wait for the panel: answered now, and
-             * a pass that reads the glass is told there is no frame yet. */
-            display_compose_answer(Q_EVT_CAST(DisplayComposeReqEvt));
+            /* The accelerator does not wait for the panel: served now, and
+             * a frame that writes or reads the glass is told there is none. */
+            display_compose_request(Q_EVT_CAST(DisplayComposeReqEvt));
+            status = Q_HANDLED();
+            break;
+        }
+        case DISPLAY_COMPOSE_MORE_SIG: {
+            display_compose_more();
             status = Q_HANDLED();
             break;
         }
@@ -3370,7 +3378,12 @@ static QState Display_active(Display * const me, QEvt const * const e)
 #endif
 #if defined(CONFIG_KODE_COMPOSE)
         case DISPLAY_COMPOSE_REQ_SIG: {
-            display_compose_answer(Q_EVT_CAST(DisplayComposeReqEvt));
+            display_compose_request(Q_EVT_CAST(DisplayComposeReqEvt));
+            status = Q_HANDLED();
+            break;
+        }
+        case DISPLAY_COMPOSE_MORE_SIG: {
+            display_compose_more();
             status = Q_HANDLED();
             break;
         }

@@ -123,11 +123,10 @@ set(srcs
 )
 
 # kdrv_compose/ - the pixel accelerator's passes, for the mirror and for a renderer that composes.
+# Whether a frame may run is arithmetic, in every build: a renderer builds its frames either way.
+list(APPEND srcs "compose/src/kdrv_compose_check.c")
 if(CONFIG_KODEOS_MIRROR OR CONFIG_KODE_COMPOSE)
-    list(APPEND srcs
-        "compose/src/kdrv_compose.c"
-        "compose/src/kdrv_compose_check.c"
-    )
+    list(APPEND srcs "compose/src/kdrv_compose.c")
 endif()
 
 # kdrv_jpeg/ - the JPEG codec, for the mirror and for a picture of an app's. It

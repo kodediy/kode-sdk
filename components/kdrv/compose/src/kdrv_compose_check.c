@@ -414,20 +414,23 @@ static bool cut_side(cut_side_t const *side, cut_kept_t *kept)
         if ( b > a )
         {
             int64_t const off  = (a * s) / one;
-            int64_t const land = ((b - a) * s) / one;
+            int64_t const n    = b - a;
+            int64_t const land = (n * s) / one;
+            int64_t const at   = start + off;
+            int64_t const tail = (int64_t)side->len - b;
 
             if ( land > 0 )
             {
                 if ( side->back )
                 {
-                    kept->src = (uint32_t)((int64_t)side->len - b);
+                    kept->src = (uint32_t)tail;
                 }
                 else
                 {
                     kept->src = (uint32_t)a;
                 }
-                kept->n  = (uint32_t)(b - a);
-                kept->at = (uint32_t)(start + off);
+                kept->n  = (uint32_t)n;
+                kept->at = (uint32_t)at;
                 kept->w  = (uint32_t)land;
                 ok       = true;
             }
