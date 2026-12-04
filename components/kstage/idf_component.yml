@@ -1,6 +1,5 @@
 version: "0.1.6"
 description: "Kode Dot SDK: the graphics engine's stage, with no LVGL"
-url: "https://docs.kode.diy/sdk/kstage"
 repository: "https://github.com/kodediy/kode-sdk.git"
 repository_info:
   path: "components/kstage"

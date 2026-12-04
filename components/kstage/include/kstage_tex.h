@@ -21,7 +21,7 @@ extern "C" {
 #endif
 
 #define KSTAGE_TEX_MAX       64U    /**< Textures one table holds. */
-#define KSTAGE_TEX_KEY_MAX   64U    /**< Bytes of a key, its terminator included. */
+#define KSTAGE_TEX_KEY_MAX   96U    /**< Bytes of a key, its terminator included: holds any file path the file layer takes (KODE_FILE_PATH_MAX, 91). */
 #define KSTAGE_TEX_SIDE_MAX  4096U  /**< Longest side of a texture: keeps a 16.16 coordinate in an int32_t. */
 #define KSTAGE_TEX_NONE      0U     /**< The id of no texture. */
 
@@ -46,7 +46,7 @@ typedef struct {
     uint32_t     h;                       /**< Height in pixels. */
     kstage_fmt_t fmt;                     /**< How the pixels are laid out. */
     uint32_t     refs;                    /**< References held; 0 when the slot is free. */
-    uint32_t     gen;                     /**< Times the slot was taken: an old id stops naming it. */
+    uint32_t     gen;                     /**< Times the slot was freed, modulo 2^24: an old id stops naming it until it wraps. */
 } kstage_tex_t;
 
 /** @brief The table. Several kilobytes: its owner keeps it in a PSRAM block. */

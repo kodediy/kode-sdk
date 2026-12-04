@@ -8,5 +8,3 @@ Textures. A texture table belongs to its caller (`kstage_tex.h`). It holds block
 Pixel loops. `kstage_px.h` draws into an RGB565 picture through a clip rectangle: a filled box, a filled circle and a line in one colour with an opacity, and a blit that copies an RGB565 source, blends an RGBA8888 one by its alpha or an A8 mask in one colour, scaled nearest neighbour into a box in 16.16, mirrored and turned by quarter turns. Every write is clipped to the picture. The file builds at -O2 whatever the app is built for.
 
 Depends on: kdefs, khal
-
-Docs: https://docs.kode.diy/sdk/kstage

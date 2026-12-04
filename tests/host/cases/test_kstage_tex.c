@@ -72,7 +72,10 @@ TEST_CASE("one file shown by two nodes is one texture with two references", "[ks
     TEST_ASSERT_EQUAL_UINT(1U, fake_psram_free_count());
 
     kstage_tex_unref(&s_table, id);
+    TEST_ASSERT_EQUAL_UINT(1U, fake_psram_free_count());
     kstage_tex_unref(&s_table, id);
+    TEST_ASSERT_EQUAL_UINT(2U, fake_psram_free_count());
+    TEST_ASSERT_NULL(kstage_tex_get(&s_table, id));
 }
 
 TEST_CASE("a texture's pixels are freed with its last reference, once", "[kstage_tex]")
@@ -205,4 +208,23 @@ TEST_CASE("an anonymous texture is never found, so never shared", "[kstage_tex]"
     kstage_tex_unref(&s_table, a);
     kstage_tex_unref(&s_table, b);
     TEST_ASSERT_EQUAL_UINT(2U, fake_psram_free_count());
+}
+
+/** @brief The longest path the file layer takes, kode.h's KODE_FILE_PATH_MAX, terminator included. */
+#define FILE_PATH_MAX 91U
+
+TEST_CASE("a key as long as the longest file path is held and found", "[kstage_tex]")
+{
+    char     key[FILE_PATH_MAX];
+    uint32_t id = KSTAGE_TEX_NONE;
+
+    table_fresh();
+    (void)memset(key, 'p', sizeof(key));
+    key[0]                  = '/';
+    key[FILE_PATH_MAX - 1U] = '\0';
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(&s_table, key, block(), TEX_W, TEX_H,
+                                              KSTAGE_FMT_RGBA8888, &id));
+    TEST_ASSERT_EQUAL_UINT32(id, kstage_tex_find(&s_table, key));
+    kstage_tex_unref(&s_table, id);
+    TEST_ASSERT_EQUAL_UINT(1U, fake_psram_free_count());
 }
