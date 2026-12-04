@@ -543,10 +543,10 @@ TEST_CASE("no blit writes outside the picture, at any place, scale, mirror or tu
     TEST_ASSERT_TRUE(guards_hold());
 }
 
-TEST_CASE("a circle fills the pixels whose centres are within its radius", "[kstage_px]")
+TEST_CASE("an ellipse of equal radii fills the pixels whose centres are within its radius", "[kstage_px]")
 {
     pic_fresh();
-    kstage_px_circle(&s_dst, fx(5), fx(5), fx(2), RED, (uint8_t)KSTAGE_OPAQUE);
+    kstage_px_ellipse(&s_dst, fx(5), fx(5), fx(2), fx(2), RED, (uint8_t)KSTAGE_OPAQUE);
     TEST_ASSERT_EQUAL_UINT32(12U, drawn());
     TEST_ASSERT_EQUAL_HEX16(RED_565, at(4U, 3U));
     TEST_ASSERT_EQUAL_HEX16(RED_565, at(5U, 3U));
@@ -559,22 +559,52 @@ TEST_CASE("a circle fills the pixels whose centres are within its radius", "[kst
 
     /* Cut at the corner: a quarter of it. */
     pic_fresh();
-    kstage_px_circle(&s_dst, 0, 0, fx(2), WHITE, (uint8_t)HALF);
+    kstage_px_ellipse(&s_dst, 0, 0, fx(2), fx(2), WHITE, (uint8_t)HALF);
     TEST_ASSERT_EQUAL_UINT32(3U, drawn());
     TEST_ASSERT_EQUAL_HEX16(GREY_HALF, at(1U, 0U));
 
     /* Far off, large, of no radius, and of no opacity. */
     pic_fresh();
-    kstage_px_circle(&s_dst, -fx(50), fx(4), fx(40), RED, (uint8_t)KSTAGE_OPAQUE);
-    kstage_px_circle(&s_dst, fx(4), fx(4), 0, RED, (uint8_t)KSTAGE_OPAQUE);
-    kstage_px_circle(&s_dst, fx(4), fx(4), -fx(3), RED, (uint8_t)KSTAGE_OPAQUE);
-    kstage_px_circle(&s_dst, fx(4), fx(4), fx(3), RED, 0U);
-    kstage_px_circle(NULL, fx(4), fx(4), fx(3), RED, (uint8_t)KSTAGE_OPAQUE);
+    kstage_px_ellipse(&s_dst, -fx(50), fx(4), fx(40), fx(40), RED, (uint8_t)KSTAGE_OPAQUE);
+    kstage_px_ellipse(&s_dst, fx(4), fx(4), 0, 0, RED, (uint8_t)KSTAGE_OPAQUE);
+    kstage_px_ellipse(&s_dst, fx(4), fx(4), -fx(3), -fx(3), RED, (uint8_t)KSTAGE_OPAQUE);
+    kstage_px_ellipse(&s_dst, fx(4), fx(4), fx(3), fx(3), RED, 0U);
+    kstage_px_ellipse(NULL, fx(4), fx(4), fx(3), fx(3), RED, (uint8_t)KSTAGE_OPAQUE);
     TEST_ASSERT_EQUAL_UINT32(0U, drawn());
 
     pic_fresh();
-    kstage_px_circle(&s_dst, fx(4), fx(4), fx(1000), RED, (uint8_t)KSTAGE_OPAQUE);
+    kstage_px_ellipse(&s_dst, fx(4), fx(4), fx(1000), fx(1000), RED, (uint8_t)KSTAGE_OPAQUE);
     TEST_ASSERT_EQUAL_UINT32(PIC_W * PIC_H, drawn());
+    TEST_ASSERT_TRUE(guards_hold());
+}
+
+TEST_CASE("an ellipse fills the pixels whose centres lie inside it, each radius its own", "[kstage_px]")
+{
+    /* 3 across, 1 down about (4, 4): rows 3 and 4, columns 1 to 6. */
+    pic_fresh();
+    kstage_px_ellipse(&s_dst, fx(4), fx(4), fx(3), fx(1), RED, (uint8_t)KSTAGE_OPAQUE);
+    TEST_ASSERT_EQUAL_UINT32(12U, drawn());
+    TEST_ASSERT_EQUAL_HEX16(RED_565, at(1U, 3U));
+    TEST_ASSERT_EQUAL_HEX16(RED_565, at(6U, 4U));
+    TEST_ASSERT_EQUAL_HEX16(BG, at(0U, 3U));
+    TEST_ASSERT_EQUAL_HEX16(BG, at(7U, 4U));
+    TEST_ASSERT_EQUAL_HEX16(BG, at(4U, 2U));
+    TEST_ASSERT_EQUAL_HEX16(BG, at(4U, 5U));
+
+    /* The same turned upright: columns 3 and 4, rows 1 to 6. */
+    pic_fresh();
+    kstage_px_ellipse(&s_dst, fx(4), fx(4), fx(1), fx(3), RED, (uint8_t)KSTAGE_OPAQUE);
+    TEST_ASSERT_EQUAL_UINT32(12U, drawn());
+    TEST_ASSERT_EQUAL_HEX16(RED_565, at(3U, 1U));
+    TEST_ASSERT_EQUAL_HEX16(RED_565, at(4U, 6U));
+    TEST_ASSERT_EQUAL_HEX16(BG, at(3U, 0U));
+    TEST_ASSERT_EQUAL_HEX16(BG, at(2U, 4U));
+
+    /* Either radius of 0 or less draws nothing. */
+    pic_fresh();
+    kstage_px_ellipse(&s_dst, fx(4), fx(4), fx(3), 0, RED, (uint8_t)KSTAGE_OPAQUE);
+    kstage_px_ellipse(&s_dst, fx(4), fx(4), -fx(1), fx(3), RED, (uint8_t)KSTAGE_OPAQUE);
+    TEST_ASSERT_EQUAL_UINT32(0U, drawn());
     TEST_ASSERT_TRUE(guards_hold());
 }
 

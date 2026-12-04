@@ -372,7 +372,8 @@ kode_status_t kstage_node_add(kstage_t *s, kstage_kind_t kind, uint32_t parent, 
             n->gen     = gen;
             n->made    = s->made;
             n->parent  = parent;
-            n->scale   = NODE_SCALE_ONE;
+            n->sx      = NODE_SCALE_ONE;
+            n->sy      = NODE_SCALE_ONE;
             n->rgb     = KSTAGE_RGB_WHITE;
             n->tex     = KSTAGE_TEX_NONE;
             s->made++;
@@ -582,16 +583,17 @@ kode_status_t kstage_node_set_parent(kstage_t *s, uint32_t node, uint32_t parent
     return st;
 }
 
-kode_status_t kstage_node_set_scale(kstage_t *s, uint32_t node, float scale)
+kode_status_t kstage_node_set_scale(kstage_t *s, uint32_t node, float sx, float sy)
 {
     kode_status_t        st = KODE_DENIED;
     kstage_node_t *const n  = live(s, node);
 
-    if ( (NULL != n) && kstage_is_number(scale) )
+    if ( (NULL != n) && kstage_is_number(sx) && kstage_is_number(sy) )
     {
-        if ( n->scale != scale )
+        if ( (n->sx != sx) || (n->sy != sy) )
         {
-            n->scale   = scale;
+            n->sx      = sx;
+            n->sy      = sy;
             s->changed = true;
         }
         st = KODE_OK;
@@ -872,6 +874,16 @@ uint8_t kstage_quarters(float deg)
 }
 
 /**
+ * @brief Whether a node is scaled to draw something: above 0 on both axes.
+ * @param n The node.
+ * @return false when either scale is 0 or less.
+ */
+static bool scaled(const kstage_node_t *n)
+{
+    return (0.0f < n->sx) && (0.0f < n->sy);
+}
+
+/**
  * @brief A line's ends, from a held line node.
  * @param s The stage.
  * @param n The line.
@@ -883,13 +895,24 @@ static void ends_of(const kstage_t *s, const kstage_node_t *n, kstage_ends_t *e)
     float   wy = 0.0f;
     float   vx = n->w * HALF;
     float   vy = n->h * HALF;
-    float   k  = n->scale;
     uint8_t q  = kstage_quarters(n->turn);
 
     world(s, n, &wx, &wy);
 
     float const mx = wx + vx;
     float const my = wy + vy;
+
+    /* Scaled in its own axes first, so a turn carries the stretch with it. */
+    if ( scaled(n) )
+    {
+        vx *= n->sx;
+        vy *= n->sy;
+    }
+    else
+    {
+        vx = 0.0f;
+        vy = 0.0f;
+    }
 
     if ( n->across )
     {
@@ -908,15 +931,11 @@ static void ends_of(const kstage_t *s, const kstage_node_t *n, kstage_ends_t *e)
         vy = t;
         q--;
     }
-    if ( 0.0f >= k )
-    {
-        k = 0.0f;
-    }
     /* The last end is the centre plus the half-run, the first minus it. */
-    e->x0 = mx - (vx * k);
-    e->y0 = my - (vy * k);
-    e->x1 = mx + (vx * k);
-    e->y1 = my + (vy * k);
+    e->x0 = mx - vx;
+    e->y0 = my - vy;
+    e->x1 = mx + vx;
+    e->y1 = my + vy;
 }
 
 kode_status_t kstage_node_ends(const kstage_t *s, uint32_t node, kstage_ends_t *ends)
@@ -966,23 +985,24 @@ static void box_of(const kstage_t *s, const kstage_node_t *n, kstage_box_t *box)
     {
         cx = wx + (w * HALF);
         cy = wy + (h * HALF);
-        if ( 0U != (kstage_quarters(n->turn) & 1U) )
-        {
-            float const t = w;
-
-            w = h;
-            h = t;
-        }
     }
-    if ( 0.0f < n->scale )
+    /* Scaled in its own axes, then turned: an odd quarter turn swaps the sides. */
+    if ( scaled(n) )
     {
-        w *= n->scale;
-        h *= n->scale;
+        w *= n->sx;
+        h *= n->sy;
     }
     else
     {
         w = 0.0f;
         h = 0.0f;
+    }
+    if ( 0U != (kstage_quarters(n->turn) & 1U) )
+    {
+        float const t = w;
+
+        w = h;
+        h = t;
     }
     box->x = cx - (w * HALF);
     box->y = cy - (h * HALF);

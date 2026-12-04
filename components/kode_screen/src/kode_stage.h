@@ -109,15 +109,19 @@ typedef struct kode_stages kode_stages_t;
 typedef struct kode_stage kode_stage_t;
 
 /**
- * @brief Whether the accelerator scales a node by a scale in one pass.
+ * @brief Whether the accelerator scales a node by two scales in one pass:
+ *        each axis is checked by itself.
  *
- * The node's own scale; a parent's multiplies it, and a frame still refuses
- * the product past it. A scale under one sixteenth draws nothing.
+ * A child does not follow its parent's scale, so the node's own are the
+ * ones a frame lands. 0 on either axis draws nothing and is taken; a scale
+ * under one sixteenth draws nothing. A negative scale is refused: the mirror
+ * flips a node.
  *
- * @param scale The scale.
- * @return true for 0 to KDRV_COMPOSE_SCALE_MAX sixteenths, finite.
+ * @param sx Scale across.
+ * @param sy Scale down.
+ * @return true when each is 0 to KDRV_COMPOSE_SCALE_MAX sixteenths, finite.
  */
-bool kode_stage_scale_ok(float scale);
+bool kode_stage_scale_ok(float sx, float sy);
 
 /**
  * @brief Whether the accelerator reads a texture or a canvas of a size itself.
@@ -241,8 +245,8 @@ kode_status_t kode_stage_set_layer(kode_stage_t *s, uint32_t node, int32_t layer
 /** @brief As kstage_node_set_parent(). @param s The stage. @param node The node. @param parent The parent, or KSTAGE_NODE_NONE. @return As it. */
 kode_status_t kode_stage_set_parent(kode_stage_t *s, uint32_t node, uint32_t parent);
 
-/** @brief As kstage_node_set_scale(). @param s The stage. @param node The node. @param scale 1 for its own size. @return As it. */
-kode_status_t kode_stage_set_scale(kode_stage_t *s, uint32_t node, float scale);
+/** @brief As kstage_node_set_scale(). @param s The stage. @param node The node. @param sx Across: 1 for its own width. @param sy Down: 1 for its own height. @return As it. */
+kode_status_t kode_stage_set_scale(kode_stage_t *s, uint32_t node, float sx, float sy);
 
 /** @brief As kstage_node_set_mirror(). @param s The stage. @param node The node. @param across Left for right. @param down Top for bottom. @return As it. */
 kode_status_t kode_stage_set_mirror(kode_stage_t *s, uint32_t node, bool across, bool down);

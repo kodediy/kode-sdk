@@ -2,7 +2,7 @@
 /**
  * @file kstage_px.c
  * @brief The stage's pixel loops over an RGB565 picture, every write clipped to
- *        it; the same circle and line into a mask; a picture turned by any angle.
+ *        it; the same ellipse and line into a mask; a picture turned by any angle.
  *
  * Built at -O2 on the target whatever the app is built for: these loops are
  * the stage's frame time.
@@ -678,7 +678,7 @@ void kstage_px_blit(const kstage_px_dst_t *dst, const kstage_px_src_t *src,
 
 /* ---- Circle and line ---- */
 
-/** @brief Where a circle or a line is painted: an RGB565 destination, or a mask. */
+/** @brief Where an ellipse or a line is painted: an RGB565 destination, or a mask. */
 typedef struct {
     const kstage_px_dst_t *dst;  /**< The destination; NULL for a mask. */
     uint8_t               *mask; /**< The mask's pixels, when @c dst is NULL. */
@@ -783,21 +783,29 @@ static uint64_t isqrt64(uint64_t n)
 }
 
 /**
- * @brief Paint a circle into a sink: the pixels whose centres lie within @p r.
+ * @brief Paint an ellipse into a sink: the pixels whose centres (x, y) hold
+ *        ((x - cx) / rx)^2 + ((y - cy) / ry)^2 <= 1.
+ *
+ * Each row is one span about the centre: half its width is
+ * rx * sqrt(ry^2 - dy^2) / ry, so equal radii paint a circle, the same pixels
+ * as sqrt(r^2 - dy^2). Every product stays in 64 bits: both factors are under
+ * 2^31.
+ *
  * @param k  The sink.
  * @param cx Centre's column, 16.16.
  * @param cy Centre's row, 16.16.
- * @param r  Radius, 16.16, above 0.
+ * @param rx Radius across, 16.16, above 0.
+ * @param ry Radius down, 16.16, above 0.
  */
-static void circle_into(const sink_t *k, int32_t cx, int32_t cy, int32_t r)
+static void ellipse_into(const sink_t *k, int32_t cx, int32_t cy, int32_t rx, int32_t ry)
 {
     int32_t ya = 0;
     int32_t yb = 0;
 
-    /* A closed span: a centre exactly r away is inside, so one 16.16 step more. */
-    if ( span((int64_t)cy - r, ((int64_t)r * 2) + 1, k->bd.y0, k->bd.y1, &ya, &yb) )
+    /* A closed span: a centre exactly ry away is inside, so one 16.16 step more. */
+    if ( span((int64_t)cy - ry, ((int64_t)ry * 2) + 1, k->bd.y0, k->bd.y1, &ya, &yb) )
     {
-        int64_t const r2 = (int64_t)r * r;
+        int64_t const r2 = (int64_t)ry * ry;
 
         for ( int32_t y = ya; y < yb; y++ )
         {
@@ -808,8 +816,12 @@ static void circle_into(const sink_t *k, int32_t cx, int32_t cy, int32_t r)
 
             if ( 0 <= d2 )
             {
-                int64_t const half = (int64_t)isqrt64((uint64_t)d2);
+                int64_t half = (int64_t)isqrt64((uint64_t)d2);
 
+                if ( rx != ry )
+                {
+                    half = (half * rx) / ry;
+                }
                 if ( span((int64_t)cx - half, (half * 2) + 1, k->bd.x0, k->bd.x1, &xa, &xb) )
                 {
                     sink_span(k, y, xa, xb);
@@ -819,24 +831,24 @@ static void circle_into(const sink_t *k, int32_t cx, int32_t cy, int32_t r)
     }
 }
 
-void kstage_px_circle(const kstage_px_dst_t *dst, int32_t cx, int32_t cy, int32_t r,
-                      uint32_t rgb, uint8_t opacity)
+void kstage_px_ellipse(const kstage_px_dst_t *dst, int32_t cx, int32_t cy, int32_t rx, int32_t ry,
+                       uint32_t rgb, uint8_t opacity)
 {
     sink_t k;
 
-    if ( (0 < r) && (0U != opacity) && sink_dst(&k, dst, rgb, opacity) )
+    if ( (0 < rx) && (0 < ry) && (0U != opacity) && sink_dst(&k, dst, rgb, opacity) )
     {
-        circle_into(&k, cx, cy, r);
+        ellipse_into(&k, cx, cy, rx, ry);
     }
 }
 
-void kstage_px_circle_mask(const kstage_px_pic_t *mask, int32_t cx, int32_t cy, int32_t r)
+void kstage_px_ellipse_mask(const kstage_px_pic_t *mask, int32_t cx, int32_t cy, int32_t rx, int32_t ry)
 {
     sink_t k;
 
-    if ( (0 < r) && sink_mask(&k, mask) )
+    if ( (0 < rx) && (0 < ry) && sink_mask(&k, mask) )
     {
-        circle_into(&k, cx, cy, r);
+        ellipse_into(&k, cx, cy, rx, ry);
     }
 }
 
@@ -1006,6 +1018,17 @@ static turn_t turn_of(float deg)
 }
 
 /**
+ * @brief Whether two scales stretch a picture into something.
+ * @param sx Across.
+ * @param sy Down.
+ * @return true when both are finite and above 0.
+ */
+static bool scales_ok(float sx, float sy)
+{
+    return (0 != isfinite(sx)) && (0 != isfinite(sy)) && (0.0f < sx) && (0.0f < sy);
+}
+
+/**
  * @brief A turned side in whole pixels.
  * @param v The side, above 0.
  * @param n Receives it, at least 1.
@@ -1028,18 +1051,20 @@ static bool whole_side(float v, uint32_t *n)
     return ok;
 }
 
-bool kstage_px_turned_size(uint32_t w, uint32_t h, float deg, float scale, uint32_t *bw,
+bool kstage_px_turned_size(uint32_t w, uint32_t h, float deg, float sx, float sy, uint32_t *bw,
                            uint32_t *bh)
 {
     bool ok = (NULL != bw) && (NULL != bh) && (0U != w) && (0U != h) &&
               (KSTAGE_TEX_SIDE_MAX >= w) && (KSTAGE_TEX_SIDE_MAX >= h) && (0 != isfinite(deg)) &&
-              (0 != isfinite(scale)) && (0.0f < scale);
+              scales_ok(sx, sy);
 
     if ( ok )
     {
         turn_t const t  = turn_of(deg);
-        float const  fw = (((float)w * t.ac) + ((float)h * t.as)) * scale;
-        float const  fh = (((float)w * t.as) + ((float)h * t.ac)) * scale;
+        float const  sw = (float)w * sx;
+        float const  sh = (float)h * sy;
+        float const  fw = (sw * t.ac) + (sh * t.as);
+        float const  fh = (sw * t.as) + (sh * t.ac);
         uint32_t     a  = 0U;
         uint32_t     b  = 0U;
 
@@ -1135,15 +1160,16 @@ static void turn_put(const kstage_px_pic_t *out, size_t at, const kstage_px_src_
 }
 
 void kstage_px_turn(const kstage_px_pic_t *out, const kstage_px_rect_t *land,
-                    const kstage_px_src_t *src, bool across, bool down, float deg)
+                    const kstage_px_src_t *src, bool across, bool down, float deg, float sx, float sy)
 {
-    if ( turn_ok(out, land, src, deg) )
+    if ( turn_ok(out, land, src, deg) && scales_ok(sx, sy) )
     {
         turn_t const t  = turn_of(deg);
         float const  sw = (float)src->w;
         float const  sh = (float)src->h;
-        float const  fw = (sw * t.ac) + (sh * t.as);
-        float const  fh = (sw * t.as) + (sh * t.ac);
+        /* The stretched picture's turned box, then the landing's pixels in it. */
+        float const  fw = ((sw * sx) * t.ac) + ((sh * sy) * t.as);
+        float const  fh = ((sw * sx) * t.as) + ((sh * sy) * t.ac);
         float const  kx = fw / (float)land->w;
         float const  ky = fh / (float)land->h;
 
@@ -1154,9 +1180,10 @@ void kstage_px_turn(const kstage_px_pic_t *out, const kstage_px_rect_t *land,
             for ( uint32_t i = 0U; i < out->w; i++ )
             {
                 float const qx = (((((float)i - (float)land->x) + PX_CENTRE) * kx) - (fw * PX_CENTRE));
-                /* The turn undone, then the mirror: the source point under the centre. */
-                float u   = ((qx * t.c) + (qy * t.s)) + (sw * PX_CENTRE);
-                float v   = ((qy * t.c) - (qx * t.s)) + (sh * PX_CENTRE);
+                /* The turn undone, then each axis's stretch, then the mirror:
+                 * the source point under the centre. */
+                float u   = (((qx * t.c) + (qy * t.s)) / sx) + (sw * PX_CENTRE);
+                float v   = (((qy * t.c) - (qx * t.s)) / sy) + (sh * PX_CENTRE);
                 size_t in = SIZE_MAX;
 
                 if ( across )

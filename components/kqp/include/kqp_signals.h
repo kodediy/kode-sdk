@@ -7802,7 +7802,7 @@ typedef struct {
 #define KODE_NODE_PROP_COLOR   7U /**< A frame's change only: the node is painted the change's first value (KODE_SCREEN_OP_COLOR). */
 #define KODE_NODE_PROP_VALUE   8U /**< A frame's change only: the node's value is the change's first value (KODE_SCREEN_OP_VALUE_SET). */
 #define KODE_NODE_PROP_PARENT  9U /**< A stage node's parent: the first value its handle, 0 for the stage. */
-#define KODE_NODE_PROP_SCALE   10U /**< A stage node's scale: the first value a float's bits, 1 its own size. */
+#define KODE_NODE_PROP_SCALE   10U /**< A stage node's scales, as floats' bits: the first across, the second down, 1 its own size. */
 #define KODE_NODE_PROP_MIRROR  11U /**< A stage node's mirrors: the first value 1 left for right, the second 1 top for bottom. */
 #define KODE_NODE_PROP_TURN    12U /**< A stage node's turn: the first value a float's bits, degrees clockwise. */
 #define KODE_NODE_PROP_OPACITY 13U /**< A stage node's opacity: the first value, 0 to 255. */

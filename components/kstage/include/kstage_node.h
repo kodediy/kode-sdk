@@ -20,9 +20,13 @@
  *
  * Positions and sizes are in stage pixels, as float. A node's position is
  * its top-left corner; a circle's is its centre and a line's its first end.
- * Scale and turn keep the node's centre still; a turn is kept in degrees,
- * clockwise. A box and a line's ends take the nearest quarter turn; the walk
- * (kstage_item.h) hands a sprite's or a label's angle itself as well. A child's position counts
+ * A node is scaled in its own axes, across by one scale and down by the
+ * other, then mirrored, then turned, all about its centre, which stays still:
+ * scales that differ, turned, stretch the picture before it turns, never
+ * skew it. A circle scaled by two scales is an ellipse. A turn is kept in
+ * degrees, clockwise. A box, a circle and a line's ends take the nearest
+ * quarter turn; the walk (kstage_item.h) hands a sprite's or a label's angle
+ * itself as well. A child's position counts
  * from its parent's, and it is shown only while every parent is: it follows
  * neither their scale, turn, mirror nor opacity.
  *
@@ -53,9 +57,10 @@ extern "C" {
 
 /** @brief What a node is, and so what it draws. */
 typedef enum {
-    KSTAGE_NODE_SPRITE = 0, /**< A texture, at its own size times the scale. */
+    KSTAGE_NODE_SPRITE = 0, /**< A texture, at its own size times the scales. */
     KSTAGE_NODE_RECT,       /**< A filled rectangle in one colour. */
-    KSTAGE_NODE_CIRCLE,     /**< A filled circle in one colour; its position is its centre. */
+    KSTAGE_NODE_CIRCLE,     /**< A filled circle in one colour, an ellipse when its scales differ;
+                                 its position is its centre. */
     KSTAGE_NODE_LINE,       /**< A line one pixel wide in one colour; its position is its first end. */
     KSTAGE_NODE_LABEL,      /**< An A8 mask texture drawn in the node's colour. */
     KSTAGE_NODE_CANVAS,     /**< RGB565 pixels its owner holds, read under the owner's lock. */
@@ -113,7 +118,8 @@ typedef struct {
     float           w;       /**< Width; a line's other end lies @c w across from its first. */
     float           h;       /**< Height; a line's other end lies @c h down from its first. */
     float           r;       /**< A circle's radius. */
-    float           scale;   /**< 1 is the node's own size; 0 or less draws nothing. */
+    float           sx;      /**< Scale across its own axes: 1 is its own width; 0 or less draws nothing. */
+    float           sy;      /**< Scale down its own axes: 1 is its own height; 0 or less draws nothing. */
     float           turn;    /**< Degrees clockwise; its box takes the nearest quarter turn. */
     uint32_t        rgb;     /**< 0xRRGGBB of a shape or a label. */
     uint32_t        tex;     /**< A sprite's or a label's texture, one reference held. */
@@ -202,7 +208,7 @@ void kstage_changed_clear(kstage_t *s);
 /**
  * @brief Add a node in front of every other node of layer 0.
  *
- * A new node is visible, at (0, 0), of size 0, scale 1, no turn, no mirror,
+ * A new node is visible, at (0, 0), of size 0, scales 1, no turn, no mirror,
  * opaque, white, with no texture and no pixels.
  *
  * @param s      The stage.
@@ -289,14 +295,15 @@ kode_status_t kstage_node_set_layer(kstage_t *s, uint32_t node, int32_t layer);
 kode_status_t kstage_node_set_parent(kstage_t *s, uint32_t node, uint32_t parent);
 
 /**
- * @brief Scale a node about its centre.
- * @param s     The stage.
- * @param node  The node.
- * @param scale 1 for its own size, finite; 0 or less draws nothing.
+ * @brief Scale a node in its own axes, before its turn, about its centre.
+ * @param s    The stage.
+ * @param node The node.
+ * @param sx   Across: 1 for its own width, finite; 0 or less draws nothing.
+ * @param sy   Down: 1 for its own height, finite; 0 or less draws nothing.
  * @return KODE_OK; KODE_DENIED for a NULL stage, a handle that names no node
  *         or a scale that is not finite.
  */
-kode_status_t kstage_node_set_scale(kstage_t *s, uint32_t node, float scale);
+kode_status_t kstage_node_set_scale(kstage_t *s, uint32_t node, float sx, float sy);
 
 /**
  * @brief Mirror a node's picture or line.
@@ -411,11 +418,13 @@ bool kstage_node_shown(const kstage_t *s, uint32_t node);
 uint8_t kstage_quarters(float deg);
 
 /**
- * @brief A node's box on the stage, after its parents' positions, its scale
- *        and its turn.
+ * @brief A node's box on the stage, after its parents' positions, its
+ *        scales and its turn.
  *
- * A group's box, and that of a node scaled to 0 or less, has no size and sits
- * at its centre.
+ * Its own width times @c sx and height times @c sy (a circle's diameter
+ * times each), then turned: a quarter turn of 1 or 3 swaps the two. A
+ * group's box, and that of a node scaled to 0 or less on either axis, has no
+ * size and sits at its centre.
  *
  * @param s    The stage.
  * @param node The node.
@@ -426,7 +435,9 @@ kode_status_t kstage_node_box(const kstage_t *s, uint32_t node, kstage_box_t *bo
 
 /**
  * @brief A line's two ends on the stage, after its parents' positions, its
- *        mirror, its turn and its scale about its centre.
+ *        scales (the run across times @c sx, the run down times @c sy), its
+ *        mirror and its turn about its centre. A scale of 0 or less on either
+ *        axis puts both ends at the centre.
  * @param s    The stage.
  * @param node A line.
  * @param ends Receives the ends.

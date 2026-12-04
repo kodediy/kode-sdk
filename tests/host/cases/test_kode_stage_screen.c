@@ -180,6 +180,10 @@ TEST_CASE("a change reaches its node, and one of a removed or foreign node is dr
     TEST_ASSERT_EQUAL_FLOAT(AT_Y, k->y);
     TEST_ASSERT_EQUAL_INT32(3, k->layer);
     TEST_ASSERT_EQUAL_UINT8(HALF_OPA, k->opacity);
+    /* A scale carries both axes: across first, then down. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, n, KODE_NODE_PROP_SCALE, bits(2.0f), bits(0.5f)));
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, k->sx);
+    TEST_ASSERT_EQUAL_FLOAT(0.5f, k->sy);
 
     /* An opacity past whole, another generation, another screen: refused or dropped. */
     TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_screen_set(h, n, KODE_NODE_PROP_OPACITY, 256, 0));

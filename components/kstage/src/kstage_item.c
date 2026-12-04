@@ -15,10 +15,11 @@
 
 #include "kstage_num.h"
 
-#define WALK_BG_FILL 0U   /**< The cursor's step for the background's colour. */
-#define WALK_BG_TEX  1U   /**< Its step for the background's texture. */
-#define WALK_NODES   2U   /**< Its step for the back-most node. */
-#define HALF         0.5f /**< Half a pixel: a pixel's centre, and half a side. */
+#define WALK_BG_FILL   0U   /**< The cursor's step for the background's colour. */
+#define WALK_BG_TEX    1U   /**< Its step for the background's texture. */
+#define WALK_NODES     2U   /**< Its step for the back-most node. */
+#define HALF           0.5f /**< Half a pixel: a pixel's centre, and half a side. */
+#define ITEM_SCALE_ONE 1.0f /**< The background's scales: its own size. */
 
 /**
  * @brief Whether a coordinate lies inside the drawing window.
@@ -156,7 +157,8 @@ static bool is_free(float deg)
 }
 
 /**
- * @brief Land a texture turned by its own angle: its turned bounding box, about the box's centre.
+ * @brief Land a texture stretched by its two scales and turned by its own
+ *        angle: its turned bounding box, about the box's centre.
  * @param item The item, its box, source and angle set.
  * @param n    The node.
  * @return false when the turned box leaves the window.
@@ -165,7 +167,7 @@ static bool land_free(kstage_item_t *item, const kstage_node_t *n)
 {
     uint32_t bw = 0U;
     uint32_t bh = 0U;
-    bool     ok = kstage_px_turned_size(item->src_w, item->src_h, n->turn, n->scale, &bw, &bh);
+    bool     ok = kstage_px_turned_size(item->src_w, item->src_h, n->turn, n->sx, n->sy, &bw, &bh);
 
     if ( ok )
     {
@@ -271,8 +273,8 @@ static bool canvas_item(kstage_item_t *item, const kstage_node_t *n)
 }
 
 /**
- * @brief A circle: a square of twice its radius rounded up, about the pixel
- *        corner nearest its centre.
+ * @brief A circle, or the ellipse its two scales make of it: twice each
+ *        radius rounded up, about the pixel corner nearest its centre.
  * @param item The item, its box set.
  * @return false for a box outside the window or no radius.
  */
@@ -282,16 +284,18 @@ static bool circle_item(kstage_item_t *item)
 
     if ( ok )
     {
-        float const   r  = item->box.w * HALF;
-        int32_t const n  = (int32_t)ceilf(r);
-        int32_t const cx = (int32_t)floorf((item->box.x + r) + HALF);
-        int32_t const cy = (int32_t)floorf((item->box.y + r) + HALF);
+        float const   rx = item->box.w * HALF;
+        float const   ry = item->box.h * HALF;
+        int32_t const nx = (int32_t)ceilf(rx);
+        int32_t const ny = (int32_t)ceilf(ry);
+        int32_t const cx = (int32_t)floorf((item->box.x + rx) + HALF);
+        int32_t const cy = (int32_t)floorf((item->box.y + ry) + HALF);
 
         item->kind = KSTAGE_ITEM_CIRCLE;
-        item->to.x = cx - n;
-        item->to.y = cy - n;
-        item->to.w = n * 2;
-        item->to.h = n * 2;
+        item->to.x = cx - nx;
+        item->to.y = cy - ny;
+        item->to.w = nx * 2;
+        item->to.h = ny * 2;
     }
     return ok;
 }
@@ -347,6 +351,8 @@ static bool node_item(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t
         item->node    = id;
         item->place   = s->order[i];
         item->deg     = n->turn;
+        item->sx      = n->sx;
+        item->sy      = n->sy;
         item->turns   = kstage_quarters(n->turn);
         item->across  = n->across;
         item->down    = n->down;
@@ -445,6 +451,8 @@ bool kstage_item_next(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t
             item->node    = KSTAGE_NODE_NONE;
             item->place   = KSTAGE_ITEM_BG_PLACE;
             item->opacity = (uint8_t)KSTAGE_OPAQUE;
+            item->sx      = ITEM_SCALE_ONE;
+            item->sy      = ITEM_SCALE_ONE;
             if ( WALK_BG_FILL == step )
             {
                 bg_fill(s, item);

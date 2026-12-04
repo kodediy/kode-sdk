@@ -3,6 +3,7 @@
  * @file test_kstage_item.c
  * @brief The walk of a stage into draw items; the masks and the turn by any angle it leads to.
  */
+#include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -198,7 +199,7 @@ TEST_CASE("nothing to draw is no item", "[kstage_item]")
     kstage_item_t   it[2];
 
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_opacity(s, clear, 0U));
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, none, 0.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, none, 0.0f, 0.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, flat, 0.0f, 3.0f));
     (void)dot;
     (void)point;
@@ -210,7 +211,7 @@ TEST_CASE("nothing to draw is no item", "[kstage_item]")
     TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
 }
 
-TEST_CASE("a mask holds the pixels the circle and the line paint", "[kstage_item]")
+TEST_CASE("a mask holds the pixels the ellipse and the line paint", "[kstage_item]")
 {
     static uint16_t px[MASK_SIDE * MASK_SIDE];
     static uint8_t  mask[MASK_SIDE * MASK_SIDE];
@@ -219,10 +220,14 @@ TEST_CASE("a mask holds the pixels the circle and the line paint", "[kstage_item
 
     (void)memset(px, 0, sizeof(px));
     (void)memset(mask, 0, sizeof(mask));
-    kstage_px_circle(&dst, FX(6), FX(6), FX(5) + (KSTAGE_FX_ONE / 2), 0xFFFFFFU, KSTAGE_OPAQUE);
+    kstage_px_ellipse(&dst, FX(6), FX(6), FX(5) + (KSTAGE_FX_ONE / 2), FX(5) + (KSTAGE_FX_ONE / 2),
+                      0xFFFFFFU, KSTAGE_OPAQUE);
     kstage_px_line(&dst, FX(0), FX(11), FX(11), FX(2), 0xFFFFFFU, KSTAGE_OPAQUE);
-    kstage_px_circle_mask(&pic, FX(6), FX(6), FX(5) + (KSTAGE_FX_ONE / 2));
+    kstage_px_ellipse_mask(&pic, FX(6), FX(6), FX(5) + (KSTAGE_FX_ONE / 2), FX(5) + (KSTAGE_FX_ONE / 2));
     kstage_px_line_mask(&pic, FX(0), FX(11), FX(11), FX(2));
+    /* An ellipse whose radii differ, partly off the picture. */
+    kstage_px_ellipse(&dst, FX(9), FX(3), FX(4) + (KSTAGE_FX_ONE / 4), FX(2), 0xFFFFFFU, KSTAGE_OPAQUE);
+    kstage_px_ellipse_mask(&pic, FX(9), FX(3), FX(4) + (KSTAGE_FX_ONE / 4), FX(2));
 
     uint32_t marked = 0U;
 
@@ -244,8 +249,88 @@ TEST_CASE("a mask holds the pixels the circle and the line paint", "[kstage_item
     kstage_px_pic_t const wrong = { mask, MASK_SIDE, MASK_SIDE, KSTAGE_FMT_BGRA8888 };
 
     (void)memset(mask, 0, sizeof(mask));
-    kstage_px_circle_mask(&wrong, FX(6), FX(6), FX(5));
+    kstage_px_ellipse_mask(&wrong, FX(6), FX(6), FX(5), FX(5));
     TEST_ASSERT_EQUAL_UINT8(0U, mask[(6U * MASK_SIDE) + 6U]);
+}
+
+TEST_CASE("a picture stretched by two scales turns as a stretched picture, never a skewed one",
+          "[kstage_item]")
+{
+    uint32_t w = 0U;
+    uint32_t h = 0U;
+
+    /* 10 x 4 twice across: 20 x 4; a quarter turn makes it 4 x 20. */
+    TEST_ASSERT_TRUE(kstage_px_turned_size(10U, 4U, 0.0f, 2.0f, 3.0f, &w, &h));
+    TEST_ASSERT_EQUAL_UINT(20U, w);
+    TEST_ASSERT_EQUAL_UINT(12U, h);
+    TEST_ASSERT_TRUE(kstage_px_turned_size(10U, 4U, 90.0f, 2.0f, 1.0f, &w, &h));
+    TEST_ASSERT_EQUAL_UINT(4U, w);
+    TEST_ASSERT_EQUAL_UINT(20U, h);
+    /* 30 degrees: 20 x 4 turned is 19.32 x 13.46; 10 x 8 (the scales the
+     * other way) would be 12.66 x 11.93. */
+    TEST_ASSERT_TRUE(kstage_px_turned_size(10U, 4U, 30.0f, 2.0f, 1.0f, &w, &h));
+    TEST_ASSERT_EQUAL_UINT(20U, w);
+    TEST_ASSERT_EQUAL_UINT(14U, h);
+    TEST_ASSERT_TRUE(kstage_px_turned_size(10U, 4U, 30.0f, 1.0f, 2.0f, &w, &h));
+    TEST_ASSERT_EQUAL_UINT(13U, w);
+    TEST_ASSERT_EQUAL_UINT(12U, h);
+    TEST_ASSERT_FALSE(kstage_px_turned_size(10U, 4U, 30.0f, 2.0f, 0.0f, &w, &h));
+    TEST_ASSERT_FALSE(kstage_px_turned_size(10U, 4U, 30.0f, NAN, 1.0f, &w, &h));
+
+    /* 2 x 1, twice across then a quarter clockwise: one column, the left end on top. */
+    static const uint8_t pair[2] = { 10U, 20U };
+    kstage_px_src_t const two     = { pair, 2U, 1U, 2U, KSTAGE_FMT_A8 };
+    uint8_t               col[4]  = { 0U, 0U, 0U, 0U };
+    kstage_px_pic_t const tall    = { col, 1U, 4U, KSTAGE_FMT_A8 };
+    kstage_px_rect_t const tall_at = { 0, 0, 1, 4 };
+
+    kstage_px_turn(&tall, &tall_at, &two, false, false, 90.0f, 2.0f, 1.0f);
+    TEST_ASSERT_EQUAL_UINT8(10U, col[0]);
+    TEST_ASSERT_EQUAL_UINT8(10U, col[1]);
+    TEST_ASSERT_EQUAL_UINT8(20U, col[2]);
+    TEST_ASSERT_EQUAL_UINT8(20U, col[3]);
+
+    /* Twice down then a quarter clockwise: 2 x 2, the left end the top row. */
+    uint8_t               sq[4]   = { 0U, 0U, 0U, 0U };
+    kstage_px_pic_t const box     = { sq, 2U, 2U, KSTAGE_FMT_A8 };
+    kstage_px_rect_t const box_at = { 0, 0, 2, 2 };
+
+    kstage_px_turn(&box, &box_at, &two, false, false, 90.0f, 1.0f, 2.0f);
+    TEST_ASSERT_EQUAL_UINT8(10U, sq[0]);
+    TEST_ASSERT_EQUAL_UINT8(10U, sq[1]);
+    TEST_ASSERT_EQUAL_UINT8(20U, sq[2]);
+    TEST_ASSERT_EQUAL_UINT8(20U, sq[3]);
+
+    /* A whole 4 x 4 twice across, 45 degrees clockwise: an 8 x 4 bar along
+     * the falling diagonal in a 9 x 9 box. A pixel down that diagonal from the
+     * centre is covered; one as far up the rising diagonal is not. The scales
+     * the other way round lay the bar the other way. */
+    static uint8_t        whole[16];
+    static uint8_t        out[81];
+    kstage_px_src_t const four   = { whole, 4U, 4U, 4U, KSTAGE_FMT_A8 };
+    kstage_px_pic_t const nine   = { out, 9U, 9U, KSTAGE_FMT_A8 };
+    kstage_px_rect_t const at    = { 0, 0, 9, 9 };
+
+    (void)memset(whole, (int32_t)KSTAGE_OPAQUE, sizeof(whole));
+    TEST_ASSERT_TRUE(kstage_px_turned_size(4U, 4U, 45.0f, 2.0f, 1.0f, &w, &h));
+    TEST_ASSERT_EQUAL_UINT(9U, w);
+    TEST_ASSERT_EQUAL_UINT(9U, h);
+    kstage_px_turn(&nine, &at, &four, false, false, 45.0f, 2.0f, 1.0f);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, out[(4U * 9U) + 4U]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, out[(6U * 9U) + 6U]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, out[(2U * 9U) + 2U]);
+    TEST_ASSERT_EQUAL_UINT8(0U, out[(2U * 9U) + 6U]);
+    TEST_ASSERT_EQUAL_UINT8(0U, out[(6U * 9U) + 2U]);
+    kstage_px_turn(&nine, &at, &four, false, false, 45.0f, 1.0f, 2.0f);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, out[(2U * 9U) + 6U]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, out[(6U * 9U) + 2U]);
+    TEST_ASSERT_EQUAL_UINT8(0U, out[(6U * 9U) + 6U]);
+    TEST_ASSERT_EQUAL_UINT8(0U, out[(2U * 9U) + 2U]);
+
+    /* A scale of 0 draws nothing: every pixel is left as it was. */
+    (void)memset(out, 1, sizeof(out));
+    kstage_px_turn(&nine, &at, &four, false, false, 45.0f, 0.0f, 1.0f);
+    TEST_ASSERT_EQUAL_UINT8(1U, out[(4U * 9U) + 4U]);
 }
 
 TEST_CASE("a picture turns by any angle into its turned box, mirrored first", "[kstage_item]")
@@ -257,26 +342,26 @@ TEST_CASE("a picture turns by any angle into its turned box, mirrored first", "[
     uint32_t             h = 0U;
     kstage_px_src_t const src = { row, 3U, 1U, 3U, KSTAGE_FMT_A8 };
 
-    TEST_ASSERT_TRUE(kstage_px_turned_size(3U, 1U, 90.0f, 1.0f, &w, &h));
+    TEST_ASSERT_TRUE(kstage_px_turned_size(3U, 1U, 90.0f, 1.0f, 1.0f, &w, &h));
     TEST_ASSERT_EQUAL_UINT(1U, w);
     TEST_ASSERT_EQUAL_UINT(3U, h);
-    TEST_ASSERT_TRUE(kstage_px_turned_size(10U, 10U, 45.0f, 1.0f, &w, &h));
+    TEST_ASSERT_TRUE(kstage_px_turned_size(10U, 10U, 45.0f, 1.0f, 1.0f, &w, &h));
     TEST_ASSERT_EQUAL_UINT(15U, w);
-    TEST_ASSERT_TRUE(kstage_px_turned_size(10U, 10U, 45.0f, 2.0f, &w, &h));
+    TEST_ASSERT_TRUE(kstage_px_turned_size(10U, 10U, 45.0f, 2.0f, 2.0f, &w, &h));
     TEST_ASSERT_EQUAL_UINT(29U, w);
-    TEST_ASSERT_FALSE(kstage_px_turned_size(10U, 10U, 45.0f, 0.0f, &w, &h));
+    TEST_ASSERT_FALSE(kstage_px_turned_size(10U, 10U, 45.0f, 0.0f, 0.0f, &w, &h));
 
     /* A quarter clockwise: the left end lands on top. */
     kstage_px_pic_t const  tall    = { out, 1U, 3U, KSTAGE_FMT_A8 };
     kstage_px_rect_t const tall_at = { 0, 0, 1, 3 };
 
-    kstage_px_turn(&tall, &tall_at, &src, false, false, 90.0f);
+    kstage_px_turn(&tall, &tall_at, &src, false, false, 90.0f, 1.0f, 1.0f);
     TEST_ASSERT_EQUAL_UINT8(10U, out[0]);
     TEST_ASSERT_EQUAL_UINT8(20U, out[1]);
     TEST_ASSERT_EQUAL_UINT8(30U, out[2]);
 
     /* Mirrored, then the same turn: the right end lands on top. */
-    kstage_px_turn(&tall, &tall_at, &src, true, false, 90.0f);
+    kstage_px_turn(&tall, &tall_at, &src, true, false, 90.0f, 1.0f, 1.0f);
     TEST_ASSERT_EQUAL_UINT8(30U, out[0]);
     TEST_ASSERT_EQUAL_UINT8(10U, out[2]);
 
@@ -284,7 +369,7 @@ TEST_CASE("a picture turns by any angle into its turned box, mirrored first", "[
     kstage_px_pic_t const  wide    = { out, 9U, 1U, KSTAGE_FMT_A8 };
     kstage_px_rect_t const wide_at = { 0, 0, 9, 1 };
 
-    kstage_px_turn(&wide, &wide_at, &src, false, false, 0.0f);
+    kstage_px_turn(&wide, &wide_at, &src, false, false, 0.0f, 1.0f, 1.0f);
     TEST_ASSERT_EQUAL_UINT8(10U, out[2]);
     TEST_ASSERT_EQUAL_UINT8(20U, out[3]);
     TEST_ASSERT_EQUAL_UINT8(30U, out[8]);
@@ -294,7 +379,7 @@ TEST_CASE("a picture turns by any angle into its turned box, mirrored first", "[
     kstage_px_rect_t const part_at = { -6, 0, 9, 1 };
 
     (void)memset(out, 0, sizeof(out));
-    kstage_px_turn(&part, &part_at, &src, false, false, 0.0f);
+    kstage_px_turn(&part, &part_at, &src, false, false, 0.0f, 1.0f, 1.0f);
     TEST_ASSERT_EQUAL_UINT8(30U, out[0]);
     TEST_ASSERT_EQUAL_UINT8(30U, out[2]);
     TEST_ASSERT_EQUAL_UINT8(0U, out[3]);
@@ -306,11 +391,11 @@ TEST_CASE("a picture turns by any angle into its turned box, mirrored first", "[
     kstage_px_pic_t const dot = { bgra, 1U, 1U, KSTAGE_FMT_BGRA8888 };
     kstage_px_rect_t const dot_at = { 0, 0, 1, 1 };
 
-    kstage_px_turn(&dot, &dot_at, &one, false, false, 180.0f);
+    kstage_px_turn(&dot, &dot_at, &one, false, false, 180.0f, 1.0f, 1.0f);
     TEST_ASSERT_EQUAL_UINT8(0xFFU, bgra[KSTAGE_BGRA_R]);
     TEST_ASSERT_EQUAL_UINT8(0U, bgra[KSTAGE_BGRA_B]);
     TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, bgra[KSTAGE_BGRA_A]);
     (void)memset(bgra, 0, sizeof(bgra));
-    kstage_px_turn(&dot, &dot_at, &src, false, false, 0.0f);
+    kstage_px_turn(&dot, &dot_at, &src, false, false, 0.0f, 1.0f, 1.0f);
     TEST_ASSERT_EQUAL_UINT8(0U, bgra[KSTAGE_BGRA_A]);
 }

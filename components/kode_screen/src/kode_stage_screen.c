@@ -437,7 +437,7 @@ static kode_status_t prop_apply(kode_stage_screen_t *s, uint32_t node, uint32_t 
             break;
         }
         case KODE_NODE_PROP_SCALE: {
-            st = kode_stage_set_scale(k, node, kode_bits_f32(a));
+            st = kode_stage_set_scale(k, node, kode_bits_f32(a), kode_bits_f32(b));
             break;
         }
         case KODE_NODE_PROP_MIRROR: {

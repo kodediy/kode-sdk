@@ -52,10 +52,13 @@ typedef enum {
  * @brief One thing drawn: a node, or a layer of the background.
  *
  * A texture or a canvas lands on @c to mirrored, then turned, then scaled to
- * fill it. With @c free it is turned by @c deg itself, and @c to holds its
- * turned bounding box; without, by @c turns. A circle lands centred in
- * @c to, a square of twice its radius rounded up; a line fills @c to from the
- * pixel of one end to the pixel of the other.
+ * fill it. With @c free it is stretched by @c sx and @c sy in its own axes,
+ * then turned by @c deg itself, and @c to holds its turned bounding box;
+ * without, it is turned by @c turns and @c to, from the box, already holds
+ * each axis's own scale. A circle lands centred in @c to, twice each radius
+ * rounded up: a square, or an ellipse's box when its scales differ, at the
+ * nearest quarter turn; a line fills @c to from the pixel of one end to the
+ * pixel of the other.
  */
 typedef struct {
     kstage_item_kind_t kind;    /**< What it draws. */
@@ -73,6 +76,8 @@ typedef struct {
     kstage_px_rect_t   clip;    /**< @c to cut to the stage; never empty. */
     kstage_px_rect_t   from;    /**< With @c plain, the source pixels @c clip shows; else the whole source. */
     float              deg;     /**< The node's turn, degrees clockwise. */
+    float              sx;      /**< The node's scale across its own axes; 1 for the background. */
+    float              sy;      /**< Its scale down them; 1 for the background. */
     uint8_t            turns;   /**< The nearest quarter turns clockwise, KSTAGE_TURN_0 to _270. */
     bool               free;    /**< A sprite or a label turned by an angle that is no quarter turn. */
     bool               across;  /**< Mirrored left for right. */

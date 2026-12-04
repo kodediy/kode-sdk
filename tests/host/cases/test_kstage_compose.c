@@ -256,21 +256,21 @@ TEST_CASE("layer, making, parents and nothing-to-draw decide what shows", "[ksta
     TEST_ASSERT_EQUAL_HEX16(RED_565, at(3U, 3U));
 
     /* Scale 0, a negative scale, opacity 0 and a 0 x 0 shape draw nothing. */
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, first, 0.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, first, 0.0f, 0.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_compose(s, &s_tex, &s_dst));
     TEST_ASSERT_EQUAL_UINT32(PIC_W * PIC_H, count_of(BLUE_565));
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, first, -2.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, first, -2.0f, -2.0f));
     const uint32_t zero = rect(s, 1.0f, 1.0f, 0.0f, 0.0f, RED);
     const uint32_t dot  = add(s, KSTAGE_NODE_CIRCLE);
     const uint32_t ln   = add(s, KSTAGE_NODE_LINE);
     const uint32_t sp   = red_green(s, 1.0f, 1.0f);
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, dot, 4.0f, 4.0f));
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, sp, -1.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, sp, -1.0f, -1.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, ln, 1.0f, 1.0f));
     (void)zero;
     TEST_ASSERT_EQUAL(KODE_OK, kstage_compose(s, &s_tex, &s_dst));
     TEST_ASSERT_EQUAL_UINT32(PIC_W * PIC_H, count_of(BLUE_565));
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, sp, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, sp, 1.0f, 1.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_opacity(s, sp, 0U));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_compose(s, &s_tex, &s_dst));
     TEST_ASSERT_EQUAL_UINT32(PIC_W * PIC_H, count_of(BLUE_565));
@@ -302,7 +302,7 @@ TEST_CASE("a sprite turns and mirrors about its centre", "[kstage_compose]")
 
     /* Scale 2 about the centre (3, 2.5): (1, 1.5) 4 x 2. */
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mirror(s, sp, false, false));
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, sp, 2.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, sp, 2.0f, 2.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_compose(s, &s_tex, &s_dst));
     TEST_ASSERT_EQUAL_HEX16(RED_565, at(1U, 2U));
     TEST_ASSERT_EQUAL_HEX16(RED_565, at(2U, 1U));
@@ -339,7 +339,7 @@ TEST_CASE("a node partly or wholly off the stage is clipped at any scale, mirror
                 for ( size_t i = 0U; i < (sizeof(nodes) / sizeof(nodes[0])); i++ )
                 {
                     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, nodes[i], where[w][0], where[w][1]));
-                    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, nodes[i], scales[k]));
+                    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, nodes[i], scales[k], scales[k]));
                     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_turn(s, nodes[i],
                                                                     KSTAGE_QUARTER_DEG *
                                                                         (float)(look % KSTAGE_TURNS)));
@@ -373,7 +373,7 @@ TEST_CASE("absurd nodes are cut or left out, never walked whole", "[kstage_compo
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, dot, 4.0f, 4.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_radius(s, dot, KSTAGE_DRAW_LIMIT));
     const uint32_t sp = red_green(s, 3.0f, 3.0f);
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, sp, 1.0e30f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, sp, 1.0e30f, 1.0e30f));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_compose(s, &s_tex, &s_dst));
     TEST_ASSERT_EQUAL_UINT32(PIC_W * PIC_H, count_of(BLUE_565));
 
@@ -382,7 +382,7 @@ TEST_CASE("absurd nodes are cut or left out, never walked whole", "[kstage_compo
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, ln, 7.0f, 0.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, dot, 4.0f, 6.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_radius(s, dot, 1.0f));
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, sp, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, sp, 1.0f, 1.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_layer(s, ln, 1));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_compose(s, &s_tex, &s_dst));
     TEST_ASSERT_EQUAL_HEX16(WHITE_565, at(0U, 4U));
@@ -566,7 +566,7 @@ TEST_CASE("a rectangle whose box overflows to no number draws nothing", "[kstage
     const uint32_t  r = rect(s, 3.0e38f, 0.0f, 3.0e38f, 4.0f, RED);
 
     /* The centre and the side are infinite: the edge is infinity less infinity. */
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, r, 2.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, r, 2.0f, 2.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_compose(s, &s_tex, &s_dst));
     TEST_ASSERT_EQUAL_UINT32(PIC_W * PIC_H, count_of(BLUE_565));
     TEST_ASSERT_TRUE(guards_hold());

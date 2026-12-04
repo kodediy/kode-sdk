@@ -5,6 +5,7 @@
  *        the scratch picture, the nodes' blocks, the shared textures, the
  *        smaller stage, and the refusals.
  */
+#include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -278,7 +279,7 @@ TEST_CASE("a hidden node, opacity 0, a shape of no size and scale 0 make no pass
     (void)node(s, KSTAGE_NODE_CIRCLE, 10.0f, 10.0f);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_visible(s, hid, false));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_opacity(s, see, 0U));
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, big, 0.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, big, 0.0f, 0.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, box, 0.0f, 0.0f));
 
     frame_ok(s, &d);
@@ -317,7 +318,7 @@ TEST_CASE("a scaled, mirrored or turned sprite goes through the scratch picture"
     kode_stage_dst_t const d = dst_glass();
 
     /* Twice the size about its centre (108, 108): a copy into the scratch picture, then a blend. */
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 2.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 2.0f, 2.0f));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
     TEST_ASSERT_EQUAL_UINT8(1U, s_frame.scratches);
@@ -336,7 +337,7 @@ TEST_CASE("a scaled, mirrored or turned sprite goes through the scratch picture"
 
     /* Mirrored left for right, then a quarter clockwise: the accelerator's
      * three counter-clockwise, the mirror top for bottom after it. */
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.0f, 1.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mirror(s, n, true, false));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, n, 90.0f));
     frame_ok(s, &d);
@@ -360,13 +361,13 @@ TEST_CASE("a scaled, mirrored or turned sprite goes through the scratch picture"
 
     /* Scaled by 1.5, the stage's edge in a scaled pixel: still two passes,
      * and all of the 16 columns shown. 24 wide from x -8. */
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.5f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.5f, 1.5f));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
     TEST_ASSERT_EQUAL_UINT16(24U, s_frame.pass[1].sx);
     TEST_ASSERT_EQUAL_UINT16(8U, s_frame.pass[2].from.x);
     blend_covers(&s_frame.pass[2], 0, 6, 24 - 8, 24);
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.0f, 1.0f));
 
     /* Its own size, no turn, no mirror: one blend. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mirror(s, n, false, false));
@@ -375,6 +376,184 @@ TEST_CASE("a scaled, mirrored or turned sprite goes through the scratch picture"
     TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
     TEST_ASSERT_EQUAL_UINT8(0U, s_frame.scratches);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[1].kind);
+    done(e, s);
+}
+
+/**
+ * @brief Whether a mask is the upright ellipse of radii 5 across and 20 down,
+ *        10 x 40: its middle rows run end to end, its top row is columns 4 and 5.
+ */
+static void mask_upright(const void *block)
+{
+    const uint8_t *const m = (const uint8_t *)block;
+
+    TEST_ASSERT_NOT_NULL(m);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, m[(19U * 10U) + 0U]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, m[(20U * 10U) + 9U]);
+    TEST_ASSERT_EQUAL_UINT8(0U, m[3U]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, m[4U]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, m[5U]);
+    TEST_ASSERT_EQUAL_UINT8(0U, m[6U]);
+}
+
+TEST_CASE("two scales land each axis by its own: a sprite, a rectangle and a line", "[kode_stage]")
+{
+    kode_stages_t     *e  = NULL;
+    kode_stage_t *const s = fresh(&e);
+    uint32_t const      n = sprite(s, texture_of(e, SIDE, KSTAGE_FMT_BGRA8888), 100.0f, 100.0f);
+    kode_stage_dst_t const d = dst_glass();
+
+    /* Twice across, once down, about (108, 108): 32 x 16 from (92, 100). */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 2.0f, 1.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL_UINT16(TWICE, s_frame.pass[1].sx);
+    TEST_ASSERT_EQUAL_UINT16(KDRV_COMPOSE_SCALE_ONE, s_frame.pass[1].sy);
+    blend_covers(&s_frame.pass[2], 92, 100, 32, (int32_t)SIDE);
+
+    /* A quarter clockwise: the stretch turns with it, 16 x 32 from (100, 92).
+     * The accelerator still scales the source's own columns twice. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, n, 90.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(3U, s_frame.pass[1].turns);
+    TEST_ASSERT_EQUAL_UINT16(TWICE, s_frame.pass[1].sx);
+    TEST_ASSERT_EQUAL_UINT16(KDRV_COMPOSE_SCALE_ONE, s_frame.pass[1].sy);
+    blend_covers(&s_frame.pass[2], 100, 92, (int32_t)SIDE, 32);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_visible(s, n, false));
+
+    /* A 30 x 40 rectangle twice across and half down about (115, 120): 60 x 20 from (85, 110). */
+    uint32_t const r = node(s, KSTAGE_NODE_RECT, 100.0f, 100.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, r, 30.0f, 40.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, r, 2.0f, 0.5f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_FILL, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL_UINT16(85U, s_frame.pass[1].clip.x);
+    TEST_ASSERT_EQUAL_UINT16(110U, s_frame.pass[1].clip.y);
+    TEST_ASSERT_EQUAL_UINT16(60U, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT16(20U, s_frame.pass[1].from.h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_visible(s, r, false));
+
+    /* A 10 x 4 line from (100, 100), twice across and three times down
+     * about (105, 102): from (95, 96) to (115, 108), a mask of 21 x 13. */
+    uint32_t const ln = node(s, KSTAGE_NODE_LINE, 100.0f, 100.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, ln, 10.0f, 4.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, ln, 2.0f, 3.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_A8, s_frame.pass[1].src.fmt);
+    TEST_ASSERT_EQUAL_INT16(95, s_frame.pass[1].x);
+    TEST_ASSERT_EQUAL_INT16(96, s_frame.pass[1].y);
+    TEST_ASSERT_EQUAL_UINT16(21U, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT16(13U, s_frame.pass[1].from.h);
+    /* Both ends are marked: the corners of the mask. */
+    const uint8_t *const line = (const uint8_t *)kode_stage_block(s, ln);
+
+    TEST_ASSERT_NOT_NULL(line);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, line[0]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, line[(12U * 21U) + 20U]);
+    TEST_ASSERT_EQUAL_UINT8(0U, line[20U]);
+    done(e, s);
+}
+
+TEST_CASE("a circle scaled by two scales is an ellipse whose mask is drawn at its landing",
+          "[kode_stage]")
+{
+    kode_stages_t     *e  = NULL;
+    kode_stage_t *const s = fresh(&e);
+    uint32_t const      c = node(s, KSTAGE_NODE_CIRCLE, 50.0f, 60.0f);
+    kode_stage_dst_t const d = dst_glass();
+
+    /* Radius 10, twice across and half down: 40 x 10 from (30, 55). */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_radius(s, c, 10.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, c, 2.0f, 0.5f));
+    frame_ok(s, &d);
+
+    const uint8_t *const mask   = (const uint8_t *)kode_stage_block(s, c);
+    unsigned const       allocs = fake_psram_alloc_count();
+
+    TEST_ASSERT_NOT_NULL(mask);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_A8, s_frame.pass[1].src.fmt);
+    TEST_ASSERT_EQUAL_INT16(30, s_frame.pass[1].x);
+    TEST_ASSERT_EQUAL_INT16(55, s_frame.pass[1].y);
+    TEST_ASSERT_EQUAL_UINT16(40U, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT16(10U, s_frame.pass[1].from.h);
+    /* The middle rows run end to end; the top row only from 11.28 to 28.72. */
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[(4U * 40U) + 0U]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[(5U * 40U) + 39U]);
+    TEST_ASSERT_EQUAL_UINT8(0U, mask[10U]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[11U]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[28U]);
+    TEST_ASSERT_EQUAL_UINT8(0U, mask[29U]);
+
+    /* The scales the other way round: 10 x 40 from (45, 40), a new mask. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, c, 0.5f, 2.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_INT16(45, s_frame.pass[1].x);
+    TEST_ASSERT_EQUAL_INT16(40, s_frame.pass[1].y);
+    TEST_ASSERT_EQUAL_UINT16(10U, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT16(40U, s_frame.pass[1].from.h);
+    mask_upright(kode_stage_block(s, c));
+
+    /* Back to 2 x 0.5, turned a quarter: the same upright ellipse. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, c, 2.0f, 0.5f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, c, 90.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_INT16(45, s_frame.pass[1].x);
+    TEST_ASSERT_EQUAL_UINT16(10U, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT16(40U, s_frame.pass[1].from.h);
+    mask_upright(kode_stage_block(s, c));
+    /* Each mask was drawn again in the block of the same bytes. */
+    TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
+    done(e, s);
+}
+
+TEST_CASE("a free turn of a sprite with two scales: its turned size from both, a new picture for new scales",
+          "[kode_stage]")
+{
+    kode_stages_t     *e  = NULL;
+    kode_stage_t *const s = fresh(&e);
+    uint32_t const      n = sprite(s, texture_of(e, SIDE, KSTAGE_FMT_BGRA8888), 100.0f, 100.0f);
+    kode_stage_dst_t const d = dst_glass();
+
+    /* 32 x 16 at 30 degrees: 35.71 x 29.86, so 36 x 30. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 2.0f, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, n, 30.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT16(36U, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT16(30U, s_frame.pass[1].from.h);
+
+    /* At 45 degrees the two ways round land the same 34 x 34; the picture
+     * is still drawn again for the other: the bar lies along the other diagonal. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, n, 45.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(34U, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT16(34U, s_frame.pass[1].from.h);
+
+    /* A pixel down the falling diagonal from the centre, and one as far up the rising one. */
+    size_t const         fall = ((((size_t)27U * 34U) + 27U) * KSTAGE_BGRA_BYTES) + KSTAGE_BGRA_A;
+    size_t const         rise = ((((size_t)6U * 34U) + 27U) * KSTAGE_BGRA_BYTES) + KSTAGE_BGRA_A;
+    const uint8_t *const px   = (const uint8_t *)kode_stage_block(s, n);
+
+    TEST_ASSERT_NOT_NULL(px);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, px[fall]);
+    TEST_ASSERT_EQUAL_UINT8(0U, px[rise]);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.0f, 2.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(34U, s_frame.pass[1].from.w);
+
+    const uint8_t *const again = (const uint8_t *)kode_stage_block(s, n);
+
+    TEST_ASSERT_NOT_NULL(again);
+    TEST_ASSERT_EQUAL_UINT8(0U, again[fall]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, again[rise]);
     done(e, s);
 }
 
@@ -459,7 +638,7 @@ TEST_CASE("a free turn makes the sprite's own picture, remade for a new angle or
     TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
 
     /* A scale is drawn into it: a new one at the landing's size, the old one freed. */
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 2.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 2.0f, 2.0f));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT(allocs + 1U, fake_psram_alloc_count());
     TEST_ASSERT_EQUAL_UINT(frees + 1U, fake_psram_free_count());
@@ -535,7 +714,7 @@ TEST_CASE("a label and a see-through rectangle blend masks in their colours; a c
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_RGB565, s_frame.pass[3].src.fmt);
 
     /* Scaled, the label is drawn from a mask of its own. */
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, label, 2.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, label, 2.0f, 2.0f));
     frame_ok(s, &d);
     TEST_ASSERT_NOT_NULL(kode_stage_block(s, label));
     TEST_ASSERT_EQUAL_PTR(kode_stage_block(s, label), s_frame.pass[1].src.px);
@@ -567,7 +746,7 @@ TEST_CASE("a label and a see-through rectangle blend masks in their colours; a c
     TEST_ASSERT_EQUAL_UINT(2U, s_locks);
 
     /* At its own size again, the label is its texture: its block goes. */
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, label, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, label, 1.0f, 1.0f));
     frame_ok(s, &d);
     TEST_ASSERT_NULL(kode_stage_block(s, label));
     TEST_ASSERT_EQUAL_UINT(frees + 2U, fake_psram_free_count());
@@ -650,7 +829,7 @@ TEST_CASE("a smaller stage is drawn into its picture, then scaled onto the glass
     TEST_ASSERT_EQUAL_UINT16(fit.h, last->clip.h);
 
     /* A scaled sprite on it takes scratch picture 2. */
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, kstage_node_at(kode_stage_read(s), 0U), 2.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, kstage_node_at(kode_stage_read(s), 0U), 2.0f, 2.0f));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT8(2U, s_frame.scratches);
     TEST_ASSERT_EQUAL_UINT8(2U, s_frame.pass[1].into);
@@ -699,7 +878,7 @@ TEST_CASE("a scene of more passes than the frame holds is refused whole", "[kode
         uint32_t const n = sprite(s, id, GRID_AT + ((float)(i % GRID_ROW) * GRID_STEP),
                                   GRID_AT + ((float)(i / GRID_ROW) * GRID_STEP));
 
-        TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.5f));
+        TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.5f, 1.5f));
     }
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16((2U * KODE_STAGE_NODES) + 1U, s_frame.count);
@@ -726,12 +905,12 @@ TEST_CASE("a scale past the accelerator's, or a stage it cannot read, is refused
     kode_stage_dst_t const d = dst_glass();
     kode_stage_why_t       why = KODE_STAGE_WHY_NONE;
 
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 20.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 20.0f, 20.0f));
     TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_frame(s, &d, &s_frame, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SCALE, why);
     TEST_ASSERT_EQUAL_UINT16(0U, s_frame.count);
 
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.0f, 1.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_size(s, KDRV_COMPOSE_SIDE_MAX + 1U, SMALL));
     TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_frame(s, &d, &s_frame, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SIDE, why);
@@ -777,7 +956,7 @@ TEST_CASE("a node larger than the accelerator reads is drawn from its part on th
                             ((float)GLASS_H / 2.0f) - ((float)SIDE / 2.0f));
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, t, texture_of(e, SIDE, KSTAGE_FMT_A8)));
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, t, 40.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, t, 40.0f, 40.0f));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(4U, s_frame.count);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_A8, s_frame.pass[3].src.fmt);
@@ -870,10 +1049,19 @@ TEST_CASE("an engine is deleted only with no stage and no texture left; the limi
     kstage_tex_unref(kode_stages_tex(e), id);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
 
-    TEST_ASSERT_TRUE(kode_stage_scale_ok(16.0f));
-    TEST_ASSERT_TRUE(kode_stage_scale_ok(0.0f));
-    TEST_ASSERT_FALSE(kode_stage_scale_ok(16.5f));
-    TEST_ASSERT_FALSE(kode_stage_scale_ok(-1.0f));
+    TEST_ASSERT_TRUE(kode_stage_scale_ok(16.0f, 16.0f));
+    TEST_ASSERT_TRUE(kode_stage_scale_ok(0.0f, 0.0f));
+    TEST_ASSERT_FALSE(kode_stage_scale_ok(16.5f, 16.5f));
+    TEST_ASSERT_FALSE(kode_stage_scale_ok(-1.0f, -1.0f));
+    /* Each axis by itself: 0 on one is taken, past the most or below 0 on one is not. */
+    TEST_ASSERT_TRUE(kode_stage_scale_ok(16.0f, 0.0f));
+    TEST_ASSERT_TRUE(kode_stage_scale_ok(0.0f, 0.5f));
+    TEST_ASSERT_FALSE(kode_stage_scale_ok(16.5f, 1.0f));
+    TEST_ASSERT_FALSE(kode_stage_scale_ok(1.0f, 16.5f));
+    TEST_ASSERT_FALSE(kode_stage_scale_ok(1.0f, -1.0f));
+    TEST_ASSERT_FALSE(kode_stage_scale_ok(-0.5f, 1.0f));
+    TEST_ASSERT_FALSE(kode_stage_scale_ok(NAN, 1.0f));
+    TEST_ASSERT_FALSE(kode_stage_scale_ok(1.0f, INFINITY));
     TEST_ASSERT_TRUE(kode_stage_tex_ok(KDRV_COMPOSE_SIDE_MAX, 1U));
     TEST_ASSERT_FALSE(kode_stage_tex_ok(KDRV_COMPOSE_SIDE_MAX + 1U, 1U));
     TEST_ASSERT_FALSE(kode_stage_tex_ok(0U, 1U));
@@ -953,7 +1141,7 @@ TEST_CASE("a scaled node cut by the stage's edge shows all of its part, in two p
 
     /* Twice the size about its centre (4, 108): 32 wide from x -12, cut
      * between two scaled pixels. */
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 2.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 2.0f, 2.0f));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[1].kind);
@@ -965,7 +1153,7 @@ TEST_CASE("a scaled node cut by the stage's edge shows all of its part, in two p
     uint32_t const wide = sprite(s, texture_wh(e, 200U, 50U, KSTAGE_FMT_BGRA8888), -1.0f, 200.0f);
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_visible(s, n, false));
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, wide, 4.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, wide, 4.0f, 4.0f));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
     TEST_ASSERT_TRUE(s_frame.scratch[0].w <= KDRV_COMPOSE_SIDE_MAX);
@@ -979,9 +1167,41 @@ TEST_CASE("a scaled node cut by the stage's edge shows all of its part, in two p
                                  ((float)GLASS_H / 2.0f) - 100.0f);
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_visible(s, wide, false));
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, tall, 3.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, tall, 3.0f, 3.0f));
     frame_ok(s, &d);
     halves_cover(1U, 0, (int32_t)GLASS_W);
+    done(e, s);
+}
+
+TEST_CASE("a node four times across and once down, cut by the stage's edge in a scaled pixel, shows all of its part",
+          "[kode_stage]")
+{
+    kode_stages_t     *e  = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_dst_t const d = dst_glass();
+
+    /* 16 x 16 at (-5, 100), four times across about (3, 108): 64 x 16 from
+     * x -29, the edge a quarter into a scaled pixel; the rows are whole. */
+    uint32_t const n = sprite(s, texture_of(e, SIDE, KSTAGE_FMT_BGRA8888), -5.0f, 100.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 4.0f, 1.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL_UINT16(4U * KDRV_COMPOSE_SCALE_ONE, s_frame.pass[1].sx);
+    TEST_ASSERT_EQUAL_UINT16(KDRV_COMPOSE_SCALE_ONE, s_frame.pass[1].sy);
+    TEST_ASSERT_EQUAL_UINT16(SIDE, s_frame.pass[1].clip.h);
+    blend_covers(&s_frame.pass[2], 0, 100, 64 - 29, (int32_t)SIDE);
+
+    /* The same, once across and four times down, cut by the glass's foot:
+     * 16 x 64 from (100, 460), 42 rows shown. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, 100.0f, 484.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.0f, 4.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT16(KDRV_COMPOSE_SCALE_ONE, s_frame.pass[1].sx);
+    TEST_ASSERT_EQUAL_UINT16(4U * KDRV_COMPOSE_SCALE_ONE, s_frame.pass[1].sy);
+    blend_covers(&s_frame.pass[2], 100, 460, (int32_t)SIDE, (int32_t)GLASS_H - 460);
     done(e, s);
 }
 
@@ -997,7 +1217,7 @@ TEST_CASE("a node scaled past the glass's height is drawn in two parts that cove
      * the glass. */
     uint32_t const n = sprite(s, texture_wh(e, 100U, 128U, KSTAGE_FMT_BGRA8888), 155.0f, 187.0f);
 
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 4.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 4.0f, 4.0f));
     frame_ok(s, &d);
     halves_cover(1U, 5, 400);
     done(e, s);
@@ -1013,7 +1233,7 @@ TEST_CASE("a scaled sprite mostly off the stage copies only the part it shows", 
      * the glass. The copy writes the three scaled pixels they fall in. */
     uint32_t const n = sprite(s, texture_wh(e, 120U, 16U, KSTAGE_FMT_BGRA8888), -290.0f, 100.0f);
 
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 4.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 4.0f, 4.0f));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[1].kind);

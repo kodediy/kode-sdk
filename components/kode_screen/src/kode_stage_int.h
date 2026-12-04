@@ -20,7 +20,7 @@ extern "C" {
 /** @brief What a node's block holds. */
 typedef enum {
     KODE_STAGE_HOLD_NONE = 0, /**< Nothing. */
-    KODE_STAGE_HOLD_CIRCLE,   /**< A circle's mask. */
+    KODE_STAGE_HOLD_CIRCLE,   /**< A circle's mask, or an ellipse's. */
     KODE_STAGE_HOLD_LINE,     /**< A line's mask. */
     KODE_STAGE_HOLD_BAKED,    /**< A texture mirrored, turned and scaled to its landing: a label's
                                    mask, or a sprite turned by an angle that is no quarter turn. */
@@ -45,11 +45,14 @@ typedef struct {
     int32_t           oy;     /**< Its first row. */
     uint32_t          w;      /**< The block's width in pixels. */
     uint32_t          h;      /**< Its height. */
-    int32_t           a;      /**< A circle's radius in 16.16; a line's run across in pixels. */
+    int32_t           a;      /**< A circle's radius across in 16.16; a line's run across in pixels. */
     int32_t           b;      /**< A circle's centre's column in 16.16 from the landing's corner;
                                    a line's run down in pixels. */
     int32_t           c;      /**< A circle's centre's row, likewise. */
+    int32_t           d;      /**< A circle's radius down in 16.16: @c a's, or an ellipse's. */
     float             deg;    /**< The angle it is turned by. */
+    float             sx;     /**< The scale across a baked texture's own axes. */
+    float             sy;     /**< The scale down them. */
     bool              across; /**< Mirrored left for right. */
     bool              down;   /**< Mirrored top for bottom. */
 } kode_stage_key_t;

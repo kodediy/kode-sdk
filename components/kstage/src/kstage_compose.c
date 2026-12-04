@@ -138,15 +138,17 @@ static void draw_canvas(const kstage_px_dst_t *d, const kstage_t *s, const kstag
 }
 
 /**
- * @brief Draw a circle: the circle its box holds.
+ * @brief Draw a circle: the circle, or the ellipse, its box holds.
  * @param d    The picture.
  * @param item The item.
  */
 static void draw_circle(const kstage_px_dst_t *d, const kstage_item_t *item)
 {
-    float const r = item->box.w * HALF;
+    float const rx = item->box.w * HALF;
+    float const ry = item->box.h * HALF;
 
-    kstage_px_circle(d, fx(item->box.x + r), fx(item->box.y + r), fx(r), item->rgb, item->opacity);
+    kstage_px_ellipse(d, fx(item->box.x + rx), fx(item->box.y + ry), fx(rx), fx(ry), item->rgb,
+                      item->opacity);
 }
 
 /**

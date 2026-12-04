@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kstage_px.h
- * @brief The stage's pixel loops: fill, blit, circle and line into an RGB565
- *        picture, every write clipped to it; the circle and the line into a
- *        mask; a picture turned by any angle into a texture's block.
+ * @brief The stage's pixel loops: fill, blit, ellipse and line into an RGB565
+ *        picture, every write clipped to it; the ellipse and the line into a
+ *        mask; a picture stretched and turned by any angle into a texture's block.
  *
  * Positions and sizes on the destination are 16.16 fixed point
  * (KSTAGE_FX_ONE is one pixel). A destination pixel is drawn when its centre
@@ -127,17 +127,19 @@ void kstage_px_blit(const kstage_px_dst_t *dst, const kstage_px_src_t *src,
                     const kstage_px_xform_t *xf);
 
 /**
- * @brief Fill a circle with one colour: the pixels whose centres lie within
- *        @p r of the centre.
+ * @brief Fill an ellipse with one colour: the pixels whose centres (x, y)
+ *        hold ((x - cx) / rx)^2 + ((y - cy) / ry)^2 <= 1. Equal radii fill a
+ *        circle: the pixels whose centres lie within the radius.
  * @param dst     The destination.
  * @param cx      Centre's column, 16.16.
  * @param cy      Centre's row, 16.16.
- * @param r       Radius, 16.16; 0 or less draws nothing.
+ * @param rx      Radius across, 16.16; 0 or less draws nothing.
+ * @param ry      Radius down, 16.16; 0 or less draws nothing.
  * @param rgb     0xRRGGBB.
  * @param opacity 0 to KSTAGE_OPAQUE.
  */
-void kstage_px_circle(const kstage_px_dst_t *dst, int32_t cx, int32_t cy, int32_t r,
-                      uint32_t rgb, uint8_t opacity);
+void kstage_px_ellipse(const kstage_px_dst_t *dst, int32_t cx, int32_t cy, int32_t rx, int32_t ry,
+                       uint32_t rgb, uint8_t opacity);
 
 /**
  * @brief Draw a line one pixel wide through the pixels that hold its two
@@ -154,14 +156,15 @@ void kstage_px_line(const kstage_px_dst_t *dst, int32_t x0, int32_t y0, int32_t 
                     uint32_t rgb, uint8_t opacity);
 
 /**
- * @brief Mark a circle in a mask: KSTAGE_OPAQUE in the pixels kstage_px_circle()
- *        would paint, the rest left as they are.
+ * @brief Mark an ellipse in a mask: KSTAGE_OPAQUE in the pixels
+ *        kstage_px_ellipse() would paint, the rest left as they are.
  * @param mask A KSTAGE_FMT_A8 picture; any other marks nothing.
  * @param cx   Centre's column, 16.16.
  * @param cy   Centre's row, 16.16.
- * @param r    Radius, 16.16; 0 or less marks nothing.
+ * @param rx   Radius across, 16.16; 0 or less marks nothing.
+ * @param ry   Radius down, 16.16; 0 or less marks nothing.
  */
-void kstage_px_circle_mask(const kstage_px_pic_t *mask, int32_t cx, int32_t cy, int32_t r);
+void kstage_px_ellipse_mask(const kstage_px_pic_t *mask, int32_t cx, int32_t cy, int32_t rx, int32_t ry);
 
 /**
  * @brief Mark a line in a mask: KSTAGE_OPAQUE in the pixels kstage_px_line()
@@ -175,31 +178,36 @@ void kstage_px_circle_mask(const kstage_px_pic_t *mask, int32_t cx, int32_t cy, 
 void kstage_px_line_mask(const kstage_px_pic_t *mask, int32_t x0, int32_t y0, int32_t x1, int32_t y1);
 
 /**
- * @brief The size of a picture turned by any angle: its bounding box times a
- *        scale, in whole pixels.
- * @param w     Width in pixels, at least 1.
- * @param h     Height in pixels, at least 1.
- * @param deg   Degrees clockwise, finite.
- * @param scale Above 0, finite.
- * @param bw    Receives the width, at least 1.
- * @param bh    Receives the height, at least 1.
+ * @brief The size of a picture stretched in its own axes, then turned by any
+ *        angle: the bounding box of a @p w * @p sx by @p h * @p sy picture
+ *        turned, in whole pixels.
+ * @param w   Width in pixels, at least 1.
+ * @param h   Height in pixels, at least 1.
+ * @param deg Degrees clockwise, finite.
+ * @param sx  Scale across, above 0, finite.
+ * @param sy  Scale down, above 0, finite.
+ * @param bw  Receives the width, at least 1.
+ * @param bh  Receives the height, at least 1.
  * @return false, with nothing written, for an argument out of range or a side
  *         past KSTAGE_TEX_SIDE_MAX.
  */
-bool kstage_px_turned_size(uint32_t w, uint32_t h, float deg, float scale, uint32_t *bw,
+bool kstage_px_turned_size(uint32_t w, uint32_t h, float deg, float sx, float sy, uint32_t *bw,
                            uint32_t *bh);
 
 /**
- * @brief Draw a source mirrored, then turned by any angle about its centre,
- *        and scaled so its turned bounding box fills a landing: the part of
- *        the landing a picture covers.
+ * @brief Draw a source stretched by @p sx across and @p sy down and mirrored,
+ *        then turned by any angle about its centre, and fitted so its turned
+ *        bounding box fills a landing: the part of the landing a picture covers.
  *
+ * The stretch is in the source's own axes, before the turn: scales that
+ * differ turn a stretched picture, never a skewed one. Each destination
+ * pixel's centre is turned back, then divided by each axis's own scale.
  * Every pixel of @p out is written: the source pixel under its centre,
  * nearest neighbour, or nothing (coverage or alpha 0) outside the source. An
  * A8 source draws into an A8 picture; an RGB565 source into BGRA8888 as
  * opaque, a BGRA8888 one as it is. Nothing is drawn into a picture of the
- * other format, for a NULL argument, a landing of no size or an angle that
- * is not finite.
+ * other format, for a NULL argument, a landing of no size, an angle that is
+ * not finite or a scale that is not above 0 and finite.
  *
  * @param out    The picture.
  * @param land   The whole turned picture, in @p out's pixels: @c x and @c y
@@ -209,9 +217,11 @@ bool kstage_px_turned_size(uint32_t w, uint32_t h, float deg, float scale, uint3
  * @param across Mirror left for right.
  * @param down   Mirror top for bottom.
  * @param deg    Degrees clockwise.
+ * @param sx     Scale across the source's own axes.
+ * @param sy     Scale down them.
  */
 void kstage_px_turn(const kstage_px_pic_t *out, const kstage_px_rect_t *land,
-                    const kstage_px_src_t *src, bool across, bool down, float deg);
+                    const kstage_px_src_t *src, bool across, bool down, float deg, float sx, float sy);
 
 #ifdef __cplusplus
 }

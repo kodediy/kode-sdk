@@ -29,7 +29,7 @@
 #define OPAQUE_ARGB    0xFF000000U /**< A fill's alpha: whole. */
 #define RGB_MASK       0x00FFFFFFU /**< The 0xRRGGBB of a colour. */
 #define FX_ROUND       0.5f        /**< Added before a floor: rounds a 16.16 conversion to nearest. */
-#define RADIUS_OF_SIDE 0.5f        /**< A circle's radius, and its centre's place, as a part of its box's side. */
+#define RADIUS_OF_SIDE 0.5f        /**< A circle's radius on an axis, and its centre's place, as a part of its box's side. */
 #define SNAP_PIXELS    2U          /**< Scaled pixels past a view's far edge a widened view reaches. */
 #define SCRATCH_SPLIT  2U          /**< Parts a landed side too long for one scratch view is drawn in. */
 #define ROOM_SIDES     4U          /**< The glass round a smaller stage's picture: above, below, left, right. */
@@ -659,7 +659,9 @@ static int32_t fx_of(float v)
 }
 
 /**
- * @brief A circle: the part of its mask on the stage, in its colour.
+ * @brief A circle, or the ellipse its scales make: the part of its mask on
+ *        the stage, in its colour. The mask is drawn at its landing, each
+ *        radius its own, so its edge is as clean stretched as round.
  * @param b    The frame being built.
  * @param item The item.
  */
@@ -670,6 +672,7 @@ static void draw_circle(build_t *b, const kstage_item_t *item)
 
     key_clip(&key, KODE_STAGE_HOLD_CIRCLE, item);
     key.a = fx_of(item->box.w * RADIUS_OF_SIDE);
+    key.d = fx_of(item->box.h * RADIUS_OF_SIDE);
     /* Its centre, the box's own, in 16.16 from the landing's corner. */
     key.b = fx_of((item->box.x + (item->box.w * RADIUS_OF_SIDE)) - (float)item->to.x);
     key.c = fx_of((item->box.y + (item->box.h * RADIUS_OF_SIDE)) - (float)item->to.y);
@@ -684,7 +687,7 @@ static void draw_circle(build_t *b, const kstage_item_t *item)
             int32_t const         cx   = key.b - (key.ox * KSTAGE_FX_ONE);
             int32_t const         cy   = key.c - (key.oy * KSTAGE_FX_ONE);
 
-            kstage_px_circle_mask(&mask, cx, cy, key.a);
+            kstage_px_ellipse_mask(&mask, cx, cy, key.a, key.d);
         }
         kdrv_compose_pic_t const pic = pic_of(nb->px, key.w, key.h, (uint8_t)KDRV_COMPOSE_FMT_A8);
 
@@ -755,7 +758,8 @@ static kstage_px_src_t src_of(const kstage_tex_t *t)
  *        it is, a sprite turned by an angle that is no quarter turn, or a
  *        texture wider or taller than the accelerator reads, scaled, turned
  *        or mirrored. It is
- *        mirrored, turned and scaled to its landing into a block of the part
+ *        stretched by its two scales, mirrored, turned and fitted to its
+ *        landing into a block of the part
  *        of the landing on the stage: A8 for a mask, BGRA8888 else.
  * @param b    The frame being built.
  * @param item The item.
@@ -777,6 +781,8 @@ static void draw_baked(build_t *b, const kstage_item_t *item, const kstage_tex_t
     key_clip(&key, KODE_STAGE_HOLD_BAKED, item);
     key.tex    = item->tex;
     key.deg    = item->deg;
+    key.sx     = item->sx;
+    key.sy     = item->sy;
     key.across = item->across;
     key.down   = item->down;
 
@@ -790,7 +796,7 @@ static void draw_baked(build_t *b, const kstage_item_t *item, const kstage_tex_t
             kstage_px_rect_t const whole = px_rect(-key.ox, -key.oy, item->to.w, item->to.h);
             kstage_px_src_t const  src   = src_of(t);
 
-            kstage_px_turn(&out, &whole, &src, item->across, item->down, item->deg);
+            kstage_px_turn(&out, &whole, &src, item->across, item->down, item->deg, item->sx, item->sy);
         }
         kdrv_compose_pic_t const pic = pic_of(nb->px, key.w, key.h, fmt_of(fmt));
 

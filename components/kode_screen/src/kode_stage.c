@@ -27,10 +27,20 @@ _Static_assert(KSTAGE_DRAW_LIMIT < (float)INT16_MAX, "a landing inside the drawi
 
 /* ---- What the accelerator takes ---- */
 
-bool kode_stage_scale_ok(float scale)
+/**
+ * @brief Whether the accelerator scales one axis by a scale in one pass.
+ * @param v The scale.
+ * @return true for 0 to KDRV_COMPOSE_SCALE_MAX sixteenths, finite.
+ */
+static bool axis_scale_ok(float v)
 {
-    return (0 != isfinite(scale)) && (0.0f <= scale) &&
-           ((scale * (float)KDRV_COMPOSE_SCALE_ONE) <= (float)KDRV_COMPOSE_SCALE_MAX);
+    return (0 != isfinite(v)) && (0.0f <= v) &&
+           ((v * (float)KDRV_COMPOSE_SCALE_ONE) <= (float)KDRV_COMPOSE_SCALE_MAX);
+}
+
+bool kode_stage_scale_ok(float sx, float sy)
+{
+    return axis_scale_ok(sx) && axis_scale_ok(sy);
 }
 
 bool kode_stage_tex_ok(uint32_t w, uint32_t h)
@@ -82,6 +92,17 @@ static void block_free(kode_stage_block_t *b)
 }
 
 /**
+ * @brief Whether two floats of a key are the same value.
+ * @param a One.
+ * @param b The other.
+ * @return true when neither is less than the other.
+ */
+static bool same_f(float a, float b)
+{
+    return !(a < b) && !(a > b);
+}
+
+/**
  * @brief Whether two block keys are the same.
  * @param a One.
  * @param b The other.
@@ -91,9 +112,9 @@ static bool key_same(const kode_stage_key_t *a, const kode_stage_key_t *b)
 {
     return (a->hold == b->hold) && (a->tex == b->tex) && (a->lw == b->lw) && (a->lh == b->lh) &&
            (a->ox == b->ox) && (a->oy == b->oy) && (a->w == b->w) && (a->h == b->h) &&
-           (a->a == b->a) && (a->b == b->b) && (a->c == b->c) && (a->across == b->across) &&
-           (a->down == b->down) &&
-           !(a->deg < b->deg) && !(a->deg > b->deg);
+           (a->a == b->a) && (a->b == b->b) && (a->c == b->c) && (a->d == b->d) &&
+           (a->across == b->across) && (a->down == b->down) && same_f(a->deg, b->deg) &&
+           same_f(a->sx, b->sx) && same_f(a->sy, b->sy);
 }
 
 kode_stage_block_t *kode_stage_block_hold(kode_stage_t *s, const kstage_item_t *item,
@@ -374,9 +395,9 @@ kode_status_t kode_stage_set_parent(kode_stage_t *s, uint32_t node, uint32_t par
     return kstage_node_set_parent(stage_of(s), node, parent);
 }
 
-kode_status_t kode_stage_set_scale(kode_stage_t *s, uint32_t node, float scale)
+kode_status_t kode_stage_set_scale(kode_stage_t *s, uint32_t node, float sx, float sy)
 {
-    return kstage_node_set_scale(stage_of(s), node, scale);
+    return kstage_node_set_scale(stage_of(s), node, sx, sy);
 }
 
 kode_status_t kode_stage_set_mirror(kode_stage_t *s, uint32_t node, bool across, bool down)
