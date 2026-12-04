@@ -1197,6 +1197,31 @@ static kode_canvas_t canvas_screen(uint32_t w, uint32_t h)
     return c;
 }
 
+TEST_CASE("retiring one canvas frees its pixels and leaves its sibling drawing", "[kode_canvas_t]")
+{
+    screen_case();
+
+    TEST_ASSERT_TRUE(kode_screen_new("Draw"));
+    const kode_canvas_t a = kode_screen_add_canvas(10U, 8U);
+    const kode_canvas_t b = kode_screen_add_canvas(10U, 8U);
+    uint32_t            slot  = 0U;
+    uint32_t            gen   = 0U;
+    uint32_t            place = 0U;
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, a);
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, b);
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    TEST_ASSERT_TRUE(kode_draw_pixel(a, 1, 1, KODE_RED));
+    TEST_ASSERT_TRUE(kode_draw_pixel(b, 1, 1, KODE_RED));
+
+    TEST_ASSERT_TRUE(kode_node_split(a, &slot, &gen, &place));
+    kode_canvasbuf_retire_one(slot, gen, place - 1U);
+
+    TEST_ASSERT_FALSE(kode_draw_pixel(a, 2, 2, KODE_RED));
+    TEST_ASSERT_EQUAL_STRING("no such canvas", kode_error());
+    TEST_ASSERT_TRUE(kode_draw_pixel(b, 2, 2, KODE_RED));
+}
+
 TEST_CASE("a canvas posts its place and starts black", "[kode_canvas_t]")
 {
     screen_case();
