@@ -1,0 +1,512 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/**
+ * @file test_kstage_node.c
+ * @brief The stage's nodes: draw order, parents, handles, boxes, the hit test
+ *        and the changed flag.
+ */
+#include <math.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "unity.h"
+
+#include "fakes.h"
+#include "khal_system.h"
+#include "kstage_node.h"
+#include "kstage_px.h"
+
+#define STAGE_W    100U  /**< The stage's width. */
+#define STAGE_H    80U   /**< The stage's height. */
+#define TEX_W      4U    /**< A small texture's width. */
+#define TEX_H      3U    /**< A small texture's height. */
+#define TEX_ALIGN  4U    /**< Alignment asked of the fake PSRAM. */
+#define EPS        0.001f /**< How near two floats must be. */
+
+/** @brief The texture table, off the stack: it is several kilobytes. */
+static kstage_tex_table_t s_tex;
+
+/** @brief A fresh stage of STAGE_W x STAGE_H, a fresh table and a fresh PSRAM count. */
+static kstage_t *stage_fresh(void)
+{
+    kstage_tex_init(&s_tex);
+    fake_psram_reset();
+    kstage_t *const s = kstage_create(STAGE_W, STAGE_H);
+    TEST_ASSERT_NOT_NULL(s);
+    return s;
+}
+
+/** @brief Add a node of a kind under a parent, asserting it fits. */
+static uint32_t add(kstage_t *s, kstage_kind_t kind, uint32_t parent)
+{
+    uint32_t n = KSTAGE_NODE_NONE;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_add(s, kind, parent, &n));
+    TEST_ASSERT_NOT_EQUAL(KSTAGE_NODE_NONE, n);
+    return n;
+}
+
+/** @brief A rectangle at (x, y) of w x h on the stage. */
+static uint32_t rect(kstage_t *s, float x, float y, float w, float h)
+{
+    const uint32_t n = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, n, x, y));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, n, w, h));
+    return n;
+}
+
+/** @brief A texture of TEX_W x TEX_H in a format, one reference held. */
+static uint32_t texture(kstage_fmt_t fmt)
+{
+    uint32_t id = KSTAGE_TEX_NONE;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(&s_tex, NULL,
+                                              khal_alloc_psram(TEX_ALIGN, (size_t)TEX_W * TEX_H *
+                                                                              KSTAGE_RGBA_BYTES),
+                                              TEX_W, TEX_H, fmt, &id));
+    return id;
+}
+
+/** @brief Assert a node's box. */
+static void box_is(const kstage_t *s, uint32_t n, float x, float y, float w, float h)
+{
+    kstage_box_t b;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_box(s, n, &b));
+    TEST_ASSERT_FLOAT_WITHIN(EPS, x, b.x);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, y, b.y);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, w, b.w);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, h, b.h);
+}
+
+TEST_CASE("a stage is one PSRAM block of a size in range, freed by its delete", "[kstage_node]")
+{
+    kstage_tex_init(&s_tex);
+    fake_psram_reset();
+    TEST_ASSERT_NULL(kstage_create(0U, STAGE_H));
+    TEST_ASSERT_NULL(kstage_create(STAGE_W, 0U));
+    TEST_ASSERT_NULL(kstage_create(KSTAGE_SIDE_MAX + 1U, STAGE_H));
+    fake_psram_refuse(1U);
+    TEST_ASSERT_NULL(kstage_create(STAGE_W, STAGE_H));
+
+    kstage_t *const s = kstage_create(STAGE_W, STAGE_H);
+    TEST_ASSERT_NOT_NULL(s);
+    TEST_ASSERT_EQUAL_UINT(1U, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_UINT32(STAGE_W, s->w);
+    TEST_ASSERT_EQUAL_UINT32(STAGE_H, s->h);
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_RGB_BLACK, s->bg_rgb);
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    TEST_ASSERT_EQUAL_UINT32(0U, kstage_count(s));
+
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_set_size(s, 0U, STAGE_H));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_set_size(s, STAGE_W, KSTAGE_SIDE_MAX + 1U));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_set_size(s, STAGE_W / 2U, STAGE_H / 2U));
+    TEST_ASSERT_EQUAL_UINT32(STAGE_W / 2U, s->w);
+
+    /* The sprite's texture, the label's and the background's go with it. */
+    const uint32_t sp = add(s, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
+    const uint32_t lb = add(s, KSTAGE_NODE_LABEL, KSTAGE_NODE_NONE);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sp, texture(KSTAGE_FMT_RGBA8888)));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, lb, texture(KSTAGE_FMT_A8)));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_set_bg_tex(s, &s_tex, texture(KSTAGE_FMT_RGB565)));
+    kstage_delete(s, &s_tex);
+    TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+    kstage_delete(NULL, &s_tex);
+}
+
+TEST_CASE("nodes draw by layer, and in the order made within a layer", "[kstage_node]")
+{
+    kstage_t *const s = stage_fresh();
+    const uint32_t  a = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    const uint32_t  b = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    const uint32_t  c = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+
+    TEST_ASSERT_EQUAL_UINT32(3U, kstage_count(s));
+    TEST_ASSERT_EQUAL_UINT32(a, kstage_node_at(s, 0U));
+    TEST_ASSERT_EQUAL_UINT32(b, kstage_node_at(s, 1U));
+    TEST_ASSERT_EQUAL_UINT32(c, kstage_node_at(s, 2U));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_node_at(s, 3U));
+
+    /* b in front. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_layer(s, b, 1));
+    const uint32_t d = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    TEST_ASSERT_EQUAL_UINT32(a, kstage_node_at(s, 0U));
+    TEST_ASSERT_EQUAL_UINT32(c, kstage_node_at(s, 1U));
+    TEST_ASSERT_EQUAL_UINT32(d, kstage_node_at(s, 2U));
+    TEST_ASSERT_EQUAL_UINT32(b, kstage_node_at(s, 3U));
+
+    /* Back on layer 0, b goes back between a and c: made second. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_layer(s, b, 0));
+    TEST_ASSERT_EQUAL_UINT32(a, kstage_node_at(s, 0U));
+    TEST_ASSERT_EQUAL_UINT32(b, kstage_node_at(s, 1U));
+    TEST_ASSERT_EQUAL_UINT32(c, kstage_node_at(s, 2U));
+    TEST_ASSERT_EQUAL_UINT32(d, kstage_node_at(s, 3U));
+
+    /* A negative layer goes behind; a removal closes the gap. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_layer(s, d, -1));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_remove(s, &s_tex, b));
+    TEST_ASSERT_EQUAL_UINT32(3U, kstage_count(s));
+    TEST_ASSERT_EQUAL_UINT32(d, kstage_node_at(s, 0U));
+    TEST_ASSERT_EQUAL_UINT32(a, kstage_node_at(s, 1U));
+    TEST_ASSERT_EQUAL_UINT32(c, kstage_node_at(s, 2U));
+
+    /* The count of making runs out: the nodes are numbered again, in order. */
+    s->made = UINT32_MAX - 1U;
+    const uint32_t e = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    const uint32_t f = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    TEST_ASSERT_EQUAL_UINT32(5U, s->made);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_layer(s, e, -1));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_layer(s, a, 1));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_layer(s, a, 0));
+    TEST_ASSERT_EQUAL_UINT32(d, kstage_node_at(s, 0U));
+    TEST_ASSERT_EQUAL_UINT32(e, kstage_node_at(s, 1U));
+    TEST_ASSERT_EQUAL_UINT32(a, kstage_node_at(s, 2U));
+    TEST_ASSERT_EQUAL_UINT32(c, kstage_node_at(s, 3U));
+    TEST_ASSERT_EQUAL_UINT32(f, kstage_node_at(s, 4U));
+    kstage_delete(s, &s_tex);
+}
+
+TEST_CASE("a child follows its parent's position and visibility, not its scale", "[kstage_node]")
+{
+    kstage_t *const s      = stage_fresh();
+    const uint32_t  parent = rect(s, 10.0f, 20.0f, 4.0f, 4.0f);
+    const uint32_t  group  = add(s, KSTAGE_NODE_GROUP, parent);
+    const uint32_t  child  = add(s, KSTAGE_NODE_RECT, group);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, group, 1.0f, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, child, 1.0f, 2.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, child, 2.0f, 2.0f));
+    box_is(s, child, 12.0f, 23.0f, 2.0f, 2.0f);
+    box_is(s, group, 11.0f, 21.0f, 0.0f, 0.0f);
+
+    /* The parent's scale, turn and opacity stay its own. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, parent, 2.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_turn(s, parent, 90.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_opacity(s, parent, 0U));
+    box_is(s, child, 12.0f, 23.0f, 2.0f, 2.0f);
+    box_is(s, parent, 8.0f, 18.0f, 8.0f, 8.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, parent, 30.0f, 40.0f));
+    box_is(s, child, 32.0f, 43.0f, 2.0f, 2.0f);
+
+    /* Hidden with its parent's parent, its own flag untouched. */
+    TEST_ASSERT_TRUE(kstage_node_shown(s, child));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_visible(s, parent, false));
+    TEST_ASSERT_FALSE(kstage_node_shown(s, child));
+    TEST_ASSERT_TRUE(kstage_node_get(s, child)->visible);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_visible(s, parent, true));
+    TEST_ASSERT_TRUE(kstage_node_shown(s, child));
+
+    /* Under the stage again: its position counts from the stage's corner. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_parent(s, child, KSTAGE_NODE_NONE));
+    box_is(s, child, 1.0f, 2.0f, 2.0f, 2.0f);
+    kstage_delete(s, &s_tex);
+}
+
+TEST_CASE("a node cannot be its own parent or its descendant's child", "[kstage_node]")
+{
+    kstage_t *const s = stage_fresh();
+    const uint32_t  a = add(s, KSTAGE_NODE_GROUP, KSTAGE_NODE_NONE);
+    const uint32_t  b = add(s, KSTAGE_NODE_GROUP, a);
+    const uint32_t  c = add(s, KSTAGE_NODE_SPRITE, b);
+    const uint32_t  x = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_parent(s, a, a));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_parent(s, a, b));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_parent(s, a, c));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_node_get(s, a)->parent);
+
+    /* Any node may be a parent, a shape included. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_parent(s, a, x));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_parent(s, c, a));
+    TEST_ASSERT_EQUAL_UINT32(a, kstage_node_get(s, c)->parent);
+
+    /* A parent that names nothing is refused, at the add as at the move. */
+    uint32_t n = 1U;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_add(s, KSTAGE_NODE_RECT, 0xFFFFU, &n));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, n);
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_parent(s, b, 0xFFFFU));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_add(s, KSTAGE_NODE_KIND_COUNT, KSTAGE_NODE_NONE, &n));
+    kstage_delete(s, &s_tex);
+}
+
+TEST_CASE("a stage holds KSTAGE_NODES_MAX nodes and refuses one more", "[kstage_node]")
+{
+    kstage_t *const s     = stage_fresh();
+    uint32_t        first = KSTAGE_NODE_NONE;
+    uint32_t        n     = KSTAGE_NODE_NONE;
+
+    for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+    {
+        n = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+        if ( 0U == i )
+        {
+            first = n;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODES_MAX, kstage_count(s));
+    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, kstage_node_add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE, &n));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, n);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_remove(s, &s_tex, first));
+    n = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    TEST_ASSERT_EQUAL_UINT32(n, kstage_node_at(s, KSTAGE_NODES_MAX - 1U));
+    kstage_delete(s, &s_tex);
+}
+
+TEST_CASE("a removed node's handle names nothing, its place taken again or not", "[kstage_node]")
+{
+    kstage_t *const s     = stage_fresh();
+    const uint32_t  top   = add(s, KSTAGE_NODE_GROUP, KSTAGE_NODE_NONE);
+    const uint32_t  mid   = add(s, KSTAGE_NODE_SPRITE, top);
+    const uint32_t  leaf  = add(s, KSTAGE_NODE_LABEL, mid);
+    const uint32_t  other = add(s, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
+    const uint32_t  shared = texture(KSTAGE_FMT_RGBA8888);
+    kstage_box_t    b;
+
+    /* Two sprites show one texture: two references. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, mid, shared));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_ref(&s_tex, shared));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, other, shared));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, leaf, texture(KSTAGE_FMT_A8)));
+    TEST_ASSERT_EQUAL_UINT32(2U, kstage_tex_get(&s_tex, shared)->refs);
+
+    /* The top goes, and the whole branch with it. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_remove(s, &s_tex, top));
+    TEST_ASSERT_EQUAL_UINT32(1U, kstage_count(s));
+    TEST_ASSERT_NULL(kstage_node_get(s, top));
+    TEST_ASSERT_NULL(kstage_node_get(s, mid));
+    TEST_ASSERT_NULL(kstage_node_get(s, leaf));
+    TEST_ASSERT_EQUAL_UINT32(1U, kstage_tex_get(&s_tex, shared)->refs);
+    TEST_ASSERT_EQUAL_UINT(1U, fake_psram_free_count()); /* The label's mask. */
+
+    /* Every call refuses the stale handles. */
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_remove(s, &s_tex, mid));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_pos(s, mid, 1.0f, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_visible(s, mid, false));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_layer(s, mid, 1));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_parent(s, mid, KSTAGE_NODE_NONE));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_parent(s, other, mid));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_scale(s, mid, 2.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mirror(s, mid, true, true));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_turn(s, mid, 90.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_opacity(s, mid, 1U));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_rgb(s, mid, 0U));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_box(s, mid, &b));
+    TEST_ASSERT_FALSE(kstage_node_shown(s, mid));
+
+    /* A refused texture is given back: the caller handed its reference over. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_ref(&s_tex, shared));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_texture(s, &s_tex, mid, shared));
+    TEST_ASSERT_EQUAL_UINT32(1U, kstage_tex_get(&s_tex, shared)->refs);
+
+    /* The places are taken again; the old handles still name nothing. */
+    const uint32_t again1 = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    const uint32_t again2 = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    const uint32_t again3 = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    TEST_ASSERT_NOT_EQUAL(top, again1);
+    TEST_ASSERT_NOT_EQUAL(mid, again2);
+    TEST_ASSERT_NOT_EQUAL(leaf, again3);
+    TEST_ASSERT_NULL(kstage_node_get(s, top));
+    TEST_ASSERT_NULL(kstage_node_get(s, mid));
+    TEST_ASSERT_NULL(kstage_node_get(s, leaf));
+    TEST_ASSERT_EQUAL_UINT32(4U, kstage_count(s));
+
+    kstage_delete(s, &s_tex);
+    TEST_ASSERT_NULL(kstage_tex_get(&s_tex, shared));
+}
+
+TEST_CASE("a node's kind decides which sizes and textures it takes", "[kstage_node]")
+{
+    kstage_t *const s      = stage_fresh();
+    const uint32_t  sprite = add(s, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
+    const uint32_t  label  = add(s, KSTAGE_NODE_LABEL, KSTAGE_NODE_NONE);
+    const uint32_t  circle = add(s, KSTAGE_NODE_CIRCLE, KSTAGE_NODE_NONE);
+    const uint32_t  canvas = add(s, KSTAGE_NODE_CANVAS, KSTAGE_NODE_NONE);
+    const uint32_t  r      = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    uint16_t        px[TEX_W * TEX_H] = { 0U };
+    kstage_canvas_t c = { px, TEX_W, TEX_H, TEX_W, NULL, NULL };
+
+    /* A sprite takes its texture's size; a label only a mask. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sprite, texture(KSTAGE_FMT_RGB565)));
+    box_is(s, sprite, 0.0f, 0.0f, (float)TEX_W, (float)TEX_H);
+    const unsigned freed = fake_psram_free_count();
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_texture(s, &s_tex, label, texture(KSTAGE_FMT_RGBA8888)));
+    TEST_ASSERT_EQUAL_UINT(freed + 1U, fake_psram_free_count());
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_texture(s, &s_tex, r, texture(KSTAGE_FMT_A8)));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_texture(s, &s_tex, label, KSTAGE_TEX_NONE));
+
+    /* A texture replaced gives its reference back. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sprite, texture(KSTAGE_FMT_A8)));
+    TEST_ASSERT_EQUAL_UINT(freed + 3U, fake_psram_free_count());
+
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_size(s, circle, 1.0f, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_size(s, r, -1.0f, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_size(s, r, NAN, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(s, r, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(s, circle, -1.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(s, circle, INFINITY));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_pos(s, r, INFINITY, 0.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_scale(s, r, NAN));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_turn(s, r, -INFINITY));
+
+    /* A canvas takes pixels it can read. */
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_canvas(s, r, &c));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_redraw(s, r));
+    c.stride = TEX_W - 1U;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_canvas(s, canvas, &c));
+    c.stride = TEX_W;
+    c.px     = NULL;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_canvas(s, canvas, &c));
+    c.px = px;
+    c.w  = 0U;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_canvas(s, canvas, &c));
+    c.w = TEX_W;
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_canvas(s, canvas, &c));
+    box_is(s, canvas, 0.0f, 0.0f, (float)TEX_W, (float)TEX_H);
+
+    /* A circle's position is its centre. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, circle, 50.0f, 40.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_radius(s, circle, 10.0f));
+    box_is(s, circle, 40.0f, 30.0f, 20.0f, 20.0f);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, circle, 0.5f));
+    box_is(s, circle, 45.0f, 35.0f, 10.0f, 10.0f);
+    kstage_delete(s, &s_tex);
+}
+
+TEST_CASE("scale and turn keep a node's centre still; a turn is the nearest quarter", "[kstage_node]")
+{
+    kstage_t *const s = stage_fresh();
+    const uint32_t  r = rect(s, 0.0f, 0.0f, 10.0f, 4.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, r, 2.0f));
+    box_is(s, r, -5.0f, -2.0f, 20.0f, 8.0f);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, r, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_turn(s, r, 90.0f));
+    box_is(s, r, 3.0f, -3.0f, 4.0f, 10.0f);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_turn(s, r, 180.0f));
+    box_is(s, r, 0.0f, 0.0f, 10.0f, 4.0f);
+
+    /* Scale 0 or below covers nothing, at the centre. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, r, 0.0f));
+    box_is(s, r, 5.0f, 2.0f, 0.0f, 0.0f);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, r, -3.0f));
+    box_is(s, r, 5.0f, 2.0f, 0.0f, 0.0f);
+
+    TEST_ASSERT_EQUAL_UINT8(0U, kstage_quarters(0.0f));
+    TEST_ASSERT_EQUAL_UINT8(0U, kstage_quarters(44.0f));
+    TEST_ASSERT_EQUAL_UINT8(1U, kstage_quarters(46.0f));
+    TEST_ASSERT_EQUAL_UINT8(1U, kstage_quarters(90.0f));
+    TEST_ASSERT_EQUAL_UINT8(2U, kstage_quarters(181.0f));
+    TEST_ASSERT_EQUAL_UINT8(3U, kstage_quarters(270.0f));
+    TEST_ASSERT_EQUAL_UINT8(3U, kstage_quarters(-90.0f));
+    TEST_ASSERT_EQUAL_UINT8(0U, kstage_quarters(359.0f));
+    TEST_ASSERT_EQUAL_UINT8(0U, kstage_quarters(720.0f));
+    TEST_ASSERT_EQUAL_UINT8(1U, kstage_quarters(-630.0f));
+    TEST_ASSERT_EQUAL_UINT8(0U, kstage_quarters(NAN));
+    TEST_ASSERT_TRUE(KSTAGE_TURNS > kstage_quarters(1.0e30f));
+
+    /* A line turns and mirrors about its centre. */
+    const uint32_t ln = add(s, KSTAGE_NODE_LINE, KSTAGE_NODE_NONE);
+    kstage_ends_t  e;
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, ln, 10.0f, 10.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, ln, 4.0f, 0.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_turn(s, ln, 90.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_ends(s, ln, &e));
+    TEST_ASSERT_FLOAT_WITHIN(EPS, 12.0f, e.x0);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, 8.0f, e.y0);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, 12.0f, e.x1);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, 12.0f, e.y1);
+    box_is(s, ln, 12.0f, 8.0f, 0.0f, 4.0f);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_turn(s, ln, 0.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mirror(s, ln, true, false));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_ends(s, ln, &e));
+    TEST_ASSERT_FLOAT_WITHIN(EPS, 14.0f, e.x0);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, 10.0f, e.x1);
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_ends(s, r, &e));
+    kstage_delete(s, &s_tex);
+}
+
+TEST_CASE("the hit test finds the front-most shown node under a point on the stage", "[kstage_node]")
+{
+    kstage_t *const s     = stage_fresh();
+    const uint32_t  back  = rect(s, 10.0f, 10.0f, 20.0f, 20.0f);
+    const uint32_t  front = rect(s, 15.0f, 15.0f, 10.0f, 10.0f);
+    const uint32_t  group = add(s, KSTAGE_NODE_GROUP, KSTAGE_NODE_NONE);
+    const uint32_t  edge  = rect(s, 90.0f, 70.0f, 20.0f, 20.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, group, 20.0f, 20.0f));
+    TEST_ASSERT_EQUAL_UINT32(front, kstage_hit(s, 20.0f, 20.0f));
+    TEST_ASSERT_EQUAL_UINT32(back, kstage_hit(s, 12.0f, 12.0f));
+    TEST_ASSERT_EQUAL_UINT32(back, kstage_hit(s, 10.0f, 10.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, 30.0f, 30.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, 5.0f, 5.0f));
+
+    /* Layer beats making; hidden is never found. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_layer(s, back, 1));
+    TEST_ASSERT_EQUAL_UINT32(back, kstage_hit(s, 20.0f, 20.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_visible(s, back, false));
+    TEST_ASSERT_EQUAL_UINT32(front, kstage_hit(s, 20.0f, 20.0f));
+
+    /* A node partly off the stage is found on it, never off it. */
+    TEST_ASSERT_EQUAL_UINT32(edge, kstage_hit(s, 95.0f, 75.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, 100.0f, 75.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, 95.0f, 80.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, -1.0f, 12.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, NAN, 12.0f));
+
+    /* Scaled to nothing, nothing is found. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, front, 0.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, 20.0f, 20.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(NULL, 20.0f, 20.0f));
+    kstage_delete(s, &s_tex);
+}
+
+TEST_CASE("the changed flag rises with what is drawn and nothing else", "[kstage_node]")
+{
+    kstage_t *const s = stage_fresh();
+    const uint32_t  r = rect(s, 1.0f, 2.0f, 3.0f, 4.0f);
+    const uint32_t  c = add(s, KSTAGE_NODE_CANVAS, KSTAGE_NODE_NONE);
+
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    kstage_changed_clear(s);
+    TEST_ASSERT_FALSE(kstage_changed(s));
+
+    /* The same value again, a refusal, or a read: nothing changed. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, r, 1.0f, 2.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, r, 3.0f, 4.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_visible(s, r, true));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_layer(s, r, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, r, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_opacity(s, r, KSTAGE_OPAQUE));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_rgb(s, r, KSTAGE_RGB_WHITE));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_set_size(s, STAGE_W, STAGE_H));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_set_bg_rgb(s, KSTAGE_RGB_BLACK));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_size(s, r, -1.0f, 4.0f));
+    (void)kstage_hit(s, 2.0f, 3.0f);
+    TEST_ASSERT_FALSE(kstage_changed(s));
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, r, 1.5f, 2.0f));
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_turn(s, r, 10.0f));
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_redraw(s, c));
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_set_size(s, STAGE_W, STAGE_H - 1U));
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_set_bg_rgb(s, 0x123456U));
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    kstage_changed_clear(s);
+    (void)add(s, KSTAGE_NODE_GROUP, KSTAGE_NODE_NONE);
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_remove(s, &s_tex, r));
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    TEST_ASSERT_FALSE(kstage_changed(NULL));
+    kstage_delete(s, &s_tex);
+}

@@ -6,6 +6,7 @@
 # every pixel block is khal_alloc_psram()'s, and khal_free() gives it back.
 idf_component_register(
     SRCS "src/kstage_tex.c" "src/kstage_px.c"
+         "src/kstage_node.c"
     INCLUDE_DIRS "include"
     REQUIRES kdefs
     PRIV_REQUIRES khal
