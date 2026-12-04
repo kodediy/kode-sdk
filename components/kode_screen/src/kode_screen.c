@@ -1325,9 +1325,8 @@ static void icon_create(screen_t *s, uint32_t i)
 {
     const lv_image_dsc_t *const *const row = s->icon[i];
     kode_look_icon_t                   w;
-    lv_obj_t *const                    box   = lv_obj_create(s->body);
-    int32_t                            at    = -1;
-    uint8_t                            drawn = 0U;
+    lv_obj_t *const                    box = lv_obj_create(s->body);
+    int32_t                            at  = -1;
 
     kode_look_icon(s->mode, &w);
     lv_obj_remove_style_all(box);
@@ -1336,6 +1335,8 @@ static void icon_create(screen_t *s, uint32_t i)
     lv_obj_set_clickable(box, false);
     if ( NULL != row )
     {
+        uint8_t drawn = 0U;
+
         for ( uint32_t z = 0U; z < KUI_GLYPH_SIZE_COUNT; z++ )
         {
             if ( NULL != row[z] )
@@ -1778,6 +1779,7 @@ static void widget_stand(const screen_t *s, uint32_t i)
         }
         else if ( ((uint8_t)WIDGET_CANVAS != s->kind[i]) && ((uint8_t)WIDGET_IMAGE != s->kind[i]) )
         {
+            /* cppcheck-suppress [misra-c2012-10.1, misra-c2012-12.2] ; LVGL's macro, a shifted constant of its own */
             lv_obj_set_width(top, LV_SIZE_CONTENT);
         }
         else
@@ -2060,6 +2062,10 @@ static void widget_changed(screen_t *s, uint32_t i)
 
         text_look(s, i, &t);
         same = (t.shape == s->shape);
+    }
+    else
+    {
+        /* any other widget keeps the screen as it is */
     }
     if ( !widget_live(s, i) )
     {
@@ -3239,7 +3245,7 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
  * @param c       The change.
  * @param settled Out: a bit per slot whose page node_settle() must lay out again.
  */
-static void change_apply(glass_t *g, const kode_frame_t *f, const kode_frame_change_t *c, uint32_t *settled)
+static void change_apply(const glass_t *g, const kode_frame_t *f, const kode_frame_change_t *c, uint32_t *settled)
 {
     uint32_t         slot  = KODE_SLOT_NONE;
     uint32_t         gen   = 0U;
