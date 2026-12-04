@@ -29,6 +29,10 @@ extern "C" {
 #define KSTAGE_FX_ONE    ((int32_t)0x10000)      /**< One pixel in 16.16: 1 << KSTAGE_FX_SHIFT. */
 #define KSTAGE_OPAQUE    255U                   /**< Opacity, alpha or coverage of a whole pixel. */
 #define KSTAGE_TURNS     4U                     /**< Quarter turns in a whole one: a blit turns 0 to 3. */
+#define KSTAGE_TURN_0    0U                     /**< No turn. */
+#define KSTAGE_TURN_90   1U                     /**< A quarter turn clockwise. */
+#define KSTAGE_TURN_180  2U                     /**< A half turn. */
+#define KSTAGE_TURN_270  3U                     /**< Three quarter turns clockwise. */
 
 /** @brief A rectangle of whole pixels. */
 typedef struct {
@@ -76,7 +80,7 @@ typedef struct {
     kstage_px_box_t  to;      /**< The box they fill on the destination. */
     bool             across;  /**< Mirror left for right. */
     bool             down;    /**< Mirror top for bottom. */
-    uint8_t          turns;   /**< Clockwise quarter turns, 0 to KSTAGE_TURNS - 1. */
+    uint8_t          turns;   /**< Clockwise quarter turns, KSTAGE_TURN_0 to KSTAGE_TURN_270. */
     uint8_t          opacity; /**< 0 to KSTAGE_OPAQUE, times each pixel's own alpha. */
     uint32_t         rgb;     /**< The colour an A8 source is drawn in, 0xRRGGBB. */
 } kstage_px_xform_t;

@@ -624,3 +624,183 @@ TEST_CASE("a line draws the pixels from one end to the other, cut to the picture
     TEST_ASSERT_EQUAL_UINT32(0U, drawn());
     TEST_ASSERT_TRUE(guards_hold());
 }
+
+#define WIDE_SIDE  100U  /**< A source side far larger than the box it is drawn into. */
+#define TINY_BOX   3     /**< A box side of 3/65536 px: a scale of 0.0000005 on 100 px. */
+#define TINY_IN    1     /**< How far before a pixel's centre the tiny box starts, 1/65536 px. */
+
+/** @brief A 100 x 100 RGB565 source, each pixel 1 + its row times 100 plus its column. */
+static uint16_t s_wide[WIDE_SIDE * WIDE_SIDE];
+
+TEST_CASE("a box far narrower than a pixel draws the one pixel it holds, at every turn",
+          "[kstage_px]")
+{
+    /* The centre sits a third into the box, so it samples a third into the
+     * source, turned: (33, 33), (33, 66), (66, 66), (66, 33) as (column, row). */
+    static const uint32_t want[KSTAGE_TURNS] = { 3334U, 6634U, 6667U, 3367U };
+    const kstage_px_src_t src = { s_wide, WIDE_SIDE, WIDE_SIDE, WIDE_SIDE, KSTAGE_FMT_RGB565 };
+    const int32_t         cx  = fx(3) + (KSTAGE_FX_ONE / 2) - TINY_IN;
+    const int32_t         cy  = fx(4) + (KSTAGE_FX_ONE / 2) - TINY_IN;
+
+    for ( uint32_t i = 0U; i < (WIDE_SIDE * WIDE_SIDE); i++ )
+    {
+        s_wide[i] = (uint16_t)(i + 1U);
+    }
+    for ( uint32_t t = 0U; t < KSTAGE_TURNS; t++ )
+    {
+        kstage_px_xform_t xf = xf_of((int32_t)WIDE_SIDE, (int32_t)WIDE_SIDE, 0, 0, 1, 1);
+
+        /* The step from one column or row to the next is far past an
+         * int32_t, and the walk starts a third of the way in. */
+        xf.to    = (kstage_px_box_t){ cx, cy, TINY_BOX, TINY_BOX };
+        xf.turns = (uint8_t)t;
+        pic_fresh();
+        kstage_px_blit(&s_dst, &src, &xf);
+        TEST_ASSERT_EQUAL_UINT32(1U, drawn());
+        TEST_ASSERT_EQUAL_HEX16(want[t], at(3U, 4U));
+
+        /* As wide as the picture and a few 65536ths of a pixel tall, and the other way. */
+        pic_fresh();
+        xf.to = (kstage_px_box_t){ 0, cy, fx((int32_t)PIC_W), TINY_BOX };
+        kstage_px_blit(&s_dst, &src, &xf);
+        TEST_ASSERT_EQUAL_UINT32(PIC_W, drawn());
+        pic_fresh();
+        xf.to = (kstage_px_box_t){ cx, 0, TINY_BOX, fx((int32_t)PIC_H) };
+        kstage_px_blit(&s_dst, &src, &xf);
+        TEST_ASSERT_EQUAL_UINT32(PIC_H, drawn());
+        TEST_ASSERT_TRUE(guards_hold());
+    }
+}
+
+/** @brief A 3 x 2 RGBA8888 source: red, green, blue over white, black, grey, all opaque. */
+static const uint8_t RGBA6[6U * KSTAGE_RGBA_BYTES] = {
+    0xFFU, 0x00U, 0x00U, 0xFFU,  0x00U, 0xFFU, 0x00U, 0xFFU,  0x00U, 0x00U, 0xFFU, 0xFFU,
+    0xFFU, 0xFFU, 0xFFU, 0xFFU,  0x08U, 0x04U, 0x08U, 0xFFU,  0x84U, 0x82U, 0x84U, 0xFFU,
+};
+
+/** @brief RGBA6's pixels in RGB565, in the same order. */
+static const uint16_t RGBA6_565[6] = { 0xF800U, 0x07E0U, 0x001FU, 0xFFFFU, 0x0821U, 0x8410U };
+
+TEST_CASE("an RGBA8888 source scales, mirrors and turns as an RGB565 one does", "[kstage_px]")
+{
+    const kstage_px_src_t src = { RGBA6, 3U, 2U, 3U, KSTAGE_FMT_RGBA8888 };
+    kstage_px_xform_t     xf  = xf_of(3, 2, 0, 0, 6, 4);
+
+    /* Scale 2: each pixel a 2 x 2 block. */
+    pic_fresh();
+    kstage_px_blit(&s_dst, &src, &xf);
+    TEST_ASSERT_EQUAL_HEX16(RGBA6_565[0], at(1U, 1U));
+    TEST_ASSERT_EQUAL_HEX16(RGBA6_565[1], at(2U, 0U));
+    TEST_ASSERT_EQUAL_HEX16(RGBA6_565[5], at(5U, 3U));
+    TEST_ASSERT_EQUAL_UINT32(24U, drawn());
+
+    /* Mirrored across: 2 1 0 / 5 4 3. */
+    pic_fresh();
+    xf        = xf_of(3, 2, 0, 0, 3, 2);
+    xf.across = true;
+    kstage_px_blit(&s_dst, &src, &xf);
+    const uint16_t across[6] = { RGBA6_565[2], RGBA6_565[1], RGBA6_565[0],
+                                 RGBA6_565[5], RGBA6_565[4], RGBA6_565[3] };
+    block_is(0U, 0U, 3U, 2U, across);
+
+    /* Mirrored down and turned a quarter: 0 3 / 1 4 / 2 5. */
+    pic_fresh();
+    xf        = xf_of(3, 2, 0, 0, 2, 3);
+    xf.down   = true;
+    xf.turns  = 1U;
+    kstage_px_blit(&s_dst, &src, &xf);
+    const uint16_t turned[6] = { RGBA6_565[0], RGBA6_565[3], RGBA6_565[1],
+                                 RGBA6_565[4], RGBA6_565[2], RGBA6_565[5] };
+    block_is(0U, 0U, 2U, 3U, turned);
+    TEST_ASSERT_TRUE(guards_hold());
+}
+
+TEST_CASE("an A8 mask scales, mirrors and turns as an RGB565 source does", "[kstage_px]")
+{
+    /* Whole, none, whole / none, whole, none. */
+    static const uint8_t  mask[6] = { 0xFFU, 0x00U, 0xFFU, 0x00U, 0xFFU, 0x00U };
+    const kstage_px_src_t src     = { mask, 3U, 2U, 3U, KSTAGE_FMT_A8 };
+    kstage_px_xform_t     xf      = xf_of(3, 2, 0, 0, 6, 4);
+
+    xf.rgb = RED;
+    pic_fresh();
+    kstage_px_blit(&s_dst, &src, &xf);
+    static const uint16_t twice[24] = {
+        RED_565, RED_565, BG, BG, RED_565, RED_565,
+        RED_565, RED_565, BG, BG, RED_565, RED_565,
+        BG, BG, RED_565, RED_565, BG, BG,
+        BG, BG, RED_565, RED_565, BG, BG,
+    };
+    block_is(0U, 0U, 6U, 4U, twice);
+
+    /* Half the source, from (1, 0), mirrored across: none whole / whole none. */
+    pic_fresh();
+    xf        = xf_of(2, 2, 0, 0, 2, 2);
+    xf.from.x = 1;
+    xf.across = true;
+    xf.rgb    = RED;
+    kstage_px_blit(&s_dst, &src, &xf);
+    static const uint16_t across[4] = { RED_565, BG, BG, RED_565 };
+    block_is(0U, 0U, 2U, 2U, across);
+
+    /* Turned three quarters: the source's right column becomes the top row. */
+    pic_fresh();
+    xf       = xf_of(3, 2, 0, 0, 2, 3);
+    xf.turns = 3U;
+    xf.rgb   = RED;
+    kstage_px_blit(&s_dst, &src, &xf);
+    static const uint16_t three[6] = { RED_565, BG, BG, RED_565, RED_565, BG };
+    block_is(0U, 0U, 2U, 3U, three);
+    TEST_ASSERT_TRUE(guards_hold());
+}
+
+TEST_CASE("no blit of part of a source writes outside a clip smaller than the picture",
+          "[kstage_px]")
+{
+    static const int32_t sizes[4] = { 1, 2, 5, 17 };
+    const kstage_px_src_t src = src6();
+    kstage_px_xform_t     xf  = xf_of(2, 1, 0, 0, 2, 1);
+
+    pic_fresh();
+    s_dst.clip = (kstage_px_rect_t){ 2, 3, 3, 2 };
+    xf.from    = (kstage_px_rect_t){ 1, 1, 2, 1 };
+    for ( uint32_t s = 0U; s < 4U; s++ )
+    {
+        for ( int32_t pos = -20; pos <= 20; pos += 3 )
+        {
+            for ( uint32_t t = 0U; t < (KSTAGE_TURNS * 4U); t++ )
+            {
+                xf.turns  = (uint8_t)(t % KSTAGE_TURNS);
+                xf.across = (0U != (t & 4U));
+                xf.down   = (0U != (t & 8U));
+                xf.to     = (kstage_px_box_t){ (pos * KSTAGE_FX_ONE) / 2, pos * KSTAGE_FX_ONE,
+                                               sizes[s] * KSTAGE_FX_ONE,
+                                               (sizes[s] * KSTAGE_FX_ONE) + (KSTAGE_FX_ONE / 3) };
+                kstage_px_blit(&s_dst, &src, &xf);
+            }
+        }
+    }
+    TEST_ASSERT_TRUE(guards_hold());
+    for ( uint32_t y = 0U; y < PIC_H; y++ )
+    {
+        for ( uint32_t x = 0U; x < PIC_W; x++ )
+        {
+            const bool in_clip = (x >= 2U) && (x < 5U) && (y >= 3U) && (y < 5U);
+            const uint16_t v   = at(x, y);
+
+            if ( !in_clip )
+            {
+                TEST_ASSERT_EQUAL_HEX16(BG, v);
+            }
+            else if ( (uint16_t)BG != v )
+            {
+                /* Only the rectangle's two pixels, 5 and 6, are ever read. */
+                TEST_ASSERT_TRUE((5U == v) || (6U == v));
+            }
+            else
+            {
+                /* Not reached by any box. */
+            }
+        }
+    }
+}

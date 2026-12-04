@@ -183,6 +183,29 @@ static bool span(int64_t start, int64_t len, int32_t lo, int32_t hi, int32_t *a,
 }
 
 /**
+ * @brief The pixels a box covers that a destination lets a call write.
+ * @param d   The destination.
+ * @param box The box, 16.16.
+ * @param out Receives the pixels: columns x0..x1-1, rows y0..y1-1.
+ * @return false when the destination is unusable or the box covers none of them.
+ */
+static bool cover(const kstage_px_dst_t *d, const kstage_px_box_t *box, bounds_t *out)
+{
+    bounds_t bd;
+    bool     ok = bounds_of(d, &bd);
+
+    if ( ok )
+    {
+        ok = span(box->x, box->w, bd.x0, bd.x1, &out->x0, &out->x1);
+    }
+    if ( ok )
+    {
+        ok = span(box->y, box->h, bd.y0, bd.y1, &out->y0, &out->y1);
+    }
+    return ok;
+}
+
+/**
  * @brief Pack three 8-bit channels into an RGB565 pixel.
  * @param r Red.
  * @param g Green.
@@ -322,20 +345,18 @@ uint16_t kstage_px_rgb565(uint32_t rgb)
 void kstage_px_fill(const kstage_px_dst_t *dst, const kstage_px_box_t *box, uint32_t rgb,
                     uint8_t opacity)
 {
-    bounds_t bd;
-    int32_t  xa = 0;
-    int32_t  xb = 0;
-    int32_t  ya = 0;
-    int32_t  yb = 0;
+    bounds_t area;
 
-    if ( (NULL != box) && (0U != opacity) && bounds_of(dst, &bd) &&
-         span(box->x, box->w, bd.x0, bd.x1, &xa, &xb) && span(box->y, box->h, bd.y0, bd.y1, &ya, &yb) )
+    if ( (NULL != box) && (0U != opacity) )
     {
-        const paint_t p = paint_of(rgb, opacity);
-
-        for ( int32_t y = ya; y < yb; y++ )
+        if ( cover(dst, box, &area) )
         {
-            paint_span(row_of(dst, y), xa, xb, &p);
+            const paint_t p = paint_of(rgb, opacity);
+
+            for ( int32_t y = area.y0; y < area.y1; y++ )
+            {
+                paint_span(row_of(dst, y), area.x0, area.x1, &p);
+            }
         }
     }
 }
@@ -472,15 +493,15 @@ static void unturn(const kstage_px_xform_t *xf, int64_t p, int64_t r, int64_t *u
 
     switch ( xf->turns )
     {
-        case 1U:
+        case KSTAGE_TURN_90:
             uu = r;
             vv = sh - p;
             break;
-        case 2U:
+        case KSTAGE_TURN_180:
             uu = sw - p;
             vv = sh - r;
             break;
-        case 3U:
+        case KSTAGE_TURN_270:
             uu = sw - r;
             vv = p;
             break;
@@ -575,20 +596,23 @@ static bool row_copy(uint16_t *row, int32_t a, int32_t b, const walk_t *w)
 void kstage_px_blit(const kstage_px_dst_t *dst, const kstage_px_src_t *src,
                     const kstage_px_xform_t *xf)
 {
-    bounds_t bd;
-    int32_t  xa = 0;
-    int32_t  xb = 0;
-    int32_t  ya = 0;
-    int32_t  yb = 0;
+    bounds_t area;
+    bool     ok = blit_ok(src, xf);
 
-    if ( blit_ok(src, xf) && bounds_of(dst, &bd) && span(xf->to.x, xf->to.w, bd.x0, bd.x1, &xa, &xb) &&
-         span(xf->to.y, xf->to.h, bd.y0, bd.y1, &ya, &yb) )
+    if ( ok )
     {
+        ok = cover(dst, &xf->to, &area);
+    }
+    if ( ok )
+    {
+        int32_t const xa = area.x0;
+        int32_t const xb = area.x1;
+
         /* The turned rectangle's sides: a quarter or three swap them. */
         int64_t tw = xf->from.w;
         int64_t th = xf->from.h;
 
-        if ( 0U != (xf->turns & 1U) )
+        if ( (KSTAGE_TURN_90 == xf->turns) || (KSTAGE_TURN_270 == xf->turns) )
         {
             tw = xf->from.h;
             th = xf->from.w;
@@ -603,7 +627,7 @@ void kstage_px_blit(const kstage_px_dst_t *dst, const kstage_px_src_t *src,
         w.src  = src;
         w.from = xf->from;
         w.op   = xf->opacity;
-        for ( int32_t y = ya; y < yb; y++ )
+        for ( int32_t y = area.y0; y < area.y1; y++ )
         {
             int64_t const r = ((((int64_t)y * fx1) + FX_HALF) - xf->to.y) * th * fx1 / xf->to.h;
             int64_t       u0 = 0;
@@ -612,14 +636,21 @@ void kstage_px_blit(const kstage_px_dst_t *dst, const kstage_px_src_t *src,
             int64_t       v1 = 0;
             uint16_t     *row = row_of(dst, y);
 
-            /* One column on, to read the step; past one column a step is
-             * under a source side, so it fits an int32_t. */
+            /* One column on, to read the step. A row of two columns or more
+             * holds two centres, so its box is wider than a pixel and a step
+             * is shorter than a source side; a row of one column steps
+             * nowhere, however far its step would reach. */
             unturn(xf, p0, r, &u0, &v0);
             unturn(xf, p0 + sp, r, &u1, &v1);
             w.u  = clamp32(u0);
             w.v  = clamp32(v0);
-            w.du = clamp32(u1 - u0);
-            w.dv = clamp32(v1 - v0);
+            w.du = 0;
+            w.dv = 0;
+            if ( 1 < (xb - xa) )
+            {
+                w.du = clamp32(u1 - u0);
+                w.dv = clamp32(v1 - v0);
+            }
 
             if ( !row_copy(row, xa, xb, &w) )
             {
@@ -679,10 +710,18 @@ void kstage_px_circle(const kstage_px_dst_t *dst, int32_t cx, int32_t cy, int32_
     bounds_t bd;
     int32_t  ya = 0;
     int32_t  yb = 0;
+    bool     ok = (0 < r) && (0U != opacity);
 
-    /* A closed span: a centre exactly r away is inside, so one 16.16 step more. */
-    if ( (0 < r) && (0U != opacity) && bounds_of(dst, &bd) &&
-         span((int64_t)cy - r, ((int64_t)r * 2) + 1, bd.y0, bd.y1, &ya, &yb) )
+    if ( ok )
+    {
+        ok = bounds_of(dst, &bd);
+    }
+    if ( ok )
+    {
+        /* A closed span: a centre exactly r away is inside, so one 16.16 step more. */
+        ok = span((int64_t)cy - r, ((int64_t)r * 2) + 1, bd.y0, bd.y1, &ya, &yb);
+    }
+    if ( ok )
     {
         const paint_t p  = paint_of(rgb, opacity);
         int64_t const r2 = (int64_t)r * r;
@@ -758,8 +797,13 @@ void kstage_px_line(const kstage_px_dst_t *dst, int32_t x0, int32_t y0, int32_t 
                     uint32_t rgb, uint8_t opacity)
 {
     bounds_t bd;
+    bool     ok = (0U != opacity) && ((x0 != x1) || (y0 != y1));
 
-    if ( (0U != opacity) && ((x0 != x1) || (y0 != y1)) && bounds_of(dst, &bd) )
+    if ( ok )
+    {
+        ok = bounds_of(dst, &bd);
+    }
+    if ( ok )
     {
         int64_t       px = floor_px(x0);
         int64_t       py = floor_px(y0);
