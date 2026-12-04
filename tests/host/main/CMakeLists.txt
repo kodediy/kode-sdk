@@ -25,6 +25,7 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kstage/src/kstage_tex.c"
     "${SDK_DIR}/components/kstage/src/kstage_px.c"
     "${SDK_DIR}/components/kstage/src/kstage_node.c"
+    "${SDK_DIR}/components/kstage/src/kstage_item.c"
     "${SDK_DIR}/components/kstage/src/kstage_compose.c"
     "${SDK_DIR}/components/kdrv/jpeg/src/kdrv_jpeg_head.c"
     "${SDK_DIR}/components/kdrv/led/src/kdrv_led.c"
@@ -125,6 +126,7 @@ set(SOURCES_UNDER_TEST
     # no LVGL; the LVGL side (kode_screen.c) is test_kode_screen.c's fake.
     "${SDK_DIR}/components/kode_screen/src/kode_widget.c"
     "${SDK_DIR}/components/kode_screen/src/kode_look.c"
+    "${SDK_DIR}/components/kode_screen/src/kode_stage.c"
     "${SDK_DIR}/components/kode_screen/src/kode_canvas.c"
     "${SDK_DIR}/components/kode_screen/src/kode_png.c"
     "${SDK_DIR}/components/kode_screen/src/kode_compass.c"

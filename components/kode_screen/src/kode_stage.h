@@ -1,0 +1,246 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/**
+ * @file kode_stage.h
+ * @brief A screen's stage and its frame as accelerator passes, with no LVGL. Private; never installed.
+ *
+ * The engine (kode_stages_t) belongs to the Active Object: one texture table
+ * for every screen, and the pictures a frame borrows - the stage's picture
+ * for a stage smaller than the glass, the scratch picture a node passes
+ * through to be scaled, turned or mirrored, and a mask that covers
+ * everything, for a rectangle that is not opaque. Each screen with a stage
+ * holds one kode_stage_t: its kstage_t and, per node, the block the
+ * accelerator draws it from when its texture cannot be drawn as it is - a
+ * circle's or a line's mask, a label's mask scaled, mirrored or turned, a
+ * sprite turned by an angle that is no quarter turn, a canvas's copy.
+ *
+ * Such a block is made when its node first draws, and made again only when
+ * what it holds changes: a radius, a line's run, a texture, a size, an angle,
+ * a mirror. A colour, an opacity or a position never makes one. It is freed
+ * with its node or its stage.
+ *
+ * A frame lends the engine's pictures and the stage's blocks to the
+ * accelerator's owner: no call on the engine or any of its stages may come
+ * between a frame and its answer.
+ */
+#ifndef KODE_STAGE_H_
+#define KODE_STAGE_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "kdrv_compose_frame.h"
+#include "kode_defs.h"
+#include "kstage_node.h"
+#include "kstage_tex.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Stage nodes one screen holds: the value of the public limit kode.h is to name. */
+#define KODE_STAGE_NODES 256U
+
+/** @brief Why no frame was made. */
+typedef enum {
+    KODE_STAGE_WHY_NONE = 0, /**< A frame was made. */
+    KODE_STAGE_WHY_SAME,     /**< Nothing changed since the last frame: none is needed. */
+    KODE_STAGE_WHY_ARGS,     /**< A NULL argument, or a destination of no size or of no kind. */
+    KODE_STAGE_WHY_SIDE,     /**< The stage, or a picture a node shows, is wider or taller than
+                                  the accelerator reads (KDRV_COMPOSE_SIDE_MAX). */
+    KODE_STAGE_WHY_FIT,      /**< A stage the glass cannot show at one sixteenth. */
+    KODE_STAGE_WHY_SCALE,    /**< A node scaled past what one pass scales (KDRV_COMPOSE_SCALE_MAX). */
+    KODE_STAGE_WHY_PASSES,   /**< More passes than the frame holds, its spare ones left. */
+    KODE_STAGE_WHY_MEMORY    /**< No PSRAM for a node's block, the stage's picture or the scratch one. */
+} kode_stage_why_t;
+
+/** @brief Where a frame draws. */
+typedef struct {
+    kdrv_compose_pic_t pic;   /**< With KDRV_COMPOSE_TO_PIC the picture written; with
+                                   KDRV_COMPOSE_TO_BACK only its @c w and @c h are read: the glass's. */
+    uint8_t            to;    /**< KDRV_COMPOSE_TO_PIC or KDRV_COMPOSE_TO_BACK. */
+    bool               flip;  /**< The frame's flip, with KDRV_COMPOSE_TO_BACK. */
+    uint16_t           spare; /**< Passes left free at the frame's end, for the caller's own. */
+} kode_stage_dst_t;
+
+/** @brief The engine: the Active Object's texture table and the pictures a frame borrows. */
+typedef struct kode_stages kode_stages_t;
+
+/** @brief One screen's stage. */
+typedef struct kode_stage kode_stage_t;
+
+/**
+ * @brief Make an engine with an empty texture table and no picture.
+ * @return The engine, a PSRAM block; NULL with no PSRAM.
+ */
+kode_stages_t *kode_stages_create(void);
+
+/**
+ * @brief Free an engine and its pictures.
+ * @param e The engine; NULL does nothing.
+ * @return KODE_OK; KODE_DENIED while a stage of it is held, with the engine kept.
+ */
+kode_status_t kode_stages_delete(kode_stages_t *e);
+
+/**
+ * @brief The engine's texture table, where a picture is found by its file or added.
+ * @param e The engine.
+ * @return The table; NULL for a NULL engine.
+ */
+kstage_tex_table_t *kode_stages_tex(kode_stages_t *e);
+
+/**
+ * @brief Make a screen's stage: empty, black, changed.
+ * @param e The engine.
+ * @param w Width in pixels, 1 to KSTAGE_SIDE_MAX.
+ * @param h Height in pixels, 1 to KSTAGE_SIDE_MAX.
+ * @return The stage, a PSRAM block; NULL for a NULL engine, a size out of range or no PSRAM.
+ */
+kode_stage_t *kode_stage_make(kode_stages_t *e, uint32_t w, uint32_t h);
+
+/**
+ * @brief Free a stage: its nodes' blocks, its texture references, the stage.
+ *
+ * A texture another stage shows stays in the table.
+ *
+ * @param s The stage; NULL does nothing.
+ */
+void kode_stage_free(kode_stage_t *s);
+
+/**
+ * @brief The stage, to read it: its nodes, boxes, hit test.
+ * @param s The stage.
+ * @return It; NULL for a NULL stage.
+ */
+const kstage_t *kode_stage_read(const kode_stage_t *s);
+
+/**
+ * @brief The block a node is drawn from, when it has one.
+ * @param s    The stage.
+ * @param node The node.
+ * @return Its pixels; NULL when the node has none, or names nothing.
+ */
+const void *kode_stage_block(const kode_stage_t *s, uint32_t node);
+
+/**
+ * @brief Have the next frame made even when nothing changed: the stage's
+ *        screen comes back to the glass.
+ * @param s The stage; NULL does nothing.
+ */
+void kode_stage_redraw_all(kode_stage_t *s);
+
+/** @brief As kstage_set_size(). @param s The stage. @param w Width. @param h Height. @return As kstage_set_size(). */
+kode_status_t kode_stage_set_size(kode_stage_t *s, uint32_t w, uint32_t h);
+
+/** @brief As kstage_set_bg_rgb(). @param s The stage. @param rgb 0xRRGGBB. @return As kstage_set_bg_rgb(). */
+kode_status_t kode_stage_set_bg_rgb(kode_stage_t *s, uint32_t rgb);
+
+/**
+ * @brief As kstage_set_bg_tex(), in the engine's table.
+ * @param s  The stage.
+ * @param id A texture of the engine's table; its reference is taken over.
+ * @return As kstage_set_bg_tex(); KODE_DENIED for a NULL stage.
+ */
+kode_status_t kode_stage_set_bg_tex(kode_stage_t *s, uint32_t id);
+
+/**
+ * @brief As kstage_node_add().
+ * @param s      The stage.
+ * @param kind   What the node is.
+ * @param parent Its parent, or KSTAGE_NODE_NONE.
+ * @param node   Receives its handle.
+ * @return As kstage_node_add(); KODE_DENIED for a NULL stage.
+ */
+kode_status_t kode_stage_add(kode_stage_t *s, kstage_kind_t kind, uint32_t parent, uint32_t *node);
+
+/**
+ * @brief Remove a node and every node under it, with their blocks and texture references.
+ * @param s    The stage.
+ * @param node The node.
+ * @return As kstage_node_remove(); KODE_DENIED for a NULL stage.
+ */
+kode_status_t kode_stage_remove(kode_stage_t *s, uint32_t node);
+
+/** @brief As kstage_node_set_pos(). @param s The stage. @param node The node. @param x Column. @param y Row. @return As it. */
+kode_status_t kode_stage_set_pos(kode_stage_t *s, uint32_t node, float x, float y);
+
+/** @brief As kstage_node_set_visible(). @param s The stage. @param node The node. @param visible true to show it. @return As it. */
+kode_status_t kode_stage_set_visible(kode_stage_t *s, uint32_t node, bool visible);
+
+/** @brief As kstage_node_set_layer(). @param s The stage. @param node The node. @param layer Higher is in front. @return As it. */
+kode_status_t kode_stage_set_layer(kode_stage_t *s, uint32_t node, int32_t layer);
+
+/** @brief As kstage_node_set_parent(). @param s The stage. @param node The node. @param parent The parent, or KSTAGE_NODE_NONE. @return As it. */
+kode_status_t kode_stage_set_parent(kode_stage_t *s, uint32_t node, uint32_t parent);
+
+/** @brief As kstage_node_set_scale(). @param s The stage. @param node The node. @param scale 1 for its own size. @return As it. */
+kode_status_t kode_stage_set_scale(kode_stage_t *s, uint32_t node, float scale);
+
+/** @brief As kstage_node_set_mirror(). @param s The stage. @param node The node. @param across Left for right. @param down Top for bottom. @return As it. */
+kode_status_t kode_stage_set_mirror(kode_stage_t *s, uint32_t node, bool across, bool down);
+
+/**
+ * @brief Turn a node about its centre: a sprite or a label by its angle
+ *        itself, any other node by the nearest quarter turn.
+ * @param s    The stage.
+ * @param node The node.
+ * @param deg  Degrees clockwise, finite.
+ * @return As kstage_node_set_turn().
+ */
+kode_status_t kode_stage_set_turn(kode_stage_t *s, uint32_t node, float deg);
+
+/** @brief As kstage_node_set_opacity(). @param s The stage. @param node The node. @param opacity 0 to KSTAGE_OPAQUE. @return As it. */
+kode_status_t kode_stage_set_opacity(kode_stage_t *s, uint32_t node, uint8_t opacity);
+
+/** @brief As kstage_node_set_rgb(). @param s The stage. @param node The node. @param rgb 0xRRGGBB. @return As it. */
+kode_status_t kode_stage_set_rgb(kode_stage_t *s, uint32_t node, uint32_t rgb);
+
+/** @brief As kstage_node_set_size(). @param s The stage. @param node A rectangle or a line. @param w Width or run across. @param h Height or run down. @return As it. */
+kode_status_t kode_stage_set_shape(kode_stage_t *s, uint32_t node, float w, float h);
+
+/** @brief As kstage_node_set_radius(). @param s The stage. @param node A circle. @param r The radius. @return As it. */
+kode_status_t kode_stage_set_radius(kode_stage_t *s, uint32_t node, float r);
+
+/**
+ * @brief As kstage_node_set_texture(), in the engine's table.
+ * @param s    The stage.
+ * @param node A sprite or a label.
+ * @param id   A texture of the engine's table; its reference is taken over.
+ * @return As kstage_node_set_texture(); KODE_DENIED for a NULL stage.
+ */
+kode_status_t kode_stage_set_texture(kode_stage_t *s, uint32_t node, uint32_t id);
+
+/** @brief As kstage_node_set_canvas(). @param s The stage. @param node A canvas. @param c Its owner's pixels. @return As it. */
+kode_status_t kode_stage_set_canvas(kode_stage_t *s, uint32_t node, const kstage_canvas_t *c);
+
+/** @brief As kstage_node_redraw(). @param s The stage. @param node A canvas. @return As it. */
+kode_status_t kode_stage_redraw(kode_stage_t *s, uint32_t node);
+
+/**
+ * @brief The stage's frame: its passes, or why there is none.
+ *
+ * The background is filled, then every draw item lands as one pass or a few:
+ * a fill; a blend of a texture, a node's block or a canvas's copy; or a copy
+ * into the scratch picture - scaled, quarter-turned, mirrored - and a blend of
+ * it, behind a clear of the scratch picture when the node is cut by the
+ * stage's edge. A stage of the glass's size is drawn into the destination; any
+ * other into the stage's picture, which a last copy scales onto the glass by
+ * kstage_fit(), the room round it filled with the background's colour.
+ *
+ * A refused frame holds no pass. A frame made lowers the stage's changed flag.
+ *
+ * @param s   The stage.
+ * @param dst Where the frame draws.
+ * @param out The frame, filled in: its destination, flip, scratch pictures and passes.
+ * @param why Receives what happened.
+ * @return KODE_OK with a frame, or with KODE_STAGE_WHY_SAME and none;
+ *         KODE_NO_RESOURCES with KODE_STAGE_WHY_MEMORY; KODE_DENIED for the
+ *         other reasons.
+ */
+kode_status_t kode_stage_frame(kode_stage_t *s, const kode_stage_dst_t *dst,
+                               kdrv_compose_frame_t *out, kode_stage_why_t *why);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* KODE_STAGE_H_ */
