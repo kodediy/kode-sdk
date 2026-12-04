@@ -13,7 +13,6 @@
 #include "kqp.h"
 #include "khal_sync.h"
 #include "kode_log.h"
-#include "kdrv_compose_frame.h"  /* display_compose_run()'s frame */
 #include "kdrv_slot.h"
 #include "kdrv_qmc5883p.h"
 #include "kdrv_radio.h"
@@ -1773,6 +1772,8 @@ kode_status_t display_jpeg_encode(display_ask_t *ask, display_jpeg_t const *job,
 kode_status_t display_jpeg_decode(display_ask_t *ask, const uint8_t *jpeg, uint32_t len, uint16_t *px,
                                   uint32_t cap, uint32_t timeout_ms, uint16_t *w, uint16_t *h);
 
+struct kdrv_compose_frame;  /* kdrv_compose_frame.h's frame: taken by pointer below */
+
 /**
  * @brief Run a frame of the pixel accelerator's passes, and wait for its one answer.
  *
@@ -1786,12 +1787,19 @@ kode_status_t display_jpeg_decode(display_ask_t *ask, const uint8_t *jpeg, uint3
  * Built with CONFIG_KODE_COMPOSE; without it every frame is refused, logged.
  *
  * The frame is a PSRAM block of the caller's, lent with the request: it and
- * the pictures it names must outlive the call. A request is either given up
- * before AO_Display takes it (KODE_TIMEOUT: nothing of it is read, then or
- * later) or waited for until its last pass is over, two seconds more at most.
- * Only KODE_IO_ERROR leaves a frame that may still be read and a pass that
- * may still be writing its destination: that frame and its pictures are not
- * freed or reused.
+ * the pictures it names, its scratch pictures included, must outlive the
+ * call. A request is either given up before AO_Display takes it
+ * (KODE_TIMEOUT: nothing of it is read, then or later) or waited for until
+ * its last pass is over, two seconds more at most. Only KODE_IO_ERROR leaves
+ * a frame that may still be read and a pass that may still be writing: that
+ * frame and its pictures are not freed or reused. Such a frame is marked
+ * abandoned: no pass of it runs after the one under way, and it never flips.
+ *
+ * Frames are run one at a time, in the order asked. A frame into the back
+ * framebuffer never draws the buffer on the glass: one that waits behind a
+ * flip begins once AO_Display has served that flip, and a frame whose back
+ * framebuffer is moved between two of its steps (a renderer's flush served
+ * in between) stops there.
  *
  * The answer is written into the frame: @c done, the passes that ran;
  * @c failed, the pass refused or stopped, KDRV_COMPOSE_NO_PASS for the frame
@@ -1809,12 +1817,13 @@ kode_status_t display_jpeg_decode(display_ask_t *ask, const uint8_t *jpeg, uint3
  *         KODE_NO_RESOURCES with no event to carry the request, no room in
  *         AO_Display's queue, or as many frames waiting as may wait (all
  *         three KDRV_COMPOSE_WHY_BUSY), no back framebuffer, no frame on
- *         the glass to read, no accelerator or no event to carry the flip;
+ *         the glass to read, a back framebuffer moved under the frame, no
+ *         accelerator, or no event or room in the queue for the flip;
  *         KODE_TIMEOUT when AO_Display did not take the request in time;
  *         KODE_ERROR when the accelerator refused a pass; KODE_IO_ERROR when a
  *         frame it took never ended.
  */
-kode_status_t display_compose_run(display_ask_t *ask, kdrv_compose_frame_t *frame,
+kode_status_t display_compose_run(display_ask_t *ask, struct kdrv_compose_frame *frame,
                                   uint32_t timeout_ms);
 
 /* ---- Mirror: the panel, live -------------------------------------------

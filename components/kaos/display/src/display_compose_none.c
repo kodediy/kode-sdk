@@ -9,7 +9,7 @@
 
 #define TAG "kaos.display"
 
-kode_status_t display_compose_run(display_ask_t *ask, kdrv_compose_frame_t *frame,
+kode_status_t display_compose_run(display_ask_t *ask, struct kdrv_compose_frame *frame,
                                   uint32_t timeout_ms)
 {
     (void)ask;

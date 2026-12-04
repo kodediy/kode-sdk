@@ -12,6 +12,7 @@
 
 #include "fakes.h"
 #include "kaos.h"
+#include "kdrv_compose_frame.h"
 
 /* This binary is built with the option on, so display_compose_none.c is
  * compiled beside the real call under another name (main/CMakeLists.txt). */

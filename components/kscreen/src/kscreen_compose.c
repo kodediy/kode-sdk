@@ -14,7 +14,6 @@
 #include "kbsp_board.h"
 #include "kdrv_compose.h"
 #include "kdrv_compose_frame.h"
-#include "kdrv_display.h"
 #include "khal_system.h"
 #include "kode_log.h"
 /* Private in 9.6, and only these two: lvgl_private.h brings a driver's TAG()
@@ -74,9 +73,10 @@ static kdrv_compose_frame_t *frame_begin(kdrv_compose_pic_t const *dst)
     if ( NULL != s_frame )
     {
         (void)memset(&s_frame->dst, 0, sizeof(s_frame->dst));
-        s_frame->count = 0U;
-        s_frame->flip  = false;
-        s_frame->to    = (uint8_t)KDRV_COMPOSE_TO_BACK;
+        s_frame->scratches = 0U;
+        s_frame->count     = 0U;
+        s_frame->flip      = false;
+        s_frame->to        = (uint8_t)KDRV_COMPOSE_TO_BACK;
         if ( NULL != dst )
         {
             s_frame->dst = *dst;
@@ -627,15 +627,7 @@ kode_status_t kscreen_present(kscreen_t *s, const kscreen_pic_t *pic, uint16_t s
         /* Until the flush posted last is done, the engine may still read the
          * buffer this frame is about to be drawn in. */
         kscreen_flush_settle(s);
-        if ( NULL == kdrv_display_back_buffer() )
-        {
-            KLOG_D(TAG, "present: the panel gives no back buffer");
-            rc = KODE_NO_RESOURCES;
-        }
-        else
-        {
-            rc = present_frame(s, &src, sixteenths, &place, lv_color_to_u32(border));
-        }
+        rc = present_frame(s, &src, sixteenths, &place, lv_color_to_u32(border));
     }
 #else
     (void)s;

@@ -19,6 +19,7 @@
 #include "Mockkdrv_jpeg.h"
 #include "Mockkdrv_ppa.h"
 #include "Mockkdrv_compose.h"
+#include "kdrv_compose_frame.h"
 
 #include "ao_spy.h"
 #include "config_support.h"
@@ -3091,11 +3092,28 @@ static void cp_setup(void)
     kdrv_compose_pass_run_StubWithCallback(&cp_pass);
 }
 
+/**
+ * @brief Serve the glass's once-a-second look, if the ticks of this case's
+ *        steps posted it: it is AO_Display's own, not the frame's.
+ */
+static void cp_health_served(void)
+{
+    const QEvt *next = NULL;
+
+    if ( (xQueuePeek(AO_Display->eQueue, &next, 0U) == pdTRUE) && (DISPLAY_HEALTH_SIG == next->sig) )
+    {
+        kdrv_display_link_Ignore();
+        kdrv_display_video_expected_IgnoreAndReturn(false);
+        TEST_ASSERT_EQUAL_UINT(1U, qf_support_pump(AO_Display, 1U));
+    }
+}
+
 /** @brief Every expected call was made, and no other. */
 static void cp_done(void)
 {
     /* A wait that never came leaves its hook armed for somebody else's. */
     fake_sem_wait_hook(NULL);
+    cp_health_served();
     TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, (unsigned)uxQueueMessagesWaiting(AO_Display->eQueue),
                                    "nothing is left in AO_Display's queue");
     Mockkdrv_compose_Verify();
@@ -3400,6 +3418,8 @@ TEST_CASE("a frame into the back framebuffer ends with the panel's flip, and the
     (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
     (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_COPY);
     f->flip = true;
+    /* Looked for when the frame is taken, and again by each step. */
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
     kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
     fake_sem_wait_hook(&cp_owner_runs);
     TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, f, CP_WAIT));
@@ -3425,6 +3445,7 @@ TEST_CASE("a frame into the back framebuffer ends with the panel's flip, and the
     /* A pass that fails: no flip, nothing owed. */
     s_cp_fail_at = 0U;
     s_cp_fail_rc = KODE_ERROR;
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
     kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
     fake_sem_wait_hook(&cp_owner_runs);
     TEST_ASSERT_EQUAL(KODE_ERROR, display_compose_run(&s_cp_ask, f, CP_WAIT));
@@ -3626,6 +3647,239 @@ TEST_CASE("a compose request leaves AO_Display's queue its margin, and is refuse
         QF_gc(left);
     }
     ao_spy_drain();
+    cp_done();
+}
+
+/** @brief A frame of @p n fills at a step's time each, into the back framebuffer, flipped. */
+static void cp_back_frame(kdrv_compose_frame_t *f, unsigned n)
+{
+    (void)memset(f, 0, sizeof(*f));
+    f->to   = (uint8_t)KDRV_COMPOSE_TO_BACK;
+    f->flip = true;
+    for ( unsigned i = 0U; n > i; i++ )
+    {
+        (void)cp_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL);
+    }
+}
+
+/* The flip hands the back framebuffer to the panel; until AO_Display serves
+ * it, that buffer is about to be on the glass. A frame that began meanwhile
+ * would draw into it. */
+TEST_CASE("a frame that waits behind a flip begins only once the flip has been served",
+          "[display_ao][compose]")
+{
+    static kdrv_compose_frame_t frames[2];
+    static display_ask_t        asks[2];
+    static DisplayComposeReqEvt reqs[2];
+
+    cp_setup();
+    cp_back_frame(&frames[0], 2U);
+    frames[1] = *cp_frame();
+    (void)cp_add(&frames[1], (uint8_t)KDRV_COMPOSE_PASS_FILL);
+    cp_post(&reqs[0], &frames[0], &asks[0]);
+    cp_post(&reqs[1], &frames[1], &asks[1]);
+    s_cp_pass_us = CP_STEP_US;
+
+    /* The first frame takes a step for each pass; the second asks meanwhile. */
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
+    QASM_DISPATCH(AO_Display, &reqs[0].super, 0U);
+    QASM_DISPATCH(AO_Display, &reqs[1].super, 0U);
+    TEST_ASSERT_EQUAL_UINT(1U, s_cp_runs);
+    TEST_ASSERT_EQUAL_UINT(1U, qf_support_pump(AO_Display, 1U));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK, asks[0].rc);
+    TEST_ASSERT_TRUE(frames[0].owed);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(2U, s_cp_runs, "the frame that waits has not begun");
+    TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, asks[1].rc);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, (unsigned)uxQueueMessagesWaiting(AO_Display->eQueue),
+                                   "the flip alone is in the queue");
+
+    /* A request that arrives with the flip unserved waits too. */
+    frames[0] = frames[1];
+    cp_post(&reqs[0], &frames[0], &asks[0]);
+    QASM_DISPATCH(AO_Display, &reqs[0].super, 0U);
+    TEST_ASSERT_EQUAL_UINT(2U, s_cp_runs);
+
+    /* The flip is served; then both run, in the order they asked, one a step. */
+    kdrv_display_flush_StubWithCallback(&cp_flush);
+    TEST_ASSERT_EQUAL_UINT(1U, qf_support_pump(AO_Display, 1U));
+    TEST_ASSERT_EQUAL_PTR(s_cp_back, s_cp_flushed);
+    TEST_ASSERT_EQUAL_UINT(3U, s_cp_runs);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK, asks[1].rc);
+    TEST_ASSERT_EQUAL_UINT(1U, qf_support_pump(AO_Display, 1U));
+    TEST_ASSERT_EQUAL_UINT(4U, s_cp_runs);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK, asks[0].rc);
+
+    cp_done();
+}
+
+/* Between two steps a renderer's flush can be served, and the buffer the
+ * frame was drawing is then the one on the glass. */
+TEST_CASE("a step that finds the back framebuffer moved ends the frame, naming its destination",
+          "[display_ao][compose]")
+{
+    static kdrv_compose_frame_t frame;
+    static display_ask_t        ask;
+    static DisplayComposeReqEvt req;
+
+    cp_setup();
+    cp_back_frame(&frame, 2U);
+    cp_post(&req, &frame, &ask);
+    s_cp_pass_us = CP_STEP_US;
+
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
+    QASM_DISPATCH(AO_Display, &req.super, 0U);
+    TEST_ASSERT_EQUAL_UINT(1U, s_cp_runs);
+
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_src);
+    TEST_ASSERT_EQUAL_UINT(1U, qf_support_pump(AO_Display, 1U));
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, s_cp_runs, "nothing more is drawn into the glass");
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_NO_RESOURCES, ask.rc);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_DST, frame.why);
+    TEST_ASSERT_EQUAL_UINT16(1U, frame.failed);
+    TEST_ASSERT_FALSE_MESSAGE(frame.owed, "and nothing is flipped");
+
+    cp_done();
+}
+
+/* An asker whose frame never ended returned KODE_IO_ERROR and may have gone
+ * on drawing. The frame may end later, and its flip must not show the glass
+ * a buffer somebody else is drawing. */
+TEST_CASE("a frame its asker gave up on mid-way ends without its flip", "[display_ao][compose]")
+{
+    kdrv_compose_frame_t * const f = &s_cp_frame;
+
+    cp_setup();
+    cp_back_frame(f, 2U);
+    s_cp_pass_us = CP_STEP_US;
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
+    fake_sem_wait_hook(&cp_owner_runs_never_heard);
+    TEST_ASSERT_EQUAL(KODE_IO_ERROR, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_EQUAL_UINT(1U, s_cp_runs);
+
+    TEST_ASSERT_EQUAL_UINT(1U, qf_support_pump(AO_Display, 1U));
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, s_cp_runs, "no pass runs for an asker that left");
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_ABANDONED, f->why);
+    TEST_ASSERT_EQUAL_UINT16(1U, f->failed);
+    TEST_ASSERT_FALSE(f->owed);
+    TEST_ASSERT_TRUE(fake_klog_saw("its asker gave up"));
+
+    cp_done();
+}
+
+TEST_CASE("the glass going to sleep between two steps stops the frame there",
+          "[display_ao][compose][sleep]")
+{
+    static kdrv_compose_frame_t frame;
+    static display_ask_t        ask;
+    static DisplayComposeReqEvt req;
+
+    cp_setup();
+    frame = *cp_frame();
+    (void)cp_add(&frame, (uint8_t)KDRV_COMPOSE_PASS_FILL);
+    (void)cp_add(&frame, (uint8_t)KDRV_COMPOSE_PASS_FILL);
+    cp_post(&req, &frame, &ask);
+    s_cp_pass_us = CP_STEP_US;
+    QASM_DISPATCH(AO_Display, &req.super, 0U);
+    TEST_ASSERT_EQUAL_UINT(1U, s_cp_runs);
+
+    display_sleep_glass_set(true);
+    TEST_ASSERT_EQUAL_UINT(1U, qf_support_pump(AO_Display, 1U));
+    display_sleep_glass_set(false);
+    TEST_ASSERT_EQUAL_UINT(1U, s_cp_runs);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_DENIED, ask.rc);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_ASLEEP, frame.why);
+    TEST_ASSERT_EQUAL_UINT16(1U, frame.failed);
+
+    cp_done();
+}
+
+/** @brief How many captured log lines hold @p text. */
+static unsigned cp_klog_lines(const char *text)
+{
+    unsigned n = 0U;
+
+    for ( unsigned i = 0U; fake_klog_count() > i; i++ )
+    {
+        const char * const line = fake_klog_line(i);
+
+        if ( (NULL != line) && (NULL != strstr(line, text)) )
+        {
+            n++;
+        }
+    }
+    return n;
+}
+
+/** @brief Fill AO_Display's queue until @p left slots are free. */
+static void cp_queue_fill_to(unsigned left)
+{
+    while ( uxQueueSpacesAvailable(AO_Display->eQueue) > (UBaseType_t)left )
+    {
+        display_state_request();
+    }
+}
+
+/** @brief Empty AO_Display's queue without serving it. */
+static void cp_queue_drop(void)
+{
+    const QEvt *left = NULL;
+
+    while ( xQueueReceive(AO_Display->eQueue, &left, 0U) == pdTRUE )
+    {
+        QF_gc(left);
+    }
+    ao_spy_drain();
+}
+
+/* AO_Display's queue takes posts with no margin from several doors, and one
+ * that finds it full stops the board. The frame's own posts, its next step
+ * and its flip, never take the room those need. */
+TEST_CASE("a frame's next step and its flip leave AO_Display's queue its room",
+          "[display_ao][compose]")
+{
+    static kdrv_compose_frame_t frame;
+    static display_ask_t        ask;
+    static DisplayComposeReqEvt req;
+
+    cp_setup();
+    TEST_ASSERT_TRUE(KQP_DISPLAY_SELF_MARGIN > 0U);
+
+    /* No room for the next step: the frame goes on in this one, said once. */
+    frame = *cp_frame();
+    for ( unsigned i = 0U; 3U > i; i++ )
+    {
+        (void)cp_add(&frame, (uint8_t)KDRV_COMPOSE_PASS_FILL);
+    }
+    cp_post(&req, &frame, &ask);
+    s_cp_pass_us = CP_STEP_US;
+    cp_queue_fill_to((unsigned)KQP_DISPLAY_SELF_MARGIN);
+    fake_klog_reset();
+    QASM_DISPATCH(AO_Display, &req.super, 0U);
+    TEST_ASSERT_EQUAL_UINT(3U, s_cp_runs);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK, ask.rc);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE((unsigned)KQP_DISPLAY_SELF_MARGIN,
+                                   (unsigned)uxQueueSpacesAvailable(AO_Display->eQueue),
+                                   "the room was left");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, cp_klog_lines("goes on in this step"), "said once");
+
+    /* No room for the flip: the panel is released by hand, and the answer says why. */
+    cp_back_frame(&frame, 1U);
+    cp_post(&req, &frame, &ask);
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
+    kdrv_display_flush_abort_Expect();
+    QASM_DISPATCH(AO_Display, &req.super, 0U);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_NO_RESOURCES, ask.rc);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_FLIP, frame.why);
+    TEST_ASSERT_TRUE_MESSAGE(frame.owed, "the completion given by hand is the asker's to take");
+    TEST_ASSERT_EQUAL_UINT((unsigned)KQP_DISPLAY_SELF_MARGIN,
+                           (unsigned)uxQueueSpacesAvailable(AO_Display->eQueue));
+
+    cp_queue_drop();
     cp_done();
 }
 

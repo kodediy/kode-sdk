@@ -2836,6 +2836,9 @@ static QState Display_testing(Display * const me, QEvt const * const e)
             {
                 me->flush_owed = true;
             }
+#if defined(CONFIG_KODE_COMPOSE)
+            display_compose_flushed(Q_EVT_CAST(FlushEvt));
+#endif
             status = Q_HANDLED();
             break;
         }
@@ -3276,6 +3279,9 @@ static QState Display_active(Display * const me, QEvt const * const e)
                 }
                 kdrv_display_flush_abort();
             }
+#if defined(CONFIG_KODE_COMPOSE)
+            display_compose_flushed(f);
+#endif
             status = Q_HANDLED();
             break;
         }

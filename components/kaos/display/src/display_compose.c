@@ -50,9 +50,13 @@ typedef struct {
     bool                  glass;  /**< A pass reads the frame on the glass. */
     uint16_t              next;   /**< The next pass to run. */
     kode_status_t         rc;     /**< What it came to so far. */
+    bool                  said;   /**< That its next step found no room is logged. */
 } compose_live_t;
 
 static compose_live_t s_live;
+
+/** The flip in AO_Display's queue, not served yet; NULL when none. No frame begins until it is. */
+static FlushEvt const *s_flip;
 
 static QEQueue s_wait;  /**< Frames that wait, in order. */
 
@@ -124,6 +128,7 @@ void display_compose_init(void)
     static QEvtPtr sto[DISPLAY_COMPOSE_WAIT_MAX - 1U];
 
     (void)memset(&s_live, 0, sizeof(s_live));
+    s_flip = NULL;
     QEQueue_init(&s_wait, sto, Q_DIM(sto));
 }
 
@@ -190,6 +195,7 @@ static bool compose_begin(DisplayComposeReqEvt const *q)
         s_live.gen   = q->gen;
         s_live.next  = 0U;
         s_live.rc    = KODE_OK;
+        s_live.said  = false;
         s_live.glass = false;
         compose_unanswered(f);
         s_live.dst   = f->dst;
@@ -234,7 +240,8 @@ static bool compose_begin(DisplayComposeReqEvt const *q)
             kdrv_compose_pic_t const * g = NULL;
             kode_status_t rc;
 
-            if ( s_live.glass && compose_glass(&glass) )
+            /* Scratch pictures are judged against the glass too. */
+            if ( (s_live.glass || (0U != f->scratches)) && compose_glass(&glass) )
             {
                 g = &glass;
             }
@@ -260,6 +267,51 @@ static bool compose_begin(DisplayComposeReqEvt const *q)
 }
 
 /**
+ * @brief Whether the live frame's asker still waits for it.
+ * @return false, the frame stopped, once the asker gave it up.
+ */
+static bool compose_kept(void)
+{
+    bool const ok = display_ask_kept(s_live.ask, s_live.gen);
+
+    if ( !ok )
+    {
+        KLOG_W(TAG, "a compose frame is stopped at pass %u: its asker gave up", (unsigned)s_live.next);
+        compose_stop(KODE_IO_ERROR, s_live.next, KDRV_COMPOSE_WHY_ABANDONED);
+    }
+    return ok;
+}
+
+/**
+ * @brief Whether the live frame may go on as a step begins.
+ *
+ * Its asker still waits, and a frame into the back framebuffer still finds
+ * it the back one.
+ *
+ * @return false, the frame stopped, when it may not.
+ */
+static bool compose_still(void)
+{
+    bool ok = compose_kept();
+
+    if ( ok && ((uint8_t)KDRV_COMPOSE_TO_BACK == s_live.frame->to) )
+    {
+        /* cppcheck-suppress misra-c2012-11.5 ; the driver hands the framebuffer back as void * */
+        uint8_t const * const back = (uint8_t const *)kdrv_display_back_buffer();
+
+        if ( back != s_live.dst.px )
+        {
+            /* A flush served between two steps put it on the glass. */
+            KLOG_W(TAG, "a compose frame is stopped at pass %u: the back framebuffer moved",
+                   (unsigned)s_live.next);
+            compose_stop(KODE_NO_RESOURCES, s_live.next, KDRV_COMPOSE_WHY_DST);
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+/**
  * @brief Run the live frame's passes until they end or the step's time is spent.
  * @return true when the frame ended: every pass ran, or one stopped it.
  */
@@ -269,11 +321,11 @@ static bool compose_slice(void)
     uint64_t const               t0 = khal_time_us();
     kdrv_compose_pic_t           glass;
     kdrv_compose_pic_t const    *g  = NULL;
-    bool ended  = false;
+    bool ended  = !compose_still();
     bool paused = false;
 
     /* The glass is looked at again each step: a flip in between moves it. */
-    if ( s_live.glass && compose_glass(&glass) )
+    if ( !ended && s_live.glass && compose_glass(&glass) )
     {
         g = &glass;
     }
@@ -293,17 +345,19 @@ static bool compose_slice(void)
         }
         else
         {
-            kdrv_compose_pass_t const * const p = &f->pass[s_live.next];
-            uint64_t const                    t1 = khal_time_us();
+            kdrv_compose_pass_t const * const p    = &f->pass[s_live.next];
+            kdrv_compose_pic_t const * const  into = kdrv_compose_pass_into(f, &s_live.dst, p);
+            uint64_t const                    t1   = khal_time_us();
             kode_status_t                     rc;
 
-            rc = kdrv_compose_pass_run(&s_live.dst, p, g);
+            /* The frame was checked: every pass names a picture of it. */
+            rc = kdrv_compose_pass_run(into, p, g);
             f->us += (uint32_t)(khal_time_us() - t1);
             if ( KODE_OK != rc )
             {
                 kdrv_compose_why_t why = KDRV_COMPOSE_WHY_NONE;
 
-                (void)kdrv_compose_pass_check(&s_live.dst, p, g, &why);
+                (void)kdrv_compose_pass_check(into, p, g, &why);
                 if ( KDRV_COMPOSE_WHY_NONE == why )
                 {
                     why = KDRV_COMPOSE_WHY_REFUSED;
@@ -348,9 +402,13 @@ static void compose_flip(void)
         ev->y2     = (int32_t)KBSP_LCD_V_RES;
         ev->pixels = s_live.dst.px;
         ev->last   = true;
-        posted = QACTIVE_POST_X(AO_Display, &ev->super, 0U, AO_Display);
+        posted = QACTIVE_POST_X(AO_Display, &ev->super, KQP_DISPLAY_SELF_MARGIN, AO_Display);
     }
-    if ( !posted )
+    if ( posted )
+    {
+        s_flip = ev;
+    }
+    else
     {
         /* No flush comes, so no completion: one is given by hand, or the
          * asker would wait for it. */
@@ -361,12 +419,13 @@ static void compose_flip(void)
     s_live.frame->owed = true;
 }
 
-/** @brief Answer the live frame, flipped first when it asks and every pass ran. */
+/** @brief Answer the live frame, flipped first when it asks, every pass ran and its asker waits. */
 static void compose_finish(void)
 {
     kdrv_compose_frame_t const * const f = s_live.frame;
 
-    if ( (KODE_OK == s_live.rc) && f->flip )
+    /* Its last step has just run: only its asker can have left since. */
+    if ( (KODE_OK == s_live.rc) && f->flip && compose_kept() )
     {
         compose_flip();
     }
@@ -376,10 +435,13 @@ static void compose_finish(void)
 
 /**
  * @brief Begin the first frame that waits and may run; those refused on the way are answered.
+ *
+ * Not while a flip waits to be served: the buffer it hands the panel is the
+ * back one until then, and a frame begun would draw into it.
  */
 static void compose_next(void)
 {
-    while ( (NULL == s_live.frame) && !QEQueue_isEmpty(&s_wait) )
+    while ( (NULL == s_live.frame) && (NULL == s_flip) && !QEQueue_isEmpty(&s_wait) )
     {
         QEvt const * const e = QEQueue_get(&s_wait, AO_Display->prio);
 
@@ -395,7 +457,8 @@ static void compose_next(void)
  * @brief Run the live frame, and those that wait after it, until a step's time is spent.
  *
  * A frame that goes on posts AO_Display DISPLAY_COMPOSE_MORE_SIG and the
- * step ends; with no room for it the frame goes on in this step.
+ * step ends; with no room for it, past the margin the doors with none need,
+ * the frame goes on in this step.
  */
 static void compose_go(void)
 {
@@ -411,14 +474,19 @@ static void compose_go(void)
         }
         if ( NULL != s_live.frame )
         {
-            posted = QACTIVE_POST_X(AO_Display, &more, 0U, AO_Display);
+            posted = QACTIVE_POST_X(AO_Display, &more, KQP_DISPLAY_SELF_MARGIN, AO_Display);
+            if ( !posted && !s_live.said )
+            {
+                KLOG_W(TAG, "a compose frame goes on in this step: no room for its next");
+                s_live.said = true;
+            }
         }
     }
 }
 
 void display_compose_request(DisplayComposeReqEvt const *q)
 {
-    if ( NULL != s_live.frame )
+    if ( (NULL != s_live.frame) || (NULL != s_flip) )
     {
         if ( !QActive_defer(AO_Display, &s_wait, &q->super) )
         {
@@ -446,6 +514,16 @@ void display_compose_more(void)
 {
     /* A MORE posted for a frame that has since ended finds none: nothing to do. */
     compose_go();
+}
+
+void display_compose_flushed(FlushEvt const *f)
+{
+    if ( (NULL != s_flip) && (f == s_flip) )
+    {
+        s_flip = NULL;
+        compose_next();
+        compose_go();
+    }
 }
 
 #if defined(CONFIG_KODEOS_AUTOTEST)
@@ -515,10 +593,11 @@ static bool s_crow_stuck;
  */
 static void crow_begin(kdrv_compose_frame_t *f, kdrv_compose_pic_t const *dst)
 {
-    f->dst   = *dst;
-    f->to    = (uint8_t)KDRV_COMPOSE_TO_PIC;
-    f->flip  = false;
-    f->count = 0U;
+    f->dst       = *dst;
+    f->scratches = 0U;
+    f->to        = (uint8_t)KDRV_COMPOSE_TO_PIC;
+    f->flip      = false;
+    f->count     = 0U;
 }
 
 /**

@@ -20,8 +20,9 @@ void display_compose_init(void);
  * @brief Take a frame's request. AO_Display's step.
  *
  * With no frame running it is taken, its passes checked, and run in steps of
- * about one pass over the glass each; while one runs it waits its turn, and
- * with DISPLAY_COMPOSE_WAIT_MAX waiting it is refused, KODE_NO_RESOURCES. A
+ * about one pass over the glass each; while one runs, or a frame's flip waits
+ * to be served, it waits its turn, and with DISPLAY_COMPOSE_WAIT_MAX waiting
+ * it is refused, KODE_NO_RESOURCES. A
  * request whose asker stopped waiting is dropped unanswered. With the glass
  * asleep the frame is refused, KODE_DENIED, and nothing of it runs.
  *
@@ -31,6 +32,12 @@ void display_compose_request(DisplayComposeReqEvt const *q);
 
 /** @brief Run the next passes of the frame running (DISPLAY_COMPOSE_MORE_SIG). AO_Display's step. */
 void display_compose_more(void);
+
+/**
+ * @brief A flush was served: when it is a frame's flip, the frames that wait may begin. AO_Display's step.
+ * @param f The flush, served or released by hand.
+ */
+void display_compose_flushed(FlushEvt const *f);
 #endif
 
 #if defined(CONFIG_KODEOS_AUTOTEST) && defined(CONFIG_KODE_COMPOSE)
