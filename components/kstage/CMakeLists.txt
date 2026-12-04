@@ -1,5 +1,6 @@
-# kstage: the stage of the graphics engine - its textures and the pixel loops
-# that compose them into an RGB565 picture - pure C over blocks of PSRAM, with
+# kstage: the stage of the graphics engine - its textures, its nodes and the
+# compositor that draws them into an RGB565 picture with the pixel loops -
+# pure C over blocks of PSRAM, with
 # no LVGL, no ESP-IDF and no Active Object, so the host suite runs all of it.
 #
 # kdefs is public because the headers speak kode_status_t. khal is private:

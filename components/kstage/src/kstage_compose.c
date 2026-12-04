@@ -16,21 +16,13 @@
 
 #define HALF      0.5f                    /**< Half a pixel: rounds to nearest, and a pixel's centre. */
 #define FX_SCALE  ((float)KSTAGE_FX_ONE)  /**< One pixel in 16.16, as a float factor. */
+#define FX_LIMIT  (2.0f * KSTAGE_DRAW_LIMIT) /**< The largest magnitude converted to 16.16: a side across the whole window. */
+#define FIT_SIDES 2U                      /**< A picture is centred: the room left over is shared by its two sides. */
 
 _Static_assert(((int64_t)KSTAGE_DRAW_LIMIT * 2 * (int64_t)KSTAGE_FX_ONE) < (int64_t)INT32_MAX,
                "a side across the whole window is an int32_t in 16.16");
 _Static_assert(((int64_t)KSTAGE_SIDE_MAX * KSTAGE_FIT_ONE * KSTAGE_SIDE_MAX) < (int64_t)UINT32_MAX,
                "a fit's products, a side times a scale of up to a side's sixteenths, stay in a uint32_t");
-
-/**
- * @brief A stage coordinate in 16.16, rounded to nearest.
- * @param v The coordinate, inside the drawing window.
- * @return It in 16.16.
- */
-static int32_t fx(float v)
-{
-    return (int32_t)floorf((v * FX_SCALE) + HALF);
-}
 
 /**
  * @brief Whether a coordinate lies inside the drawing window.
@@ -40,6 +32,33 @@ static int32_t fx(float v)
 static bool within(float v)
 {
     return (v >= -KSTAGE_DRAW_LIMIT) && (v <= KSTAGE_DRAW_LIMIT);
+}
+
+/**
+ * @brief A stage coordinate in 16.16, rounded to nearest.
+ * @param v A coordinate inside the drawing window, or a side across it; a
+ *          value past FX_LIMIT, a NaN included, is never converted.
+ * @return It in 16.16; 0 for a value past FX_LIMIT.
+ */
+static int32_t fx(float v)
+{
+    int32_t out = 0;
+
+    if ( (v >= -FX_LIMIT) && (v <= FX_LIMIT) )
+    {
+        out = (int32_t)floorf((v * FX_SCALE) + HALF);
+    }
+    return out;
+}
+
+/**
+ * @brief Whether a float is a number that is not infinite.
+ * @param v The value.
+ * @return true for a finite value.
+ */
+static bool is_number(float v)
+{
+    return 0 != isfinite(v);
 }
 
 /**
@@ -152,19 +171,23 @@ static void draw_canvas(const kstage_px_dst_t *d, const kstage_node_t *n, const 
 }
 
 /**
- * @brief Draw a rectangle, cut to the drawing window first.
+ * @brief Draw a rectangle, cut to the drawing window first. A box whose
+ *        edges overflowed to no number or to an infinity draws nothing.
  * @param d The picture.
  * @param n The node.
  * @param b Its box.
  */
 static void draw_rect(const kstage_px_dst_t *d, const kstage_node_t *n, const kstage_box_t *b)
 {
-    float const x0 = fmaxf(b->x, -KSTAGE_DRAW_LIMIT);
-    float const y0 = fmaxf(b->y, -KSTAGE_DRAW_LIMIT);
-    float const x1 = fminf(b->x + b->w, KSTAGE_DRAW_LIMIT);
-    float const y1 = fminf(b->y + b->h, KSTAGE_DRAW_LIMIT);
+    float const right  = b->x + b->w;
+    float const bottom = b->y + b->h;
+    float const x0     = fmaxf(b->x, -KSTAGE_DRAW_LIMIT);
+    float const y0     = fmaxf(b->y, -KSTAGE_DRAW_LIMIT);
+    float const x1     = fminf(right, KSTAGE_DRAW_LIMIT);
+    float const y1     = fminf(bottom, KSTAGE_DRAW_LIMIT);
 
-    if ( (0.0f < b->w) && (0.0f < b->h) && (x0 < x1) && (y0 < y1) )
+    if ( is_number(b->x) && is_number(b->y) && is_number(right) && is_number(bottom) &&
+         (0.0f < b->w) && (0.0f < b->h) && (x0 < x1) && (y0 < y1) )
     {
         kstage_px_box_t box;
 
@@ -348,8 +371,8 @@ kode_status_t kstage_fit(uint32_t stage_w, uint32_t stage_h, uint32_t glass_w, u
             fit->scale = k;
             fit->w     = (stage_w * k) / KSTAGE_FIT_ONE;
             fit->h     = (stage_h * k) / KSTAGE_FIT_ONE;
-            fit->x     = (int32_t)((glass_w - fit->w) / 2U);
-            fit->y     = (int32_t)((glass_h - fit->h) / 2U);
+            fit->x     = (int32_t)((glass_w - fit->w) / FIT_SIDES);
+            fit->y     = (int32_t)((glass_h - fit->h) / FIT_SIDES);
             st         = KODE_OK;
         }
     }

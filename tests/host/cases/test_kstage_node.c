@@ -510,3 +510,80 @@ TEST_CASE("the changed flag rises with what is drawn and nothing else", "[kstage
     TEST_ASSERT_FALSE(kstage_changed(NULL));
     kstage_delete(s, &s_tex);
 }
+
+TEST_CASE("a handle stays stale however often its place is used again", "[kstage_node]")
+{
+    /* Past the wrap of a 16-bit generation at one place. */
+    const uint32_t  churn = 70000U;
+    kstage_t *const s     = stage_fresh();
+    const uint32_t  first = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    uint32_t        n     = first;
+
+    for ( uint32_t i = 0U; i < churn; i++ )
+    {
+        TEST_ASSERT_EQUAL(KODE_OK, kstage_node_remove(s, &s_tex, n));
+        n = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+        TEST_ASSERT_NULL(kstage_node_get(s, first));
+    }
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_pos(s, first, 1.0f, 1.0f));
+    TEST_ASSERT_NOT_NULL(kstage_node_get(s, n));
+
+    /* A place freed waits behind the others before it is taken again. */
+    const uint32_t             a     = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    const kstage_node_t *const place = kstage_node_get(s, a);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_remove(s, &s_tex, a));
+    for ( uint32_t i = 0U; i < (KSTAGE_NODES_MAX - 2U); i++ )
+    {
+        const uint32_t b = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+
+        TEST_ASSERT_TRUE(place != kstage_node_get(s, b));
+    }
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODES_MAX - 1U, kstage_count(s));
+    kstage_delete(s, &s_tex);
+}
+
+TEST_CASE("a texture shown on two stages stays until the last node goes", "[kstage_node]")
+{
+    kstage_t *const one    = stage_fresh();
+    kstage_t *const two    = kstage_create(STAGE_W, STAGE_H);
+    const uint32_t  shared = texture(KSTAGE_FMT_RGBA8888);
+    const uint32_t  a      = add(one, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
+    const uint32_t  b      = add(two, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
+
+    TEST_ASSERT_NOT_NULL(two);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(one, &s_tex, a, shared));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_ref(&s_tex, shared));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(two, &s_tex, b, shared));
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(one, &s_tex));
+    TEST_ASSERT_NOT_NULL(kstage_tex_get(&s_tex, shared));
+    TEST_ASSERT_EQUAL_UINT32(1U, kstage_tex_get(&s_tex, shared)->refs);
+    TEST_ASSERT_EQUAL_UINT32(shared, kstage_node_get(two, b)->tex);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_remove(two, &s_tex, b));
+    TEST_ASSERT_NULL(kstage_tex_get(&s_tex, shared));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(two, &s_tex));
+    TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}
+
+TEST_CASE("a stage is not deleted without its table, nor given a mask as background", "[kstage_node]")
+{
+    kstage_t *const s  = stage_fresh();
+    const uint32_t  sp = add(s, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
+    const uint32_t  id = texture(KSTAGE_FMT_RGB565);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sp, id));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_delete(s, NULL));
+    TEST_ASSERT_EQUAL_UINT(0U, fake_psram_free_count());
+    TEST_ASSERT_EQUAL_UINT32(1U, kstage_count(s));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_delete(NULL, &s_tex));
+
+    /* A mask draws in the background's own colour: refused, its reference given back. */
+    const uint32_t mask = texture(KSTAGE_FMT_A8);
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_set_bg_tex(s, &s_tex, mask));
+    TEST_ASSERT_NULL(kstage_tex_get(&s_tex, mask));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_TEX_NONE, s->bg_tex);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+    TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}

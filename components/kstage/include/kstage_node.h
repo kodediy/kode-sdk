@@ -11,7 +11,8 @@
  *
  * A node is named by a handle: its place plus the place's generation, so a
  * handle kept past its node's removal names nothing, even once the place is
- * taken again. Every call refuses such a handle.
+ * taken again. Every call refuses such a handle. A freed place is taken again
+ * only after every place freed before it, so reuse spreads over all of them.
  *
  * Positions and sizes are in stage pixels, as float. A node's position is
  * its top-left corner; a circle's is its centre and a line's its first end.
@@ -98,7 +99,7 @@ typedef struct {
     bool            across;  /**< Mirrored left for right. */
     bool            down;    /**< Mirrored top for bottom. */
     uint8_t         opacity; /**< 0 (nothing drawn) to KSTAGE_OPAQUE. */
-    uint16_t        gen;     /**< The place's generation: an old handle stops naming it. */
+    uint32_t        gen;     /**< The place's generation: an old handle stops naming it. */
     int32_t         layer;   /**< Higher is in front. */
     uint32_t        made;    /**< Order of making: earlier is behind within a layer. */
     uint32_t        parent;  /**< The parent's handle, or KSTAGE_NODE_NONE. */
@@ -124,6 +125,8 @@ typedef struct {
     uint32_t      count;                   /**< Nodes held. */
     uint32_t      made;                    /**< The next node's order of making. */
     uint16_t      order[KSTAGE_NODES_MAX]; /**< Places of the held nodes, back to front; the first @c count count. */
+    uint16_t      free_q[KSTAGE_NODES_MAX]; /**< Free places, freed longest ago first: KSTAGE_NODES_MAX - @c count of them from @c free_head, wrapping. */
+    uint32_t      free_head;               /**< Where in @c free_q the next place to take is. */
     kstage_node_t node[KSTAGE_NODES_MAX];  /**< The nodes by place. */
 } kstage_t;
 
@@ -138,10 +141,11 @@ kstage_t *kstage_create(uint32_t w, uint32_t h);
 /**
  * @brief Give back every node's texture reference and the background's, then
  *        free the stage.
- * @param s   The stage, or NULL for nothing.
+ * @param s   The stage.
  * @param tex The table its textures belong to.
+ * @return KODE_OK; KODE_DENIED for a NULL argument, with the stage kept.
  */
-void kstage_delete(kstage_t *s, kstage_tex_table_t *tex);
+kode_status_t kstage_delete(kstage_t *s, kstage_tex_table_t *tex);
 
 /**
  * @brief Change the stage's size; raises the changed flag when it differs.
@@ -165,14 +169,15 @@ kode_status_t kstage_set_bg_rgb(kstage_t *s, uint32_t rgb);
  *        top-left corner, at its own size.
  *
  * The stage takes over one reference the caller holds, on every outcome: a
- * refused one is given back here. The reference to the texture it replaces is
- * given back.
+ * refused one is given back here, except with a NULL @p tex, which gives
+ * nothing back. The reference to the texture it replaces is given back. A
+ * mask is refused: it would draw in the background's own colour.
  *
  * @param s   The stage.
  * @param tex The table the texture belongs to.
  * @param id  The texture, or KSTAGE_TEX_NONE for the colour alone.
- * @return KODE_OK; KODE_DENIED for a NULL argument or an id that names no
- *         held texture.
+ * @return KODE_OK; KODE_DENIED for a NULL argument, an id that names no
+ *         held texture or a KSTAGE_FMT_A8 texture.
  */
 kode_status_t kstage_set_bg_tex(kstage_t *s, kstage_tex_table_t *tex, uint32_t id);
 
@@ -352,8 +357,8 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r);
  * @brief Give a sprite or a label its texture; its size becomes the texture's.
  *
  * The node takes over one reference the caller holds, on every outcome: a
- * refused one is given back here. The reference to the texture it replaces is
- * given back.
+ * refused one is given back here, except with a NULL @p tex, which gives
+ * nothing back. The reference to the texture it replaces is given back.
  *
  * @param s    The stage.
  * @param tex  The table the texture belongs to.

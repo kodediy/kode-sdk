@@ -500,6 +500,14 @@ TEST_CASE("a stage fits the glass by the largest scale in sixteenths, centred", 
     TEST_ASSERT_EQUAL_INT32(2, f.x);
     TEST_ASSERT_EQUAL_INT32(48, f.y);
 
+    /* 137 x 91: 47 sixteenths; 402 x 267 leaves 8 and 235, centred by floor. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_fit(137U, 91U, GLASS_W, GLASS_H, &f));
+    TEST_ASSERT_EQUAL_UINT32(47U, f.scale);
+    TEST_ASSERT_EQUAL_UINT32(402U, f.w);
+    TEST_ASSERT_EQUAL_UINT32(267U, f.h);
+    TEST_ASSERT_EQUAL_INT32(4, f.x);
+    TEST_ASSERT_EQUAL_INT32(117, f.y);
+
     /* Larger than the glass, it shrinks. */
     TEST_ASSERT_EQUAL(KODE_OK, kstage_fit(GLASS_W * 2U, GLASS_H * 2U, GLASS_W, GLASS_H, &f));
     TEST_ASSERT_EQUAL_UINT32(KSTAGE_FIT_ONE / 2U, f.scale);
@@ -549,5 +557,18 @@ TEST_CASE("a glass point maps to the stage only inside the picture", "[kstage_co
     TEST_ASSERT_TRUE(kstage_to_stage(&f, 2, 48, &x, &y));
     TEST_ASSERT_EQUAL_UINT32(n, kstage_hit(s, x, y));
     TEST_ASSERT_FALSE(kstage_to_stage(&f, 1, 47, &x, &y));
+    kstage_delete(s, &s_tex);
+}
+
+TEST_CASE("a rectangle whose box overflows to no number draws nothing", "[kstage_compose]")
+{
+    kstage_t *const s = stage_fresh();
+    const uint32_t  r = rect(s, 3.0e38f, 0.0f, 3.0e38f, 4.0f, RED);
+
+    /* The centre and the side are infinite: the edge is infinity less infinity. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, r, 2.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_compose(s, &s_tex, &s_dst));
+    TEST_ASSERT_EQUAL_UINT32(PIC_W * PIC_H, count_of(BLUE_565));
+    TEST_ASSERT_TRUE(guards_hold());
     kstage_delete(s, &s_tex);
 }

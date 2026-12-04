@@ -6,7 +6,10 @@
  *
  * A handle is the node's place plus one in its low bits and the place's
  * generation above them; a removal moves the generation on, so the handles
- * of a removed node, and of every child removed with it, name nothing.
+ * of a removed node, and of every child removed with it, name nothing. Free
+ * places queue first in, first out, so a place comes back only after all the
+ * others freed before it: a generation wraps after 2^23 uses of one place,
+ * which spread over 256 places is about two thousand million removals.
  *
  * The draw order is kept sorted as nodes come, go and change layer: by
  * layer, then by the order of making. A parent is always a held node, so
@@ -21,13 +24,15 @@
 #include "khal_system.h"
 #include "kstage_px.h"
 
-#define NODE_ID_SHIFT  16U                                /**< Bits of a handle that hold the place plus one. */
+#define NODE_ID_SHIFT  9U                                 /**< Bits of a handle that hold the place plus one: 1 to KSTAGE_NODES_MAX. */
 #define NODE_ID_PLACE  ((uint32_t)((1UL << NODE_ID_SHIFT) - 1UL)) /**< Mask of those bits. */
+#define NODE_GEN_MAX   (UINT32_MAX >> NODE_ID_SHIFT)       /**< The last generation; the next is 0. */
+#define NODE_SCALE_ONE 1.0f                               /**< A new node's scale: its own size. */
 #define STAGE_ALIGN    8U                                 /**< Alignment asked for the stage's block. */
 #define HALF           0.5f                               /**< Half: a box's centre is its edge plus half its side. */
 #define TWICE          2.0f                               /**< A circle's box is twice its radius across. */
 
-_Static_assert(KSTAGE_NODES_MAX < NODE_ID_PLACE, "every place plus one fits below the generation");
+_Static_assert(KSTAGE_NODES_MAX <= NODE_ID_PLACE, "every place plus one fits below the generation");
 _Static_assert(KSTAGE_NODES_MAX <= ((uint32_t)UINT16_MAX + 1U), "the draw order holds a place in a uint16_t");
 _Static_assert(KSTAGE_SIDE_MAX <= KSTAGE_TEX_SIDE_MAX, "a stage is never wider than a texture may be");
 
@@ -36,7 +41,7 @@ _Static_assert(KSTAGE_SIDE_MAX <= KSTAGE_TEX_SIDE_MAX, "a stage is never wider t
  * @param v The value.
  * @return true for a finite value.
  */
-static bool finite(float v)
+static bool is_number(float v)
 {
     return 0 != isfinite(v);
 }
@@ -56,7 +61,7 @@ static uint32_t place_of(const kstage_t *s, uint32_t id)
     {
         const kstage_node_t *const n = &s->node[low - 1U];
 
-        if ( n->used && ((id >> NODE_ID_SHIFT) == (uint32_t)n->gen) )
+        if ( n->used && ((id >> NODE_ID_SHIFT) == n->gen) )
         {
             at = low - 1U;
         }
@@ -72,7 +77,7 @@ static uint32_t place_of(const kstage_t *s, uint32_t id)
  */
 static uint32_t handle_of(const kstage_t *s, uint32_t at)
 {
-    return ((uint32_t)s->node[at].gen << NODE_ID_SHIFT) | (at + 1U);
+    return (s->node[at].gen << NODE_ID_SHIFT) | (at + 1U);
 }
 
 /**
@@ -206,14 +211,20 @@ kstage_t *kstage_create(uint32_t w, uint32_t h)
             s->bg_rgb  = KSTAGE_RGB_BLACK;
             s->bg_tex  = KSTAGE_TEX_NONE;
             s->changed = true;
+            for ( uint32_t at = 0U; at < KSTAGE_NODES_MAX; at++ )
+            {
+                s->free_q[at] = (uint16_t)at;
+            }
         }
     }
     return s;
 }
 
-void kstage_delete(kstage_t *s, kstage_tex_table_t *tex)
+kode_status_t kstage_delete(kstage_t *s, kstage_tex_table_t *tex)
 {
-    if ( NULL != s )
+    kode_status_t st = KODE_DENIED;
+
+    if ( (NULL != s) && (NULL != tex) )
     {
         for ( uint32_t at = 0U; at < KSTAGE_NODES_MAX; at++ )
         {
@@ -224,7 +235,9 @@ void kstage_delete(kstage_t *s, kstage_tex_table_t *tex)
         }
         kstage_tex_unref(tex, s->bg_tex);
         khal_free(s);
+        st = KODE_OK;
     }
+    return st;
 }
 
 kode_status_t kstage_set_size(kstage_t *s, uint32_t w, uint32_t h)
@@ -288,10 +301,15 @@ static bool tex_hold(uint32_t *slot, kstage_tex_table_t *tex, uint32_t id)
 
 kode_status_t kstage_set_bg_tex(kstage_t *s, kstage_tex_table_t *tex, uint32_t id)
 {
-    kode_status_t st = KODE_DENIED;
+    kode_status_t             st = KODE_DENIED;
+    const kstage_tex_t *const t  = kstage_tex_get(tex, id);
+    bool                      ok = (NULL != s) && (NULL != tex);
 
-    if ( (NULL != s) && (NULL != tex) &&
-         ((KSTAGE_TEX_NONE == id) || (NULL != kstage_tex_get(tex, id))) )
+    if ( ok && (KSTAGE_TEX_NONE != id) )
+    {
+        ok = (NULL != t) && (KSTAGE_FMT_A8 != t->fmt);
+    }
+    if ( ok )
     {
         if ( tex_hold(&s->bg_tex, tex, id) )
         {
@@ -332,23 +350,17 @@ kode_status_t kstage_node_add(kstage_t *s, kstage_kind_t kind, uint32_t parent, 
     if ( (NULL != s) && (NULL != node) && ((uint32_t)kind < (uint32_t)KSTAGE_NODE_KIND_COUNT) &&
          ((KSTAGE_NODE_NONE == parent) || (KSTAGE_NODES_MAX != place_of(s, parent))) )
     {
-        uint32_t at = KSTAGE_NODES_MAX;
-
-        for ( uint32_t i = 0U; (KSTAGE_NODES_MAX == at) && (i < KSTAGE_NODES_MAX); i++ )
-        {
-            if ( !s->node[i].used )
-            {
-                at = i;
-            }
-        }
-        if ( KSTAGE_NODES_MAX == at )
+        if ( KSTAGE_NODES_MAX <= s->count )
         {
             st = KODE_NO_RESOURCES;
         }
         else
         {
+            uint32_t const       at  = s->free_q[s->free_head];
             kstage_node_t *const n   = &s->node[at];
-            uint16_t const       gen = n->gen;
+            uint32_t const       gen = n->gen;
+
+            s->free_head = (s->free_head + 1U) % KSTAGE_NODES_MAX;
 
             if ( UINT32_MAX == s->made )
             {
@@ -362,7 +374,7 @@ kode_status_t kstage_node_add(kstage_t *s, kstage_kind_t kind, uint32_t parent, 
             n->gen     = gen;
             n->made    = s->made;
             n->parent  = parent;
-            n->scale   = 1.0f;
+            n->scale   = NODE_SCALE_ONE;
             n->rgb     = KSTAGE_RGB_WHITE;
             n->tex     = KSTAGE_TEX_NONE;
             s->made++;
@@ -377,7 +389,7 @@ kode_status_t kstage_node_add(kstage_t *s, kstage_kind_t kind, uint32_t parent, 
 
 /**
  * @brief Empty a place: its texture given back, out of the draw order, its
- *        generation moved on.
+ *        generation moved on, at the back of the free places.
  * @param s   The stage.
  * @param tex The table.
  * @param at  The place, held.
@@ -385,12 +397,18 @@ kode_status_t kstage_node_add(kstage_t *s, kstage_kind_t kind, uint32_t parent, 
 static void place_free(kstage_t *s, kstage_tex_table_t *tex, uint32_t at)
 {
     kstage_node_t *const n   = &s->node[at];
-    uint16_t const       gen = (uint16_t)(n->gen + 1U);
+    uint32_t             gen = 0U;
 
+    if ( NODE_GEN_MAX != n->gen )
+    {
+        gen = n->gen + 1U;
+    }
     kstage_tex_unref(tex, n->tex);
     order_drop(s, at);
     (void)memset(n, 0, sizeof(*n));
     n->gen = gen;
+    /* The free places sit after the held count's worth of taken ones. */
+    s->free_q[(s->free_head + (KSTAGE_NODES_MAX - s->count) - 1U) % KSTAGE_NODES_MAX] = (uint16_t)at;
 }
 
 kode_status_t kstage_node_remove(kstage_t *s, kstage_tex_table_t *tex, uint32_t node)
@@ -464,7 +482,7 @@ kode_status_t kstage_node_set_pos(kstage_t *s, uint32_t node, float x, float y)
     kode_status_t        st = KODE_DENIED;
     kstage_node_t *const n  = live(s, node);
 
-    if ( (NULL != n) && finite(x) && finite(y) )
+    if ( (NULL != n) && is_number(x) && is_number(y) )
     {
         if ( (n->x != x) || (n->y != y) )
         {
@@ -524,10 +542,13 @@ static bool under(const kstage_t *s, uint32_t node, uint32_t top)
 {
     bool     found = false;
     uint32_t p     = node;
+    uint32_t step  = 0U;
 
-    for ( uint32_t step = 0U; (!found) && (KSTAGE_NODE_NONE != p) && (step <= KSTAGE_NODES_MAX); step++ )
+    while ( (!found) && (KSTAGE_NODE_NONE != p) && (step <= KSTAGE_NODES_MAX) )
     {
         uint32_t const at = place_of(s, p);
+
+        step++;
 
         if ( p == top )
         {
@@ -568,7 +589,7 @@ kode_status_t kstage_node_set_scale(kstage_t *s, uint32_t node, float scale)
     kode_status_t        st = KODE_DENIED;
     kstage_node_t *const n  = live(s, node);
 
-    if ( (NULL != n) && finite(scale) )
+    if ( (NULL != n) && is_number(scale) )
     {
         if ( n->scale != scale )
         {
@@ -603,7 +624,7 @@ kode_status_t kstage_node_set_turn(kstage_t *s, uint32_t node, float deg)
     kode_status_t        st = KODE_DENIED;
     kstage_node_t *const n  = live(s, node);
 
-    if ( (NULL != n) && finite(deg) )
+    if ( (NULL != n) && is_number(deg) )
     {
         if ( n->turn != deg )
         {
@@ -653,7 +674,7 @@ kode_status_t kstage_node_set_size(kstage_t *s, uint32_t node, float w, float h)
 {
     kode_status_t        st = KODE_DENIED;
     kstage_node_t *const n  = live(s, node);
-    bool                 ok = (NULL != n) && finite(w) && finite(h);
+    bool                 ok = (NULL != n) && is_number(w) && is_number(h);
 
     if ( ok )
     {
@@ -678,7 +699,7 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r)
     kode_status_t        st = KODE_DENIED;
     kstage_node_t *const n  = live(s, node);
 
-    if ( (NULL != n) && (KSTAGE_NODE_CIRCLE == n->kind) && finite(r) && (0.0f <= r) )
+    if ( (NULL != n) && (KSTAGE_NODE_CIRCLE == n->kind) && is_number(r) && (0.0f <= r) )
     {
         if ( n->r != r )
         {
@@ -766,13 +787,16 @@ kode_status_t kstage_node_redraw(kstage_t *s, uint32_t node)
  */
 static void world(const kstage_t *s, const kstage_node_t *n, float *x, float *y)
 {
-    float    wx = n->x;
-    float    wy = n->y;
-    uint32_t p  = n->parent;
+    float    wx   = n->x;
+    float    wy   = n->y;
+    uint32_t p    = n->parent;
+    uint32_t step = 0U;
 
-    for ( uint32_t step = 0U; (KSTAGE_NODE_NONE != p) && (step < KSTAGE_NODES_MAX); step++ )
+    while ( (KSTAGE_NODE_NONE != p) && (step < KSTAGE_NODES_MAX) )
     {
         uint32_t const at = place_of(s, p);
+
+        step++;
 
         if ( KSTAGE_NODES_MAX == at )
         {
@@ -792,11 +816,14 @@ static void world(const kstage_t *s, const kstage_node_t *n, float *x, float *y)
 bool kstage_node_shown(const kstage_t *s, uint32_t node)
 {
     uint32_t p     = node;
+    uint32_t step  = 0U;
     bool     shown = KSTAGE_NODES_MAX != place_of(s, node);
 
-    for ( uint32_t step = 0U; shown && (KSTAGE_NODE_NONE != p) && (step <= KSTAGE_NODES_MAX); step++ )
+    while ( shown && (KSTAGE_NODE_NONE != p) && (step <= KSTAGE_NODES_MAX) )
     {
         uint32_t const at = place_of(s, p);
+
+        step++;
 
         if ( (KSTAGE_NODES_MAX == at) || !s->node[at].visible )
         {
@@ -814,7 +841,7 @@ uint8_t kstage_quarters(float deg)
 {
     uint8_t q = 0U;
 
-    if ( finite(deg) )
+    if ( is_number(deg) )
     {
         float d = fmodf(deg, KSTAGE_WHOLE_DEG);
 
@@ -822,8 +849,26 @@ uint8_t kstage_quarters(float deg)
         {
             d += KSTAGE_WHOLE_DEG;
         }
-        /* d is 0 to 360: the nearest quarter is 0 to 4, and 4 is 0. */
-        q = (uint8_t)((uint32_t)floorf((d / KSTAGE_QUARTER_DEG) + HALF) % KSTAGE_TURNS);
+        /* d is 0 to 360: the nearest quarter is 0 to 4, and 4 is 0. Read by
+         * comparison, so no float is converted to an integer. */
+        float const k = floorf((d / KSTAGE_QUARTER_DEG) + HALF);
+
+        if ( (k >= (float)KSTAGE_TURN_90) && (k < (float)KSTAGE_TURN_180) )
+        {
+            q = KSTAGE_TURN_90;
+        }
+        else if ( (k >= (float)KSTAGE_TURN_180) && (k < (float)KSTAGE_TURN_270) )
+        {
+            q = KSTAGE_TURN_180;
+        }
+        else if ( (k >= (float)KSTAGE_TURN_270) && (k < (float)KSTAGE_TURNS) )
+        {
+            q = KSTAGE_TURN_270;
+        }
+        else
+        {
+            /* 0, or a whole turn: none. */
+        }
     }
     return q;
 }

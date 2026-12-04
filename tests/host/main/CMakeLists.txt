@@ -20,7 +20,8 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kdrv/compose/src/kdrv_compose_check.c"
     # kscreen's arithmetic for a composed picture: no LVGL in it.
     "${SDK_DIR}/components/kscreen/src/kscreen_geom.c"
-    # The stage: textures and pixel loops, pure C over blocks of PSRAM.
+    # The stage: textures, pixel loops, nodes and the compositor, pure C
+    # over blocks of PSRAM.
     "${SDK_DIR}/components/kstage/src/kstage_tex.c"
     "${SDK_DIR}/components/kstage/src/kstage_px.c"
     "${SDK_DIR}/components/kstage/src/kstage_node.c"
