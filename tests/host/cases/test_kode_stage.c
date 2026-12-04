@@ -148,6 +148,30 @@ static void blend_covers(const kdrv_compose_pass_t *m, int32_t x, int32_t y, int
     TEST_ASSERT_EQUAL_UINT16(h, m->clip.h);
 }
 
+/**
+ * @brief Whether a node drawn in two parts from pass @p at covers the glass's
+ *        rows between them: a copy and a blend each, the blends one under the
+ *        other from row 0 to the last, @p w columns from @p x.
+ */
+static void halves_cover(uint16_t at, int32_t x, int32_t w)
+{
+    const kdrv_compose_pass_t *const top = &s_frame.pass[at + 1U];
+    const kdrv_compose_pass_t *const low = &s_frame.pass[at + 3U];
+
+    TEST_ASSERT_EQUAL_UINT16(at + 4U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[at].kind);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[at + 2U].kind);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, top->kind);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, low->kind);
+    TEST_ASSERT_EQUAL_INT16(x, top->x);
+    TEST_ASSERT_EQUAL_INT16(x, low->x);
+    TEST_ASSERT_EQUAL_UINT16(w, top->from.w);
+    TEST_ASSERT_EQUAL_UINT16(w, low->from.w);
+    TEST_ASSERT_EQUAL_INT16(0, top->y);
+    TEST_ASSERT_EQUAL_INT32((int32_t)top->from.h, (int32_t)low->y);
+    TEST_ASSERT_EQUAL_INT32((int32_t)GLASS_H, (int32_t)low->y + (int32_t)low->from.h);
+}
+
 /** @brief A BGRA8888 texture of SIDE x SIDE in an engine's table, one reference held. */
 static uint32_t texture(kode_stages_t *e, const char *key)
 {
@@ -321,17 +345,17 @@ TEST_CASE("a scaled, mirrored or turned sprite goes through the scratch picture"
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_MIRROR_Y, s_frame.pass[1].flags);
     TEST_ASSERT_EQUAL_UINT16(KDRV_COMPOSE_SCALE_ONE, s_frame.pass[1].sx);
 
-    /* Partly off the stage: the copy lands it whole in the scratch picture,
-     * the blend reads the part shown. */
+    /* Partly off the stage at a whole scale: the copy writes only the
+     * columns shown, the blend reads them all. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, n, 0.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, -4.0f, 10.0f));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[1].kind);
-    TEST_ASSERT_EQUAL_INT16(0, s_frame.pass[1].x);
-    TEST_ASSERT_EQUAL_UINT16(SIDE, s_frame.pass[1].clip.w);
+    TEST_ASSERT_EQUAL_INT16(-4, s_frame.pass[1].x);
+    TEST_ASSERT_EQUAL_UINT16(SIDE - 4U, s_frame.pass[1].clip.w);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_MIRROR_X, s_frame.pass[1].flags);
-    TEST_ASSERT_EQUAL_UINT16(4U, s_frame.pass[2].from.x);
+    TEST_ASSERT_EQUAL_UINT16(0U, s_frame.pass[2].from.x);
     blend_covers(&s_frame.pass[2], 0, 10, (int32_t)SIDE - 4, (int32_t)SIDE);
 
     /* Scaled by 1.5, the stage's edge in a scaled pixel: still two passes,
@@ -853,7 +877,7 @@ TEST_CASE("an engine is deleted only with no stage and no texture left; the limi
     TEST_ASSERT_TRUE(kode_stage_tex_ok(KDRV_COMPOSE_SIDE_MAX, 1U));
     TEST_ASSERT_FALSE(kode_stage_tex_ok(KDRV_COMPOSE_SIDE_MAX + 1U, 1U));
     TEST_ASSERT_FALSE(kode_stage_tex_ok(0U, 1U));
-    TEST_ASSERT_EQUAL_UINT(519U, KODE_STAGE_PASSES_MOST);
+    TEST_ASSERT_EQUAL_UINT(2055U, KODE_STAGE_PASSES_MOST);
 }
 
 TEST_CASE("two see-through rectangles share one mask that stays put for the whole frame",
@@ -948,18 +972,144 @@ TEST_CASE("a scaled node cut by the stage's edge shows all of its part, in two p
     TEST_ASSERT_TRUE(s_frame.scratch[0].w < 800U);
     blend_covers(&s_frame.pass[2], 0, 125, (int32_t)GLASS_W, 200);
 
-    /* Three times a 200-square, 600 tall about the glass's middle: widened,
-     * its height would pass what the accelerator writes, so it is cut as it
-     * shows and may stop short of an edge by part of a scaled pixel. */
+    /* Three times a 200-square, 600 tall about the glass's middle: widened
+     * to whole scaled pixels its height passes what the accelerator writes,
+     * so it is drawn in two parts that cover the glass between them. */
     uint32_t const tall = sprite(s, texture_of(e, 200U, KSTAGE_FMT_BGRA8888), 100.0f,
                                  ((float)GLASS_H / 2.0f) - 100.0f);
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_visible(s, wide, false));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, tall, 3.0f));
     frame_ok(s, &d);
+    halves_cover(1U, 0, (int32_t)GLASS_W);
+    done(e, s);
+}
+
+TEST_CASE("a node scaled past the glass's height is drawn in two parts that cover it",
+          "[kode_stage]")
+{
+    kode_stages_t     *e  = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_dst_t const d = dst_glass();
+
+    /* A 100 x 128 picture four times its size about the glass's centre
+     * (205, 251): 400 x 512 from (5, -5), a background a little taller than
+     * the glass. */
+    uint32_t const n = sprite(s, texture_wh(e, 100U, 128U, KSTAGE_FMT_BGRA8888), 155.0f, 187.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 4.0f));
+    frame_ok(s, &d);
+    halves_cover(1U, 5, 400);
+    done(e, s);
+}
+
+TEST_CASE("a scaled sprite mostly off the stage copies only the part it shows", "[kode_stage]")
+{
+    kode_stages_t     *e  = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_dst_t const d = dst_glass();
+
+    /* 120 x 16 four times its size: 480 x 64 from (-470, 76), 10 columns on
+     * the glass. The copy writes the three scaled pixels they fall in. */
+    uint32_t const n = sprite(s, texture_wh(e, 120U, 16U, KSTAGE_FMT_BGRA8888), -290.0f, 100.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 4.0f));
+    frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
-    TEST_ASSERT_TRUE(s_frame.pass[2].from.h <= GLASS_H);
-    TEST_ASSERT_TRUE(s_frame.pass[2].from.h >= (GLASS_H - 6U));
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL_INT16(-468, s_frame.pass[1].x);
+    TEST_ASSERT_EQUAL_UINT16(12U, s_frame.pass[1].clip.w);
+    TEST_ASSERT_EQUAL_UINT16(64U, s_frame.pass[1].clip.h);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.pass[2].from.x);
+    blend_covers(&s_frame.pass[2], 0, 76, 10, 64);
+    done(e, s);
+}
+
+TEST_CASE("a plain texture taller than the accelerator reads blends its own rows", "[kode_stage]")
+{
+    kode_stages_t     *e  = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_dst_t const d = dst_glass();
+    uint32_t           id = KSTAGE_TEX_NONE;
+    size_t const     size = (size_t)100U * 600U * KSTAGE_BGRA_BYTES;
+    uint8_t *const     px = (uint8_t *)khal_alloc_psram(TEX_ALIGN, size);
+
+    TEST_ASSERT_NOT_NULL(px);
+    (void)memset(px, (int32_t)KSTAGE_OPAQUE, size);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(kode_stages_tex(e), NULL, px, 100U, 600U,
+                                              KSTAGE_FMT_BGRA8888, &id));
+
+    /* 100 x 600 from (20, -50): rows 50 to 551 on the glass, read in place. */
+    uint32_t const n = sprite(s, id, 20.0f, -50.0f);
+
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_NULL(kode_stage_block(s, n));
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL_PTR(&px[(size_t)50U * 100U * KSTAGE_BGRA_BYTES], s_frame.pass[1].src.px);
+    TEST_ASSERT_EQUAL_UINT16(0U, s_frame.pass[1].from.y);
+    TEST_ASSERT_EQUAL_UINT16(100U, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_H, s_frame.pass[1].from.h);
+    TEST_ASSERT_EQUAL_INT16(20, s_frame.pass[1].x);
+    TEST_ASSERT_EQUAL_INT16(0, s_frame.pass[1].y);
+
+    /* Scrolled a row: still no block, nothing allocated. */
+    unsigned const allocs = fake_psram_alloc_count();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, 20.0f, -51.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_NULL(kode_stage_block(s, n));
+    TEST_ASSERT_EQUAL_PTR(&px[(size_t)51U * 100U * KSTAGE_BGRA_BYTES], s_frame.pass[1].src.px);
+    TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
+    done(e, s);
+}
+
+TEST_CASE("a plain texture wider than the accelerator reads copies its rows into its block",
+          "[kode_stage]")
+{
+    kode_stages_t     *e  = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_dst_t const d = dst_glass();
+    uint32_t           id = KSTAGE_TEX_NONE;
+    uint32_t const   cols = 600U;
+    uint32_t const   rows = 20U;
+    uint32_t *const    px = (uint32_t *)khal_alloc_psram(TEX_ALIGN, (size_t)cols * rows * KSTAGE_BGRA_BYTES);
+
+    /* Every pixel says its own column, so the block shows which ones it copied. */
+    TEST_ASSERT_NOT_NULL(px);
+    for ( uint32_t y = 0U; y < rows; y++ )
+    {
+        for ( uint32_t x = 0U; x < cols; x++ )
+        {
+            px[(y * cols) + x] = x;
+        }
+    }
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(kode_stages_tex(e), NULL, px, cols, rows,
+                                              KSTAGE_FMT_BGRA8888, &id));
+
+    uint32_t const n = sprite(s, id, -50.0f, 30.0f);
+
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+
+    const uint32_t *const block = (const uint32_t *)kode_stage_block(s, n);
+
+    TEST_ASSERT_NOT_NULL(block);
+    TEST_ASSERT_EQUAL_PTR(block, s_frame.pass[1].src.px);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_W, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT32(50U, block[0]);
+    TEST_ASSERT_EQUAL_UINT32(50U + GLASS_W - 1U, block[GLASS_W - 1U]);
+    TEST_ASSERT_EQUAL_UINT32(50U, block[(rows - 1U) * GLASS_W]);
+
+    /* Scrolled a column: the same block, nothing allocated, the next columns. */
+    unsigned const allocs = fake_psram_alloc_count();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, -51.0f, 30.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_PTR(block, kode_stage_block(s, n));
+    TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_UINT32(51U, block[0]);
+    TEST_ASSERT_EQUAL_UINT32(51U + GLASS_W - 1U, block[GLASS_W - 1U]);
     done(e, s);
 }
 

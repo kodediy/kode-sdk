@@ -24,7 +24,9 @@ typedef enum {
     KODE_STAGE_HOLD_LINE,     /**< A line's mask. */
     KODE_STAGE_HOLD_BAKED,    /**< A texture mirrored, turned and scaled to its landing: a label's
                                    mask, or a sprite turned by an angle that is no quarter turn. */
-    KODE_STAGE_HOLD_CANVAS    /**< A copy of a canvas's pixels. */
+    KODE_STAGE_HOLD_CANVAS,   /**< A copy of a canvas's pixels. */
+    KODE_STAGE_HOLD_ROWS      /**< A copy of the rows of a texture drawn plain that the stage shows,
+                                   for a texture wider than the accelerator reads. */
 } kode_stage_hold_t;
 
 /**
@@ -52,8 +54,8 @@ typedef struct {
     bool              down;   /**< Mirrored top for bottom. */
 } kode_stage_key_t;
 
-/** The place of the background's block, past every node's. */
-#define KODE_STAGE_BG_PLACE KSTAGE_NODES_MAX
+/** The place of the background's block: the walk's for the background. */
+#define KODE_STAGE_BG_PLACE KSTAGE_ITEM_BG_PLACE
 /** Places with a block: every node's and the background's. */
 #define KODE_STAGE_PLACES   (KSTAGE_NODES_MAX + 1U)
 

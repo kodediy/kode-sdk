@@ -14,15 +14,19 @@
  * sprite turned by an angle that is no quarter turn, a canvas's copy.
  *
  * A mask or a turned picture holds only the part of its landing on the
- * stage, and a texture wider or taller than the accelerator reads is drawn
- * the same way. A block is drawn when its node first draws, and drawn again
+ * stage. A texture wider or taller than the accelerator reads, drawn at its
+ * own size with no turn or mirror, blends its own rows when only its height
+ * is past it, and otherwise a block of the rows of its part on the stage,
+ * copied as they are; scaled, turned or mirrored it is drawn as a turned
+ * picture. A block is drawn when its node first draws, and drawn again
  * only when what it holds changes: a radius, a circle's centre within its
  * pixel, a line's run, a texture, a size, an angle, a mirror, or the part the
  * stage's edge cuts. So a node the stage's edge cuts is drawn again in every
  * frame it moves, and a picture turned by an angle that is no quarter turn in
  * every frame its scale changes. A colour, an opacity or a move by whole
  * pixels that keeps the node whole on the stage never draws one. A block is
- * drawn again in its own allocation while that holds its bytes. A canvas's
+ * drawn again in its own allocation while that holds its bytes: a block
+ * grows, and never shrinks while its node draws from it. A canvas's
  * copy is taken again only after kode_stage_redraw() or
  * kode_stage_set_canvas(). A block is freed with its node, its stage, or the
  * first frame its node draws without one; the background's with a new
@@ -52,19 +56,26 @@ extern "C" {
 
 /** The background's passes at most: its colour and its texture. */
 #define KODE_STAGE_BG_PASSES 2U
-/** A node's passes at most: a copy into the scratch picture, then a blend of it. */
-#define KODE_STAGE_NODE_PASSES 2U
+/**
+ * A node's passes at most: a copy into the scratch picture and a blend of
+ * it, for each of up to four parts. A node is drawn in two parts along a
+ * side when it is scaled past nearly the whole of a stage's side of more than
+ * KDRV_COMPOSE_SIDE_MAX less a few scaled pixels: on the glass (410 x 502)
+ * only along its height, so at most four passes; on a smaller stage near
+ * 502 x 502, along both.
+ */
+#define KODE_STAGE_NODE_PASSES 8U
 /** A smaller stage's present at most: the room on four sides, then the scaled copy. */
 #define KODE_STAGE_PRESENT_PASSES 5U
 /**
- * The most passes one frame of a stage can ask for, 519: the background's
- * colour and texture, two for each of 256 nodes, and a smaller stage's
- * present. A stage of the glass's size has no present: 514 at most, which is
- * KDRV_COMPOSE_FRAME_MAX, so with no spare pass every such frame fits. A
- * smaller stage with every node through the scratch picture asks for up to 5
- * more than a frame holds, and every spare pass is one fewer the stage may
- * take: a frame past KDRV_COMPOSE_FRAME_MAX less the spare ones is refused
- * with KODE_STAGE_WHY_PASSES.
+ * The most passes one frame of a stage can ask for, 2055: the background's
+ * colour and texture, eight for each of 256 nodes, and a smaller stage's
+ * present. A frame holds KDRV_COMPOSE_FRAME_MAX, 514, less the spare passes
+ * its caller keeps; past that it is refused with KODE_STAGE_WHY_PASSES. Two
+ * passes a node fit: on the glass, 2 + 2 x 256 = 514. A node through the
+ * scratch picture takes two, one in two parts four (on the glass, a node
+ * scaled taller than it and cut at both ends), and on a smaller stage one in
+ * four parts eight; a smaller stage adds up to five for its present.
  */
 #define KODE_STAGE_PASSES_MOST \
     (KODE_STAGE_BG_PASSES + (KODE_STAGE_NODE_PASSES * KODE_STAGE_NODES) + KODE_STAGE_PRESENT_PASSES)
@@ -111,10 +122,12 @@ bool kode_stage_scale_ok(float scale);
 /**
  * @brief Whether the accelerator reads a texture or a canvas of a size itself.
  *
- * A texture past it still draws: the CPU draws the part of it on the stage
- * into a block, as it does a label's mask not drawn as it is or a texture
- * turned by an angle that is no quarter turn, up to KSTAGE_TEX_SIDE_MAX. A
- * canvas past it is refused (KODE_STAGE_WHY_SIDE).
+ * A texture past it still draws, up to KSTAGE_TEX_SIDE_MAX. At its own size
+ * with no turn or mirror, a texture only taller than this blends its rows
+ * on the stage in place and any other copies those rows into a block;
+ * scaled, turned or mirrored, the CPU draws the part of it on the stage into
+ * a block, as it does a label's mask not drawn as it is. A canvas past it is
+ * refused (KODE_STAGE_WHY_SIDE).
  *
  * @param w Width in pixels.
  * @param h Height in pixels.
@@ -277,9 +290,14 @@ kode_status_t kode_stage_redraw(kode_stage_t *s, uint32_t node);
  * The background is filled, then every draw item lands as one pass or a few:
  * a fill; a blend of a texture, a node's block or a canvas's copy; or a copy
  * into the scratch picture - scaled, quarter-turned, mirrored - and a blend of
- * what it wrote. A copy scales by the most sixteenths
- * that do not land it past its box, so it may land up to a sixteenth of its
- * source short of the box's far edges. A stage of the glass's size is drawn
+ * what it wrote, in two parts along a side whose part on the stage, widened
+ * to what the copy cuts, is longer than KDRV_COMPOSE_SIDE_MAX. A copy scales
+ * by the most sixteenths that do not land it past its box, so it may land up
+ * to a sixteenth of its source short of the box's far edges. At a scale that
+ * is no whole number, on a side longer than KDRV_COMPOSE_SIDE_MAX that the
+ * stage's edge cuts at its near end, the part shown may stop a pixel short
+ * of its far end and the scaled pixels inside it may shift by a pixel as the
+ * node moves. A stage of the glass's size is drawn
  * into the destination; any other into the stage's picture, which a last copy
  * scales onto the glass by kstage_fit(), the room round it filled with the
  * background's colour.
