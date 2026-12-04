@@ -208,6 +208,18 @@ void *kdrv_display_back_buffer(void);
 void *kdrv_display_front_buffer(void);
 
 /**
+ * @brief Whether a flip is handed to the panel and not yet shown.
+ *
+ * Between kdrv_display_flush() of a whole framebuffer and the end of the
+ * refresh that moves the panel onto it, kdrv_display_back_buffer() already
+ * names the buffer the panel still scans. Nothing may draw it until this
+ * reads false; the completion semaphore is given at the same moment.
+ *
+ * @return true while that flip waits for its refresh.
+ */
+bool kdrv_display_flip_pending(void);
+
+/**
  * @brief Set panel brightness, 0..100. On this AMOLED 0 is black even when on.
  *
  * One DCS command through the DSI host's command FIFO, which drains a

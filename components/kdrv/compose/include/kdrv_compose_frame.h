@@ -90,6 +90,11 @@ typedef struct kdrv_compose_frame {
     kdrv_compose_pass_t pass[KDRV_COMPOSE_FRAME_MAX];  /**< The passes. */
 } kdrv_compose_frame_t;
 
+_Static_assert(KDRV_COMPOSE_FRAME_MAX < KDRV_COMPOSE_NO_PASS,
+               "a pass's number fits a uint16_t and is never the answer that names none");
+_Static_assert(KDRV_COMPOSE_SCRATCH_MAX < UINT8_MAX,
+               "the scratch count and a pass's into fit a uint8_t");
+
 /**
  * @brief Whether one pass may run into @p dst, and why not.
  * @param dst   The frame's destination.

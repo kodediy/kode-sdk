@@ -3090,6 +3090,8 @@ static void cp_setup(void)
     s_cp_fail_rc  = KODE_OK;
     s_cp_pass_us  = 100U;
     kdrv_compose_pass_run_StubWithCallback(&cp_pass);
+    /* The panel has left the back framebuffer, unless a case says not. */
+    kdrv_display_flip_pending_IgnoreAndReturn(false);
 }
 
 /**
@@ -3588,11 +3590,13 @@ TEST_CASE("a deadline that falls inside a frame waits for the frame, and answers
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(CP_PASS_MAX, fake_sem_last_wait_ms(),
                                      "the second wait is the frame's own bound");
 
-    /* The accelerator never finishes: said as a fault of the device, so
-     * nobody takes it for a frame that was never started. */
+    /* The frame ends, but its signal is lost: the asker, marking it given
+     * up, finds the answer already written and returns it, not a fault. A
+     * renderer then waits for the flip it owes. */
+    fake_klog_reset();
     fake_sem_wait_hook(&cp_owner_runs_never_heard);
-    TEST_ASSERT_EQUAL(KODE_IO_ERROR, display_compose_run(&s_cp_ask, f, CP_WAIT));
-    TEST_ASSERT_TRUE(fake_klog_saw("may still be writing"));
+    TEST_ASSERT_EQUAL(KODE_OK, display_compose_run(&s_cp_ask, f, CP_WAIT));
+    TEST_ASSERT_FALSE(fake_klog_saw("may still be writing"));
 
     /* The stuck frame ends at last, long after its asker left, and its signal
      * is still owed when the next request waits. That wait wakes on it at
@@ -3714,6 +3718,42 @@ TEST_CASE("a frame that waits behind a flip begins only once the flip has been s
     cp_done();
 }
 
+/* After a flip is served the panel scans the old buffer until its refresh
+ * ends, and kdrv_display_back_buffer() already names that buffer. A frame
+ * into it is refused then, with one answer, and served once the panel moved. */
+TEST_CASE("a frame into the back framebuffer is refused while the panel still scans it",
+          "[display_ao][compose]")
+{
+    static kdrv_compose_frame_t frame;
+    static display_ask_t        ask;
+    static DisplayComposeReqEvt req;
+
+    cp_setup();
+    kdrv_display_flip_pending_StopIgnore();
+    cp_back_frame(&frame, 1U);
+    cp_post(&req, &frame, &ask);
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
+    kdrv_display_flip_pending_ExpectAndReturn(true);
+    QASM_DISPATCH(AO_Display, &req.super, 0U);
+    TEST_ASSERT_EQUAL_UINT(0U, s_cp_runs);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_NO_RESOURCES, ask.rc);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_DST, frame.why);
+    TEST_ASSERT_FALSE(frame.owed);
+    TEST_ASSERT_TRUE(fake_klog_saw("has not left the back framebuffer"));
+
+    cp_post(&req, &frame, &ask);
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
+    kdrv_display_flip_pending_ExpectAndReturn(false);
+    kdrv_display_back_buffer_ExpectAndReturn(s_cp_back);
+    QASM_DISPATCH(AO_Display, &req.super, 0U);
+    TEST_ASSERT_EQUAL_UINT(1U, s_cp_runs);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK, ask.rc);
+    kdrv_display_flush_StubWithCallback(&cp_flush);
+    TEST_ASSERT_EQUAL_UINT(1U, qf_support_pump(AO_Display, 1U));
+
+    cp_done();
+}
+
 /* Between two steps a renderer's flush can be served, and the buffer the
  * frame was drawing is then the one on the glass. */
 TEST_CASE("a step that finds the back framebuffer moved ends the frame, naming its destination",
@@ -3765,6 +3805,7 @@ TEST_CASE("a frame its asker gave up on mid-way ends without its flip", "[displa
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_WHY_ABANDONED, f->why);
     TEST_ASSERT_EQUAL_UINT16(1U, f->failed);
     TEST_ASSERT_FALSE(f->owed);
+    TEST_ASSERT_TRUE(fake_klog_saw("may still be writing"));
     TEST_ASSERT_TRUE(fake_klog_saw("its asker gave up"));
 
     cp_done();
@@ -4299,6 +4340,17 @@ static void jp_file(uint16_t w, uint16_t h, bool gray)
     }
 }
 
+/**
+ * @brief AO_Display takes the job, and it never ends: the work ran here, but
+ *        neither its answer nor its signal has reached the asker.
+ */
+static void jp_owner_never_ends(void)
+{
+    (void)qf_support_pump(AO_Display, 1U);
+    fake_sem_reset();
+    s_jp_ask.ack = 0U;
+}
+
 /** @brief A decode that paints what it was told: each pixel its own column and row. */
 static kode_status_t jp_paint(const uint8_t *jpeg, uint32_t len, bool gray, uint8_t *block, uint32_t bytes,
                               int calls)
@@ -4438,7 +4490,7 @@ TEST_CASE("an encode that started is waited for, three seconds more", "[display_
 
     jp_setup();
     kdrv_jpeg_encode_into_ExpectAnyArgsAndReturn(KODE_OK);
-    fake_sem_wait_hook(&cp_owner_runs_never_heard);
+    fake_sem_wait_hook(&jp_owner_never_ends);
     TEST_ASSERT_EQUAL(KODE_IO_ERROR, display_jpeg_encode(&s_jp_ask, &job, JP_WAIT, &len));
     TEST_ASSERT_EQUAL_UINT32(0U, len);
     TEST_ASSERT_EQUAL_UINT32(JP_RUN, fake_sem_last_wait_ms());
@@ -4576,7 +4628,7 @@ TEST_CASE("a decode that never ends keeps its block", "[display_ao][jpeg]")
     jp_setup();
     jp_file(JP_W, JP_H, false);
     kdrv_jpeg_decode_Stub(&jp_paint);
-    fake_sem_wait_hook(&cp_owner_runs_never_heard);
+    fake_sem_wait_hook(&jp_owner_never_ends);
     TEST_ASSERT_EQUAL(KODE_IO_ERROR, display_jpeg_decode(&s_jp_ask, s_jp_file, sizeof(s_jp_file), s_jp_px,
                                                          JP_W * JP_H, JP_WAIT, &w, &h));
     TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, fake_psram_free_count(), "memory the codec may use is not handed to anybody");

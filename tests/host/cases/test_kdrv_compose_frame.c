@@ -572,6 +572,21 @@ TEST_CASE("a source that overlaps the picture written is the same picture", "[kd
     TEST_ASSERT_EQUAL_MESSAGE(KDRV_COMPOSE_WHY_SAME, fr_why(&p), "starts inside it");
     p.src.px = &s_dst[FR_BYTES];
     TEST_ASSERT_EQUAL_MESSAGE(KDRV_COMPOSE_WHY_NONE, fr_why(&p), "starts where it ends");
+
+    /* The picture written starts inside the source. */
+    {
+        kdrv_compose_pic_t const into = { &s_src[KDRV_COMPOSE_ALIGN], (uint32_t)FR_BYTES,
+                                          (uint16_t)FR_W, (uint16_t)FR_H,
+                                          KDRV_COMPOSE_FMT_RGB565 };
+        kdrv_compose_why_t       why  = KDRV_COMPOSE_WHY_NONE;
+
+        p = fr_pass(KDRV_COMPOSE_PASS_BLEND, 0, 0);
+        (void)kdrv_compose_pass_check(&into, &p, NULL, &why);
+        TEST_ASSERT_EQUAL_MESSAGE(KDRV_COMPOSE_WHY_SAME, why, "the picture written starts inside it");
+        p.src.bytes = KDRV_COMPOSE_ALIGN;
+        (void)kdrv_compose_pass_check(&into, &p, NULL, &why);
+        TEST_ASSERT_EQUAL_MESSAGE(KDRV_COMPOSE_WHY_NONE, why, "the source ends where it starts");
+    }
 }
 
 TEST_CASE("a frame holds a background, two passes for each of 256 nodes and a widget layer",

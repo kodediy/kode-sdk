@@ -234,6 +234,14 @@ static bool compose_begin(DisplayComposeReqEvt const *q)
             KLOG_W(TAG, "a compose frame is refused: the panel gives no back framebuffer");
             compose_stop(KODE_NO_RESOURCES, (uint16_t)KDRV_COMPOSE_NO_PASS, KDRV_COMPOSE_WHY_DST);
         }
+        else if ( ((uint8_t)KDRV_COMPOSE_TO_BACK == f->to) && kdrv_display_flip_pending() )
+        {
+            /* The panel still scans the back framebuffer until the last
+             * flip's refresh: refused, not held, since that end is no
+             * event. The renderer takes the completion before it asks. */
+            KLOG_W(TAG, "a compose frame is refused: the panel has not left the back framebuffer");
+            compose_stop(KODE_NO_RESOURCES, (uint16_t)KDRV_COMPOSE_NO_PASS, KDRV_COMPOSE_WHY_DST);
+        }
         else
         {
             kdrv_compose_pic_t         glass;

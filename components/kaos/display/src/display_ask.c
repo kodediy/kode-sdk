@@ -147,11 +147,22 @@ kode_status_t display_ask_end(display_ask_t *ask, uint32_t gen, uint32_t timeout
             answered = ask_await(ask, gen, run_ms);
             if ( !answered )
             {
-                KLOG_E(TAG, "%s: it did not end in %u ms; it may still be writing its destination", what,
-                       (unsigned)run_ms);
-                /* Marked, so work in steps does nothing more for it. */
+                /* Marked, so work in steps does nothing more for it. Work
+                 * that ended just before the mark has answered already:
+                 * that answer is the request's, and its signal is taken if
+                 * it came. */
                 (void)tag_swap(&ask->gen, gen | ASK_TAG_RUNNING, tag_next(gen));
-                rc = KODE_IO_ERROR;
+                if ( tag_get(&ask->ack) == gen )
+                {
+                    (void)khal_sem_wait_timeout(ask->done, 0U);
+                    answered = true;
+                }
+                else
+                {
+                    KLOG_E(TAG, "%s: it did not end in %u ms; it may still be writing its destination",
+                           what, (unsigned)run_ms);
+                    rc = KODE_IO_ERROR;
+                }
             }
         }
     }

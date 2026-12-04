@@ -1213,6 +1213,11 @@ void *kdrv_display_back_buffer(void)
     return fb;
 }
 
+bool kdrv_display_flip_pending(void)
+{
+    return s_flip_pending;
+}
+
 void *kdrv_display_front_buffer(void)
 {
     void *fb = NULL;

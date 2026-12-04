@@ -1817,7 +1817,8 @@ struct kdrv_compose_frame;  /* kdrv_compose_frame.h's frame: taken by pointer be
  *         KODE_NO_RESOURCES with no event to carry the request, no room in
  *         AO_Display's queue, or as many frames waiting as may wait (all
  *         three KDRV_COMPOSE_WHY_BUSY), no back framebuffer, no frame on
- *         the glass to read, a back framebuffer moved under the frame, no
+ *         the glass to read, a back framebuffer the panel has not left
+ *         since the last flip, a back framebuffer moved under the frame, no
  *         accelerator, or no event or room in the queue for the flip;
  *         KODE_TIMEOUT when AO_Display did not take the request in time;
  *         KODE_ERROR when the accelerator refused a pass; KODE_IO_ERROR when a
