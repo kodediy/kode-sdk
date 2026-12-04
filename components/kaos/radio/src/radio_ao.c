@@ -820,7 +820,9 @@ static bool radio_submit(Radio * const me, kdrv_radio_job_t job);
 static void radio_disc_release(Radio * const me);
 static void inst_post_go(Radio * const me);
 static void c5_release(Radio * const me);
-static kode_status_t c5_reserve(void *ctx, uint32_t img_len, const char *name);
+static kode_status_t c5_reserve(void *ctx, uint32_t img_len, const char *name,
+                                uint32_t files_len, uint8_t files_count,
+                                kfw_fl_dest_t dest);
 #if CONFIG_KODE_LOWPOWER
 static void radio_sleep_note(const kdrv_radio_sleep_note_t *n, void *arg);
 #endif
@@ -14877,10 +14879,15 @@ static void c5_medium_return(Radio * const me, uint8_t idx)
  * container's header, or from the file's own size when it is a bare .bin -
  * and before a single byte is written anywhere.
  */
-static kode_status_t c5_reserve(void *ctx, uint32_t img_len, const char *name)
+static kode_status_t c5_reserve(void *ctx, uint32_t img_len, const char *name,
+                                uint32_t files_len, uint8_t files_count,
+                                kfw_fl_dest_t dest)
 {
     Radio * const me = (Radio *)ctx;
     (void)name;
+    (void)files_len;
+    (void)files_count;
+    (void)dest;
 
     if ( (0U == img_len) || (C5_IMAGE_MAX < img_len) )
     {

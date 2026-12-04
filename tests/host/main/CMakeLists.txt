@@ -91,6 +91,7 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kode/src/kode_entry.c"
     "${SDK_DIR}/components/kode/src/kode_event.c"
     "${SDK_DIR}/components/kode/src/kode_file.c"
+    "${SDK_DIR}/components/kode/src/kode_file_data.c"
     "${SDK_DIR}/components/kode/src/kode_haptic.c"
     "${SDK_DIR}/components/kode/src/kode_http.c"
     "${SDK_DIR}/components/kode/src/kode_ir.c"
@@ -580,6 +581,14 @@ set_source_files_properties(
 # about a redefinition.
 set_source_files_properties(
     "${SDK_DIR}/components/kode/src/kode_standard_ao.c"
+    PROPERTIES COMPILE_OPTIONS "-UCONFIG_KODEOS_BOOT_ROLE_OS")
+
+# The data/ path word is an app's: kodeOS has no files folder of its own. This
+# source is the app build, so the cases can reach the folder through the file
+# calls; the kodeOS build, which only refuses, is compiled again by
+# test_kode_file_data_os.c under its own names.
+set_source_files_properties(
+    "${SDK_DIR}/components/kode/src/kode_file_data.c"
     PROPERTIES COMPILE_OPTIONS "-UCONFIG_KODEOS_BOOT_ROLE_OS")
 
 # The Kode channel is AO_Net's, and only AO_Net's: the option is scoped to the

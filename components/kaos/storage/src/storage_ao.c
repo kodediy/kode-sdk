@@ -18,6 +18,7 @@
 #include "kapp_data.h"
 #include "kapp_desc.h"
 #include "kbsp_board.h"
+#include "kdrv_kfw.h"        /* KFW_FL_*: the lengths a files block's names are held to; KFW_CRC_SEED */
 #include "kdrv_c5.h"         /* KDRV_C5_PROJECT_NAME: the coprocessor's image is no app's */
 #include "kdrv_sd.h"
 #include "kdrv_slot.h"       /* kdrv_running_desc(): the running system's image is no app's */
@@ -44,15 +45,15 @@ Q_DEFINE_THIS_MODULE("storage_ao")
 #define STORAGE_CHUNK  (32U * 1024U)
 #define STORAGE_PSRAM_ALIGN  64U  /**< Alignment of every PSRAM block this AO takes. */
 
-/* The app data folder's two path lengths, spelled out so the compiler can see
- * that neither snprintf below can truncate. The folder is
- * "/storage/.kode/appsdata/" (24) plus a project name (31) plus the terminator;
- * a path under it adds a separator and at most an `icon` value
- * (KAPP_DATA_ICON_MAX). The worst case is one byte past KODE_PATH_MAX, and the
- * driver refuses such a path anyway. */
-#define APPDATA_FOLDER_MAX  56U
+/* An app folder's two path lengths, spelled out so the compiler can see that
+ * neither snprintf below can truncate. The longest folder is
+ * "/storage/.kode/appsfiles/" (25) plus a project name (31) plus the
+ * terminator, APPDATA_FOLDER_MAX (kaos.h); a path under it adds a separator
+ * and at most an `icon` value (KAPP_DATA_ICON_MAX). The worst case is two
+ * bytes past KODE_PATH_MAX, and the driver refuses such a path anyway. */
 #define APPDATA_TREE        "/.kode/appsdata" /**< Where the data folders lie under a medium's root. */
 #define APPDATA_PATH_MAX    (APPDATA_FOLDER_MAX + KAPP_DATA_ICON_MAX)
+#define APP_PROJECT_LEN     (KAPP_IDF_NAME_MAX - 1U) /**< The longest project name a folder takes. */
 
 #define APPDATA_KB          1024U   /**< Bytes in the kilobyte a log line counts in. */
 #define APPDATA_JSON_NAME   KAPP_DATA_JSON_NAME   /**< The folder's app.json. */
@@ -60,6 +61,48 @@ Q_DEFINE_THIS_MODULE("storage_ao")
 #define APPDATA_TMP_SUFFIX  ".tmp"   /**< What a put appends to a file's name while it writes it. */
 #define STORAGE_FS_ROOT     "/storage"  /**< The internal partition's volume, as a virtual path. */
 #define STORAGE_SD_ROOT     "/sdcard"   /**< The card's volume, as a virtual path. */
+
+/* kdrv_kfw.h holds a files block's names to lengths it counts from this
+ * layer's strings; each assert ties one of its numbers to the string it means. */
+/* The volume root it counts is the longer of the two. */
+_Static_assert(((sizeof(STORAGE_FS_ROOT) - 1U) == KFW_FL_ROOT_LEN)
+               && (sizeof(STORAGE_SD_ROOT) <= sizeof(STORAGE_FS_ROOT)),
+               "KFW_FL_ROOT_LEN is the longer volume root");
+/* The tree it counts is the files tree. */
+_Static_assert((sizeof(APPFILES_TREE) - 1U) == KFW_FL_TREE_LEN,
+               "KFW_FL_TREE_LEN is APPFILES_TREE");
+/* The longest folder it counts, separators included, is the one this AO makes. */
+_Static_assert(((sizeof(STORAGE_FS_ROOT APPFILES_TREE "/") - 1U)
+                + APP_PROJECT_LEN + 1U) == KFW_FL_FOLDER_LEN,
+               "KFW_FL_FOLDER_LEN is the longest files folder and its last separator");
+/* The folder buffer holds that folder, less its last separator, and its NUL. */
+_Static_assert(((sizeof(STORAGE_FS_ROOT APPFILES_TREE "/") - 1U)
+                + APP_PROJECT_LEN + 1U) == APPDATA_FOLDER_MAX,
+               "APPDATA_FOLDER_MAX holds the longest files folder");
+/* The suffix it counts is the one this AO writes under. */
+_Static_assert((sizeof(APPDATA_TMP_SUFFIX) - 1U) == KFW_FL_TMP_LEN,
+               "KFW_FL_TMP_LEN is APPDATA_TMP_SUFFIX");
+/* A path it allows is one the driver takes. */
+_Static_assert(KFW_FL_PATH_MAX <= KODE_PATH_MAX,
+               "KFW_FL_PATH_MAX does not exceed KODE_PATH_MAX");
+
+/* ---- What a files folder's directories take ----------------------------------
+ * A FAT directory is a file of 32-byte entries: a name takes one short entry
+ * and one long-name entry for each 13 characters of it. */
+#define APPFILES_SLOT_BYTES  32U  /**< Bytes of one directory entry.                       */
+#define APPFILES_LFN_CHARS   13U  /**< Characters one long-name entry holds.               */
+#define APPFILES_DOT_SLOTS   2U   /**< The "." and ".." entries a folder starts with.       */
+#define APPFILES_ANCESTORS   2U   /**< Folders between a root and a files folder: .kode and appsfiles. */
+/** @brief Entries the longest name in a files folder takes, its temporary
+ *         suffix included: its long-name entries and its short one. */
+#define APPFILES_NAME_SLOTS  (((KFW_FL_NAME_MAX + KFW_FL_TMP_LEN + (APPFILES_LFN_CHARS - 1U)) \
+                               / APPFILES_LFN_CHARS) + 1U)
+/** @brief Bytes of a files folder's own directory at most: an entry for each
+ *         file or subfolder and one temporary beside them, each of the
+ *         longest name, and the dot entries. */
+#define APPFILES_DIR_BYTES   ((((KFW_FL_FILES_MAX + 1U) * APPFILES_NAME_SLOTS) \
+                               + APPFILES_DOT_SLOTS) * APPFILES_SLOT_BYTES)
+
 /** @brief Bytes of a file on the card read back at a time, when a put there is
  *         checked before the folder inside is taken away. */
 #define APPDATA_CHECK_CHUNK 4096U
@@ -78,25 +121,39 @@ _Static_assert(sizeof(APPDATA_ICON_TMP) <= KAPP_DATA_ICON_MAX,
 #define WIPE_C5_IMAGE       "c5_slave.bin"    /**< The coprocessor's image: never an app's file. */
 #define WIPE_FS_ROOT        "/storage/"       /**< Where the internal partition's images lie. */
 #define WIPE_PATH_MAX       (sizeof(WIPE_FS_ROOT) + KODE_APP_FILE_MAX) /**< A root, a file name and the terminator. */
-#define WIPE_DIRS_MAX       KODE_APP_LIST_MAX /**< Data folders a clear keeps from one medium's tree in one walk. */
+#define WIPE_DIRS_MAX       KODE_APP_LIST_MAX /**< Folders a clear keeps from one tree of one medium in one walk. */
+#define WIPE_TREES          4U                /**< The trees a clear walks: the partition's data and files trees, then the card's. */
+#define WIPE_TREE_FS_DATA   0U                /**< The partition's data tree, in WipeScratch.dirs_end. */
+#define WIPE_TREE_FS_FILES  1U                /**< The partition's files tree. */
+#define WIPE_TREE_SD_DATA   2U                /**< The card's data tree. */
+#define WIPE_TREE_SD_FILES  3U                /**< The card's files tree. */
 #define WIPE_WALKS_MAX      KODE_RESET_FILES_WALKS /**< Walks a clear makes of the roots, and of the trees. */
 
-/* The files step's budget counts every step a clear may take, and a clear
+/* The files step's budget counts every step a clear may take - an image, a
+ * data folder or a files folder's first pass a step, and the further passes
+ * of every files folder, which share KODE_RESET_FILES_PASSES - and a clear
  * counts its images in AppWipeMedium's bytes. */
-_Static_assert((WIPE_WALKS_MAX * 2U * (WIPE_FILES_MAX + WIPE_DIRS_MAX))
+_Static_assert(((WIPE_WALKS_MAX * 2U * (WIPE_FILES_MAX + (2U * WIPE_DIRS_MAX)))
+                + KODE_RESET_FILES_PASSES + KODE_RESET_FILES_CUT_STEPS)
                <= KODE_RESET_FILES_STEPS,
-               "the files step's budget counts every step of a clear");
+               "the files step's budget counts every step of a clear: one a "
+               "name a walk keeps, the passes past each files folder's "
+               "first, shared, and the step that cuts the one in hand");
+_Static_assert(KODE_RESET_FILES_PASSES <= UINT16_MAX,
+               "a clear counts its shared passes in 16 bits");
 _Static_assert((WIPE_WALKS_MAX * WIPE_FILES_MAX) <= UINT8_MAX,
                "a clear's images fit AppWipeMedium's counts");
 
 /** @brief What a wipe of one app's files, or a clear, holds in PSRAM while it runs. */
 typedef struct {
     char     names[2U * WIPE_FILES_MAX][KODE_APP_FILE_MAX]; /**< The images to look at: the internal partition's, then the card's. */
-    char     dirs[2U * WIPE_DIRS_MAX][KODE_APP_PROJECT_MAX]; /**< A clear's data folders: the internal partition's, then the card's. */
+    char     dirs[WIPE_TREES * WIPE_DIRS_MAX][KODE_APP_PROJECT_MAX]; /**< A clear's folders, tree after tree in WIPE_TREE_* order. */
     char     os[KODE_APP_PROJECT_MAX];                      /**< A clear: the running system's own project, never taken; "" when it would not read. */
     uint8_t  prefix[KAPP_PREFIX_LEN];                       /**< The front of the image being looked at. */
-    uint16_t dirs_fs;      /**< Folders from the internal partition: the first of dirs. */
-    uint16_t dirs_count;   /**< Folders in all; the card's follow.            */
+    uint16_t dirs_end[WIPE_TREES]; /**< Where each tree's folders end in dirs. */
+    bool     listed[WIPE_TREES];   /**< The tree listed in a walk before this one. */
+    bool     tree_cut[WIPE_TREES]; /**< The tree's last walk did not keep all it holds. */
+    uint16_t dirs_count;   /**< Folders in all.                               */
     uint16_t dirs_next;    /**< The next folder to take.                      */
     uint16_t dirs_gone;    /**< Folders taken since the trees were last walked. */
     uint16_t gone;         /**< Images taken since the roots were last walked. */
@@ -105,6 +162,17 @@ typedef struct {
     bool     fs_dirs_cut;  /**< The partition's tree held more folders than its last walk kept. */
     bool     sd_dirs_cut;  /**< The card's tree, the same.                    */
     bool     others;       /**< A clear: every app's files but x_project's.   */
+    bool     data_done;    /**< A wipe: its data folders are taken.           */
+    AppDataMedium files_next; /**< A wipe: the medium whose files folder is
+                            *   looked at next; APPDATA_MEDIUM_NONE before the
+                            *   data folders are done and after the card.     */
+    bool     files_on;     /**< The files folder in me->fr is being removed:
+                            *   a wipe's, or for a clear the one at dirs_next. */
+    uint16_t passes_left;  /**< A clear: passes past a files folder's first
+                            *   still to be made, shared by every folder.     */
+    uint16_t files_cut;    /**< A clear: files folders left because those
+                            *   passes ran out, the one cut short included.   */
+    char     cut_first[KODE_APP_PROJECT_MAX]; /**< The first of them.         */
 } WipeScratch;
 
 /** @brief What a wipe makes of one image it listed. */
@@ -121,6 +189,14 @@ _Static_assert(sizeof(AppDataPutEvt) <= sizeof(ConsoleLineEvt),
                "AppDataPutEvt must fit the medium pool");
 _Static_assert(sizeof(AppDataPutRspEvt) <= sizeof(ConsoleLineEvt),
                "AppDataPutRspEvt must fit the medium pool");
+_Static_assert(sizeof(AppFilesPlanEvt) <= sizeof(ConsoleLineEvt),
+               "AppFilesPlanEvt must fit the medium pool");
+_Static_assert(sizeof(AppFilesPlanRspEvt) <= sizeof(ConsoleLineEvt),
+               "AppFilesPlanRspEvt must fit the medium pool");
+_Static_assert(sizeof(AppFilesPutEvt) <= sizeof(ConsoleLineEvt),
+               "AppFilesPutEvt must fit the medium pool");
+_Static_assert(sizeof(AppFilesPutRspEvt) <= sizeof(ConsoleLineEvt),
+               "AppFilesPutRspEvt must fit the medium pool");
 
 /* kqp_config.h cannot see the icon's own size either: the pieces an icon
  * travels in are the whole block this AO reads the file into, and the folder
@@ -334,6 +410,40 @@ static bool storage_wait_due(StorageWait * const w)
     return due;
 }
 
+/** @brief What the next step of a files put does. */
+typedef enum {
+    APPFILES_WRITE = 0,   /**< Write a chunk of the file in hand.               */
+    APPFILES_DROP,        /**< A failure: remove the file in hand's temporary.  */
+    APPFILES_RM           /**< A failure in a folder the put made, or a
+                           *   removal asked for: one pass of the removal.      */
+} AppFilesStage;
+
+/** @brief What the files job in hand is: f_who's answer. */
+typedef enum {
+    APPFILES_JOB_PUT = 0, /**< A put: APPFILES_PUT_RSP_SIG.                     */
+    APPFILES_JOB_RM       /**< An app's folders deleted, data and files:
+                           *   APPDATA_RM_RSP_SIG.                              */
+} AppFilesJob;
+
+/**
+ * @brief The removal of one files folder, one pass a step: which folder, and
+ *        how far it has gone. One at a time, for whichever job holds busy().
+ */
+typedef struct {
+    AppDataMedium medium;                     /**< The folder's medium.        */
+    char          name[KODE_APP_PROJECT_MAX]; /**< The folder's name: a project. */
+    char          sub[KAPP_DATA_ICON_MAX];    /**< The subfolder being emptied;
+                                               *   "" for the folder itself.   */
+    uint16_t      passes;                     /**< Passes made so far.         */
+} AppFilesRm;
+
+/** @brief How a pass of that removal left the folder. */
+typedef enum {
+    APPFILES_RM_MORE = 0, /**< There is more: another pass, a step later.      */
+    APPFILES_RM_GONE,     /**< The folder is gone.                             */
+    APPFILES_RM_LEFT      /**< It ended with something left; the log says what. */
+} AppFilesRmEnd;
+
 typedef struct {
     QActive  super;
     KqpWorker worker;                   /**< storage_sd.                       */
@@ -535,6 +645,40 @@ typedef struct {
                                     *   after the card's remount.             */
     AppWipeMedium  x_fs;           /**< What went on the internal partition.  */
     AppWipeMedium  x_sd;           /**< What went on the card.                */
+
+    /* The files job in progress: the `appfiles_put`, one file of the block at
+     * a time, one chunk a step, then after a failure the removal of what the
+     * put made, one pass a step; or the delete of an app's folders, its files
+     * folders one pass a step. f_who is the tell: NULL means no job is under
+     * way, and busy() reads it. */
+    QTimeEvt       f_pacer;        /**< 10 ms between steps.                  */
+    QActive       *f_who;          /**< Where the one answer goes.            */
+    AppFilesJob    f_job;          /**< Which answer that is.                 */
+    char           f_project[KDRV_SLOT_PROJECT_MAX]; /**< Whose folder.       */
+    kfw_files_t    f_files;        /**< The block: this AO's from the post,
+                                    *   released once the last file is in
+                                    *   place or the put fails.               */
+    AppDataMedium  f_medium;       /**< The medium the folder is on.          */
+    AppFilesStage  f_stage;        /**< What the next step does.              */
+    uint8_t        f_next;         /**< The file in hand, by its table index. */
+    uint8_t        f_written;      /**< Files put in place.                   */
+    uint32_t       f_done;         /**< Bytes of the file in hand written.     */
+    uint32_t       f_crc;          /**< Their running CRC.                    */
+    bool           f_held;         /**< The file in hand's temporary is open. */
+    bool           f_fresh;        /**< The put made the folder.              */
+    bool           f_sub_made;     /**< The put made the file in hand's
+                                    *   subfolder.                             */
+    kode_status_t  f_rc;           /**< How the put ended, kept while what it
+                                    *   made is removed; a delete: how the
+                                    *   data folder's went.                    */
+    bool           f_rm_gone;      /**< A delete: a files folder went.        */
+    bool           f_rm_left;      /**< A delete: a files folder stayed.      */
+    char           f_failed[KFW_FL_NAME_BYTES]; /**< The file it failed on.   */
+    bool           f_damaged;      /**< It failed on bytes that do not match
+                                    *   their CRC.                             */
+    uint16_t       f_tag;          /**< The put's tag, echoed in its answer.  */
+    AppFilesRm     fr;             /**< The files folder being removed: the
+                                    *   files job's, or a wipe's.              */
 } Storage;
 
 /* A timer, not a self-post, between chunks: this AO is priority 5 and AO_Gui,
@@ -870,6 +1014,14 @@ void storage_path_request_wait(StorageWaiter *wait, uint32_t gen, uint8_t op,
                                const char *path)
 {
     path_request_wait(wait, gen, op, path, 0U, 0U);
+}
+
+void storage_appfiles_make_wait(StorageWaiter *wait, uint32_t gen, const char *project)
+{
+    /* A card put in since the last listing is mounted before the make weighs
+     * it: posted first, so the make waits behind the call to the card. */
+    storage_request(KDRV_MEDIUM_SD, STORAGE_OP_MOUNT);
+    path_request_wait(wait, gen, (uint8_t)STORAGE_PATH_APPFILES, project, 0U, 0U);
 }
 
 void storage_list_request_wait(StorageWaiter *wait, uint32_t gen, const char *path,
@@ -1328,7 +1480,15 @@ void appdata_request(const char *project, QActive *who)
     }
 }
 
-kode_status_t appdata_rm_request(const char *project, QActive *who)
+/**
+ * @brief Post APPDATA_RM_REQ_SIG for @p project.
+ * @param project The app's project name.
+ * @param who     Where the answer goes.
+ * @param files   Take the files folder too.
+ * @return KODE_OK posted; KODE_NO_RESOURCES the pool is dry.
+ */
+static kode_status_t appdata_rm_post(const char *project, QActive *who,
+                                     bool files)
 {
     AppDataReqEvt *e = Q_NEW_X(AppDataReqEvt, 0U, APPDATA_RM_REQ_SIG);
     if ( NULL == e )
@@ -1338,9 +1498,21 @@ kode_status_t appdata_rm_request(const char *project, QActive *who)
         return KODE_NO_RESOURCES;
     }
     (void)snprintf(e->project, sizeof(e->project), "%s", project);
-    e->who = who;
+    e->who    = who;
+    e->others = false;
+    e->files  = files;   /* the pool hands blocks back: said every time */
     QACTIVE_POST(AO_Storage, &e->super, (void *)0);
     return KODE_OK;
+}
+
+kode_status_t appdata_rm_request(const char *project, QActive *who)
+{
+    return appdata_rm_post(project, who, false);
+}
+
+kode_status_t app_folders_rm_request(const char *project, QActive *who)
+{
+    return appdata_rm_post(project, who, true);
 }
 
 kode_status_t storage_app_wipe_request(const char *project, QActive *who)
@@ -1355,6 +1527,7 @@ kode_status_t storage_app_wipe_request(const char *project, QActive *who)
     (void)snprintf(e->project, sizeof(e->project), "%s", project);
     e->who    = who;
     e->others = false;
+    e->files  = false;
     /* A card put in since the last listing is mounted before it is looked
      * at: posted first, so the wipe waits behind the call to the card. */
     storage_request(KDRV_MEDIUM_SD, STORAGE_OP_MOUNT);
@@ -1373,6 +1546,7 @@ kode_status_t storage_apps_clear_request(const char *keep, QActive *who)
     (void)snprintf(e->project, sizeof(e->project), "%s", keep);
     e->who    = who;
     e->others = true;
+    e->files  = false;
     /* As a wipe: a card put in since the last listing is mounted first. */
     storage_request(KDRV_MEDIUM_SD, STORAGE_OP_MOUNT);
     QACTIVE_POST(AO_Storage, &e->super, (void *)0);
@@ -1402,13 +1576,102 @@ kode_status_t appdata_put_request(const char *project, uint8_t *buf,
     return KODE_OK;
 }
 
+kode_status_t appfiles_plan_request(const char *project, uint32_t files_len,
+                                    uint8_t count, kfw_fl_dest_t dest,
+                                    QActive *who, uint16_t tag)
+{
+    AppFilesPlanEvt *e;
+
+    if ( (NULL == project) || (NULL == who)
+        || (NULL == memchr(project, (int)'\0', KDRV_SLOT_PROJECT_MAX)) )
+    {
+        /* Not cut into a name that may be another app's. */
+        return KODE_DENIED;
+    }
+    e = Q_NEW_X(AppFilesPlanEvt, 0U, APPFILES_PLAN_REQ_SIG);
+    if ( NULL == e )
+    {
+        KLOG_E(TAG, "out of events; where the files of '%s' go is not asked",
+               project);
+        return KODE_NO_RESOURCES;
+    }
+    (void)snprintf(e->project, sizeof(e->project), "%s", project);
+    e->files_len = files_len;
+    e->count     = count;
+    e->dest      = dest;
+    e->who       = who;
+    e->tag       = tag;
+    /* A card put in since the last listing is mounted before the plan weighs
+     * it: posted first, so the plan waits behind the call to the card. */
+    storage_request(KDRV_MEDIUM_SD, STORAGE_OP_MOUNT);
+    if ( !QACTIVE_POST_X(AO_Storage, &e->super, KQP_STORAGE_CMD_MARGIN,
+                         (void *)0) )
+    {
+        KLOG_E(TAG, "queue full; where the files of '%s' go is not asked",
+               project);
+        return KODE_NO_RESOURCES;
+    }
+    return KODE_OK;
+}
+
+kode_status_t appfiles_put_request(const char *project, kfw_files_t *files,
+                                   AppDataMedium medium, QActive *who,
+                                   uint16_t tag)
+{
+    AppFilesPutEvt *e;
+
+    if ( (NULL == project) || (NULL == files) || (NULL == who)
+        || (NULL == memchr(project, (int)'\0', KDRV_SLOT_PROJECT_MAX)) )
+    {
+        /* Not cut into a name that may be another app's. */
+        return KODE_DENIED;
+    }
+    e = Q_NEW_X(AppFilesPutEvt, 0U, APPFILES_PUT_REQ_SIG);
+    if ( NULL == e )
+    {
+        KLOG_E(TAG, "out of events; the files of '%s' go unwritten", project);
+        return KODE_NO_RESOURCES;
+    }
+    (void)snprintf(e->project, sizeof(e->project), "%s", project);
+    e->files  = *files;
+    e->medium = medium;
+    e->who    = who;
+    e->tag    = tag;
+    /* A card put in since the last listing is mounted before the put writes
+     * on it: posted first, so the put waits behind the call to the card. */
+    storage_request(KDRV_MEDIUM_SD, STORAGE_OP_MOUNT);
+    if ( !QACTIVE_POST_X(AO_Storage, &e->super, KQP_STORAGE_CMD_MARGIN,
+                         (void *)0) )
+    {
+        KLOG_E(TAG, "queue full; the files of '%s' go unwritten", project);
+        return KODE_NO_RESOURCES;
+    }
+    /* Posted: the buffer is AO_Storage's now, and the caller holds none. */
+    files->buf   = NULL;
+    files->len   = 0U;
+    files->count = 0U;
+    return KODE_OK;
+}
+
 /** @brief Each AppDataMedium's root, in the enum's order. */
 static const char *const APPDATA_ROOT[] = { "", STORAGE_FS_ROOT, STORAGE_SD_ROOT };
+
+/** @brief Each AppTree's tree under a root, in the enum's order. */
+static const char *const APP_TREE_DIR[] = { APPDATA_TREE, APPFILES_TREE };
+_Static_assert((sizeof(APP_TREE_DIR) / sizeof(APP_TREE_DIR[0]))
+               == (size_t)APP_TREE_COUNT, "one tree for each AppTree");
 
 bool appdata_folder_path(char *out, size_t cap, AppDataMedium m,
                          const char *project)
 {
-    if ( ('\0' == project[0]) || (strlen(project) > 31U) )
+    return app_folder_path(out, cap, m, APP_TREE_DATA, project);
+}
+
+bool app_folder_path(char *out, size_t cap, AppDataMedium m, AppTree tree,
+                     const char *project)
+{
+    if ( (APP_TREE_COUNT <= tree) || ('\0' == project[0])
+         || (strlen(project) > APP_PROJECT_LEN) )
     {
         return false;
     }
@@ -1422,8 +1685,8 @@ bool appdata_folder_path(char *out, size_t cap, AppDataMedium m,
             return false;   /* FAT cannot hold it, so no folder can exist */
         }
     }
-    return snprintf(out, cap, "%s" APPDATA_TREE "/%s", APPDATA_ROOT[m], project)
-           < (int)cap;
+    return snprintf(out, cap, "%s%s/%s", APPDATA_ROOT[m], APP_TREE_DIR[tree],
+                    project) < (int)cap;
 }
 
 void storage_read_request(void)
@@ -2168,14 +2431,16 @@ static void reread_fail(Storage * const me)
  * kdrv_storage has one reader and one writer for the whole system, and every
  * path that opens anything, or uses buf[0]/buf[1], asks this first. The card
  * test, a mid-walk `cat`, a `cp`, a `file_put`, an `appdata_put`, the wipe of
- * an app's files and a card call past its deadline (sdj.expired) all hold a
- * handle, a buffer or the volume.
+ * an app's files, the put of an app's files or the removal of a files folder
+ * and a card call past its deadline (sdj.expired) all hold a handle, a buffer
+ * or the volume.
  */
 static bool busy(const Storage * const me)
 {
     return (NULL != me->reader) || (NULL != me->writer) || (0U != me->t_phase)
         || (NULL != me->c_who) || (NULL != me->p_who) || (NULL != me->r_who)
-        || (NULL != me->g_who) || (NULL != me->x_who) || me->sdj.expired;
+        || (NULL != me->g_who) || (NULL != me->x_who) || (NULL != me->f_who)
+        || me->sdj.expired;
 }
 
 /** @brief The task name of @p ao, for a log line; "?" when it has none. */
@@ -2234,6 +2499,18 @@ static void busy_say(Storage const * const me, const char *refused)
         KLOG_W(TAG, "a file is already open: the wipe of '%s' for %s; '%s' refused",
                me->x_project, ao_name(me->x_who), refused);
     }
+    else if ( (NULL != me->f_who) && (APPFILES_JOB_RM == me->f_job) )
+    {
+        KLOG_W(TAG, "a file is already open: the files folder of '%s' being "
+                    "removed for %s; '%s' refused", me->f_project,
+               ao_name(me->f_who), refused);
+    }
+    else if ( NULL != me->f_who )
+    {
+        KLOG_W(TAG, "a file is already open: the files of '%s' being put for "
+                    "%s; '%s' refused", me->f_project, ao_name(me->f_who),
+               refused);
+    }
     else if ( 0U != me->t_phase )
     {
         KLOG_W(TAG, "a file is already open: the card test; '%s' refused", refused);
@@ -2271,9 +2548,11 @@ static bool appdata_read_file(const char *path, void *buf, size_t max,
 
 /* ---- Deleting one app's data folder ---------------------------------------
  * kdrv_storage has no recursive delete; this is a bounded one, two levels deep,
- * for the app data folder layout (https://docs.kode.diy/sdk/kdrv/apps).
+ * for the app folder layout (https://docs.kode.diy/sdk/kdrv/apps).
  * Names are collected first and deleted afterwards, never inside the walk:
  * FAT makes no promise about readdir() after the current entry is removed.
+ * A pass holds APPDATA_RM_MAX entries; a level is emptied by passes repeated
+ * while a pass is cut and removes something.
  */
 
 #define APPDATA_RM_MAX  8U   /**< Entries one pass collects; see `cut`. */
@@ -2283,8 +2562,11 @@ typedef struct {
     char    name[APPDATA_RM_MAX][KAPP_DATA_ICON_MAX];
     bool    is_dir[APPDATA_RM_MAX];
     uint8_t n;
+    uint8_t gone;  /**< Files the pass removed. */
     bool    cut;   /**< More entries than a pass holds, or a name too long. */
     bool    keep_pair; /**< Leave app.json and icon.k64 out of the pass. */
+    bool    said;  /**< A file of the folder in hand that would not go is
+                    *   named already: kept across the folder's passes. */
 } AppDataRmList;
 
 /** @brief The one pass's scratch: a delete or a put's sweep runs one at a time. */
@@ -2314,30 +2596,32 @@ static bool appdata_rm_entry(const char *name, bool is_dir, uint32_t size,
 }
 
 /**
- * @brief Empty one directory of its files.
+ * @brief One pass over a directory: remove the files it lists.
  *
  * @param dir   Absolute path of the directory to empty.
  * @param l     Scratch, filled by the walk; caller's, so the two levels
  *              below can share one.
- * @param[out] sub  The first subdirectory found, or "" - only the top level
- *              wants it. NULL when subdirectories are of no interest, which
- *              is the case one level down, where they are simply left.
+ * @param[in,out] sub  The one subdirectory, "" until a pass finds it - only
+ *              the top level wants it. NULL when subdirectories are of no
+ *              interest, which is the case one level down, where they are
+ *              simply left.
+ * @param sub_cap Size of @p sub.
  * @param keep_pair Leave app.json and icon.k64 where they are: what a put
  *              has just put in place.
- * @return true when everything the directory held is gone.
+ * @return true when everything the pass listed is gone and it was not cut.
+ *         The first file that would not go is named in the log once for the
+ *         folder (AppDataRmList.said).
  */
 static bool appdata_rm_files(const char *dir, AppDataRmList *l, char *sub,
                              size_t sub_cap, bool keep_pair)
 {
-    char path[APPDATA_PATH_MAX];
-    bool all = true;
+    char       path[APPDATA_PATH_MAX];
+    bool       all  = true;
+    bool const said = l->said;
 
     (void)memset(l, 0, sizeof(*l));
     l->keep_pair = keep_pair;
-    if ( NULL != sub )
-    {
-        sub[0] = '\0';
-    }
+    l->said      = said;
     if ( kdrv_storage_list_path(dir, &appdata_rm_entry, l) != KODE_OK )
     {
         return false;
@@ -2356,6 +2640,10 @@ static bool appdata_rm_files(const char *dir, AppDataRmList *l, char *sub,
             {
                 (void)snprintf(sub, sub_cap, "%s", l->name[i]);
             }
+            else if ( (NULL != sub) && (strcmp(sub, l->name[i]) == 0) )
+            {
+                /* The subdirectory an earlier pass found. */
+            }
             else
             {
                 all = false;   /* deeper than the format goes */
@@ -2363,21 +2651,58 @@ static bool appdata_rm_files(const char *dir, AppDataRmList *l, char *sub,
         }
         else if ( kdrv_storage_unlink(path) != KODE_OK )
         {
-            KLOG_W(TAG, "'%s' would not go", path);
+            if ( !l->said )
+            {
+                KLOG_W(TAG, "'%s' would not go", path);
+                l->said = true;
+            }
             all = false;
         }
         else
         {
-            /* Gone. */
+            ++l->gone;
         }
     }
     return all && !l->cut;
 }
 
 /**
- * @brief Delete one data folder, whatever medium it is on.
+ * @brief Empty one directory of its files, whatever their number: passes
+ *        repeat while a pass is cut and removes something.
  *
- * @param folder Absolute path of the folder: what appdata_folder_path() wrote.
+ * Each pass removes at least one file or is the last, so the passes end.
+ *
+ * @param dir   Absolute path of the directory to empty.
+ * @param l     Scratch for each pass.
+ * @param[out] sub  The one subdirectory found, or "": see appdata_rm_files().
+ *              NULL one level down.
+ * @param sub_cap Size of @p sub.
+ * @param keep_pair Leave app.json and icon.k64 where they are.
+ * @return true when everything the directory held is gone.
+ */
+static bool appdata_rm_level(const char *dir, AppDataRmList *l, char *sub,
+                             size_t sub_cap, bool keep_pair)
+{
+    bool all;
+    bool again;
+
+    if ( NULL != sub )
+    {
+        sub[0] = '\0';
+    }
+    l->said = false;
+    do
+    {
+        all   = appdata_rm_files(dir, l, sub, sub_cap, keep_pair);
+        again = l->cut && (0U < l->gone);
+    } while ( again );
+    return all;
+}
+
+/**
+ * @brief Delete one app folder, of either tree, whatever medium it is on.
+ *
+ * @param folder Absolute path of the folder: what app_folder_path() wrote.
  * @return KODE_OK the folder is gone, KODE_ERROR there was none,
  *         KODE_IO_ERROR it is there and something in it would not go.
  */
@@ -2393,13 +2718,13 @@ static kode_status_t appdata_rm_tree(const char *folder)
         return KODE_ERROR;
     }
 
-    bool all = appdata_rm_files(folder, list, sub, sizeof(sub), false);
+    bool all = appdata_rm_level(folder, list, sub, sizeof(sub), false);
     if ( '\0' != sub[0] )
     {
         if ( snprintf(path, sizeof(path), "%s/%s", folder, sub)
             < (int)sizeof(path) )
         {
-            all = appdata_rm_files(path, list, NULL, 0U, false) && all;
+            all = appdata_rm_level(path, list, NULL, 0U, false) && all;
             all = (kdrv_storage_rmdir(path) == KODE_OK) && all;
         }
         else
@@ -2415,8 +2740,145 @@ static kode_status_t appdata_rm_tree(const char *folder)
     return KODE_OK;
 }
 
+/* ---- Removing one files folder, one pass a step ----------------------------
+ * A files folder holds what a package carried, up to 64 files in subfolders
+ * one level deep, and whatever the app wrote: removed whole in one step it
+ * could hold this AO for seconds. Every job that removes one (a failed put,
+ * a delete of an app's folders, a wipe, a clear) keeps an AppFilesRm and runs
+ * appfiles_rm_pass() once a tick of its pacer, until the folder is gone or
+ * the removal ends with something left.
+ */
+
+_Static_assert(KODE_APPFILES_RM_PASSES_MAX >= ((2U * KFW_FL_FILES_MAX) + 1U),
+               "a folder of a package's files, each in its own subfolder, is "
+               "removed within the passes");
+_Static_assert(KODE_APPFILES_RM_PASSES_MAX <= UINT16_MAX,
+               "AppFilesRm counts its passes in 16 bits");
+
+/**
+ * @brief Begin the removal of @p name's files folder on @p m, when there is
+ *        one.
+ *
+ * @param r    The removal; set only when this returns true.
+ * @param m    The medium.
+ * @param name The folder's name: a project.
+ * @return true when the folder is there and the first pass may run.
+ */
+static bool appfiles_rm_start(AppFilesRm * const r, AppDataMedium m,
+                              const char *name)
+{
+    char        folder[APPDATA_FOLDER_MAX];
+    kdrv_stat_t st;
+    bool const  there = app_folder_path(folder, sizeof(folder), m,
+                                        APP_TREE_FILES, name)
+        && (kdrv_storage_stat(folder, &st) == KODE_OK) && st.exists && st.is_dir;
+
+    if ( there )
+    {
+        r->medium = m;
+        (void)snprintf(r->name, sizeof(r->name), "%s", name);
+        r->sub[0] = '\0';
+        r->passes = 0U;
+        l_appdata_list.said = false;   /* the passes share the list, one removal at a time */
+    }
+    return there;
+}
+
+/**
+ * @brief One pass of the removal of a files folder.
+ *
+ * A pass is one appdata_rm_files(): one walk of a directory and at most
+ * APPDATA_RM_MAX entries removed, and the directory itself when that emptied
+ * it. The folder's top level is walked until it names a subfolder, which is
+ * then emptied and removed, until the top level is empty and the folder goes.
+ * Each pass that does not end the removal removes an entry or names the
+ * subfolder the next one empties, so it ends: when a pass removes nothing,
+ * when a subfolder holds a folder of its own, or after
+ * KODE_APPFILES_RM_PASSES_MAX passes. Then the log names the directory that
+ * stayed.
+ *
+ * @param r The removal, begun by appfiles_rm_start().
+ * @return What the pass left.
+ */
+static AppFilesRmEnd appfiles_rm_pass(AppFilesRm * const r)
+{
+    AppDataRmList * const list = &l_appdata_list;
+    char                  folder[APPDATA_FOLDER_MAX];
+    char                  path[APPDATA_PATH_MAX];
+    const char           *stuck = folder;
+    bool                  more  = false;
+    AppFilesRmEnd         end   = APPFILES_RM_LEFT;
+
+    if ( !app_folder_path(folder, sizeof(folder), r->medium, APP_TREE_FILES,
+                          r->name) )
+    {
+        KLOG_W(TAG, "'%s' cannot be a files folder; it stays", r->name);
+        return APPFILES_RM_LEFT;
+    }
+    ++r->passes;
+    if ( '\0' != r->sub[0] )
+    {
+        stuck = path;
+        if ( snprintf(path, sizeof(path), "%s/%s", folder, r->sub)
+             < (int)sizeof(path) )
+        {
+            if ( appdata_rm_files(path, list, NULL, 0U, false) )
+            {
+                /* Emptied: the subfolder goes, and the top level is next. */
+                more = (kdrv_storage_rmdir(path) == KODE_OK);
+                if ( more )
+                {
+                    r->sub[0] = '\0';
+                }
+            }
+            else
+            {
+                more = (0U < list->gone);
+            }
+        }
+    }
+    else
+    {
+        bool const all = appdata_rm_files(folder, list, r->sub,
+                                          sizeof(r->sub), false);
+
+        if ( '\0' != r->sub[0] )
+        {
+            more = true;   /* the subfolder it named, next */
+        }
+        else if ( all && (kdrv_storage_rmdir(folder) == KODE_OK) )
+        {
+            end = APPFILES_RM_GONE;
+        }
+        else
+        {
+            more = (0U < list->gone);
+        }
+    }
+    if ( more && (KODE_APPFILES_RM_PASSES_MAX > r->passes) )
+    {
+        end = APPFILES_RM_MORE;
+    }
+    else if ( more )
+    {
+        KLOG_W(TAG, "'%s' did not empty in %u passes; what is left in it stays",
+               folder, (unsigned)KODE_APPFILES_RM_PASSES_MAX);
+    }
+    else if ( APPFILES_RM_LEFT == end )
+    {
+        KLOG_W(TAG, "'%s' did not empty: a folder in it, or a file that would "
+                    "not go, stays", stuck);
+    }
+    else
+    {
+        /* Gone. */
+    }
+    return end;
+}
+
 static void warn_if_card(const char *verb, const char *path);
 static void warn_if_unproven_card(const char *verb, const char *path);
+static const char *appdata_medium_name(AppDataMedium medium);
 static bool card_write_failed(Storage * const me);
 static void card_remount_owed(Storage * const me);
 static void card_remount(Storage * const me);
@@ -2625,10 +3087,11 @@ typedef struct {
     Storage       *me;      /**< The AO: its scratch takes the names.        */
     AppWipeMedium *m;       /**< What the clear says of the medium.          */
     bool          *cut;     /**< Set when the tree holds more than a walk keeps. */
+    uint8_t        t;       /**< The tree's WIPE_TREE_* index.               */
     uint16_t       kept;    /**< Folders kept from this tree.                */
 } ClearWalk;
 
-/** @brief kdrv_path_entry_cb: keep the name of a data folder that goes. */
+/** @brief kdrv_path_entry_cb: keep the name of a data or files folder that goes. */
 static bool clear_collect(const char *name, bool is_dir, uint32_t size,
                           void *ctx)
 {
@@ -2646,14 +3109,15 @@ static bool clear_collect(const char *name, bool is_dir, uint32_t size,
     }
     if ( strlen(name) >= sizeof(x->dirs[0]) )
     {
-        /* No data folder has such a name, and no path here can hold it. */
+        /* No app's folder has such a name, and no path here can hold it. */
         KLOG_W(TAG, "the folder '%s' is not an app's; it stays", name);
         w->m->folder = (uint8_t)APP_WIPE_FOLDER_LEFT;
         return true;
     }
     if ( WIPE_DIRS_MAX <= w->kept )
     {
-        *w->cut = true;
+        *w->cut            = true;
+        x->tree_cut[w->t]  = true;
         return false;
     }
     (void)snprintf(x->dirs[x->dirs_count], sizeof(x->dirs[0]), "%s", name);
@@ -2663,38 +3127,56 @@ static bool clear_collect(const char *name, bool is_dir, uint32_t size,
 }
 
 /**
- * @brief Keep the names of the data folders under one medium's tree.
+ * @brief Keep the names of the folders under one of a medium's two trees.
  *
  * An absent tree has no folders. A tree that is there and would not read, one
  * the volume will not say anything of, and one an earlier walk listed are said
- * as a folder left and as cut: what they hold was never looked at.
+ * as a folder left and as cut: what they hold was never looked at. A files
+ * tree is not walked again once the clear's passes of files folders are
+ * spent (clear_files_step()).
  *
  * @param me     The AO, with a clear's scratch taken.
  * @param medium Whose tree.
+ * @param which  The data tree or the files tree.
+ * @param t      The tree's WIPE_TREE_* index.
  * @param m      What the clear says of the medium.
- * @param cut    Set when the tree holds more folders than a walk keeps.
+ * @param cut    Set when the tree holds more folders than a walk keeps; left
+ *               as it is otherwise, so the medium's two trees share it.
  */
 static void clear_walk_tree(Storage * const me, AppDataMedium medium,
-                            AppWipeMedium * const m, bool * const cut)
+                            AppTree which, uint8_t t, AppWipeMedium * const m,
+                            bool * const cut)
 {
     char        tree[APPDATA_FOLDER_MAX];
     kdrv_stat_t st;
-    ClearWalk   walk = { .me = me, .m = m, .cut = cut, .kept = 0U };
+    ClearWalk   walk = { .me = me, .m = m, .cut = cut, .t = t, .kept = 0U };
 
-    *cut = false;
-    if ( snprintf(tree, sizeof(tree), "%s" APPDATA_TREE, APPDATA_ROOT[medium])
-         >= (int)sizeof(tree) )
+    if ( snprintf(tree, sizeof(tree), "%s%s", APPDATA_ROOT[medium],
+                  APP_TREE_DIR[which]) >= (int)sizeof(tree) )
     {
         return;
     }
+    if ( (APP_TREE_FILES == which) && (0U != me->x->files_cut) )
+    {
+        /* The passes of files folders are spent: what the tree holds stays,
+         * counted where the walk before met it. Folders that walk could not
+         * keep were never looked at. */
+        if ( me->x->tree_cut[t] )
+        {
+            *cut = true;
+        }
+        return;
+    }
+    me->x->tree_cut[t] = false;
     if ( kdrv_storage_list_path(tree, &clear_collect, &walk) == KODE_OK )
     {
+        me->x->listed[t] = true;
         return;
     }
     /* A walk before this one listed it: it was there, the medium stopped
      * answering, whatever a look at the path says now. */
     (void)memset(&st, 0, sizeof(st));
-    if ( (1U < me->x->dir_walks) || (kdrv_storage_stat(tree, &st) != KODE_OK)
+    if ( me->x->listed[t] || (kdrv_storage_stat(tree, &st) != KODE_OK)
         || st.exists )
     {
         KLOG_W(TAG, "'%s' would not read; the folders in it stay", tree);
@@ -2704,8 +3186,8 @@ static void clear_walk_tree(Storage * const me, AppDataMedium medium,
 }
 
 /**
- * @brief Walk both trees afresh: the folders a clear takes, the partition's
- *        first.
+ * @brief Walk the four trees afresh: the folders a clear takes, the
+ *        partition's data and files trees first, then the card's.
  * @param me The AO, with a clear's scratch taken.
  */
 static void clear_walk_trees(Storage * const me)
@@ -2713,18 +3195,40 @@ static void clear_walk_trees(Storage * const me)
     WipeScratch * const x = me->x;
 
     ++x->dir_walks;
-    x->dirs_count = 0U;
-    x->dirs_next  = 0U;
-    x->dirs_gone  = 0U;
+    x->dirs_count  = 0U;
+    x->dirs_next   = 0U;
+    x->dirs_gone   = 0U;
+    x->files_on    = false;
+    x->fs_dirs_cut = false;
+    x->sd_dirs_cut = false;
     if ( me->x_fs.present )
     {
-        clear_walk_tree(me, APPDATA_MEDIUM_FS, &me->x_fs, &x->fs_dirs_cut);
+        clear_walk_tree(me, APPDATA_MEDIUM_FS, APP_TREE_DATA,
+                        (uint8_t)WIPE_TREE_FS_DATA, &me->x_fs,
+                        &x->fs_dirs_cut);
     }
-    x->dirs_fs = x->dirs_count;
+    x->dirs_end[WIPE_TREE_FS_DATA] = x->dirs_count;
+    if ( me->x_fs.present )
+    {
+        clear_walk_tree(me, APPDATA_MEDIUM_FS, APP_TREE_FILES,
+                        (uint8_t)WIPE_TREE_FS_FILES, &me->x_fs,
+                        &x->fs_dirs_cut);
+    }
+    x->dirs_end[WIPE_TREE_FS_FILES] = x->dirs_count;
     if ( me->x_sd.present )
     {
-        clear_walk_tree(me, APPDATA_MEDIUM_SD, &me->x_sd, &x->sd_dirs_cut);
+        clear_walk_tree(me, APPDATA_MEDIUM_SD, APP_TREE_DATA,
+                        (uint8_t)WIPE_TREE_SD_DATA, &me->x_sd,
+                        &x->sd_dirs_cut);
     }
+    x->dirs_end[WIPE_TREE_SD_DATA] = x->dirs_count;
+    if ( me->x_sd.present )
+    {
+        clear_walk_tree(me, APPDATA_MEDIUM_SD, APP_TREE_FILES,
+                        (uint8_t)WIPE_TREE_SD_FILES, &me->x_sd,
+                        &x->sd_dirs_cut);
+    }
+    x->dirs_end[WIPE_TREE_SD_FILES] = x->dirs_count;
 }
 
 /**
@@ -2743,17 +3247,117 @@ static bool clear_rewalk(Storage * const me)
         return false;
     }
     clear_walk_trees(me);
-    KLOG_I(TAG, "the data trees walked again (%u of %u): %u folder(s) to take",
+    KLOG_I(TAG, "the app trees walked again (%u of %u): %u folder(s) to take",
            (unsigned)x->dir_walks, (unsigned)WIPE_WALKS_MAX,
            (unsigned)x->dirs_count);
     return true;
 }
 
 /**
- * @brief Take the next data folder of a clear, and say it on its medium.
+ * @brief Count a files folder a clear leaves because its shared passes ran
+ *        out, and keep the first one's name for the log.
+ * @param x    The clear's scratch.
+ * @param name The folder's name.
+ */
+static void clear_files_cut(WipeScratch * const x, const char *name)
+{
+    if ( 0U == x->files_cut )
+    {
+        (void)snprintf(x->cut_first, sizeof(x->cut_first), "%s", name);
+    }
+    ++x->files_cut;
+}
+
+/**
+ * @brief Take a step of the clear's files folder at dirs_next: begin its
+ *        removal, or one more pass of it, and say it on its medium when it
+ *        ends.
  *
- * A folder the walk listed and the delete does not find was there a moment
- * ago, and nobody else writes while this AO walks: the medium stopped
+ * dirs_next moves on only when the removal ends, so the steps that follow
+ * come back here for the same folder. A folder's first pass is one step of
+ * the walk that listed it; each pass after it takes one of the clear's
+ * KODE_RESET_FILES_PASSES, shared by every folder. Once they are spent the
+ * folder in hand stops where it is, and every files folder after it is not
+ * begun: each is said as left and counted in files_cut. A folder the walk
+ * listed and the removal does not find is said as left, as a data folder is.
+ *
+ * @param me The AO, with a files folder left to take.
+ * @param md Its medium.
+ * @param m  What the clear says of that medium.
+ */
+static void clear_files_step(Storage * const me, AppDataMedium md,
+                             AppWipeMedium * const m)
+{
+    WipeScratch * const x    = me->x;
+    const char * const  name = x->dirs[x->dirs_next];
+    AppFilesRmEnd       end  = APPFILES_RM_LEFT;
+    bool                cut  = false;
+
+    if ( x->files_on && (0U == x->passes_left) )
+    {
+        cut = true;   /* the passes are spent: it stops where it is */
+    }
+    else if ( x->files_on )
+    {
+        --x->passes_left;
+    }
+    else if ( 0U != x->files_cut )
+    {
+        cut = true;   /* the passes ran out before it: never begun */
+    }
+    else
+    {
+        x->files_on = appfiles_rm_start(&me->fr, md, name);
+        if ( !x->files_on )
+        {
+            KLOG_W(TAG, "the files folder '%s' was listed and is not found "
+                        "now; said as left", name);
+        }
+    }
+    if ( cut )
+    {
+        clear_files_cut(x, name);
+    }
+    else if ( x->files_on )
+    {
+        end = appfiles_rm_pass(&me->fr);
+        if ( APPFILES_RM_MORE == end )
+        {
+            return;   /* its next pass, a step later */
+        }
+    }
+    else
+    {
+        /* Not found: said above. */
+    }
+    x->files_on = false;
+    ++x->dirs_next;
+    if ( APPFILES_RM_GONE == end )
+    {
+        KLOG_N(TAG, "the files folder '%s' removed from the %s", name,
+               appdata_medium_name(md));
+        ++x->dirs_gone;
+        if ( (uint8_t)APP_WIPE_FOLDER_LEFT != m->folder )
+        {
+            m->folder = (uint8_t)APP_WIPE_FOLDER_REMOVED;
+        }
+    }
+    else
+    {
+        m->folder = (uint8_t)APP_WIPE_FOLDER_LEFT;
+        if ( (!cut) && (APPDATA_MEDIUM_SD == md) )
+        {
+            (void)card_write_failed(me);   /* the card's remount is the next step */
+        }
+    }
+}
+
+/**
+ * @brief Take the next folder of a clear, and say it on its medium: a data
+ *        folder whole, a files folder one pass a step (clear_files_step()).
+ *
+ * A data folder the walk listed and the delete does not find was there a
+ * moment ago, and nobody else writes while this AO walks: the medium stopped
  * answering, and the folder is said as left.
  *
  * @param me The AO, with a folder left to take.
@@ -2767,10 +3371,17 @@ static void clear_folder_step(Storage * const me)
     const char * const    name = x->dirs[x->dirs_next];
     kode_status_t         rc   = KODE_IO_ERROR;
 
-    if ( x->dirs_next < x->dirs_fs )
+    if ( x->dirs_next < x->dirs_end[WIPE_TREE_FS_FILES] )
     {
         md = APPDATA_MEDIUM_FS;
         m  = &me->x_fs;
+    }
+    if ( ((x->dirs_next >= x->dirs_end[WIPE_TREE_FS_DATA])
+          && (x->dirs_next < x->dirs_end[WIPE_TREE_FS_FILES]))
+        || (x->dirs_next >= x->dirs_end[WIPE_TREE_SD_DATA]) )
+    {
+        clear_files_step(me, md, m);
+        return;
     }
     ++x->dirs_next;
     if ( appdata_folder_path(folder, sizeof(folder), md, name) )
@@ -2878,8 +3489,9 @@ static void wipe_begin(Storage * const me, AppDataReqEvt const * const req)
     (void)memset(&me->x_sd, 0, sizeof(me->x_sd));
     (void)snprintf(me->x_project, sizeof(me->x_project), "%s", req->project);
     (void)memset(me->x, 0, sizeof(*me->x));
-    me->x->others = req->others;
-    me->x->walks  = 1U;
+    me->x->others      = req->others;
+    me->x->walks       = 1U;
+    me->x->passes_left = (uint16_t)KODE_RESET_FILES_PASSES;
     me->x_who   = req->who;
     me->x_count = 0U;
     me->x_next  = 0U;
@@ -3099,7 +3711,90 @@ static bool wipe_folders(Storage * const me)
 }
 
 /**
+ * @brief Begin the removal of the wiped app's next files folder: the internal
+ *        partition's, then the card's, each when its medium is present and
+ *        the folder is there.
+ * @param me The AO, with the wipe's data folders taken.
+ * @return true when a removal is under way.
+ */
+static bool wipe_files_start(Storage * const me)
+{
+    WipeScratch * const x = me->x;
+
+    if ( APPDATA_MEDIUM_FS == x->files_next )
+    {
+        x->files_next = APPDATA_MEDIUM_SD;
+        x->files_on   = me->x_fs.present
+            && appfiles_rm_start(&me->fr, APPDATA_MEDIUM_FS, me->x_project);
+    }
+    if ( (!x->files_on) && (APPDATA_MEDIUM_SD == x->files_next) )
+    {
+        x->files_next = APPDATA_MEDIUM_NONE;
+        x->files_on   = me->x_sd.present
+            && appfiles_rm_start(&me->fr, APPDATA_MEDIUM_SD, me->x_project);
+    }
+    return x->files_on;
+}
+
+/**
+ * @brief One step of the wiped app's files folders: one pass of the one in
+ *        hand, said in its medium's `folder` when it ends.
+ *
+ * The folder's medium says LEFT when either of the app's folders stayed, and
+ * REMOVED when one went and none stayed. One left on the card tells the
+ * driver, as a data folder there does, and the card is mounted again when the
+ * wipe ends.
+ *
+ * @param me The AO, with the wipe's data folders taken.
+ * @return true when a step was taken and the wipe goes on a step later;
+ *         false when both media are done.
+ */
+static bool wipe_files_step(Storage * const me)
+{
+    AppFilesRmEnd  end;
+    AppWipeMedium *m = &me->x_sd;
+
+    if ( (!me->x->files_on) && (!wipe_files_start(me)) )
+    {
+        return false;
+    }
+    end = appfiles_rm_pass(&me->fr);
+    if ( APPFILES_RM_MORE == end )
+    {
+        return true;
+    }
+    me->x->files_on = false;
+    if ( APPDATA_MEDIUM_FS == me->fr.medium )
+    {
+        m = &me->x_fs;
+    }
+    if ( APPFILES_RM_GONE == end )
+    {
+        KLOG_N(TAG, "the files folder of '%s' is gone from the %s",
+               me->x_project, appdata_medium_name(me->fr.medium));
+        if ( (uint8_t)APP_WIPE_FOLDER_LEFT != m->folder )
+        {
+            m->folder = (uint8_t)APP_WIPE_FOLDER_REMOVED;
+        }
+    }
+    else
+    {
+        m->folder = (uint8_t)APP_WIPE_FOLDER_LEFT;
+        if ( &me->x_sd == m )
+        {
+            (void)card_write_failed(me);
+        }
+    }
+    return true;
+}
+
+/**
  * @brief End the wipe: the folders, the answer, and the scratch given back.
+ *
+ * A wipe of one app takes its data folders here, then its files folders one
+ * pass a step; each step that leaves work comes back here a tick later, and
+ * the answer goes when both trees are done.
+ *
  * @param me The AO, with every kept name looked at.
  */
 static void wipe_finish(Storage * const me)
@@ -3108,10 +3803,20 @@ static void wipe_finish(Storage * const me)
 
     if ( !me->x->others )
     {
-        if ( wipe_folders(me) )
+        if ( (!me->x->data_done) && wipe_folders(me) )
         {
             QTimeEvt_armX(&me->x_pacer, STORAGE_WRITE_GAP_TICKS, 0U);
             return;   /* the card's folder once more, after its remount */
+        }
+        if ( !me->x->data_done )
+        {
+            me->x->data_done  = true;
+            me->x->files_next = APPDATA_MEDIUM_FS;
+        }
+        if ( wipe_files_step(me) )
+        {
+            QTimeEvt_armX(&me->x_pacer, STORAGE_WRITE_GAP_TICKS, 0U);
+            return;   /* the files folders, a pass a step */
         }
     }
     rsp = Q_NEW_X(StorageAppWipeRspEvt, 0U, STORAGE_APP_WIPE_RSP_SIG);
@@ -3142,6 +3847,13 @@ static void wipe_finish(Storage * const me)
                     "%u gone and %u left on the card", me->x_project,
                (unsigned)me->x_fs.files, (unsigned)me->x_fs.left,
                (unsigned)me->x_sd.files, (unsigned)me->x_sd.left);
+    }
+    if ( 0U != me->x->files_cut )
+    {
+        KLOG_W(TAG, "the clear's %u passes of files folders ran out: %u files "
+                    "folder(s) stay, the first '%s'",
+               (unsigned)KODE_RESET_FILES_PASSES,
+               (unsigned)me->x->files_cut, me->x->cut_first);
     }
     if ( me->x_fs.cut )
     {
@@ -3439,10 +4151,11 @@ static kode_status_t appdata_put_mkdir(const char *path)
 }
 
 /**
- * @brief Make the two levels above a data folder, on whichever medium it is
- *        on: `.kode` and `.kode/appsdata`. One that is there is as good as new.
+ * @brief Make the two levels above an app's folder, on whichever medium it is
+ *        on: `.kode` and `.kode/appsdata` or `.kode/appsfiles`. One that is
+ *        there is as good as new.
  *
- * @param folder The data folder's path, `<root>/.kode/appsdata/<project>`.
+ * @param folder The folder's path, `<root>/.kode/<tree>/<project>`.
  * @return KODE_OK, or what the medium said.
  */
 static kode_status_t appdata_put_make_tree(const char *folder)
@@ -3586,14 +4299,14 @@ static void appdata_put_sweep(const char *folder)
     AppDataRmList * const list = &l_appdata_list;
     char                  sub[KAPP_DATA_ICON_MAX];
     char                  path[APPDATA_PATH_MAX];
-    bool                  gone = appdata_rm_files(folder, list, sub,
+    bool                  gone = appdata_rm_level(folder, list, sub,
                                                   sizeof(sub), true);
 
     if ( '\0' != sub[0] )
     {
         if ( appdata_file_path(path, folder, sub) )
         {
-            gone = appdata_rm_files(path, list, NULL, 0U, false) && gone;
+            gone = appdata_rm_level(path, list, NULL, 0U, false) && gone;
             gone = (kdrv_storage_rmdir(path) == KODE_OK) && gone;
         }
         else
@@ -3855,6 +4568,18 @@ typedef struct {
     bool          held;    /**< A medium held the folder's app.json.            */
 } AppDataPlan;
 
+/** @brief What a put brings to one of an app's folders, and where it asks to
+ *         go. */
+typedef struct {
+    AppTree       tree;  /**< Which of the app's two folders.                   */
+    uint32_t      len;   /**< APP_TREE_DATA: app.json's bytes. APP_TREE_FILES:
+                          *   the files' bytes together.                        */
+    uint32_t      more;  /**< APP_TREE_DATA: the icon's bytes, 0 for none.
+                          *   APP_TREE_FILES: how many files.                   */
+    kfw_fl_dest_t dest;  /**< Where a new folder may go; KFW_FL_DEST_AUTO for
+                          *   a data folder.                                    */
+} AppLoad;
+
 /**
  * @brief Round a size up to whole clusters: what a file of that size takes.
  *
@@ -3865,6 +4590,95 @@ typedef struct {
 static uint32_t appdata_clusters(uint32_t len, uint32_t cluster)
 {
     return ((len + (cluster - 1U)) / cluster) * cluster;
+}
+
+/**
+ * @brief A data folder's load: app.json and its icon.
+ *
+ * @param json_len Bytes of the app.json.
+ * @param icon_len Bytes of the icon: 0 for none.
+ * @return The load, asking for no medium.
+ */
+static AppLoad appdata_load(uint32_t json_len, uint32_t icon_len)
+{
+    AppLoad const load = { APP_TREE_DATA, json_len, icon_len,
+                           KFW_FL_DEST_AUTO };
+
+    return load;
+}
+
+/**
+ * @brief The bytes a load takes on a volume, the folder's own first cluster
+ *        and the folders above it left out.
+ *
+ * A data folder: app.json and the icon, each rounded up to the cluster. A
+ * files folder, whose files are not each known here: the files' bytes and
+ * (cluster - 1) for each file, down to a whole cluster, which is no less than
+ * every file rounded up on its own; one cluster for each file, the most
+ * subfolders there can be; and the clusters past its first that the folder's
+ * own directory may grow to, APPFILES_DIR_BYTES rounded up.
+ *
+ * @param load    The load.
+ * @param cluster The volume's allocation unit, not 0.
+ * @return The bytes the load takes.
+ */
+static uint64_t app_load_need(const AppLoad *load, uint32_t cluster)
+{
+    uint64_t const c    = (uint64_t)cluster;
+    uint64_t       need = 0U;
+
+    if ( APP_TREE_FILES == load->tree )
+    {
+        uint64_t const n   = (uint64_t)load->more;
+        uint32_t const dir = APPFILES_DIR_BYTES;
+
+        need = (((uint64_t)load->len + (n * (c - 1U))) / c) * c;
+        need += n * c;
+        need += ((((uint64_t)dir + (c - 1U)) / c) * c) - c;
+    }
+    else
+    {
+        need = (uint64_t)appdata_clusters(load->len, cluster)
+             + (uint64_t)appdata_clusters(load->more, cluster);
+    }
+    return need;
+}
+
+/**
+ * @brief The clusters a new files folder makes above itself: one for each
+ *        folder of the tree that is missing, found by stat, and one for the
+ *        entry the first folder made adds to the folder above it. Nothing is
+ *        made.
+ *
+ * @param folder The files folder's path.
+ * @param c      The volume's allocation unit.
+ * @return The bytes they take.
+ */
+static uint64_t app_files_made(const char *folder, uint64_t c)
+{
+    char     dir[APPDATA_FOLDER_MAX];
+    uint64_t made = c;
+    bool     up   = true;
+
+    (void)snprintf(dir, sizeof(dir), "%s", folder);
+    for ( uint8_t i = 0U; (APPFILES_ANCESTORS > i) && up; ++i )
+    {
+        char * const cut = strrchr(dir, '/');
+        kdrv_stat_t  st;
+
+        up = false;
+        if ( (NULL != cut) && (cut != dir) )
+        {
+            *cut = '\0';
+            if ( !((kdrv_storage_stat(dir, &st) == KODE_OK) && st.exists) )
+            {
+                /* Missing: made, and the one above may be missing too. */
+                made += c;
+                up    = true;
+            }
+        }
+    }
+    return made;
 }
 
 /**
@@ -3881,20 +4695,24 @@ static uint32_t appdata_clusters(uint32_t len, uint32_t cluster)
  * says it has less free than the charge. A volume that cannot say lets the
  * write decide.
  *
+ * A files folder is charged the same way, its files and its directory as
+ * app_load_need() bounds them; a new one is charged besides the folders of
+ * the tree it makes above itself (app_files_made()).
+ *
  * @param medium   The medium: the internal partition or the card, mounted.
  * @param folder   The folder's path on it.
- * @param json_len Bytes of the app.json the put carries.
- * @param icon_len Bytes of the icon.k64 it carries: 0 for none.
+ * @param load     What the put brings.
  * @param[out] r   What the put weighs and what is free.
  * @return false when the medium cannot take the put.
  */
 static bool appdata_room(AppDataMedium medium, const char *folder,
-                         uint32_t json_len, uint32_t icon_len, AppDataRoom *r)
+                         const AppLoad *load, AppDataRoom *r)
 {
     kdrv_medium_t const km = appdata_kdrv_medium(medium);
     kdrv_stat_t    st;
     uint64_t       total   = 0U;
     uint64_t       freeb   = 0U;
+    uint64_t       need    = 0U;
     uint32_t       cluster = kdrv_storage_cluster_bytes(km);
     bool           room    = true;
 
@@ -3903,17 +4721,25 @@ static bool appdata_room(AppDataMedium medium, const char *folder,
         cluster = KODE_APPDATA_CLUSTER_BYTES;
     }
     r->there = (kdrv_storage_stat(folder, &st) == KODE_OK) && st.exists;
-    r->need  = appdata_clusters(json_len, cluster)
-             + appdata_clusters(icon_len, cluster);
+    need     = app_load_need(load, cluster);
     r->keep  = 0U;
     if ( !r->there )
     {
-        r->need += cluster;
+        need += (uint64_t)cluster;
+        if ( APP_TREE_FILES == load->tree )
+        {
+            need += app_files_made(folder, (uint64_t)cluster);
+        }
         if ( APPDATA_MEDIUM_FS == medium )
         {
             r->keep = KODE_APPDATA_FREE_MIN_BYTES;
         }
     }
+    if ( (uint64_t)UINT32_MAX < need )
+    {
+        need = (uint64_t)UINT32_MAX;   /* no volume has that free */
+    }
+    r->need  = (uint32_t)need;
     r->avail = 0U;
     if ( kdrv_storage_usage(km, &total, &freeb) == KODE_OK )
     {
@@ -3926,35 +4752,64 @@ static bool appdata_room(AppDataMedium medium, const char *folder,
 }
 
 /**
- * @brief Which medium holds @p project's data folder, by the rule the reader
- *        uses: the first, the internal partition before the card, that has
- *        its app.json.
+ * @brief Whether @p project's folder in @p tree is there on a mounted medium:
+ *        a data folder by its app.json, a files folder by the folder itself.
+ *
+ * @param m       The medium.
+ * @param tree    Which of the app's two folders.
+ * @param project The app's project name.
+ * @return true when the folder is there.
+ */
+static bool app_folder_there(AppDataMedium m, AppTree tree,
+                             const char *project)
+{
+    char        folder[APPDATA_FOLDER_MAX];
+    kdrv_stat_t st;
+    bool        there = false;
+
+    if ( kdrv_storage_mounted(appdata_kdrv_medium(m))
+        && app_folder_path(folder, sizeof(folder), m, tree, project) )
+    {
+        if ( APP_TREE_FILES == tree )
+        {
+            there = (kdrv_storage_stat(folder, &st) == KODE_OK) && st.exists
+                 && st.is_dir;
+        }
+        else
+        {
+            char path[APPDATA_PATH_MAX];
+
+            there = appdata_file_path(path, folder, APPDATA_JSON_NAME)
+                 && (kdrv_storage_stat(path, &st) == KODE_OK) && st.exists
+                 && !st.is_dir;
+        }
+    }
+    return there;
+}
+
+/**
+ * @brief Which medium holds @p project's folder in @p tree, by the rule the
+ *        reader uses: the first, the internal partition before the card,
+ *        where app_folder_there() finds it.
  *
  * A folder on both media is the internal one's: a put replaces it, and the
  * card's is left as it is. Reading inside first keeps a folder inside the one
  * that is found and replaced, whatever the card holds.
  *
+ * @param tree    Which of the app's two folders.
  * @param project The app's project name.
  * @return APPDATA_MEDIUM_FS, APPDATA_MEDIUM_SD, or APPDATA_MEDIUM_NONE.
  */
-static AppDataMedium appdata_holder(const char *project)
+static AppDataMedium app_holder(AppTree tree, const char *project)
 {
-    static const AppDataMedium ORDER[2] = { APPDATA_MEDIUM_FS,
-                                            APPDATA_MEDIUM_SD };
-    AppDataMedium              found    = APPDATA_MEDIUM_NONE;
+    static const AppDataMedium ORDER[] = { APPDATA_MEDIUM_FS,
+                                           APPDATA_MEDIUM_SD };
+    uint8_t const              count   = (uint8_t)(sizeof(ORDER) / sizeof(ORDER[0]));
+    AppDataMedium              found   = APPDATA_MEDIUM_NONE;
 
-    for ( uint8_t i = 0U; (2U > i) && (APPDATA_MEDIUM_NONE == found); ++i )
+    for ( uint8_t i = 0U; (count > i) && (APPDATA_MEDIUM_NONE == found); ++i )
     {
-        kdrv_medium_t const km = appdata_kdrv_medium(ORDER[i]);
-        char                folder[APPDATA_FOLDER_MAX];
-        char                path[APPDATA_PATH_MAX];
-        kdrv_stat_t         st;
-
-        if ( kdrv_storage_mounted(km)
-            && appdata_folder_path(folder, sizeof(folder), ORDER[i], project)
-            && appdata_file_path(path, folder, APPDATA_JSON_NAME)
-            && (kdrv_storage_stat(path, &st) == KODE_OK) && st.exists
-            && !st.is_dir )
+        if ( app_folder_there(ORDER[i], tree, project) )
         {
             found = ORDER[i];
         }
@@ -4049,30 +4904,35 @@ static void card_full_words(char *why, size_t cap, uint64_t avail,
 /**
  * @brief Decide where a put goes, or say why it goes nowhere.
  *
- * A folder that is there is replaced where it is, whichever medium holds its
- * app.json. A replacement that does not fit inside goes to a card that took a
- * write at mount and has room for it, and the folder inside goes once the new
- * one is whole (appdata_put_unshadow()); any other replacement that does not
- * fit is refused, and a folder on the card is never moved inside. A new
- * folder goes to a card that took a write at mount and has room for it; with
- * no such card it goes inside, and @p why says why not the card. When the
- * internal partition has no room either and a card is mounted that has not
- * proved it takes a write but has room, the folder goes there.
+ * A folder that is there is replaced where it is, whichever medium holds it
+ * (app_holder()), whatever the load asks. A data folder's replacement that
+ * does not fit inside goes to a card that took a write at mount and has room
+ * for it, and the folder inside goes once the new one is whole
+ * (appdata_put_unshadow()); any other replacement that does not fit is
+ * refused, and a folder on the card is never moved inside. A new folder goes
+ * to a card that took a write at mount and has room for it; with no such card
+ * it goes inside, and @p why says why not the card. When the internal
+ * partition has no room either and a card is mounted that has not proved it
+ * takes a write but has room, a data folder goes there. A files folder's
+ * KFW_FL_DEST_SD weighs the card alone, and only a card that took a write
+ * at mount: a failed write on a card that did not spoils the session's
+ * reads. Its KFW_FL_DEST_FS weighs the internal partition alone.
  *
- * @param project  The app's project name.
- * @param json_len Bytes of the app.json the put carries.
- * @param icon_len Bytes of the icon it carries: 0 for none.
+ * @param project   The app's project name.
+ * @param load      What the put brings, and where it asks to go.
  * @param[out] plan Where it goes, when it goes anywhere.
  * @param[out] why  Why it goes nowhere; with a place, why it is not on the
  *                  other medium, or empty when it is on its first.
  * @param cap       The size of @p why.
  * @return true when the put has a place.
  */
-static bool appdata_plan(const char *project, uint32_t json_len,
-                         uint32_t icon_len, AppDataPlan *plan, char *why,
-                         size_t cap)
+static bool appdata_plan(const char *project, const AppLoad *load,
+                         AppDataPlan *plan, char *why, size_t cap)
 {
-    AppDataMedium const holder  = appdata_holder(project);
+    AppDataMedium const holder  = app_holder(load->tree, project);
+    bool const          spill   = (APP_TREE_DATA == load->tree);
+    bool const          card_ok = (KFW_FL_DEST_FS != load->dest);
+    bool const          fs_ok   = (KFW_FL_DEST_SD != load->dest);
     char                folder[APPDATA_FOLDER_MAX];
     AppDataRoom         card;
     bool                weighed = false;
@@ -4088,20 +4948,20 @@ static bool appdata_plan(const char *project, uint32_t json_len,
         char not_card[APPDATA_WHY_MAX];
 
         plan->medium = holder;
-        if ( appdata_folder_path(folder, sizeof(folder), holder, project)
-            && appdata_room(holder, folder, json_len, icon_len, &plan->weight) )
+        if ( app_folder_path(folder, sizeof(folder), holder, load->tree,
+                             project)
+            && appdata_room(holder, folder, load, &plan->weight) )
         {
             return true;
         }
         appdata_room_words(why, cap, holder, &plan->weight);
-        if ( (APPDATA_MEDIUM_FS == holder)
+        if ( spill && (APPDATA_MEDIUM_FS == holder)
             && card_takes_writes(not_card, sizeof(not_card))
-            && appdata_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_SD,
-                                   project) )
+            && app_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_SD,
+                               load->tree, project) )
         {
             /* No room inside for the replacement: a folder on the card. */
-            if ( appdata_room(APPDATA_MEDIUM_SD, folder, json_len, icon_len,
-                              &card) )
+            if ( appdata_room(APPDATA_MEDIUM_SD, folder, load, &card) )
             {
                 plan->medium = APPDATA_MEDIUM_SD;
                 plan->weight = card;
@@ -4116,12 +4976,12 @@ static bool appdata_plan(const char *project, uint32_t json_len,
     }
 
     /* A new folder: the card first, when it took a write and has room. */
-    if ( card_takes_writes(why, cap)
-        && appdata_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_SD,
-                               project) )
+    if ( card_ok && card_takes_writes(why, cap)
+        && app_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_SD,
+                           load->tree, project) )
     {
         weighed = true;
-        if ( appdata_room(APPDATA_MEDIUM_SD, folder, json_len, icon_len, &card) )
+        if ( appdata_room(APPDATA_MEDIUM_SD, folder, load, &card) )
         {
             plan->medium = APPDATA_MEDIUM_SD;
             plan->weight = card;
@@ -4129,21 +4989,25 @@ static bool appdata_plan(const char *project, uint32_t json_len,
         }
         card_full_words(why, cap, card.avail, (uint64_t)card.need);
     }
-    if ( appdata_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_FS, project)
-        && appdata_room(APPDATA_MEDIUM_FS, folder, json_len, icon_len,
-                        &plan->weight) )
+    if ( fs_ok )
     {
-        return true;   /* inside; @p why says why not the card */
+        if ( app_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_FS,
+                             load->tree, project)
+            && appdata_room(APPDATA_MEDIUM_FS, folder, load, &plan->weight) )
+        {
+            return true;   /* inside; @p why says why not the card */
+        }
+        appdata_room_words(why, cap, APPDATA_MEDIUM_FS, &plan->weight);
     }
-    appdata_room_words(why, cap, APPDATA_MEDIUM_FS, &plan->weight);
-    if ( (!weighed) && kdrv_storage_mounted(KDRV_MEDIUM_SD)
-        && appdata_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_SD,
-                               project) )
+    if ( spill && (!weighed)
+        && kdrv_storage_mounted(KDRV_MEDIUM_SD)
+        && app_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_SD,
+                           load->tree, project) )
     {
-        /* A card that has not proved it takes a write, for a folder that has
-         * no room inside. */
+        /* A card that has not proved it takes a write, for a data folder
+         * that has no room inside. */
         weighed = true;
-        if ( appdata_room(APPDATA_MEDIUM_SD, folder, json_len, icon_len, &card) )
+        if ( appdata_room(APPDATA_MEDIUM_SD, folder, load, &card) )
         {
             plan->medium = APPDATA_MEDIUM_SD;
             plan->weight = card;
@@ -4151,7 +5015,7 @@ static bool appdata_plan(const char *project, uint32_t json_len,
             return true;
         }
     }
-    if ( weighed )
+    if ( weighed && fs_ok )
     {
         /* The card says it has less free than the folder takes. */
         (void)snprintf(&why[strlen(why)], cap - strlen(why),
@@ -4159,6 +5023,825 @@ static bool appdata_plan(const char *project, uint32_t json_len,
                        (unsigned long)(card.avail / APPDATA_KB));
     }
     return false;
+}
+
+/**
+ * @brief Answer a files plan to its asker. Bounded, never asserts: an asker
+ *        whose queue is full loses the answer, and the log says so.
+ * @param who     The asker.
+ * @param project The project the plan was for.
+ * @param rc      The outcome.
+ * @param medium  With KODE_OK, where the folder goes.
+ * @param no_turn The plan got no turn within KODE_STORAGE_TURN_MS: the answer
+ *                is KODE_DENIED and the same plan may be asked again.
+ * @param tag     The question's tag, echoed.
+ */
+static void appfiles_plan_answer(QActive *who, const char *project,
+                                 kode_status_t rc, AppDataMedium medium,
+                                 bool no_turn, uint16_t tag)
+{
+    AppFilesPlanRspEvt *rsp = Q_NEW_X(AppFilesPlanRspEvt, 0U,
+                                      APPFILES_PLAN_RSP_SIG);
+    if ( NULL == rsp )
+    {
+        KLOG_E(TAG, "out of events; the plan of '%s' goes unanswered",
+               project);
+        return;
+    }
+    (void)snprintf(rsp->project, sizeof(rsp->project), "%s", project);
+    rsp->rc     = rc;
+    rsp->medium = APPDATA_MEDIUM_NONE;
+    if ( KODE_OK == rc )
+    {
+        rsp->medium = medium;
+    }
+    rsp->busy = no_turn;
+    rsp->tag  = tag;
+    if ( !QACTIVE_POST_X(who, &rsp->super, 0U, AO_Storage) )
+    {
+        KLOG_E(TAG, "the asker's queue is full; the plan of '%s' goes "
+                    "unanswered", project);
+    }
+}
+
+/**
+ * @brief Say where an app's files folder would go, and write nothing.
+ *
+ * The folder is weighed by appdata_plan() for APP_TREE_FILES; the charge is
+ * app_load_need()'s bound, and appdata_room() adds the folder's own cluster
+ * and the internal partition's floor for a new folder.
+ *
+ * @param me  The AO.
+ * @param req The request.
+ */
+static void appfiles_plan_begin(const Storage * const me,
+                                AppFilesPlanEvt const * const req)
+{
+    char          folder[APPDATA_FOLDER_MAX];
+    char          room[APPDATA_WHY_MAX];
+    kode_status_t rc      = KODE_DENIED;
+    bool          no_turn = false;
+    AppDataPlan   plan    = { APPDATA_MEDIUM_FS, { false, 0U, 0U, 0U }, false,
+                              false };
+    AppLoad const load    = { APP_TREE_FILES, req->files_len,
+                              (uint32_t)req->count, req->dest };
+
+    room[0] = '\0';
+    if ( busy(me) )
+    {
+        no_turn = true;
+        KLOG_W(TAG, "a transfer is in flight; where the files of '%s' go is "
+                    "not weighed", req->project);
+    }
+    else if ( !app_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_FS,
+                               APP_TREE_FILES, req->project)
+             || (KFW_FL_BYTES_MAX < req->files_len) || (0U == req->count)
+             || (KFW_FL_FILES_MAX < req->count)
+             || (KFW_FL_DEST_COUNT <= req->dest) )
+    {
+        KLOG_W(TAG, "the files of '%s' are not a name, a size or a place a "
+                    "files folder takes", req->project);
+    }
+    else if ( kdrv_storage_mount(KDRV_MEDIUM_FS) == NULL )
+    {
+        rc = KODE_ERROR;
+        KLOG_W(TAG, "the internal partition would not mount; where the files "
+                    "of '%s' go is not weighed", req->project);
+    }
+    else if ( !appdata_plan(req->project, &load, &plan, room, sizeof(room)) )
+    {
+        rc = KODE_NO_RESOURCES;
+        KLOG_N(TAG, "the files of '%s' fit nowhere: %s", req->project, room);
+    }
+    else
+    {
+        rc = KODE_OK;
+        KLOG_D(TAG, "the files of '%s' go on the %s", req->project,
+               appdata_medium_name(plan.medium));
+    }
+    appfiles_plan_answer(req->who, req->project, rc, plan.medium, no_turn,
+                         req->tag);
+}
+
+/* ---- Writing one app's files folder -------------------------------------------
+ * A put writes the files block a package carried into the folder the plan
+ * chose, one file at a time in table order: its temporary (its name and
+ * APPDATA_TMP_SUFFIX) opened, then one STORAGE_CHUNK a step with the running
+ * CRC, then closed, checked against the table and put in the old file's place.
+ * Each step is a tick of f_pacer, so the AOs below this one run between them.
+ * A failure releases the block at once and removes what the put made the same
+ * way, one bounded step a tick: the temporary of the file in hand (and a
+ * subfolder made for it alone), then, for a folder the put made, one pass of
+ * appdata_rm_files() a step. The answer goes when that is done.
+ */
+
+/**
+ * @brief The path of a file of a files folder, or of its temporary.
+ *
+ * @param out    Where it goes: KFW_FL_PATH_MAX bytes.
+ * @param folder The folder's path.
+ * @param name   The file's name in it, a subfolder included.
+ * @param tmp    The temporary the file is written under.
+ * @return false when it would not fit.
+ */
+static bool appfiles_path(char *out, const char *folder, const char *name,
+                          bool tmp)
+{
+    size_t const cap = KFW_FL_PATH_MAX;
+    int          n;
+
+    if ( tmp )
+    {
+        n = snprintf(out, cap, "%s/%s" APPDATA_TMP_SUFFIX, folder, name);
+    }
+    else
+    {
+        n = snprintf(out, cap, "%s/%s", folder, name);
+    }
+    return (0 <= n) && ((size_t)n < cap);
+}
+
+/**
+ * @brief The subfolder a file's name puts it in.
+ *
+ * @param out  Where its name goes: KAPP_DATA_ICON_MAX bytes.
+ * @param name The file's name.
+ * @return true when the name has a subfolder that fits @p out.
+ */
+static bool appfiles_sub_of(char *out, const char *name)
+{
+    size_t const len = strcspn(name, "/");
+    bool         has = false;
+
+    if ( ('/' == name[len]) && (0U < len) && (len < (size_t)KAPP_DATA_ICON_MAX) )
+    {
+        (void)memcpy(out, name, len);
+        out[len] = '\0';
+        has = true;
+    }
+    return has;
+}
+
+/**
+ * @brief Answer a files put to its asker. Bounded, never asserts: an asker
+ *        whose queue is full loses the answer, and the log says so.
+ * @param who     The asker.
+ * @param project The project the put was for.
+ * @param rc      The outcome.
+ * @param written Files put in place.
+ * @param failed  The file the put failed on, or "".
+ * @param no_turn The put got no turn within KODE_STORAGE_TURN_MS: the answer
+ *                is KODE_DENIED and the same put may be asked again.
+ * @param damaged The put failed on bytes that do not match their CRC.
+ * @param tag     The put's tag, echoed.
+ */
+static void appfiles_put_answer(QActive *who, const char *project,
+                                kode_status_t rc, uint8_t written,
+                                const char *failed, bool no_turn,
+                                bool damaged, uint16_t tag)
+{
+    AppFilesPutRspEvt *rsp = Q_NEW_X(AppFilesPutRspEvt, 0U,
+                                     APPFILES_PUT_RSP_SIG);
+    if ( NULL == rsp )
+    {
+        KLOG_E(TAG, "out of events; the files put of '%s' goes unanswered",
+               project);
+        return;
+    }
+    (void)snprintf(rsp->project, sizeof(rsp->project), "%s", project);
+    rsp->rc      = rc;
+    rsp->written = written;
+    (void)snprintf(rsp->failed, sizeof(rsp->failed), "%s", failed);
+    rsp->busy    = no_turn;
+    rsp->damaged = damaged;
+    rsp->tag     = tag;
+    if ( !QACTIVE_POST_X(who, &rsp->super, 0U, AO_Storage) )
+    {
+        KLOG_E(TAG, "the asker's queue is full; the files put of '%s' goes "
+                    "unanswered", project);
+    }
+}
+
+/**
+ * @brief Whether a put asks for something a files folder takes: a medium, a
+ *        name, and a block whose table adds up to its bytes.
+ *
+ * The decoder judged the names; what is read here is what the writer leans on.
+ *
+ * @param req        The request.
+ * @param[out] folder The folder's path, APPDATA_FOLDER_MAX bytes, when sound.
+ * @return true when the put may begin.
+ */
+static bool appfiles_put_sound(AppFilesPutEvt const * const req, char *folder)
+{
+    kfw_files_t const * const fl  = &req->files;
+    uint64_t                  sum = (uint64_t)KFW_FL_ENTRY_LEN * (uint64_t)fl->count;
+    bool                      ok  = ((APPDATA_MEDIUM_FS == req->medium)
+                                     || (APPDATA_MEDIUM_SD == req->medium))
+        && (NULL != fl->buf) && (0U < fl->count) && (KFW_FL_FILES_MAX >= fl->count)
+        && (KFW_FL_BYTES_MAX >= fl->len) && (sum <= (uint64_t)fl->len)
+        && app_folder_path(folder, APPDATA_FOLDER_MAX, req->medium,
+                           APP_TREE_FILES, req->project);
+
+    for ( uint8_t i = 0U; ok && (fl->count > i); ++i )
+    {
+        kfw_fl_entry_t const * const e = kfw_files_entry(fl, i);
+
+        ok = (NULL != e) && ('\0' != e->name[0])
+          && (NULL != memchr(e->name, (int)'\0', sizeof(e->name)));
+        if ( ok )
+        {
+            sum += e->len;
+        }
+    }
+    return ok && (sum == (uint64_t)fl->len);
+}
+
+/**
+ * @brief Make the folder, and the tree above it, on the put's medium.
+ *
+ * @param me     The AO, with the put's fields set; f_fresh says whether the
+ *               folder is the put's own.
+ * @param folder The folder's path.
+ * @return KODE_OK, or what the medium said.
+ */
+static kode_status_t appfiles_put_folder(Storage * const me, const char *folder)
+{
+    kdrv_stat_t   st;
+    kode_status_t rc;
+
+    warn_if_unproven_card("appfiles_put", folder);
+    rc = appdata_put_make_tree(folder);
+    if ( (KODE_OK == rc)
+        && ((kdrv_storage_stat(folder, &st) != KODE_OK) || !st.exists) )
+    {
+        rc = kdrv_storage_mkdir(folder);
+        me->f_fresh = (KODE_OK == rc);
+    }
+    return rc;
+}
+
+static void appfiles_put_fail(Storage * const me, kode_status_t rc,
+                              const char *name, bool by_medium);
+static void appfiles_put_finish(Storage * const me);
+
+/**
+ * @brief Step one of a files put: refuse, or make the folder and pace the
+ *        first file.
+ *
+ * The block is this AO's from the post (appfiles_put_request()): a refusal
+ * releases it here, and a put that begins keeps it in f_files.
+ *
+ * @param me  The AO.
+ * @param req The request; its fields are copied before this returns.
+ */
+static void appfiles_put_begin(Storage * const me,
+                               AppFilesPutEvt const * const req)
+{
+    char          folder[APPDATA_FOLDER_MAX];
+    kfw_files_t   files   = req->files;
+    kode_status_t rc      = KODE_DENIED;
+    bool          no_turn = false;
+
+    if ( busy(me) )
+    {
+        no_turn = true;
+        KLOG_W(TAG, "a transfer is in flight; the files of '%s' are not "
+                    "written", req->project);
+    }
+    else if ( !appfiles_put_sound(req, folder) )
+    {
+        KLOG_W(TAG, "the files of '%s' are not a name, a medium or a block a "
+                    "files folder takes", req->project);
+    }
+    else if ( ((APPDATA_MEDIUM_FS == req->medium)
+               && (kdrv_storage_mount(KDRV_MEDIUM_FS) == NULL))
+             || ((APPDATA_MEDIUM_SD == req->medium)
+                 && !kdrv_storage_mounted(KDRV_MEDIUM_SD)) )
+    {
+        rc = KODE_ERROR;
+        KLOG_W(TAG, "the %s is not mounted; the files of '%s' are not written",
+               appdata_medium_name(req->medium), req->project);
+    }
+    else
+    {
+        rc = KODE_OK;
+    }
+    if ( KODE_OK != rc )
+    {
+        kfw_files_release(&files);
+        appfiles_put_answer(req->who, req->project, rc, 0U, "", no_turn, false,
+                            req->tag);
+        return;
+    }
+
+    /* From here the put owns the AO. */
+    me->f_who      = req->who;
+    me->f_job      = APPFILES_JOB_PUT;
+    me->f_tag      = req->tag;
+    (void)snprintf(me->f_project, sizeof(me->f_project), "%s", req->project);
+    me->f_files    = files;
+    me->f_medium   = req->medium;
+    me->f_stage    = APPFILES_WRITE;
+    me->f_next     = 0U;
+    me->f_written  = 0U;
+    me->f_done     = 0U;
+    me->f_crc      = KFW_CRC_SEED;
+    me->f_held     = false;
+    me->f_fresh    = false;
+    me->f_sub_made = false;
+    me->f_rc       = KODE_OK;
+    me->f_failed[0] = '\0';
+    me->f_damaged  = false;
+
+    rc = appfiles_put_folder(me, folder);
+    if ( KODE_OK != rc )
+    {
+        appfiles_put_fail(me, rc, "", true);
+        return;
+    }
+    QTimeEvt_armX(&me->f_pacer, STORAGE_WRITE_GAP_TICKS, 0U);
+}
+
+/**
+ * @brief Open the temporary of the file in hand, making its subfolder first
+ *        when it has one that is not there.
+ *
+ * @param me     The AO.
+ * @param folder The folder's path.
+ * @param name   The file's name.
+ * @return KODE_OK with the temporary open; what the medium said otherwise.
+ */
+static kode_status_t appfiles_put_open(Storage * const me, const char *folder,
+                                       const char *name)
+{
+    char          sub[KAPP_DATA_ICON_MAX];
+    char          path[KFW_FL_PATH_MAX];
+    kdrv_stat_t   st;
+    kode_status_t rc = KODE_OK;
+
+    me->f_sub_made = false;
+    if ( appfiles_sub_of(sub, name) )
+    {
+        if ( !appfiles_path(path, folder, sub, false) )
+        {
+            rc = KODE_ERROR;
+        }
+        else if ( (kdrv_storage_stat(path, &st) != KODE_OK) || !st.exists )
+        {
+            rc = kdrv_storage_mkdir(path);
+            me->f_sub_made = (KODE_OK == rc);
+        }
+        else
+        {
+            /* There already: the app's, or an earlier file's. */
+        }
+    }
+    if ( KODE_OK == rc )
+    {
+        if ( appfiles_path(path, folder, name, true) )
+        {
+            rc = kdrv_storage_create_path(path, false);
+        }
+        else
+        {
+            rc = KODE_ERROR;
+        }
+    }
+    if ( KODE_OK == rc )
+    {
+        me->f_held = true;
+        me->f_done = 0U;
+        me->f_crc  = KFW_CRC_SEED;
+    }
+    return rc;
+}
+
+/**
+ * @brief Close the written temporary, check its CRC, and put it in the old
+ *        file's place.
+ *
+ * FAT never renames onto a name that is there, so the old file goes first and
+ * is kept nowhere.
+ *
+ * @param me     The AO.
+ * @param folder The folder's path.
+ * @param e      The file's table entry.
+ * @param[out] bad The bytes do not match the table's CRC.
+ * @return KODE_OK with the file in place; KODE_ERROR for a CRC that does not
+ *         match; what the medium said otherwise.
+ */
+static kode_status_t appfiles_put_place(Storage * const me, const char *folder,
+                                        kfw_fl_entry_t const * const e,
+                                        bool *bad)
+{
+    kode_status_t rc;
+
+    me->f_held = false;
+    rc = kdrv_storage_close();
+    if ( (KODE_OK == rc) && (me->f_crc != e->crc) )
+    {
+        KLOG_W(TAG, "'%s' of '%s' does not match its CRC: 0x%08lx, the table "
+                    "says 0x%08lx", e->name, me->f_project,
+               (unsigned long)me->f_crc, (unsigned long)e->crc);
+        *bad = true;
+        rc   = KODE_ERROR;
+    }
+    if ( KODE_OK == rc )
+    {
+        char path[KFW_FL_PATH_MAX];
+        char tmp[KFW_FL_PATH_MAX];
+
+        if ( appfiles_path(path, folder, e->name, false)
+            && appfiles_path(tmp, folder, e->name, true) )
+        {
+            (void)kdrv_storage_unlink(path);   /* not there is as good as gone */
+            rc = kdrv_storage_rename(tmp, path);
+        }
+        else
+        {
+            rc = KODE_ERROR;
+        }
+    }
+    return rc;
+}
+
+/**
+ * @brief One step of the file in hand: open it on its first, write one
+ *        chunk, and on its last put it in place.
+ *
+ * @param me The AO.
+ */
+static void appfiles_put_write(Storage * const me)
+{
+    char                         folder[APPDATA_FOLDER_MAX];
+    kfw_fl_entry_t const * const e     = kfw_files_entry(&me->f_files, me->f_next);
+    uint8_t const * const        bytes = kfw_files_bytes(&me->f_files, me->f_next);
+    kode_status_t                rc    = KODE_ERROR;
+    bool                         bad   = false;
+
+    if ( (NULL == e) || (NULL == bytes)
+        || !app_folder_path(folder, sizeof(folder), me->f_medium,
+                            APP_TREE_FILES, me->f_project) )
+    {
+        appfiles_put_fail(me, KODE_ERROR, "", false);
+        return;
+    }
+    rc = KODE_OK;
+    if ( !me->f_held )
+    {
+        rc = appfiles_put_open(me, folder, e->name);
+    }
+    if ( KODE_OK == rc )
+    {
+        uint32_t const most = STORAGE_CHUNK;
+        uint32_t       now  = e->len - me->f_done;
+
+        if ( most < now )
+        {
+            now = most;
+        }
+        rc = kdrv_storage_write(&bytes[me->f_done], (size_t)now);
+        if ( KODE_OK == rc )
+        {
+            me->f_crc   = khal_crc32(me->f_crc, &bytes[me->f_done], (size_t)now);
+            me->f_done += now;
+        }
+    }
+    if ( (KODE_OK == rc) && (me->f_done == e->len) )
+    {
+        rc = appfiles_put_place(me, folder, e, &bad);
+        if ( KODE_OK == rc )
+        {
+            ++me->f_written;
+            ++me->f_next;
+            me->f_sub_made = false;
+        }
+    }
+    if ( KODE_OK != rc )
+    {
+        me->f_damaged = bad;
+        appfiles_put_fail(me, rc, e->name, !bad);
+    }
+    else if ( me->f_next == me->f_files.count )
+    {
+        appfiles_put_finish(me);
+    }
+    else
+    {
+        QTimeEvt_armX(&me->f_pacer, STORAGE_WRITE_GAP_TICKS, 0U);
+    }
+}
+
+/**
+ * @brief End a files put: forget it, say how it ended, answer.
+ *
+ * The state goes first because f_who is part of busy(); a remount owed since
+ * a write failed on the card is paid with the AO free.
+ *
+ * @param me The AO.
+ */
+static void appfiles_put_finish(Storage * const me)
+{
+    QActive * const     who     = me->f_who;
+    kode_status_t const rc      = me->f_rc;
+    uint8_t const       written = me->f_written;
+    bool const          damaged = me->f_damaged;
+    uint16_t const      tag     = me->f_tag;
+    char                project[KDRV_SLOT_PROJECT_MAX];
+    char                failed[KFW_FL_NAME_BYTES];
+
+    (void)snprintf(project, sizeof(project), "%s", me->f_project);
+    (void)snprintf(failed, sizeof(failed), "%s", me->f_failed);
+    me->f_who = NULL;
+    kfw_files_release(&me->f_files);
+    if ( KODE_OK == rc )
+    {
+        KLOG_N(TAG, "the files of '%s' are in place on the %s: %u", project,
+               appdata_medium_name(me->f_medium), (unsigned)written);
+    }
+    else
+    {
+        KLOG_N(TAG, "the files of '%s' stopped at '%s' (%d) with %u in place",
+               project, failed, (int)rc, (unsigned)written);
+    }
+    appfiles_put_answer(who, project, rc, written, failed, false, damaged, tag);
+    card_remount_owed(me);
+}
+
+/**
+ * @brief Stop a files put at a failure: the block goes back now, and what the
+ *        put made is removed one step a tick before the answer.
+ *
+ * A failure the medium gave on the card tells the driver
+ * (card_write_failed()), so the card is not chosen again while it is in and is
+ * mounted again once the put is over; a CRC that does not match is the
+ * block's, not the card's.
+ *
+ * @param me        The AO.
+ * @param rc        How it failed.
+ * @param name      The file it failed on, or "".
+ * @param by_medium The medium refused something.
+ */
+static void appfiles_put_fail(Storage * const me, kode_status_t rc,
+                              const char *name, bool by_medium)
+{
+    if ( me->f_held )
+    {
+        kdrv_storage_discard();
+        me->f_held = false;
+    }
+    if ( by_medium && (APPDATA_MEDIUM_SD == me->f_medium) )
+    {
+        (void)card_write_failed(me);
+    }
+    me->f_rc = rc;
+    (void)snprintf(me->f_failed, sizeof(me->f_failed), "%s", name);
+    kfw_files_release(&me->f_files);
+    me->f_stage  = APPFILES_DROP;
+    QTimeEvt_armX(&me->f_pacer, STORAGE_WRITE_GAP_TICKS, 0U);
+}
+
+/**
+ * @brief The first step after a failure: the file in hand's temporary goes,
+ *        and the subfolder made for it alone; then the folder, when the put
+ *        made it.
+ *
+ * @param me The AO.
+ */
+static void appfiles_put_drop(Storage * const me)
+{
+    char       folder[APPDATA_FOLDER_MAX];
+    bool const there = app_folder_path(folder, sizeof(folder), me->f_medium,
+                                       APP_TREE_FILES, me->f_project);
+
+    if ( there && ('\0' != me->f_failed[0]) )
+    {
+        char path[KFW_FL_PATH_MAX];
+        char sub[KAPP_DATA_ICON_MAX];
+
+        if ( appfiles_path(path, folder, me->f_failed, true) )
+        {
+            (void)kdrv_storage_unlink(path);   /* not there is as good as gone */
+        }
+        if ( me->f_sub_made && appfiles_sub_of(sub, me->f_failed)
+            && appfiles_path(path, folder, sub, false) )
+        {
+            (void)kdrv_storage_rmdir(path);
+        }
+    }
+    if ( there && me->f_fresh
+        && appfiles_rm_start(&me->fr, me->f_medium, me->f_project) )
+    {
+        me->f_stage = APPFILES_RM;
+        QTimeEvt_armX(&me->f_pacer, STORAGE_WRITE_GAP_TICKS, 0U);
+    }
+    else
+    {
+        appfiles_put_finish(me);
+    }
+}
+
+/**
+ * @brief One pass of the removal of a folder the failed put made
+ *        (appfiles_rm_pass()); the answer when it ends.
+ *
+ * @param me The AO.
+ */
+static void appfiles_put_rm(Storage * const me)
+{
+    if ( APPFILES_RM_MORE == appfiles_rm_pass(&me->fr) )
+    {
+        QTimeEvt_armX(&me->f_pacer, STORAGE_WRITE_GAP_TICKS, 0U);
+        return;
+    }
+    appfiles_put_finish(me);
+}
+
+/* ---- Deleting an app's folders, data and files ------------------------------
+ * What an app evicted with no copy on the card leaves: its data folder goes in
+ * the step that serves the request, as appdata_rm() takes it; then its files
+ * folder on the internal partition and on the card, each one pass a tick of
+ * f_pacer as a failed put's folder goes. The one answer comes once both trees
+ * are done. While the files folders go the job holds f_who, so busy() holds
+ * and a write or a delete asked meanwhile waits its turn.
+ */
+
+/**
+ * @brief Answer a delete of an app's folders. Bounded, never asserts.
+ * @param who     The asker.
+ * @param project The project the delete was for.
+ * @param rc      The outcome, as AppDataRmRspEvt reads it.
+ */
+static void appdata_rm_answer(QActive *who, const char *project,
+                              kode_status_t rc)
+{
+    AppDataRmRspEvt *rsp = Q_NEW_X(AppDataRmRspEvt, 0U, APPDATA_RM_RSP_SIG);
+
+    if ( NULL == rsp )
+    {
+        KLOG_E(TAG, "out of events; the delete of '%s' goes unanswered",
+               project);
+        return;
+    }
+    (void)snprintf(rsp->project, sizeof(rsp->project), "%s", project);
+    rsp->status = (uint8_t)rc;
+    QACTIVE_POST(who, &rsp->super, AO_Storage);
+}
+
+/**
+ * @brief Begin the removal of the delete's next files folder: the internal
+ *        partition's, mounted here when nothing has yet, as a put mounts it,
+ *        then the card's when it is mounted, each when the folder is there.
+ *
+ * @param me The AO, with the delete's fields set; f_medium is the medium
+ *           looked at last, APPDATA_MEDIUM_NONE before the first.
+ * @return true when a removal is begun.
+ */
+static bool appfiles_rm_next(Storage * const me)
+{
+    bool begun = false;
+
+    if ( APPDATA_MEDIUM_NONE == me->f_medium )
+    {
+        me->f_medium = APPDATA_MEDIUM_FS;
+        begun = (kdrv_storage_mount(KDRV_MEDIUM_FS) != NULL)
+             && appfiles_rm_start(&me->fr, APPDATA_MEDIUM_FS, me->f_project);
+    }
+    if ( (!begun) && (APPDATA_MEDIUM_FS == me->f_medium) )
+    {
+        me->f_medium = APPDATA_MEDIUM_SD;
+        begun = kdrv_storage_mounted(KDRV_MEDIUM_SD)
+             && appfiles_rm_start(&me->fr, APPDATA_MEDIUM_SD, me->f_project);
+    }
+    return begun;
+}
+
+/**
+ * @brief The delete's answer from both trees: KODE_IO_ERROR when a folder
+ *        stayed, else KODE_OK when one went, else the data folder's own.
+ * @param me The AO, with the delete's files folders done.
+ * @return What AppDataRmRspEvt carries.
+ */
+static kode_status_t appfiles_rm_status(const Storage * const me)
+{
+    kode_status_t rc = me->f_rc;
+
+    if ( (KODE_IO_ERROR == me->f_rc) || me->f_rm_left )
+    {
+        rc = KODE_IO_ERROR;
+    }
+    else if ( me->f_rm_gone )
+    {
+        rc = KODE_OK;
+    }
+    else
+    {
+        /* No files folder went: the data folder's answer stands. */
+    }
+    return rc;
+}
+
+/**
+ * @brief Serve a delete of an app's folders: the data folder now, then the
+ *        files folders one pass a step, or the answer at once when there
+ *        are none.
+ *
+ * @param me  The AO.
+ * @param req The request; its fields are copied before this returns.
+ */
+static void appdata_rm_begin(Storage * const me, AppDataReqEvt const * const req)
+{
+    kode_status_t const rc = appdata_rm(me, req->project);
+
+    if ( (!req->files) || (KODE_DENIED == rc) )
+    {
+        appdata_rm_answer(req->who, req->project, rc);
+        return;
+    }
+    (void)snprintf(me->f_project, sizeof(me->f_project), "%s", req->project);
+    me->f_medium  = APPDATA_MEDIUM_NONE;
+    if ( !appfiles_rm_next(me) )
+    {
+        appdata_rm_answer(req->who, req->project, rc);   /* no files folder */
+        return;
+    }
+    me->f_who     = req->who;
+    me->f_job     = APPFILES_JOB_RM;
+    me->f_stage   = APPFILES_RM;
+    me->f_rc      = rc;
+    me->f_rm_gone = false;
+    me->f_rm_left = false;
+    QTimeEvt_armX(&me->f_pacer, STORAGE_WRITE_GAP_TICKS, 0U);
+}
+
+/**
+ * @brief One pass of the delete's files folder in hand; the next folder, or
+ *        the answer, when it ends.
+ * @param me The AO.
+ */
+static void appfiles_rm_step(Storage * const me)
+{
+    AppFilesRmEnd const end = appfiles_rm_pass(&me->fr);
+    QActive * const     who = me->f_who;
+
+    if ( APPFILES_RM_MORE == end )
+    {
+        QTimeEvt_armX(&me->f_pacer, STORAGE_WRITE_GAP_TICKS, 0U);
+        return;
+    }
+    if ( APPFILES_RM_GONE == end )
+    {
+        KLOG_N(TAG, "the files folder of '%s' is gone from the %s",
+               me->f_project, appdata_medium_name(me->fr.medium));
+        me->f_rm_gone = true;
+    }
+    else
+    {
+        me->f_rm_left = true;
+    }
+    if ( appfiles_rm_next(me) )
+    {
+        QTimeEvt_armX(&me->f_pacer, STORAGE_WRITE_GAP_TICKS, 0U);
+        return;
+    }
+    me->f_who = NULL;   /* first: f_who is part of busy() */
+    appdata_rm_answer(who, me->f_project, appfiles_rm_status(me));
+}
+
+/**
+ * @brief The files job's next step, on f_pacer's tick.
+ * @param me The AO.
+ */
+static void appfiles_put_step(Storage * const me)
+{
+    if ( NULL == me->f_who )
+    {
+        return;   /* a stale tick: no job is under way */
+    }
+    if ( (APPFILES_RM == me->f_stage) && me->sdj.busy )
+    {
+        /* A call to the card is out on the worker: the volume is its own
+         * until it returns. */
+        QTimeEvt_armX(&me->f_pacer, STORAGE_WRITE_GAP_TICKS, 0U);
+        return;
+    }
+    if ( APPFILES_JOB_RM == me->f_job )
+    {
+        appfiles_rm_step(me);
+    }
+    else if ( APPFILES_WRITE == me->f_stage )
+    {
+        appfiles_put_write(me);
+    }
+    else if ( APPFILES_DROP == me->f_stage )
+    {
+        appfiles_put_drop(me);
+    }
+    else
+    {
+        appfiles_put_rm(me);
+    }
 }
 
 /**
@@ -4181,6 +5864,7 @@ static void appdata_put_begin(Storage * const me, AppDataPutEvt const * const re
     bool          no_turn = false;
     AppDataPlan   plan    = { APPDATA_MEDIUM_FS, { false, 0U, 0U, 0U }, false,
                               false };
+    AppLoad const data    = appdata_load(req->json_len, req->icon_len);
 
     if ( busy(me) )
     {
@@ -4200,8 +5884,7 @@ static void appdata_put_begin(Storage * const me, AppDataPutEvt const * const re
         why = "the internal partition would not mount";
         rc  = KODE_ERROR;
     }
-    else if ( !appdata_plan(req->project, req->json_len, req->icon_len, &plan,
-                            room, sizeof(room)) )
+    else if ( !appdata_plan(req->project, &data, &plan, room, sizeof(room)) )
     {
         why = room;
         rc  = KODE_NO_RESOURCES;
@@ -4304,9 +5987,10 @@ static kode_status_t appdata_put_start(Storage * const me)
 static bool appdata_put_inside(Storage * const me, kode_status_t *rc,
                                const char **why)
 {
-    char        folder[APPDATA_FOLDER_MAX];
-    AppDataRoom room;
-    bool        goes = false;
+    char          folder[APPDATA_FOLDER_MAX];
+    AppDataRoom   room;
+    bool          goes = false;
+    AppLoad const data = appdata_load(me->g_json_len, me->g_icon_len);
 
     if ( (APPDATA_MEDIUM_SD != me->g_medium) || me->g_spill || !me->g_new )
     {
@@ -4325,8 +6009,7 @@ static bool appdata_put_inside(Storage * const me, kode_status_t *rc,
     me->g_spill = true;
     if ( appdata_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_FS,
                              me->g_project)
-        && appdata_room(APPDATA_MEDIUM_FS, folder, me->g_json_len,
-                        me->g_icon_len, &room) )
+        && appdata_room(APPDATA_MEDIUM_FS, folder, &data, &room) )
     {
         me->g_medium = APPDATA_MEDIUM_FS;
         me->g_fresh  = !room.there;
@@ -5695,6 +7378,87 @@ static void do_path_cat(Storage * const me, QActive *who, const char *path,
 }
 
 /**
+ * @brief Answer a STORAGE_PATH_APPFILES request: make @p project's files
+ *        folder where a new one goes, or name the medium of the one there.
+ *
+ * The medium is appdata_plan()'s for an empty files folder with
+ * KFW_FL_DEST_AUTO: the folder that is there, else a card that took a write
+ * at mount and has room, else the internal partition. Only a blocked task's
+ * waiter has a shape for the answer; a request that names none is refused
+ * as every path op is.
+ *
+ * @param me      The AO.
+ * @param who     The requester, for the refusal of a request with no waiter.
+ * @param op      storage_path_op_t, for that refusal.
+ * @param project The app's project name.
+ */
+static void answer_path_appfiles(const Storage * const me, QActive *who,
+                                 uint8_t op, const char *project)
+{
+    AppLoad const load   = { APP_TREE_FILES, 0U, 0U, KFW_FL_DEST_AUTO };
+    AppDataPlan   plan   = { APPDATA_MEDIUM_FS, { false, 0U, 0U, 0U }, false,
+                             false };
+    AppDataMedium medium = APPDATA_MEDIUM_NONE;
+    kode_status_t rc     = KODE_DENIED;
+    char          folder[APPDATA_FOLDER_MAX];
+    char          why[APPDATA_WHY_MAX];
+
+    if ( NULL == s_waiter )
+    {
+        post_path_rsp(who, op, KODE_DENIED, false, false, 0U);
+        return;
+    }
+    if ( busy(me) )
+    {
+        KLOG_W(TAG, "a transfer is in flight; the files folder of '%s' is not "
+                    "made", project);
+    }
+    else if ( !app_folder_path(folder, sizeof(folder), APPDATA_MEDIUM_FS,
+                               APP_TREE_FILES, project) )
+    {
+        KLOG_W(TAG, "'%s' is not a name a files folder takes", project);
+    }
+    else if ( kdrv_storage_mount(KDRV_MEDIUM_FS) == NULL )
+    {
+        rc = KODE_ERROR;
+        KLOG_W(TAG, "the internal partition would not mount; the files folder "
+                    "of '%s' is not made", project);
+    }
+    else if ( !appdata_plan(project, &load, &plan, why, sizeof(why)) )
+    {
+        rc = KODE_NO_RESOURCES;
+        KLOG_N(TAG, "the files folder of '%s' fits nowhere: %s", project, why);
+    }
+    else if ( !app_folder_path(folder, sizeof(folder), plan.medium,
+                               APP_TREE_FILES, project) )
+    {
+        rc = KODE_ERROR;
+    }
+    else
+    {
+        warn_if_unproven_card("appfiles_make", folder);
+        rc = appdata_put_make_tree(folder);
+        if ( KODE_OK == rc )
+        {
+            rc = appdata_put_mkdir(folder);
+        }
+        if ( KODE_OK == rc )
+        {
+            medium = plan.medium;
+            KLOG_D(TAG, "the files folder of '%s' is on the %s", project,
+                   appdata_medium_name(medium));
+        }
+        else
+        {
+            KLOG_W(TAG, "the files folder of '%s' would not be made on the %s",
+                   project, appdata_medium_name(plan.medium));
+        }
+    }
+    s_waiter->medium = medium;
+    wake_waiter(s_waiter, s_waiter_gen, rc, false, false, 0U);
+}
+
+/**
  * @brief Dispatch one StoragePathEvt by storage_path_op_t.
  *
  * The default case is unreachable today, but every request is answered, so a
@@ -5750,6 +7514,10 @@ static void handle_path_req(Storage * const me, const StoragePathEvt *q)
         }
         case STORAGE_PATH_SPACE: {
             answer_path_space(q->who, q->op, q->path);
+            break;
+        }
+        case STORAGE_PATH_APPFILES: {
+            answer_path_appfiles(me, q->who, q->op, q->path);
             break;
         }
         default: {
@@ -8322,6 +10090,12 @@ void Storage_ctor(void)
     me->x_who      = NULL;
     me->x_again    = false;
     me->x          = NULL;     /* as g_buf: the heap's now */
+    me->f_who      = NULL;
+    me->f_job      = APPFILES_JOB_PUT;
+    (void)memset(&me->f_files, 0, sizeof(me->f_files));   /* as g_buf */
+    (void)memset(&me->fr, 0, sizeof(me->fr));
+    me->f_stage    = APPFILES_WRITE;
+    me->f_held     = false;
     me->worker_up  = false;
     me->width_owed = false;
     me->remount_owed = false;
@@ -8344,6 +10118,7 @@ void Storage_ctor(void)
     QTimeEvt_ctorX(&me->s_pacer, &me->super, STORAGE_SWEEP_NEXT_SIG, 0U);
     QTimeEvt_ctorX(&me->r_idle,  &me->super, STORAGE_RECV_IDLE_SIG, 0U);
     QTimeEvt_ctorX(&me->x_pacer, &me->super, STORAGE_APP_WIPE_NEXT_SIG, 0U);
+    QTimeEvt_ctorX(&me->f_pacer, &me->super, APPFILES_PUT_NEXT_SIG, 0U);
 #if CONFIG_KODE_LOWPOWER
     me->lp_who = KODE_LOWPOWER_WHO_NONE;
     me->lp_round    = 0U;
@@ -9118,22 +10893,7 @@ static QState Storage_serve(Storage * const me, QEvt const * const e)
             break;
         }
         case APPDATA_RM_REQ_SIG: {
-            AppDataReqEvt const * const req = Q_EVT_CAST(AppDataReqEvt);
-            kode_status_t const rc = appdata_rm(me, req->project);
-            AppDataRmRspEvt *rsp = Q_NEW_X(AppDataRmRspEvt, 0U,
-                                           APPDATA_RM_RSP_SIG);
-            if ( NULL == rsp )
-            {
-                KLOG_E(TAG, "out of events; the delete of '%s' goes "
-                            "unanswered", req->project);
-            }
-            else
-            {
-                (void)snprintf(rsp->project, sizeof(rsp->project), "%s",
-                               req->project);
-                rsp->status = (uint8_t)rc;
-                QACTIVE_POST(req->who, &rsp->super, &me->super);
-            }
+            appdata_rm_begin(me, Q_EVT_CAST(AppDataReqEvt));
             status = Q_HANDLED();
             break;
         }
@@ -9154,6 +10914,21 @@ static QState Storage_serve(Storage * const me, QEvt const * const e)
         }
         case APPDATA_PUT_NEXT_SIG: {
             appdata_put_icon(me);
+            status = Q_HANDLED();
+            break;
+        }
+        case APPFILES_PLAN_REQ_SIG: {
+            appfiles_plan_begin(me, Q_EVT_CAST(AppFilesPlanEvt));
+            status = Q_HANDLED();
+            break;
+        }
+        case APPFILES_PUT_REQ_SIG: {
+            appfiles_put_begin(me, Q_EVT_CAST(AppFilesPutEvt));
+            status = Q_HANDLED();
+            break;
+        }
+        case APPFILES_PUT_NEXT_SIG: {
+            appfiles_put_step(me);
             status = Q_HANDLED();
             break;
         }
@@ -9381,6 +11156,8 @@ static bool needs_card(const Storage * const me, QEvt const * const e)
         case STORAGE_DESC_REQ_SIG:
         case APPDATA_REQ_SIG:
         case APPDATA_PUT_REQ_SIG:
+        case APPFILES_PLAN_REQ_SIG:
+        case APPFILES_PUT_REQ_SIG:
         case APPDATA_RM_REQ_SIG:
         case STORAGE_APP_WIPE_REQ_SIG:
         case STORAGE_FIELD_REQ_SIG:
@@ -9562,6 +11339,10 @@ static bool card_refuse(Storage * const me, QEvt const * const e)
                    req->project);
             if ( NULL != rsp )
             {
+                /* Named, as every answer is: the asker takes only the one
+                 * for the delete it has in flight. */
+                (void)snprintf(rsp->project, sizeof(rsp->project), "%s",
+                               req->project);
                 rsp->status = (uint8_t)KODE_DENIED;
                 QACTIVE_POST(req->who, &rsp->super, &me->super);
             }
@@ -9579,6 +11360,28 @@ static bool card_refuse(Storage * const me, QEvt const * const e)
                 khal_free(req->buf);
             }
             appdata_put_answer(req->who, req->project, KODE_DENIED, true);
+            break;
+        }
+        case APPFILES_PLAN_REQ_SIG: {
+            AppFilesPlanEvt const * const req = Q_EVT_CAST(AppFilesPlanEvt);
+
+            KLOG_W(TAG, "the card is busy; where the files of '%s' go is not "
+                        "weighed", req->project);
+            appfiles_plan_answer(req->who, req->project, KODE_DENIED,
+                                 APPDATA_MEDIUM_NONE, true, req->tag);
+            break;
+        }
+        case APPFILES_PUT_REQ_SIG: {
+            AppFilesPutEvt const * const req = Q_EVT_CAST(AppFilesPutEvt);
+            kfw_files_t files = req->files;
+
+            /* The buffer is this AO's from the post; busy, so it is asked
+             * again. */
+            KLOG_W(TAG, "the card is busy; the files of '%s' are not written",
+                   req->project);
+            kfw_files_release(&files);
+            appfiles_put_answer(req->who, req->project, KODE_DENIED, 0U, "",
+                                true, false, req->tag);
             break;
         }
         case STORAGE_APP_WIPE_REQ_SIG: {
@@ -9771,6 +11574,8 @@ static bool turn_wanted(QEvt const * const e)
     {
         case STORAGE_RECV_REQ_SIG:
         case APPDATA_PUT_REQ_SIG:
+        case APPFILES_PLAN_REQ_SIG:
+        case APPFILES_PUT_REQ_SIG:
         case APPDATA_RM_REQ_SIG:
         case STORAGE_APP_WIPE_REQ_SIG:
         case STORAGE_TEXT_REQ_SIG: {
@@ -9782,7 +11587,7 @@ static bool turn_wanted(QEvt const * const e)
                 (storage_path_op_t)Q_EVT_CAST(StoragePathEvt)->op;
 
             wanted = (STORAGE_PATH_UNLINK == op) || (STORAGE_PATH_RMDIR == op)
-                  || (STORAGE_PATH_DELETE == op);
+                  || (STORAGE_PATH_DELETE == op) || (STORAGE_PATH_APPFILES == op);
             break;
         }
         case STORAGE_PAIR_REQ_SIG: {

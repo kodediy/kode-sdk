@@ -9,6 +9,7 @@ written here.
 import copy
 import hashlib
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -323,6 +324,41 @@ class CoreArchive(unittest.TestCase):
         release_zip(self.source, [("libraries/Kode/src/KodeArduino.h", b"theirs\n")])
         said = refusal(lambda: make_package.core_archive(self.source, VERSION, self.out))
         self.assertIn("libraries/Kode/", said)
+        self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_the_core_zip_holds_the_packer_in_tools(self):
+        release_zip(self.source)
+        exe = self.dir / "mkkfw.exe"
+        exe.write_bytes(b"MZ the windows packer\n")
+        path = make_package.core_archive(self.source, VERSION, self.out, exe)
+        top = f"kode-esp32-{VERSION}/"
+        with zipfile.ZipFile(path) as made:
+            for name in ("mkkfw.py", "kappdata.py"):
+                self.assertEqual(made.read(f"{top}tools/{name}"), (make_package.PACKER_DIR / name).read_bytes())
+            self.assertEqual(made.read(f"{top}tools/mkkfw.exe"), exe.read_bytes())
+
+    def test_without_the_windows_packer_the_core_zip_holds_the_script_alone(self):
+        release_zip(self.source)
+        path = make_package.core_archive(self.source, VERSION, self.out)
+        top = f"kode-esp32-{VERSION}/"
+        with zipfile.ZipFile(path) as made:
+            names = made.namelist()
+        self.assertIn(f"{top}tools/mkkfw.py", names)
+        self.assertNotIn(f"{top}tools/mkkfw.exe", names)
+
+    def test_an_espressif_packer_is_refused(self):
+        release_zip(self.source, [("tools/mkkfw.py", b"theirs\n")])
+        said = refusal(lambda: make_package.core_archive(self.source, VERSION, self.out))
+        self.assertIn("tools/mkkfw.py", said)
+        self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_a_package_needs_the_windows_packer_or_the_word_that_it_goes_without(self):
+        run = subprocess.run([sys.executable, str(TOOLS / "make_package.py"), "--libs", str(self.dir),
+                              "--out", str(self.out), "--base-url", BASE_URL],
+                             capture_output=True, text=True)
+        self.assertNotEqual(0, run.returncode)
+        self.assertIn("--windows-packer", run.stderr)
+        self.assertIn("--no-windows-packer", run.stderr)
         self.assertEqual(list(self.out.iterdir()), [])
 
     def test_two_top_level_folders_are_refused(self):

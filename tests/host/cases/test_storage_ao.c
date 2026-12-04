@@ -3,6 +3,7 @@
  * @file test_storage_ao.c
  * @brief AO_Storage: the one file at a time, and who is allowed to close it.
  */
+#include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
@@ -2167,6 +2168,84 @@ TEST_CASE("appdata_rm answers with the project it was asked about",
     TEST_ASSERT_NOT_NULL(ev);
     TEST_ASSERT_EQUAL_INT(APPDATA_RM_RSP_SIG, (int)ev->sig);
     TEST_ASSERT_EQUAL_STRING("scope", ((const AppDataRmRspEvt *)ev)->project);
+}
+
+/* An app's files lie in a tree of their own beside the data folders, one
+ * folder a project, on each medium's root. */
+TEST_CASE("the files folder of a project is under .kode/appsfiles on each medium",
+          "[storage_ao][appdata]")
+{
+    char out[APPDATA_FOLDER_MAX];
+
+    TEST_ASSERT_TRUE(app_folder_path(out, sizeof(out), APPDATA_MEDIUM_FS,
+                                     APP_TREE_FILES, "scope"));
+    TEST_ASSERT_EQUAL_STRING("/storage" APPFILES_TREE "/scope", out);
+    TEST_ASSERT_TRUE(app_folder_path(out, sizeof(out), APPDATA_MEDIUM_SD,
+                                     APP_TREE_FILES, "scope"));
+    TEST_ASSERT_EQUAL_STRING("/sdcard/.kode/appsfiles/scope", out);
+    TEST_ASSERT_TRUE(app_folder_path(out, sizeof(out), APPDATA_MEDIUM_FS,
+                                     APP_TREE_DATA, "scope"));
+    TEST_ASSERT_EQUAL_STRING("/storage/.kode/appsdata/scope", out);
+    TEST_ASSERT_FALSE(app_folder_path(out, sizeof(out), APPDATA_MEDIUM_FS,
+                                      APP_TREE_FILES, "bad/name"));
+}
+
+/* The files tree is one letter longer than the data tree, and the buffer
+ * every caller sizes by holds its longest folder to the last byte. */
+TEST_CASE("the longest project name fits the folder buffer",
+          "[storage_ao][appdata]")
+{
+    static const char longest[] = "abcdefghijklmnopqrstuvwxyz01234";   /* 31 */
+    char out[APPDATA_FOLDER_MAX];
+
+    TEST_ASSERT_TRUE(app_folder_path(out, sizeof(out), APPDATA_MEDIUM_FS,
+                                     APP_TREE_FILES, longest));
+    TEST_ASSERT_EQUAL_size_t(APPDATA_FOLDER_MAX - 1U, strlen(out));
+    TEST_ASSERT_FALSE(app_folder_path(out, sizeof(out) - 1U, APPDATA_MEDIUM_FS,
+                                      APP_TREE_FILES, longest));
+    TEST_ASSERT_TRUE(appdata_folder_path(out, sizeof(out), APPDATA_MEDIUM_FS,
+                                         longest));
+}
+
+/* A pass of the delete holds eight entries; a folder holds what its app put
+ * there, so the passes repeat until one is not cut. */
+TEST_CASE("a folder of 64 files and one subfolder of 10 is removed whole and answers KODE_OK",
+          "[storage_ao][appdata]")
+{
+    char name[64];
+
+    storage_fresh();
+    for ( unsigned i = 0U; 64U > i; ++i )
+    {
+        (void)snprintf(name, sizeof(name), ".kode/appsdata/scope/f%02u.bin", i);
+        fake_media_put_fs_path(name, "x", 1U);
+    }
+    for ( unsigned i = 0U; 10U > i; ++i )
+    {
+        (void)snprintf(name, sizeof(name), ".kode/appsdata/scope/sub/g%02u.bin", i);
+        fake_media_put_fs_path(name, "y", 1U);
+    }
+
+    ask_appdata_rm("scope");
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_rm_status());
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(),
+                                             ".kode/appsdata/scope"));
+}
+
+/* Any number of entries, still one subfolder deep: a second level is not the
+ * format's, and the delete says the folder stayed. */
+TEST_CASE("a folder two subfolders deep is still refused as before",
+          "[storage_ao][appdata]")
+{
+    storage_fresh();
+    fake_media_put_fs_path(".kode/appsdata/scope/a/b/deep.bin", "x", 1U);
+
+    ask_appdata_rm("scope");
+
+    TEST_ASSERT_EQUAL_INT(KODE_IO_ERROR, take_rm_status());
+    TEST_ASSERT_TRUE(fake_media_file_exists(fake_media_fs_dir(),
+                                            ".kode/appsdata/scope/a/b/deep.bin"));
 }
 
 /* ---- Taking every file of one app ------------------------------------------- */
@@ -4697,6 +4776,1408 @@ TEST_CASE("appdata_rm removes a folder that is only on the card",
         "the card's folder was left behind");
 }
 
+/* ---- Where an app's files would go ------------------------------------------
+ * A package's files block asks where its folder would be before a byte is
+ * written. A folder that is there keeps its medium; a new one goes to a card
+ * that took a write and has room, else inside with the floor left free. The
+ * charge on the fake volumes' 4096-byte cluster for 10000 bytes in 3 files:
+ * the files 20480 (10000 + 3 x 4095, down to a whole cluster), 3 clusters for
+ * subfolders, and the folder's directory past its first cluster: 65 entries of
+ * 4 slots and 2 dot slots, 8384 bytes, 3 clusters less 1. A new folder adds
+ * its first cluster and one for its entry in the folder above, and one more
+ * for each of /.kode and /.kode/appsfiles that is missing. */
+#define FL_LEN     10000U                    /**< The files' bytes together.  */
+#define FL_COUNT   3U                        /**< How many files.             */
+#define FL_TAG     ((uint16_t)0xA51CU)       /**< The asker's tag, any value: every answer echoes it. */
+#define FL_GROW    (2U * CL)                 /**< The directory past its first cluster. */
+#define FL_OLD     (5U * CL + FL_COUNT * CL + FL_GROW) /**< 40960: a folder that is there. */
+#define FL_NEW     (FL_OLD + 2U * CL)        /**< 49152: a new folder in a tree that is there. */
+#define FL_BARE    (FL_NEW + 2U * CL)        /**< 57344: a new folder on a medium with no /.kode. */
+
+/** @brief Make the internal partition's files tree, with no folder in it. */
+static void fs_files_tree(void)
+{
+    fake_media_put_fs_dir(".kode");
+    fake_media_put_fs_dir(".kode/appsfiles");
+}
+
+/** @brief Ask where @p project's files would go, through the door, and settle. */
+static void ask_files_plan(const char *project, kfw_fl_dest_t dest)
+{
+    TEST_ASSERT_EQUAL_INT(KODE_OK, appfiles_plan_request(project, FL_LEN,
+                                                         (uint8_t)FL_COUNT,
+                                                         dest, ao_spy(), FL_TAG));
+    settle_card();
+}
+
+/** @brief Take the plan's answer; every request is answered. */
+static const AppFilesPlanRspEvt *take_files_plan(void)
+{
+    const QEvt *ev = ao_spy_take();
+
+    while ( (NULL != ev) && ((enum_t)ev->sig != APPFILES_PLAN_RSP_SIG) )
+    {
+        ev = ao_spy_take();
+    }
+    TEST_ASSERT_NOT_NULL_MESSAGE(ev, "the plan went unanswered");
+    TEST_ASSERT_EQUAL_HEX16_MESSAGE(FL_TAG, ((const AppFilesPlanRspEvt *)ev)->tag,
+                                    "the answer does not carry its question's tag");
+    return (const AppFilesPlanRspEvt *)ev;
+}
+
+/** @brief A plan writes nothing: no files tree on either medium. */
+static void assert_no_files_tree(void)
+{
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(),
+                                             ".kode/appsfiles"));
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_sd_dir(),
+                                             ".kode/appsfiles"));
+}
+
+TEST_CASE("auto picks the card when it takes writes", "[storage_ao][appfiles]")
+{
+    storage_fresh();
+    TEST_ASSERT_TRUE(kdrv_sd_took_write());
+
+    ask_files_plan("demo", KFW_FL_DEST_AUTO);
+
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_STRING("demo", r->project);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_SD, r->medium);
+    TEST_ASSERT_FALSE(r->busy);
+    assert_no_files_tree();
+}
+
+TEST_CASE("auto picks the internal memory with no card", "[storage_ao][appfiles]")
+{
+    storage_fresh();
+    fake_media_set_sd_present(false);
+
+    ask_files_plan("demo", KFW_FL_DEST_AUTO);
+
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_FS, r->medium);
+    assert_no_files_tree();
+}
+
+TEST_CASE("auto picks the internal memory when the card refuses writes",
+          "[storage_ao][appfiles]")
+{
+    storage_fresh();
+    card_takes_no_write();
+
+    ask_files_plan("demo", KFW_FL_DEST_AUTO);
+
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_FS, r->medium);
+    assert_no_files_tree();
+}
+
+TEST_CASE("auto fails when neither has room", "[storage_ao][appfiles]")
+{
+    storage_fresh();
+    card_full();
+    fake_media_set_fs_free(0U);
+
+    ask_files_plan("demo", KFW_FL_DEST_AUTO);
+
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT(KODE_NO_RESOURCES, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_NONE, r->medium);
+    TEST_ASSERT_FALSE(r->busy);
+}
+
+TEST_CASE("internal keeps 128 KiB free", "[storage_ao][appfiles][room]")
+{
+    storage_fresh();
+    fake_media_set_sd_present(false);
+    fs_files_tree();
+    fake_media_set_fs_free(FLOOR_B + (uint64_t)FL_NEW - 1U);
+
+    ask_files_plan("demo", KFW_FL_DEST_FS);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(KODE_NO_RESOURCES, take_files_plan()->rc,
+        "a new folder was let under the floor");
+
+    fake_media_set_fs_free(FLOOR_B + (uint64_t)FL_NEW);
+    ask_files_plan("demo", KFW_FL_DEST_FS);
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_FS, r->medium);
+}
+
+TEST_CASE("card alone fails with no card", "[storage_ao][appfiles]")
+{
+    storage_fresh();
+    fake_media_set_sd_present(false);
+
+    ask_files_plan("demo", KFW_FL_DEST_SD);
+
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT(KODE_NO_RESOURCES, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_NONE, r->medium);
+    assert_no_files_tree();
+}
+
+TEST_CASE("a folder on the internal memory stays there when the card is asked for",
+          "[storage_ao][appfiles]")
+{
+    storage_fresh();
+    TEST_ASSERT_TRUE(kdrv_sd_took_write());
+    fake_media_put_fs_path(".kode/appsfiles/demo/a.txt", "a", 1U);
+
+    ask_files_plan("demo", KFW_FL_DEST_SD);
+
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_FS, r->medium);
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_sd_dir(),
+                                             ".kode/appsfiles"));
+}
+
+TEST_CASE("an existing folder with no room for the files fails",
+          "[storage_ao][appfiles][room]")
+{
+    storage_fresh();
+    TEST_ASSERT_TRUE(kdrv_sd_took_write());
+    fake_media_put_fs_path(".kode/appsfiles/demo/a.txt", "a", 1U);
+    fake_media_set_fs_free((uint64_t)FL_OLD - 1U);
+
+    ask_files_plan("demo", KFW_FL_DEST_AUTO);
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT_MESSAGE(KODE_NO_RESOURCES, r->rc,
+        "a folder that is there moved to the card");
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_NONE, r->medium);
+
+    /* No floor for a folder that is there: the charge alone. */
+    fake_media_set_fs_free((uint64_t)FL_OLD);
+    ask_files_plan("demo", KFW_FL_DEST_AUTO);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_files_plan()->rc);
+}
+
+TEST_CASE("a medium with no /.kode is charged the folders a new one makes",
+          "[storage_ao][appfiles][room]")
+{
+    storage_fresh();
+    fake_media_set_sd_present(false);
+    fake_media_set_fs_free(FLOOR_B + (uint64_t)FL_BARE - 1U);
+
+    ask_files_plan("demo", KFW_FL_DEST_FS);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(KODE_NO_RESOURCES, take_files_plan()->rc,
+        "the missing /.kode and /.kode/appsfiles were not charged");
+
+    fake_media_set_fs_free(FLOOR_B + (uint64_t)FL_BARE);
+    ask_files_plan("demo", KFW_FL_DEST_FS);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_files_plan()->rc);
+    TEST_ASSERT_FALSE_MESSAGE(fake_media_file_exists(fake_media_fs_dir(), ".kode"),
+        "a plan made the folders it charged");
+
+    /* With /.kode there, appsfiles alone is missing: one cluster less. */
+    fake_media_put_fs_dir(".kode");
+    fake_media_set_fs_free(FLOOR_B + (uint64_t)FL_BARE - CL - 1U);
+    ask_files_plan("demo", KFW_FL_DEST_FS);
+    TEST_ASSERT_EQUAL_INT(KODE_NO_RESOURCES, take_files_plan()->rc);
+    fake_media_set_fs_free(FLOOR_B + (uint64_t)FL_BARE - CL);
+    ask_files_plan("demo", KFW_FL_DEST_FS);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_files_plan()->rc);
+}
+
+TEST_CASE("card alone fails on a card that refuses writes", "[storage_ao][appfiles]")
+{
+    storage_fresh();
+    card_takes_no_write();
+
+    ask_files_plan("demo", KFW_FL_DEST_SD);
+
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT(KODE_NO_RESOURCES, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_NONE, r->medium);
+    assert_no_files_tree();
+}
+
+TEST_CASE("the files plan's door refuses a name too long, or nothing to answer",
+          "[storage_ao][appfiles]")
+{
+    char long_name[KDRV_SLOT_PROJECT_MAX + 1U];
+
+    storage_fresh();
+    (void)memset(long_name, 'a', KDRV_SLOT_PROJECT_MAX);
+    long_name[KDRV_SLOT_PROJECT_MAX] = '\0';
+
+    TEST_ASSERT_EQUAL_INT(KODE_DENIED, appfiles_plan_request(long_name, FL_LEN,
+        (uint8_t)FL_COUNT, KFW_FL_DEST_AUTO, ao_spy(), FL_TAG));
+    TEST_ASSERT_EQUAL_INT(KODE_DENIED, appfiles_plan_request(NULL, FL_LEN,
+        (uint8_t)FL_COUNT, KFW_FL_DEST_AUTO, ao_spy(), FL_TAG));
+    TEST_ASSERT_EQUAL_INT(KODE_DENIED, appfiles_plan_request("demo", FL_LEN,
+        (uint8_t)FL_COUNT, KFW_FL_DEST_AUTO, NULL, FL_TAG));
+    settle_card();
+    TEST_ASSERT_NULL_MESSAGE(ao_spy_take(), "a refused ask was answered");
+
+    /* The longest name that fits is asked. */
+    long_name[KDRV_SLOT_PROJECT_MAX - 1U] = '\0';
+    ask_files_plan(long_name, KFW_FL_DEST_AUTO);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_files_plan()->rc);
+}
+
+TEST_CASE("a bad project name is denied", "[storage_ao][appfiles]")
+{
+    storage_fresh();
+
+    ask_files_plan("bad/name", KFW_FL_DEST_AUTO);
+
+    const AppFilesPlanRspEvt *r = take_files_plan();
+    TEST_ASSERT_EQUAL_INT(KODE_DENIED, r->rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_NONE, r->medium);
+    TEST_ASSERT_FALSE(r->busy);
+}
+
+/* ---- Writing one app's files folder -----------------------------------------
+ * The install hands AO_Storage the files block a package carried, on the medium
+ * the plan chose. One file at a time under its temporary name, one chunk a
+ * step, its CRC checked, then put in the old file's place; a file the app
+ * wrote stays. A failure removes the temporary, and a folder the put made one
+ * pass a step. The block is AO_Storage's from the post and given back on every
+ * path: the cases count it (fake_psram_alloc_count() against the frees). */
+
+#define FP_ONE_PASS  8U   /**< Entries one pass of the removal takes at most. */
+#define FP_CHUNK     (32U * 1024U)   /**< What one step writes at most.        */
+#define FP_MANY      40U  /**< Files in the folder a failed put takes away.   */
+
+/** @brief One file of a block a case builds. */
+typedef struct {
+    const char    *name;     /**< Its name in the folder.                     */
+    const uint8_t *data;     /**< Its bytes.                                  */
+    uint32_t       len;      /**< How many.                                   */
+    bool           bad_crc;  /**< The table says a CRC the bytes do not have. */
+} FpFile;
+
+/** @brief A block of @p n files in PSRAM, laid out as the decoder keeps one. */
+static kfw_files_t fp_block(const FpFile *f, uint8_t n)
+{
+    kfw_files_t fl;
+    uint32_t    total = (uint32_t)n * KFW_FL_ENTRY_LEN;
+    uint32_t    at;
+
+    for ( uint8_t i = 0U; n > i; ++i )
+    {
+        total += f[i].len;
+    }
+    /* cppcheck-suppress misra-c2012-11.5 ; a byte buffer from a void * allocator */
+    fl.buf = (uint8_t *)khal_alloc_psram(64U, (size_t)total + 1U);
+    TEST_ASSERT_NOT_NULL(fl.buf);
+    at = (uint32_t)n * KFW_FL_ENTRY_LEN;
+    for ( uint8_t i = 0U; n > i; ++i )
+    {
+        kfw_fl_entry_t e;
+
+        (void)memset(&e, 0, sizeof(e));
+        (void)snprintf(e.name, sizeof(e.name), "%s", f[i].name);
+        e.len = f[i].len;
+        e.crc = kfw_crc32(f[i].data, f[i].len);
+        if ( f[i].bad_crc )
+        {
+            e.crc ^= 1U;
+        }
+        (void)memcpy(&fl.buf[(uint32_t)i * KFW_FL_ENTRY_LEN], &e, sizeof(e));
+        (void)memcpy(&fl.buf[at], f[i].data, f[i].len);
+        at += f[i].len;
+    }
+    fl.len   = total;
+    fl.count = n;
+    fl.dest  = KFW_FL_DEST_AUTO;
+    return fl;
+}
+
+/** @brief Post APPFILES_PUT_REQ_SIG as the AO's own loop takes it, and run
+ *         its first step only: the folder is made, no file is written. */
+static void post_files_put(const char *project, const FpFile *f, uint8_t n,
+                           AppDataMedium medium)
+{
+    AppFilesPutEvt *e = Q_NEW_X(AppFilesPutEvt, 0U, APPFILES_PUT_REQ_SIG);
+
+    TEST_ASSERT_NOT_NULL(e);
+    (void)snprintf(e->project, sizeof(e->project), "%s", project);
+    e->files  = fp_block(f, n);
+    e->medium = medium;
+    e->who    = ao_spy();
+    e->tag    = FL_TAG;
+    QACTIVE_POST_LIFO(AO_Storage, &e->super);
+    (void)qf_support_pump(AO_Storage, 1U);
+}
+
+/** @brief Take the put's answer; every request is answered. */
+static const AppFilesPutRspEvt *take_files_put(void)
+{
+    const QEvt *ev = ao_spy_take();
+
+    while ( (NULL != ev) && ((enum_t)ev->sig != APPFILES_PUT_RSP_SIG) )
+    {
+        ev = ao_spy_take();
+    }
+    TEST_ASSERT_NOT_NULL_MESSAGE(ev, "the files put went unanswered");
+    TEST_ASSERT_EQUAL_HEX16_MESSAGE(FL_TAG, ((const AppFilesPutRspEvt *)ev)->tag,
+                                    "the answer does not carry its put's tag");
+    return (const AppFilesPutRspEvt *)ev;
+}
+
+/** @brief The bytes of @p rel inside demo's files folder are @p want. */
+static void assert_fp_file(const char *rel, const void *want, uint32_t len)
+{
+    char path[256];
+    char got[256];
+
+    TEST_ASSERT_TRUE(sizeof(got) >= len);
+    (void)snprintf(path, sizeof(path), ".kode/appsfiles/demo/%s", rel);
+    TEST_ASSERT_EQUAL_INT_MESSAGE((int)len, (int)fs_read(path, got, sizeof(got)),
+                                  path);
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(want, got, len, path);
+}
+
+/** @brief Whether @p rel is inside demo's files folder. */
+static bool fp_there(const char *rel)
+{
+    char path[256];
+
+    if ( '\0' == rel[0] )
+    {
+        (void)snprintf(path, sizeof(path), ".kode/appsfiles/demo");
+    }
+    else
+    {
+        (void)snprintf(path, sizeof(path), ".kode/appsfiles/demo/%s", rel);
+    }
+    return fake_media_file_exists(fake_media_fs_dir(), path);
+}
+
+/** @brief Entries in @p path, and in each directory in it when @p deep; -1
+ *         when it is not there. */
+static int fp_count(const char *path, bool deep)
+{
+    char           sub[512];
+    DIR           *d;
+    struct dirent *de;
+    int            n = 0;
+
+    d = opendir(path);
+    if ( NULL == d )
+    {
+        return -1;
+    }
+    while ( NULL != (de = readdir(d)) )
+    {
+        if ( (0 == strcmp(de->d_name, ".")) || (0 == strcmp(de->d_name, "..")) )
+        {
+            continue;
+        }
+        ++n;
+        (void)snprintf(sub, sizeof(sub), "%s/%s", path, de->d_name);
+        if ( deep )
+        {
+            int const in = fp_count(sub, false);
+
+            if ( 0 < in )
+            {
+                n += in;
+            }
+        }
+    }
+    (void)closedir(d);
+    return n;
+}
+
+/** @brief Entries in demo's files folder, its subfolders' included; -1 with
+ *         no folder. */
+static int fp_entries(void)
+{
+    char path[512];
+
+    (void)snprintf(path, sizeof(path), "%s/.kode/appsfiles/demo",
+                   fake_media_fs_dir());
+    return fp_count(path, true);
+}
+
+/** @brief Block the temporary of @p rel in demo's folder with a directory, so
+ *         that file fails when the put reaches it. */
+static void fp_block_tmp(const char *rel)
+{
+    char dir[512];
+
+    (void)snprintf(dir, sizeof(dir), "%s/.kode/appsfiles/demo/%s.tmp",
+                   fake_media_fs_dir(), rel);
+    TEST_ASSERT_EQUAL_INT(0, mkdir(dir, 0755));
+}
+
+static const uint8_t FP_A[] = "alpha";
+static const uint8_t FP_B[] = "bravo bravo";
+static const uint8_t FP_C[] = "charlie";
+static const uint8_t FP_OLD[] = "old";
+
+TEST_CASE("two files and one in a subfolder land with their bytes",
+          "[storage_ao][appfiles][put]")
+{
+    FpFile const f[] = {
+        { "a.txt",     FP_A, sizeof(FP_A), false },
+        { "b.txt",     FP_B, sizeof(FP_B), false },
+        { "sub/c.txt", FP_C, sizeof(FP_C), false },
+    };
+    kfw_files_t fl;
+
+    storage_fresh();
+    fake_media_set_sd_present(false);
+    fake_psram_reset();
+    fl = fp_block(f, 3U);
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK, appfiles_put_request("demo", &fl,
+                                                        APPDATA_MEDIUM_FS,
+                                                        ao_spy(), FL_TAG));
+    TEST_ASSERT_NULL_MESSAGE(fl.buf, "the block is still the caller's");
+    settle_card();
+    drain_write();
+
+    const AppFilesPutRspEvt *r = take_files_put();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_STRING("demo", r->project);
+    TEST_ASSERT_EQUAL_UINT8(3U, r->written);
+    TEST_ASSERT_EQUAL_STRING("", r->failed);
+    TEST_ASSERT_FALSE(r->busy);
+    TEST_ASSERT_FALSE(r->damaged);
+    assert_put_bufs_freed();
+    assert_fp_file("a.txt", FP_A, sizeof(FP_A));
+    assert_fp_file("b.txt", FP_B, sizeof(FP_B));
+    assert_fp_file("sub/c.txt", FP_C, sizeof(FP_C));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(4, fp_entries(), "a temporary was left");
+}
+
+TEST_CASE("a file of no bytes is written as an empty file",
+          "[storage_ao][appfiles][put]")
+{
+    FpFile const f[] = {
+        { "a.txt",     FP_A, sizeof(FP_A), false },
+        { "empty.txt", FP_A, 0U,           false },
+        { "sub/none",  FP_A, 0U,           false },
+    };
+    char got[8];
+
+    storage_fresh();
+    fake_psram_reset();
+    fake_media_put_fs_path(".kode/appsfiles/demo/empty.txt", FP_OLD, sizeof(FP_OLD));
+
+    post_files_put("demo", f, 3U, APPDATA_MEDIUM_FS);
+    drain_write();
+
+    const AppFilesPutRspEvt *r = take_files_put();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_UINT8(3U, r->written);
+    assert_put_bufs_freed();
+    assert_fp_file("a.txt", FP_A, sizeof(FP_A));
+    TEST_ASSERT_TRUE_MESSAGE(fp_there("empty.txt"), "the empty file is not there");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, (int)fs_read(".kode/appsfiles/demo/empty.txt",
+                                                  got, sizeof(got)),
+                                  "the old bytes stayed");
+    TEST_ASSERT_TRUE_MESSAGE(fp_there("sub/none"), "the empty file in a subfolder is not there");
+    TEST_ASSERT_EQUAL_INT(0, (int)fs_read(".kode/appsfiles/demo/sub/none", got, sizeof(got)));
+    TEST_ASSERT_FALSE_MESSAGE(fp_there("empty.txt.tmp"), "the temporary stayed");
+}
+
+TEST_CASE("a file already there under the same name is replaced",
+          "[storage_ao][appfiles][put]")
+{
+    FpFile const f[] = { { "a.txt", FP_A, sizeof(FP_A), false } };
+
+    storage_fresh();
+    fake_psram_reset();
+    fake_media_put_fs_path(".kode/appsfiles/demo/a.txt", FP_OLD, sizeof(FP_OLD));
+
+    post_files_put("demo", f, 1U, APPDATA_MEDIUM_FS);
+    drain_write();
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_files_put()->rc);
+    assert_put_bufs_freed();
+    assert_fp_file("a.txt", FP_A, sizeof(FP_A));
+    TEST_ASSERT_FALSE(fp_there("a.txt.tmp"));
+}
+
+TEST_CASE("a file the app wrote is still there after the put",
+          "[storage_ao][appfiles][put]")
+{
+    FpFile const f[] = { { "a.txt", FP_A, sizeof(FP_A), false } };
+
+    storage_fresh();
+    fake_psram_reset();
+    fake_media_put_fs_path(".kode/appsfiles/demo/mine.txt", FP_OLD,
+                           sizeof(FP_OLD));
+    fake_media_put_fs_path(".kode/appsfiles/demo/keep/mine.txt", FP_OLD,
+                           sizeof(FP_OLD));
+
+    post_files_put("demo", f, 1U, APPDATA_MEDIUM_FS);
+    drain_write();
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_files_put()->rc);
+    assert_fp_file("mine.txt", FP_OLD, sizeof(FP_OLD));
+    assert_fp_file("keep/mine.txt", FP_OLD, sizeof(FP_OLD));
+    assert_fp_file("a.txt", FP_A, sizeof(FP_A));
+}
+
+TEST_CASE("a file whose bytes do not match its CRC fails the put, names it, "
+          "and leaves the old file", "[storage_ao][appfiles][put]")
+{
+    FpFile const f[] = {
+        { "a.txt", FP_A, sizeof(FP_A), false },
+        { "b.txt", FP_B, sizeof(FP_B), true  },
+    };
+
+    storage_fresh();
+    fake_psram_reset();
+    fake_media_put_fs_path(".kode/appsfiles/demo/b.txt", FP_OLD, sizeof(FP_OLD));
+
+    post_files_put("demo", f, 2U, APPDATA_MEDIUM_FS);
+    drain_write();
+
+    const AppFilesPutRspEvt *r = take_files_put();
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_STRING("b.txt", r->failed);
+    TEST_ASSERT_EQUAL_UINT8(1U, r->written);
+    TEST_ASSERT_FALSE(r->busy);
+    TEST_ASSERT_TRUE_MESSAGE(r->damaged, "a CRC that does not match is not "
+                             "said to be the block's");
+    assert_put_bufs_freed();
+    assert_fp_file("b.txt", FP_OLD, sizeof(FP_OLD));
+    TEST_ASSERT_FALSE_MESSAGE(fp_there("b.txt.tmp"), "the temporary stayed");
+    assert_fp_file("a.txt", FP_A, sizeof(FP_A));
+}
+
+TEST_CASE("a write that fails half way removes the temporaries and a folder "
+          "the put made", "[storage_ao][appfiles][put]")
+{
+    FpFile const f[] = {
+        { "a.txt",     FP_A, sizeof(FP_A), false },
+        { "b.txt",     FP_B, sizeof(FP_B), false },
+        { "sub/c.txt", FP_C, sizeof(FP_C), false },
+    };
+
+    storage_fresh();
+    fake_psram_reset();
+    fs_files_tree();
+
+    post_files_put("demo", f, 3U, APPDATA_MEDIUM_FS);
+    TEST_ASSERT_TRUE_MESSAGE(fp_there(""), "the put made no folder");
+    fp_block_tmp("b.txt");
+    drain_write();
+
+    const AppFilesPutRspEvt *r = take_files_put();
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_STRING("b.txt", r->failed);
+    TEST_ASSERT_EQUAL_UINT8(1U, r->written);
+    TEST_ASSERT_FALSE_MESSAGE(r->damaged, "a write the medium refused was "
+                              "said to be the block's");
+    assert_put_bufs_freed();
+    TEST_ASSERT_FALSE_MESSAGE(fp_there(""), "the folder the put made stayed");
+    TEST_ASSERT_TRUE(fake_media_file_exists(fake_media_fs_dir(),
+                                            ".kode/appsfiles"));
+}
+
+TEST_CASE("a write that fails half way into a folder that was there leaves its "
+          "files", "[storage_ao][appfiles][put]")
+{
+    FpFile const f[] = {
+        { "a.txt",     FP_A, sizeof(FP_A), false },
+        { "new/b.txt", FP_B, sizeof(FP_B), false },
+    };
+    char dir[512];
+
+    storage_fresh();
+    fake_psram_reset();
+    fake_media_put_fs_path(".kode/appsfiles/demo/mine.txt", FP_OLD,
+                           sizeof(FP_OLD));
+    fake_media_put_fs_path(".kode/appsfiles/demo/new/b.txt.tmp/x", FP_OLD,
+                           sizeof(FP_OLD));
+    (void)snprintf(dir, sizeof(dir), "%s/.kode/appsfiles/demo/new/b.txt.tmp",
+                   fake_media_fs_dir());
+
+    post_files_put("demo", f, 2U, APPDATA_MEDIUM_FS);
+    drain_write();
+
+    const AppFilesPutRspEvt *r = take_files_put();
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_STRING("new/b.txt", r->failed);
+    TEST_ASSERT_EQUAL_UINT8(1U, r->written);
+    TEST_ASSERT_FALSE(r->damaged);
+    assert_put_bufs_freed();
+    assert_fp_file("mine.txt", FP_OLD, sizeof(FP_OLD));
+    assert_fp_file("a.txt", FP_A, sizeof(FP_A));
+    assert_fp_file("new/b.txt.tmp/x", FP_OLD, sizeof(FP_OLD));
+    TEST_ASSERT_FALSE(fp_there("new/b.txt"));
+    (void)snprintf(dir, sizeof(dir), "%s/.kode/appsfiles/demo/new/b.txt.tmp/x",
+                   fake_media_fs_dir());
+    TEST_ASSERT_EQUAL_INT(0, unlink(dir));
+}
+
+TEST_CASE("the buffer is released on success and on each failure",
+          "[storage_ao][appfiles][put]")
+{
+    FpFile const good[] = { { "a.txt", FP_A, sizeof(FP_A), false } };
+    FpFile const bad[]  = { { "a.txt", FP_A, sizeof(FP_A), true } };
+    FpFile const two[]  = { { "a.txt", FP_A, sizeof(FP_A), false },
+                            { "b.txt", FP_B, sizeof(FP_B), false } };
+
+    storage_fresh();
+    fake_psram_reset();
+
+    post_files_put("demo", good, 1U, APPDATA_MEDIUM_FS);   /* success */
+    drain_write();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_files_put()->rc);
+    assert_put_bufs_freed();
+
+    post_files_put("demo", bad, 1U, APPDATA_MEDIUM_FS);    /* its CRC */
+    drain_write();
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, take_files_put()->rc);
+    assert_put_bufs_freed();
+
+    post_files_put("demo", two, 2U, APPDATA_MEDIUM_FS);    /* the medium */
+    fp_block_tmp("b.txt");
+    drain_write();
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, take_files_put()->rc);
+    assert_put_bufs_freed();
+
+    post_files_put("bad/name", good, 1U, APPDATA_MEDIUM_FS);   /* refused */
+    drain_write();
+    TEST_ASSERT_EQUAL_INT(KODE_DENIED, take_files_put()->rc);
+    assert_put_bufs_freed();
+
+    post_files_put("demo", good, 1U, APPDATA_MEDIUM_NONE);     /* no medium */
+    drain_write();
+    TEST_ASSERT_EQUAL_INT(KODE_DENIED, take_files_put()->rc);
+    assert_put_bufs_freed();
+
+    fake_media_set_sd_present(false);
+    post_files_put("demo", good, 1U, APPDATA_MEDIUM_SD);       /* no card */
+    drain_write();
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, take_files_put()->rc);
+    assert_put_bufs_freed();
+}
+
+TEST_CASE("64 files are written", "[storage_ao][appfiles][put]")
+{
+    static char   names[KFW_FL_FILES_MAX][8];
+    static uint8_t bytes[KFW_FL_FILES_MAX][4];
+    FpFile        f[KFW_FL_FILES_MAX];
+
+    storage_fresh();
+    fake_psram_reset();
+    for ( uint8_t i = 0U; KFW_FL_FILES_MAX > i; ++i )
+    {
+        (void)snprintf(names[i], sizeof(names[i]), "f%02u", (unsigned)i);
+        (void)memset(bytes[i], (int)i, sizeof(bytes[i]));
+        f[i].name    = names[i];
+        f[i].data    = bytes[i];
+        f[i].len     = (uint32_t)sizeof(bytes[i]);
+        f[i].bad_crc = false;
+    }
+
+    post_files_put("demo", f, (uint8_t)KFW_FL_FILES_MAX, APPDATA_MEDIUM_FS);
+    for ( unsigned i = 0U; (KFW_FL_FILES_MAX + 8U) > i; ++i )
+    {
+        (void)qf_support_pump(AO_Storage, 8U);
+    }
+
+    const AppFilesPutRspEvt *r = take_files_put();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_UINT8(KFW_FL_FILES_MAX, r->written);
+    assert_put_bufs_freed();
+    TEST_ASSERT_EQUAL_INT((int)KFW_FL_FILES_MAX, fp_entries());
+    for ( uint8_t i = 0U; KFW_FL_FILES_MAX > i; ++i )
+    {
+        assert_fp_file(names[i], bytes[i], sizeof(bytes[i]));
+    }
+}
+
+TEST_CASE("each step writes at most one chunk", "[storage_ao][appfiles][put]")
+{
+    static uint8_t big[(2U * FP_CHUNK) + 100U];
+    FpFile const   f[] = {
+        { "big.bin", big,  (uint32_t)sizeof(big), false },
+        { "s.txt",   FP_A, sizeof(FP_A),          false },
+    };
+
+    storage_fresh();
+    fake_psram_reset();
+    (void)memset(big, 0xA5, sizeof(big));
+
+    post_files_put("demo", f, 2U, APPDATA_MEDIUM_FS);
+    TEST_ASSERT_FALSE_MESSAGE(fp_there("big.bin.tmp"),
+        "the step that made the folder wrote a file too");
+
+    (void)qf_support_pump(AO_Storage, 1U);
+    TEST_ASSERT_TRUE(fs_size(".kode/appsfiles/demo/big.bin.tmp") >= 0L);
+    TEST_ASSERT_TRUE(fs_size(".kode/appsfiles/demo/big.bin.tmp") <= (long)FP_CHUNK);
+    (void)qf_support_pump(AO_Storage, 1U);
+    TEST_ASSERT_TRUE(fs_size(".kode/appsfiles/demo/big.bin.tmp")
+                     <= (long)(2U * FP_CHUNK));
+    TEST_ASSERT_FALSE(fp_there("big.bin"));
+    (void)qf_support_pump(AO_Storage, 1U);
+    TEST_ASSERT_EQUAL_INT((int)sizeof(big),
+                          (int)fs_size(".kode/appsfiles/demo/big.bin"));
+    TEST_ASSERT_FALSE_MESSAGE(fp_there("s.txt"),
+        "the step that ended one file began the next");
+    TEST_ASSERT_NULL(ao_spy_take());
+    (void)qf_support_pump(AO_Storage, 1U);
+    assert_fp_file("s.txt", FP_A, sizeof(FP_A));
+
+    const AppFilesPutRspEvt *r = take_files_put();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_UINT8(2U, r->written);
+    assert_put_bufs_freed();
+}
+
+TEST_CASE("a put that meets a transfer in flight answers busy",
+          "[storage_ao][appfiles][put][turn]")
+{
+    FpFile const f[] = { { "a.txt", FP_A, sizeof(FP_A), false } };
+
+    storage_fresh();
+    fake_psram_reset();
+    hold_reader();
+
+    post_files_put("demo", f, 1U, APPDATA_MEDIUM_FS);
+    wait_out_turn();
+
+    const AppFilesPutRspEvt *r = take_files_put();
+    TEST_ASSERT_EQUAL_INT(KODE_DENIED, r->rc);
+    TEST_ASSERT_TRUE_MESSAGE(r->busy, "a busy refusal is told apart");
+    TEST_ASSERT_FALSE(r->damaged);
+    TEST_ASSERT_EQUAL_UINT8(0U, r->written);
+    assert_put_bufs_freed();
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(),
+                                             ".kode/appsfiles"));
+    release_reader();
+    drain_write();
+    TEST_ASSERT_NULL_MESSAGE(ao_spy_take(), "a refused put was answered twice");
+}
+
+TEST_CASE("a failed put that made a folder of many files removes it over "
+          "several steps, at most one pass a step", "[storage_ao][appfiles][put]")
+{
+    static char names[FP_MANY + 1U][16];
+    FpFile      f[FP_MANY + 1U];
+    int         was;
+    unsigned    removing = 0U;
+
+    storage_fresh();
+    fake_psram_reset();
+    for ( uint8_t i = 0U; (FP_MANY + 1U) > i; ++i )
+    {
+        /* Half in a subfolder, so the removal empties both levels. */
+        if ( (i % 2U) == 0U )
+        {
+            (void)snprintf(names[i], sizeof(names[i]), "f%02u", (unsigned)i);
+        }
+        else
+        {
+            (void)snprintf(names[i], sizeof(names[i]), "s/f%02u", (unsigned)i);
+        }
+        f[i].name    = names[i];
+        f[i].data    = FP_A;
+        f[i].len     = sizeof(FP_A);
+        f[i].bad_crc = false;
+    }
+    (void)snprintf(names[FP_MANY], sizeof(names[FP_MANY]), "zz");
+
+    post_files_put("demo", f, (uint8_t)(FP_MANY + 1U), APPDATA_MEDIUM_FS);
+    fp_block_tmp("zz");
+    for ( unsigned i = 0U; (FP_MANY + 1U) > i; ++i )
+    {
+        (void)qf_support_pump(AO_Storage, 1U);
+    }
+    TEST_ASSERT_NULL_MESSAGE(ao_spy_take(), "answered before the folder went");
+    was = fp_entries();
+    TEST_ASSERT_TRUE_MESSAGE(was > (int)(2U * FP_ONE_PASS),
+                             "the files were not written");
+
+    for ( unsigned i = 0U; (64U > i) && (0 <= fp_entries()); ++i )
+    {
+        (void)qf_support_pump(AO_Storage, 1U);
+        int const now = fp_entries();
+        if ( now < was )
+        {
+            ++removing;
+        }
+        if ( 0 <= now )
+        {
+            /* A pass, and the directory it emptied. */
+            TEST_ASSERT_TRUE_MESSAGE((was - now) <= (int)(FP_ONE_PASS + 1U),
+                                     "one step took more than one pass");
+            was = now;
+        }
+    }
+    TEST_ASSERT_FALSE_MESSAGE(fp_there(""), "the folder the put made stayed");
+    TEST_ASSERT_TRUE_MESSAGE(removing >= 5U, "the removal ran in too few steps");
+
+    const AppFilesPutRspEvt *r = take_files_put();
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_STRING("zz", r->failed);
+    TEST_ASSERT_EQUAL_UINT8(FP_MANY, r->written);
+    assert_put_bufs_freed();
+}
+
+/* ---- An app's files folder goes with the app --------------------------------
+ * Erasing an app, deleting an evicted app's folders and the factory reset take
+ * the files folder too, one pass of the removal a step, as a failed put takes
+ * a folder it made; the answer comes once both trees are done. Deleting the
+ * data folder alone, as the console and an install's own tidy step do, leaves
+ * the files folder where it is. */
+
+#define FR_SUBS       64U   /**< Subfolders of a full folder: a package's 64
+                             *   files, one in each.                          */
+#define FR_PAST_CAP   66U   /**< Subfolders that take more passes than one
+                             *   removal makes: two a subfolder.              */
+#define FR_WAIT_SUBS  20U   /**< Subfolders of the folder an erase waits for. */
+#define FR_STEPS_MAX  (KODE_APPFILES_RM_PASSES_MAX + 16U) /**< Steps a case
+                             *   allows a removal before it calls it silent.  */
+#define FR_PATH_MAX   256U  /**< A test path under a files tree.            */
+#define FR_REL_MAX    32U   /**< A path inside one files folder.             */
+#define FR_SAY_MAX    48U   /**< Words a case looks for in the log.          */
+
+/** @brief Put a one-byte file at @p rel inside @p project's files folder. */
+static void fr_put(bool card, const char *project, const char *rel)
+{
+    char path[FR_PATH_MAX];
+
+    (void)snprintf(path, sizeof(path), ".kode/appsfiles/%s/%s", project, rel);
+    if ( card )
+    {
+        fake_media_put_sd_path(path, "x", 1U);
+    }
+    else
+    {
+        fake_media_put_fs_path(path, "x", 1U);
+    }
+}
+
+/** @brief Whether @p rel ("" for the folder) is inside @p project's files
+ *         folder. */
+static bool fr_there(bool card, const char *project, const char *rel)
+{
+    char        path[FR_PATH_MAX];
+    const char *dir = fake_media_fs_dir();
+
+    if ( card )
+    {
+        dir = fake_media_sd_dir();
+    }
+    if ( '\0' == rel[0] )
+    {
+        (void)snprintf(path, sizeof(path), ".kode/appsfiles/%s", project);
+    }
+    else
+    {
+        (void)snprintf(path, sizeof(path), ".kode/appsfiles/%s/%s", project,
+                       rel);
+    }
+    return fake_media_file_exists(dir, path);
+}
+
+/** @brief Fill demo's internal files folder with @p subs subfolders, one file
+ *         in each. */
+static void fr_put_subs(unsigned subs)
+{
+    char rel[FR_REL_MAX];
+
+    for ( unsigned i = 0U; subs > i; ++i )
+    {
+        (void)snprintf(rel, sizeof(rel), "s%02u/f.txt", i);
+        fr_put(false, "demo", rel);
+    }
+}
+
+/** @brief Entries in demo's internal files folder, its subfolders' included;
+ *         -1 with no folder. */
+static int fr_entries(void)
+{
+    return fp_entries();
+}
+
+/** @brief Ask for demo's folders, data and files, to go, through the door. */
+static void ask_folders_rm(const char *project)
+{
+    TEST_ASSERT_EQUAL_INT(KODE_OK, app_folders_rm_request(project, ao_spy()));
+}
+
+/** @brief Run a step at a time until the delete is answered, and take it. */
+static const AppDataRmRspEvt *take_folders_rm(void)
+{
+    for ( unsigned i = 0U; (FR_STEPS_MAX > i) && (0U == ao_spy_count()); ++i )
+    {
+        (void)qf_support_pump(AO_Storage, 1U);
+    }
+
+    const QEvt *ev = ao_spy_take();
+    TEST_ASSERT_NOT_NULL_MESSAGE(ev, "the delete went unanswered");
+    TEST_ASSERT_EQUAL_INT(APPDATA_RM_RSP_SIG, (int)ev->sig);
+    return (const AppDataRmRspEvt *)ev;
+}
+
+TEST_CASE("erasing an app removes its files folder on both media",
+          "[storage_ao][appfiles][wipe]")
+{
+    storage_fresh();
+    fake_media_set_sd_present(true);
+    put_fs_image("demo.bin", "demo");
+    fr_put(false, "demo", "a.txt");
+    fr_put(false, "demo", "sub/b.txt");
+    fr_put(false, "demo", "log.txt");     /* the app wrote it */
+    fr_put(true, "demo", "c.txt");
+    fr_put(false, "other", "x.txt");
+
+    ask_wipe("demo");
+    const StorageAppWipeRspEvt * const r = take_wipe();
+
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, r->status);
+    TEST_ASSERT_EQUAL_UINT8(1U, r->fs.files);
+    TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_REMOVED, r->fs.folder);
+    TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_REMOVED, r->sd.folder);
+    TEST_ASSERT_FALSE_MESSAGE(fr_there(false, "demo", ""),
+                              "the internal files folder stayed");
+    TEST_ASSERT_FALSE_MESSAGE(fr_there(true, "demo", ""),
+                              "the card's files folder stayed");
+    TEST_ASSERT_TRUE_MESSAGE(fr_there(false, "other", "x.txt"),
+                             "another app's files went");
+}
+
+TEST_CASE("removing an evicted app's data removes its files folder too",
+          "[storage_ao][appfiles][appdata]")
+{
+    storage_fresh();
+    fake_media_set_sd_present(true);
+    fake_media_put_fs_path(".kode/appsdata/demo/app.json", JSON_OK,
+                           sizeof(JSON_OK) - 1U);
+    fr_put(false, "demo", "a.txt");
+    fr_put(false, "demo", "sub/b.txt");
+    fr_put(true, "demo", "c.txt");
+
+    ask_folders_rm("demo");
+    const AppDataRmRspEvt * const r = take_folders_rm();
+
+    TEST_ASSERT_EQUAL_STRING("demo", r->project);
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, r->status);
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(),
+                                             ".kode/appsdata/demo"));
+    TEST_ASSERT_FALSE_MESSAGE(fr_there(false, "demo", ""),
+                              "the internal files folder stayed");
+    TEST_ASSERT_FALSE_MESSAGE(fr_there(true, "demo", ""),
+                              "the card's files folder stayed");
+}
+
+/* The installed app's own tidy step and the console's `appdata_rm` delete the
+ * data folder alone: the put before the commit has just written the files. */
+TEST_CASE("a delete of the data folder alone leaves the files folder",
+          "[storage_ao][appfiles][appdata]")
+{
+    storage_fresh();
+    fake_media_put_fs_path(".kode/appsdata/demo/app.json", JSON_OK,
+                           sizeof(JSON_OK) - 1U);
+    fr_put(false, "demo", "a.txt");
+
+    ask_appdata_rm("demo");
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_rm_status());
+    TEST_ASSERT_TRUE(fr_there(false, "demo", "a.txt"));
+}
+
+TEST_CASE("the factory reset removes every files folder but the kept app's",
+          "[storage_ao][appfiles][wipe][clear]")
+{
+    storage_fresh();
+    fake_media_set_sd_present(true);
+    fr_put(false, "welcome", "a.txt");
+    fr_put(false, "demo", "a.txt");
+    fr_put(false, "demo", "sub/b.txt");
+    fr_put(false, "ghost", "x.txt");      /* no app behind it */
+    fr_put(true, "welcome", "a.txt");
+    fr_put(true, "scope", "c.txt");
+
+    ask_clear("welcome");
+    const StorageAppWipeRspEvt * const r = take_wipe();
+
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, r->status);
+    TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_REMOVED, r->fs.folder);
+    TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_REMOVED, r->sd.folder);
+    TEST_ASSERT_FALSE(fr_there(false, "demo", ""));
+    TEST_ASSERT_FALSE(fr_there(false, "ghost", ""));
+    TEST_ASSERT_FALSE(fr_there(true, "scope", ""));
+    TEST_ASSERT_TRUE_MESSAGE(fr_there(false, "welcome", "a.txt"),
+                             "the kept app's files went");
+    TEST_ASSERT_TRUE_MESSAGE(fr_there(true, "welcome", "a.txt"),
+                             "the kept app's card files went");
+}
+
+/* With no files folder anywhere an erase and an eviction answer in the step
+ * they did before the files tree existed. */
+TEST_CASE("an app with a data folder and no files folder erases as before",
+          "[storage_ao][appfiles][wipe]")
+{
+    storage_fresh();
+    fake_media_set_sd_present(true);
+    fake_media_put_fs_path(".kode/appsdata/demo/app.json", JSON_OK,
+                           sizeof(JSON_OK) - 1U);
+    fake_media_put_sd_path(".kode/appsdata/demo/app.json", JSON_OK,
+                           sizeof(JSON_OK) - 1U);
+
+    ask_wipe("demo");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, ao_spy_count(), "answered at once");
+    (void)qf_support_pump(AO_Storage, 8U);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1U, ao_spy_count(),
+                                     "the wipe took more steps than before");
+    const StorageAppWipeRspEvt * const r = take_wipe();
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, r->status);
+    TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_REMOVED, r->fs.folder);
+    TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_REMOVED, r->sd.folder);
+    TEST_ASSERT_FALSE(on_fs(".kode/appsdata/demo/app.json"));
+    TEST_ASSERT_FALSE(on_sd(".kode/appsdata/demo/app.json"));
+
+    fake_media_put_fs_path(".kode/appsdata/demo/app.json", JSON_OK,
+                           sizeof(JSON_OK) - 1U);
+    ask_folders_rm("demo");
+    (void)qf_support_pump(AO_Storage, 1U);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1U, ao_spy_count(),
+                                     "the delete took more steps than before");
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, take_folders_rm()->status);
+    TEST_ASSERT_FALSE(on_fs(".kode/appsdata/demo/app.json"));
+}
+
+TEST_CASE("a files folder of 64 files in subfolders is removed over several "
+          "steps, at most one pass a step", "[storage_ao][appfiles][appdata]")
+{
+    int      was;
+    unsigned removing = 0U;
+
+    storage_fresh();
+    fr_put_subs(FR_SUBS);
+    was = fr_entries();
+    TEST_ASSERT_EQUAL_INT(2 * (int)FR_SUBS, was);
+
+    ask_folders_rm("demo");
+    for ( unsigned i = 0U; (FR_STEPS_MAX > i) && (0 <= fr_entries()); ++i )
+    {
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, ao_spy_count(),
+                                         "answered before the folder went");
+        (void)qf_support_pump(AO_Storage, 1U);
+        int const now = fr_entries();
+        if ( now < was )
+        {
+            ++removing;
+        }
+        if ( 0 <= now )
+        {
+            /* A pass, and the directory it emptied. */
+            TEST_ASSERT_TRUE_MESSAGE((was - now) <= (int)(FP_ONE_PASS + 1U),
+                                     "one step took more than one pass");
+            was = now;
+        }
+    }
+    TEST_ASSERT_FALSE_MESSAGE(fr_there(false, "demo", ""), "the folder stayed");
+    TEST_ASSERT_TRUE_MESSAGE(removing >= FR_SUBS, "the removal ran in too few steps");
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, take_folders_rm()->status);
+}
+
+/* An evicted app may hold a full files folder on each medium: both go, one
+ * pass a step, within the time AO_AppMgr waits for the delete. */
+TEST_CASE("a victim with a files folder on each medium is removed inside the "
+          "budget", "[storage_ao][appfiles][appdata]")
+{
+    char     rel[FR_REL_MAX];
+    unsigned steps = 0U;
+
+    storage_fresh();
+    fake_media_set_sd_present(true);
+    fake_media_put_fs_path(".kode/appsdata/demo/app.json", JSON_OK,
+                           sizeof(JSON_OK) - 1U);
+    for ( unsigned i = 0U; FR_SUBS > i; ++i )
+    {
+        (void)snprintf(rel, sizeof(rel), "s%02u/f.txt", i);
+        fr_put(false, "demo", rel);
+        fr_put(true, "demo", rel);
+    }
+
+    ask_folders_rm("demo");
+    for ( ; ((2U * FR_STEPS_MAX) > steps) && (0U == ao_spy_count()); ++steps )
+    {
+        (void)qf_support_pump(AO_Storage, 1U);
+    }
+
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, take_folders_rm()->status);
+    TEST_ASSERT_FALSE(fr_there(false, "demo", ""));
+    TEST_ASSERT_FALSE(fr_there(true, "demo", ""));
+    TEST_ASSERT_TRUE_MESSAGE((APPMGR_TIDY_MS
+                              + (steps * KODE_APPFILES_RM_PASS_MS))
+                             <= APPMGR_RM_MS,
+                             "two folders take longer than AO_AppMgr waits");
+}
+
+/* An app may write deeper than the format goes. The removal takes what it
+ * reaches, ends, and names the folder that stayed. */
+TEST_CASE("a folder deeper than the removal goes ends and says what stayed",
+          "[storage_ao][appfiles][appdata]")
+{
+    storage_fresh();
+    fake_media_put_fs_path(".kode/appsdata/demo/app.json", JSON_OK,
+                           sizeof(JSON_OK) - 1U);
+    fr_put(false, "demo", "a.txt");
+    fr_put(false, "demo", "s/b.txt");
+    fr_put(false, "demo", "s/deep/c.txt");
+    fake_klog_reset();
+
+    ask_folders_rm("demo");
+    const AppDataRmRspEvt * const r = take_folders_rm();
+
+    TEST_ASSERT_EQUAL_UINT8(KODE_IO_ERROR, r->status);
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(),
+                                             ".kode/appsdata/demo"));
+    TEST_ASSERT_FALSE(fr_there(false, "demo", "a.txt"));
+    TEST_ASSERT_FALSE(fr_there(false, "demo", "s/b.txt"));
+    TEST_ASSERT_TRUE(fr_there(false, "demo", "s/deep/c.txt"));
+    TEST_ASSERT_TRUE_MESSAGE(log_says("'/storage/.kode/appsfiles/demo/s' "
+                                      "did not empty"),
+                             "the log does not name what stayed");
+}
+
+/* A file that will not go is named once for its folder, however many passes
+ * the removal makes over it. */
+TEST_CASE("a file that will not go is said once, not once a pass",
+          "[storage_ao][appfiles][appdata]")
+{
+    char rel[16];
+
+    storage_fresh();
+    fake_media_put_fs_path(".kode/appsdata/demo/app.json", JSON_OK,
+                           sizeof(JSON_OK) - 1U);
+    for ( unsigned i = 0U; i < 10U; ++i )
+    {
+        (void)snprintf(rel, sizeof(rel), "f%u.txt", i);
+        fr_put(false, "demo", rel);
+    }
+    fr_put(false, "demo", "stuck.txt");
+    fake_storage_libc_remove_fails("stuck.txt");
+    fake_klog_reset();
+
+    ask_folders_rm("demo");
+    const AppDataRmRspEvt * const r = take_folders_rm();
+    fake_storage_libc_remove_fails(NULL);
+
+    TEST_ASSERT_EQUAL_UINT8(KODE_IO_ERROR, r->status);
+    TEST_ASSERT_TRUE(fr_there(false, "demo", "stuck.txt"));
+    TEST_ASSERT_FALSE(fr_there(false, "demo", "f0.txt"));
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, log_count("stuck.txt' would not go"),
+                                   "the file was named once a pass");
+}
+
+/* An app may write more than a package carries: past the passes one removal
+ * makes, what is left stays and the log says so, so the answer is never held
+ * by a folder that keeps growing. */
+TEST_CASE("a folder past the passes a removal makes ends and says what stayed",
+          "[storage_ao][appfiles][appdata]")
+{
+    char said[FR_SAY_MAX];
+
+    storage_fresh();
+    fr_put_subs(FR_PAST_CAP);
+    fake_klog_reset();
+
+    ask_folders_rm("demo");
+    const AppDataRmRspEvt * const r = take_folders_rm();
+    (void)snprintf(said, sizeof(said), "did not empty in %u passes",
+                   (unsigned)KODE_APPFILES_RM_PASSES_MAX);
+
+    TEST_ASSERT_EQUAL_UINT8(KODE_IO_ERROR, r->status);
+    TEST_ASSERT_TRUE(fr_there(false, "demo", ""));
+    TEST_ASSERT_TRUE_MESSAGE(fr_entries() < (int)(2U * FR_PAST_CAP),
+                             "the removal took nothing");
+    TEST_ASSERT_TRUE_MESSAGE(log_says(said),
+                             "the log does not say the removal stopped");
+}
+
+#define FR_RESET_APPS  3U   /**< Apps of a reset whose full files folders
+                             *   take more passes than the clear shares.      */
+
+/* Three folders of a package's files each take 128 passes past their first:
+ * more than the KODE_RESET_FILES_PASSES a clear shares. The clear ends inside
+ * the files step's budget, the folder in hand and the one after it stay, and
+ * the log counts them and names the first. */
+TEST_CASE("a reset over several large files folders ends inside its budget "
+          "and counts what stayed", "[storage_ao][appfiles][wipe][clear]")
+{
+    static const char *const app[FR_RESET_APPS] = { "a1", "a2", "a3" };
+    char     rel[FR_REL_MAX];
+    char     first[FR_SAY_MAX];
+    unsigned steps  = 0U;
+    unsigned stayed = 0U;
+    unsigned named  = 0U;
+
+    storage_fresh();
+    for ( unsigned a = 0U; FR_RESET_APPS > a; ++a )
+    {
+        for ( unsigned i = 0U; FR_SUBS > i; ++i )
+        {
+            (void)snprintf(rel, sizeof(rel), "s%02u/f.txt", i);
+            fr_put(false, app[a], rel);
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE((FR_RESET_APPS * ((2U * FR_SUBS) + 1U))
+                             > KODE_RESET_FILES_PASSES,
+                             "the folders fit the shared passes");
+    fake_klog_reset();
+
+    ask_clear("welcome");
+    for ( ; (CLEAR_STEPS_MAX > steps) && (0U == ao_spy_count()); ++steps )
+    {
+        (void)qf_support_pump(AO_Storage, 1U);
+    }
+    const StorageAppWipeRspEvt * const r = take_wipe();
+
+    TEST_ASSERT_TRUE_MESSAGE(steps <= KODE_RESET_FILES_STEPS,
+                             "the clear took more steps than its budget");
+    TEST_ASSERT_TRUE(KODE_RESET_FILES_MS
+                     >= (KODE_STORAGE_TURN_MS
+                         + (steps * KODE_RESET_FILES_STEP_MS)));
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, r->status);
+    TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_LEFT, r->fs.folder);
+    for ( unsigned a = 0U; FR_RESET_APPS > a; ++a )
+    {
+        if ( fr_there(false, app[a], "") )
+        {
+            ++stayed;
+            (void)snprintf(first, sizeof(first), "the first '%s'", app[a]);
+            if ( log_says(first) )
+            {
+                ++named;
+            }
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(2U, stayed, "not one folder went whole");
+    TEST_ASSERT_TRUE_MESSAGE(log_says("2 files folder(s) stay"),
+                             "the log does not count what stayed");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, named,
+                                   "the log does not name a folder that stayed");
+}
+
+#define FR_RESET_SUBS  20U  /**< Subfolders of each folder the reset's clear
+                             *   takes whole: three of them fit the passes
+                             *   the clear shares.                            */
+
+/* The apps step leaves every files folder to the clear (test_appmgr_ao.c's
+ * half of the case): the clear that follows takes them all, the data
+ * folders the apps step did not reach with them, and keeps the kept app's. */
+TEST_CASE("after a reset over three apps with files folders the clear removes "
+          "the folders", "[storage_ao][appfiles][wipe][clear]")
+{
+    static const char *const app[FR_RESET_APPS] = { "a1", "a2", "a3" };
+    char rel[FR_REL_MAX];
+
+    storage_fresh();
+    TEST_ASSERT_TRUE_MESSAGE((FR_RESET_APPS * 2U * FR_RESET_SUBS)
+                             <= KODE_RESET_FILES_PASSES,
+                             "the folders do not fit the shared passes");
+    for ( unsigned a = 0U; FR_RESET_APPS > a; ++a )
+    {
+        for ( unsigned i = 0U; FR_RESET_SUBS > i; ++i )
+        {
+            (void)snprintf(rel, sizeof(rel), "s%02u/f.txt", i);
+            fr_put(false, app[a], rel);
+        }
+    }
+    fr_put(false, "welcome", "a.txt");
+
+    ask_clear("welcome");
+    for ( unsigned i = 0U; (CLEAR_STEPS_MAX > i) && (0U == ao_spy_count()); ++i )
+    {
+        (void)qf_support_pump(AO_Storage, 1U);
+    }
+    const StorageAppWipeRspEvt * const r = take_wipe();
+
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, r->status);
+    TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_REMOVED, r->fs.folder);
+    for ( unsigned a = 0U; FR_RESET_APPS > a; ++a )
+    {
+        TEST_ASSERT_FALSE_MESSAGE(fr_there(false, app[a], ""),
+                                  "a files folder stayed");
+    }
+    TEST_ASSERT_TRUE(fr_there(false, "welcome", "a.txt"));
+}
+
+TEST_CASE("an erase asked while a files folder is being removed waits its turn",
+          "[storage_ao][appfiles][wipe][turn]")
+{
+    const QEvt *ev;
+
+    storage_fresh();
+    fr_put_subs(FR_WAIT_SUBS);
+    put_fs_image("other.bin", "other");
+
+    ask_folders_rm("demo");
+    (void)qf_support_pump(AO_Storage, 1U);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, ao_spy_count(), "the removal ended at once");
+
+    ask_wipe("other");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, ao_spy_count(),
+                                     "the erase did not wait for the removal");
+    TEST_ASSERT_TRUE_MESSAGE(on_fs("other.bin"), "erased under the removal");
+
+    for ( unsigned i = 0U; (FR_STEPS_MAX > i) && (2U > ao_spy_count()); ++i )
+    {
+        (void)qf_support_pump(AO_Storage, 1U);
+    }
+    ev = ao_spy_take();
+    TEST_ASSERT_NOT_NULL(ev);
+    TEST_ASSERT_EQUAL_INT(APPDATA_RM_RSP_SIG, (int)ev->sig);
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, ((const AppDataRmRspEvt *)ev)->status);
+    ev = ao_spy_take();
+    TEST_ASSERT_NOT_NULL_MESSAGE(ev, "the erase went unanswered");
+    TEST_ASSERT_EQUAL_INT(STORAGE_APP_WIPE_RSP_SIG, (int)ev->sig);
+    TEST_ASSERT_EQUAL_UINT8(1U, ((const StorageAppWipeRspEvt *)ev)->fs.files);
+    TEST_ASSERT_FALSE(on_fs("other.bin"));
+    TEST_ASSERT_FALSE(fr_there(false, "demo", ""));
+}
+
+TEST_CASE("a write refused while a files folder is being removed names the "
+          "removal", "[storage_ao][appfiles][say]")
+{
+    storage_fresh();
+    fr_put_subs(FR_WAIT_SUBS);
+
+    ask_folders_rm("demo");
+    (void)qf_support_pump(AO_Storage, 1U);
+    fake_klog_reset();
+    ask_write("x.bin", s_big, 16U);
+
+    TEST_ASSERT_TRUE_MESSAGE(log_says("the files folder of 'demo'"),
+                             "the refusal blames something else");
+    ao_spy_drain();
+    for ( unsigned i = 0U; (FR_STEPS_MAX > i) && fr_there(false, "demo", ""); ++i )
+    {
+        (void)qf_support_pump(AO_Storage, 1U);
+    }
+    TEST_ASSERT_FALSE(fr_there(false, "demo", ""));
+}
+
+TEST_CASE("a write refused while a files put runs names the put",
+          "[storage_ao][appfiles][say]")
+{
+    FpFile const f[] = { { "a.txt", FP_A, sizeof(FP_A), false },
+                         { "b.txt", FP_B, sizeof(FP_B), false } };
+
+    storage_fresh();
+    fake_psram_reset();
+    post_files_put("demo", f, 2U, APPDATA_MEDIUM_FS);
+    fake_klog_reset();
+    ask_write("x.bin", s_big, 16U);
+
+    TEST_ASSERT_TRUE_MESSAGE(log_says("the files of 'demo'"),
+                             "the refusal blames something else");
+    ao_spy_drain();
+    drain_write();
+}
+
 /* ---- A folder read during a transfer waits for it ---------------------------
  * The launcher saves its list to the card right after an install, and the
  * console and the launcher ask for folders in that same moment: a read that
@@ -6456,6 +7937,37 @@ TEST_CASE("an info refused while the card is busy still says why it is not "
     TEST_ASSERT_TRUE(run_sd_job());
     settle_card();
     QActive_unsubscribe(ao_spy(), STORAGE_INFO_SIG);
+    ao_spy_drain();
+}
+
+/* A card job in flight with the deferred requests full: the delete is
+ * refused at once, and the refusal names the project, so the asker matches
+ * it to the delete it waits for and asks again. */
+TEST_CASE("a delete refused while the card is busy names its project",
+          "[storage_ao][appfiles][appdata]")
+{
+    storage_fresh();
+    card_out();
+    fake_sdmmc_set_no_volume(true);
+    mount_through_worker();
+
+    ask_mount_job();
+    for ( unsigned i = 0U; KODE_STORAGE_DEFER_DEPTH > i; ++i )
+    {
+        storage_path_request(ao_spy(), (uint8_t)STORAGE_PATH_STAT, "/sdcard/x");
+    }
+    (void)qf_support_pump(AO_Storage, 16U);
+    ao_spy_drain();
+
+    ask_folders_rm("demo");
+    (void)qf_support_pump(AO_Storage, 4U);
+
+    const QEvt * const e = ao_spy_take();
+    TEST_ASSERT_NOT_NULL_MESSAGE(e, "the delete was not answered");
+    TEST_ASSERT_EQUAL_INT(APPDATA_RM_RSP_SIG, (int)e->sig);
+    TEST_ASSERT_EQUAL_UINT8(KODE_DENIED, ((const AppDataRmRspEvt *)e)->status);
+    TEST_ASSERT_EQUAL_STRING("demo", ((const AppDataRmRspEvt *)e)->project);
+    settle_card();
     ao_spy_drain();
 }
 
@@ -10641,4 +12153,115 @@ TEST_CASE("an open refused for an empty file is not for now", "[storage_ao][busy
     StorageOpenRspEvt const * const r = (StorageOpenRspEvt const *)e;
     TEST_ASSERT_EQUAL_INT(KODE_DENIED, (int)r->status);
     TEST_ASSERT_FALSE(r->busy);
+}
+
+/* ---- An app's files folder made for its first write ------------------------ */
+
+/**
+ * @brief Ask for "demo"'s files folder into a fresh waiter, and settle.
+ * @param w The waiter to fill; its semaphore is created here.
+ */
+static void ask_appfiles_make(StorageWaiter *w)
+{
+    (void)memset(w, 0, sizeof(*w));
+    w->done   = khal_sem_create();
+    w->rc     = 0xFFU;
+    w->medium = APPDATA_MEDIUM_NONE;
+
+    storage_appfiles_make_wait(w, 1U, "demo");
+    settle_card();
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1U, w->ack, "AO_Storage never answered");
+}
+
+TEST_CASE("a new files folder goes to a card that took a write",
+          "[storage_ao][appfiles]")
+{
+    StorageWaiter w;
+
+    storage_fresh();
+    fake_media_set_sd_present(true);
+
+    ask_appfiles_make(&w);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, (int)w.rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_SD, (int)w.medium);
+    TEST_ASSERT_TRUE(kdrv_sd_took_write());
+    TEST_ASSERT_TRUE(fake_media_file_exists(fake_media_sd_dir(), ".kode/appsfiles/demo"));
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(), ".kode"));
+}
+
+TEST_CASE("a new files folder goes inside past a card that has proved nothing",
+          "[storage_ao][appfiles]")
+{
+    StorageWaiter w;
+
+    storage_fresh();
+    card_takes_no_write();
+    fake_sdmmc_fail_writes(false);
+
+    ask_appfiles_make(&w);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, (int)w.rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_FS, (int)w.medium);
+    TEST_ASSERT_TRUE(fake_media_file_exists(fake_media_fs_dir(), ".kode/appsfiles/demo"));
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_sd_dir(), ".kode"));
+    kdrv_sd_unmount();
+}
+
+TEST_CASE("a files folder already there keeps its medium",
+          "[storage_ao][appfiles]")
+{
+    StorageWaiter w;
+
+    storage_fresh();
+    card_takes_no_write();
+    fake_sdmmc_fail_writes(false);
+    fake_media_put_sd_path(".kode/appsfiles/demo/a.txt", "a", 1U);
+
+    ask_appfiles_make(&w);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, (int)w.rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_SD, (int)w.medium);
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(), ".kode"));
+    kdrv_sd_unmount();
+}
+
+TEST_CASE("a files folder asked during a transfer waits for it and is made when it ends",
+          "[storage_ao][appfiles][turn]")
+{
+    StorageWaiter w;
+
+    storage_fresh();
+    fake_media_set_sd_present(false);
+    hold_reader();
+    (void)memset(&w, 0, sizeof(w));
+    w.done   = khal_sem_create();
+    w.rc     = 0xFFU;
+    w.medium = APPDATA_MEDIUM_NONE;
+
+    storage_appfiles_make_wait(&w, 1U, "demo");
+    settle_card();
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, w.ack, "answered while the transfer ran");
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(), ".kode/appsfiles/demo"));
+
+    release_reader();
+    settle_card();
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1U, w.ack, "the held request was never served");
+    TEST_ASSERT_EQUAL_INT(KODE_OK, (int)w.rc);
+    TEST_ASSERT_EQUAL_INT(APPDATA_MEDIUM_FS, (int)w.medium);
+    TEST_ASSERT_TRUE(fake_media_file_exists(fake_media_fs_dir(), ".kode/appsfiles/demo"));
+}
+
+TEST_CASE("a files folder asked with no waiter is refused",
+          "[storage_ao][appfiles]")
+{
+    storage_fresh();
+    storage_path_request(ao_spy(), (uint8_t)STORAGE_PATH_APPFILES, "demo");
+    settle_card();
+
+    const QEvt *e = ao_spy_take();
+    while ( (NULL != e) && ((enum_t)e->sig != STORAGE_PATH_RSP_SIG) )
+    {
+        e = ao_spy_take();
+    }
+    TEST_ASSERT_NOT_NULL_MESSAGE(e, "the request went unanswered");
+    TEST_ASSERT_EQUAL_INT(KODE_DENIED, (int)((StoragePathRspEvt const *)e)->rc);
+    TEST_ASSERT_FALSE(fake_media_file_exists(fake_media_fs_dir(), ".kode"));
 }

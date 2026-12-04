@@ -171,15 +171,15 @@ TEST_CASE("a target or a compression outside the enum is refused",
 }
 
 /* Reserved bits are reserved. A future flag that this firmware ignored would
- * be a container it half-understood. Bit 0 is the app-data flag, so the walk
- * starts above it; its own cases follow. */
+ * be a container it half-understood. Bit 0 is the app-data flag and bit 1
+ * the files flag, so the walk starts above them; their own cases follow. */
 TEST_CASE("any reserved flag set is refused", "[kdrv_kfw]")
 {
     uint8_t   buf[KFW_HDR_LEN];
     kfw_hdr_t h;
     kfw_hdr_t got;
 
-    for ( unsigned bit = 1U; 16U > bit; ++bit )
+    for ( unsigned bit = 2U; 16U > bit; ++bit )
     {
         make_hdr(buf, &h);
         h.flags = (uint16_t)(1U << bit);
@@ -461,15 +461,74 @@ TEST_CASE("an unknown flag bit is refused", "[kdrv_kfw]")
     kfw_hdr_t got;
 
     make_hdr(buf, &h);
-    h.flags  = 0x0002U;
+    h.flags  = 0x0004U;
     h.target = (uint8_t)KFW_TARGET_APP;
     seal(buf, &h);
     TEST_ASSERT_EQUAL_INT(KODE_ERROR, kfw_hdr_parse(buf, sizeof(buf), &got));
 
-    /* The known bit does not make an unknown one acceptable beside it. */
+    /* The known bits do not make an unknown one acceptable beside them. */
     make_hdr(buf, &h);
-    h.flags  = (uint16_t)(KFW_FLAG_APPDATA | 0x0002U);
+    h.flags  = (uint16_t)(KFW_FLAG_APPDATA | KFW_FLAG_FILES | 0x0004U);
     h.target = (uint8_t)KFW_TARGET_APP;
     seal(buf, &h);
     TEST_ASSERT_EQUAL_INT(KODE_ERROR, kfw_hdr_parse(buf, sizeof(buf), &got));
+}
+
+/* ---- The files flag ------------------------------------------------------- */
+
+TEST_CASE("the files flag is known for the app target", "[kdrv_kfw]")
+{
+    uint8_t   buf[KFW_HDR_LEN];
+    kfw_hdr_t h;
+    kfw_hdr_t got;
+
+    TEST_ASSERT_EQUAL_HEX16(0x0002U, KFW_FLAG_FILES);
+    make_hdr(buf, &h);
+    h.flags  = KFW_FLAG_FILES;
+    h.target = (uint8_t)KFW_TARGET_APP;
+    seal(buf, &h);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kfw_hdr_parse(buf, sizeof(buf), &got));
+    TEST_ASSERT_EQUAL_UINT16(KFW_FLAG_FILES, got.flags);
+}
+
+/* The files belong to an app; the OS slot and the coprocessor have no folder
+ * for them. */
+TEST_CASE("the files flag is refused for the os and c5 targets", "[kdrv_kfw]")
+{
+    uint8_t   buf[KFW_HDR_LEN];
+    kfw_hdr_t h;
+    kfw_hdr_t got;
+
+    make_hdr(buf, &h);
+    h.flags  = KFW_FLAG_FILES;
+    h.target = (uint8_t)KFW_TARGET_OS;
+    seal(buf, &h);
+    TEST_ASSERT_EQUAL_INT(KODE_ERROR, kfw_hdr_parse(buf, sizeof(buf), &got));
+
+    make_hdr(buf, &h);
+    h.flags  = KFW_FLAG_FILES;
+    h.target = (uint8_t)KFW_TARGET_C5;
+    seal(buf, &h);
+    TEST_ASSERT_EQUAL_INT(KODE_ERROR, kfw_hdr_parse(buf, sizeof(buf), &got));
+
+    make_hdr(buf, &h);
+    h.flags  = (uint16_t)(KFW_FLAG_APPDATA | KFW_FLAG_FILES);
+    h.target = (uint8_t)KFW_TARGET_OS;
+    seal(buf, &h);
+    TEST_ASSERT_EQUAL_INT(KODE_ERROR, kfw_hdr_parse(buf, sizeof(buf), &got));
+}
+
+TEST_CASE("both flags together are known", "[kdrv_kfw]")
+{
+    uint8_t   buf[KFW_HDR_LEN];
+    kfw_hdr_t h;
+    kfw_hdr_t got;
+
+    make_hdr(buf, &h);
+    h.flags  = (uint16_t)(KFW_FLAG_APPDATA | KFW_FLAG_FILES);
+    h.target = (uint8_t)KFW_TARGET_APP;
+    seal(buf, &h);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kfw_hdr_parse(buf, sizeof(buf), &got));
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)(KFW_FLAG_APPDATA | KFW_FLAG_FILES),
+                             got.flags);
 }
