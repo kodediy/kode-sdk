@@ -17,8 +17,8 @@
 #include "khal_system.h"
 #include "kode_log.h"
 /* Private in 9.6, and only these two: lvgl_private.h brings a driver's TAG()
- * with it. The display's layers and its record of areas to redraw, and an
- * event's filter, then a cover check's answer. */
+ * with it. The display's layers and an event's filter, then a cover check's
+ * answer. */
 #include "src/display/lv_display_private.h"
 #include "src/core/lv_obj_event_private.h"
 
@@ -647,6 +647,14 @@ kode_status_t kscreen_present(kscreen_t *s, const kscreen_pic_t *pic, uint16_t s
  * blends over them. */
 
 _Static_assert(KSCREEN_STAGE_TAKE_MS == KSCREEN_COMPOSE_TIMEOUT_MS, "a stage's frame is taken as any frame is");
+_Static_assert(KSCREEN_STAGE_RUN_MS == DISPLAY_COMPOSE_RUN_MAX_MS, "a stage's frame runs within AO_Display's own bound");
+
+#ifdef CONFIG_ESP_TASK_WDT_TIMEOUT_S
+/** @brief Milliseconds in a second. */
+#define KSCREEN_MS_PER_S 1000U
+_Static_assert(KSCREEN_STAGE_WORST_MS < ((uint32_t)CONFIG_ESP_TASK_WDT_TIMEOUT_S * KSCREEN_MS_PER_S),
+               "a stage's frame blocks its owner for less than the task watchdog's period");
+#endif
 
 /** @brief Bytes of the layer: the glass in BGRA8888, whole cache lines. */
 #define KSCREEN_LAYER_BYTES \
@@ -658,7 +666,8 @@ bool kscreen_stage_ready(const kscreen_t *s)
     bool ready = false;
 
 #if defined(CONFIG_KODE_COMPOSE)
-    ready = (NULL != s) && (NULL != s->disp) && !s->parked && (LV_DISPLAY_ROTATION_0 == s->rot) && s->direct;
+    ready = (NULL != s) && (NULL != s->disp) && !s->parked && (LV_DISPLAY_ROTATION_0 == s->rot) && s->direct
+            && !s->stage_lost;
 #else
     (void)s;
 #endif
@@ -697,10 +706,21 @@ kode_status_t kscreen_stage_frame(kscreen_t *s, struct kdrv_compose_frame *f)
          * buffer this frame is about to write. */
         kscreen_flush_settle(s);
         rc = display_compose_run(&ask, f, KSCREEN_STAGE_TAKE_MS);
-        if ( (KODE_IO_ERROR != rc) && f->owed )
+        if ( KODE_IO_ERROR == rc )
+        {
+            /* The accelerator still holds the frame: no stage draws again
+             * this boot, so no second block is ever lent to it. */
+            s->stage_lost = true;
+            KLOG_E(TAG, "stage: a frame never ended; the stage stops for this boot");
+        }
+        else if ( f->owed )
         {
             /* The flip's completion is kdrv_display's to give, as any flush's. */
             s->posted = true;
+        }
+        else
+        {
+            /* no flip posted */
         }
     }
 #else
@@ -739,7 +759,7 @@ kscreen_layer_t *kscreen_layer_create(void)
         }
         else
         {
-            KLOG_E(TAG, "no PSRAM for the stage's layer (%u bytes)", (unsigned)KSCREEN_LAYER_BYTES);
+            KLOG_D(TAG, "no PSRAM for the stage's layer (%u bytes)", (unsigned)KSCREEN_LAYER_BYTES);
             khal_free(px);    /* takes NULL */
             khal_free(l);
             l = NULL;
@@ -759,10 +779,11 @@ void kscreen_layer_delete(kscreen_layer_t *l)
 }
 
 /* cppcheck-suppress misra-c2012-8.7 ; the standard layer's call; no stage is in this build */
-bool kscreen_layer_draw(kscreen_t *s, kscreen_layer_t *l, lv_obj_t *obj, bool force)
+kode_status_t kscreen_layer_draw(kscreen_t *s, kscreen_layer_t *l, lv_obj_t *obj, bool force, bool *drawn)
 {
-    bool drawn = false;
+    kode_status_t rc = KODE_OK;
 
+    *drawn = false;
     if ( (NULL != s->disp) && (NULL != l) && (NULL != obj) && (force || s->layer_owed) )
     {
         lv_obj_t *what = obj;
@@ -771,29 +792,28 @@ bool kscreen_layer_draw(kscreen_t *s, kscreen_layer_t *l, lv_obj_t *obj, bool fo
         {
             what = lv_layer_top();
         }
-        drawn = (lv_snapshot_take_to_draw_buf(what, LV_COLOR_FORMAT_ARGB8888, &l->buf) == LV_RESULT_OK)
-                && kscreen_geom_packed((uint16_t)l->buf.header.w, (uint32_t)l->buf.header.stride);
         s->layer_owed = false;
-        /* What LVGL would redraw is drawn: its record of it goes, as
-         * lv_inv_area(disp, NULL) empties it, so the next change inside an
-         * area it held asks for a refresh again and is owed to the layer. */
-        s->disp->inv_p = 0U;
-        if ( !drawn )
+        if ( (lv_snapshot_take_to_draw_buf(what, LV_COLOR_FORMAT_ARGB8888, &l->buf) == LV_RESULT_OK)
+             && kscreen_geom_packed((uint16_t)l->buf.header.w, (uint32_t)l->buf.header.stride) )
         {
-            KLOG_W(TAG, "stage: LVGL did not draw the layer");
+            *drawn = true;
+        }
+        else
+        {
+            KLOG_D(TAG, "stage: LVGL did not draw the layer");
+            rc = KODE_ERROR;
         }
     }
-    else if ( (NULL != s->disp) && (NULL == l) )
+    else if ( NULL == l )
     {
-        /* No widget shows over the stage: what LVGL would redraw is nothing's. */
+        /* No widget shows over the stage: nothing LVGL marks is owed. */
         s->layer_owed = false;
-        s->disp->inv_p = 0U;
     }
     else
     {
         /* nothing owed */
     }
-    return drawn;
+    return rc;
 }
 
 /* ---- The frame object ------------------------------------------------------

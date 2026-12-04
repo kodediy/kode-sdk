@@ -23,15 +23,6 @@
 #define TAG "kaos.display"
 
 /**
- * @brief How long an asker goes on waiting for a frame AO_Display has taken, ms.
- *
- * Far longer than a frame of KDRV_COMPOSE_FRAME_MAX passes, which takes tens
- * of milliseconds: a frame that outlasts it is an accelerator that stopped
- * answering.
- */
-#define COMPOSE_RUN_MAX_MS  2000U
-
-/**
  * @brief How long one step of AO_Display runs a frame's passes, us.
  *
  * About one pass over the whole glass: a frame longer than that goes on in
@@ -111,7 +102,7 @@ kode_status_t display_compose_run(display_ask_t *ask, kdrv_compose_frame_t *fram
         compose_unanswered(frame);
         if ( display_ask_begin(ask, &gen) && compose_post(ask, frame, gen) )
         {
-            rc = display_ask_end(ask, gen, timeout_ms, COMPOSE_RUN_MAX_MS, "compose");
+            rc = display_ask_end(ask, gen, timeout_ms, DISPLAY_COMPOSE_RUN_MAX_MS, "compose");
         }
         else
         {

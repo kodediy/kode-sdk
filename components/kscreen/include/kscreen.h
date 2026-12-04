@@ -76,6 +76,9 @@ typedef struct {
     bool          layer_owed; /**< While staging, something LVGL draws
                              *   changed since kscreen_layer_draw() last
                              *   drew it. kscreen's own.                  */
+    bool          stage_lost; /**< A stage's frame never ended
+                             *   (KODE_IO_ERROR): no stage draws the glass
+                             *   again this boot. kscreen's own.          */
 } kscreen_t;
 
 /**
@@ -467,15 +470,17 @@ struct kdrv_compose_frame;
  *
  * @param s The renderer.
  * @return true when open, awake, unturned and drawing in the panel's
- *         framebuffers, in a build with CONFIG_KODE_COMPOSE.
+ *         framebuffers, in a build with CONFIG_KODE_COMPOSE, and no stage's
+ *         frame has been lost this boot (@c stage_lost).
  */
 bool kscreen_stage_ready(const kscreen_t *s);
 
 /**
  * @brief Take the glass from LVGL for the owner's frames.
  *
- * LVGL's refresh stops, while its timers and its input go on; what it would
- * redraw is owed to the layer instead (@c layer_owed). kscreen_present_end()
+ * LVGL's refresh stops, while its timers and its input go on; whatever it
+ * would redraw is owed to the layer instead (@c layer_owed), from each area
+ * it marks. kscreen_present_end()
  * gives the glass back, LVGL then redrawing all of it; so do a turn of the
  * glass and kscreen_present(). The critical battery notice does not: it shows
  * in the layer. Nothing when it is taken already.
@@ -502,7 +507,10 @@ void kscreen_stage_take(kscreen_t *s);
  * bounded by KSCREEN_STAGE_WORST_MS, 3 s; a frame runs in about 7 ms. No
  * pass of the frame reads or writes a picture after the call returns, except
  * on KODE_IO_ERROR: the frame block and its pictures are then the
- * accelerator's for good. The glass stays the owner's on every answer.
+ * accelerator's for good, and @c stage_lost latches, so this happens once a
+ * boot: at most one frame block and one layer are ever abandoned, and the
+ * owner gives the glass back with kscreen_present_end(), which has LVGL
+ * redraw all of it. The glass stays the owner's on every other answer.
  *
  * @param s The renderer, taken by kscreen_stage_take().
  * @param f The frame: KDRV_COMPOSE_TO_BACK, with its flip.
@@ -514,7 +522,8 @@ kode_status_t kscreen_stage_frame(kscreen_t *s, struct kdrv_compose_frame *f);
 
 /**
  * @brief Take a layer, cleared.
- * @return It, or NULL, logged, when PSRAM could not give it.
+ * @return It, or NULL, logged at DEBUG, when PSRAM could not give it: the
+ *         owner says the refusal.
  */
 kscreen_layer_t *kscreen_layer_create(void);
 
@@ -528,16 +537,19 @@ void kscreen_layer_delete(kscreen_layer_t *l);
  * @brief Draw @p obj into the layer, when LVGL owes it a change or @p force says so.
  *
  * While the critical battery notice is up, the notice and the top layer are
- * drawn instead of @p obj. LVGL's own record of what it would redraw is
- * dropped: the layer is what draws it.
+ * drawn instead of @p obj. What is owed is cleared on every answer: a failed
+ * draw stays owed by the force the owner gives the next one.
  *
  * @param s     The renderer, staging.
- * @param l     The layer; NULL for none, which drops what LVGL owes and draws nothing.
+ * @param l     The layer; NULL for none, which clears what is owed and draws nothing.
  * @param obj   What is drawn: the owner's LVGL screen, with no background of its own.
  * @param force Draw it even when nothing changed.
- * @return true when the layer was drawn; false when nothing was owed or LVGL refused.
+ * @param drawn Receives true when the layer was drawn.
+ * @return KODE_OK when the layer holds what LVGL shows (drawn, or nothing
+ *         owed); KODE_ERROR when LVGL did not draw it: the layer holds a
+ *         stale or half-drawn picture and no frame may show it.
  */
-bool kscreen_layer_draw(kscreen_t *s, kscreen_layer_t *l, lv_obj_t *obj, bool force);
+kode_status_t kscreen_layer_draw(kscreen_t *s, kscreen_layer_t *l, lv_obj_t *obj, bool force, bool *drawn);
 
 #if CONFIG_KODE_TEST_DOT
 /**

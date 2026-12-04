@@ -1827,6 +1827,15 @@ struct kdrv_compose_frame;  /* kdrv_compose_frame.h's frame: taken by pointer be
 kode_status_t display_compose_run(display_ask_t *ask, struct kdrv_compose_frame *frame,
                                   uint32_t timeout_ms);
 
+/**
+ * @brief How long display_compose_run() goes on waiting for a frame AO_Display has taken, ms.
+ *
+ * Far longer than a frame of KDRV_COMPOSE_FRAME_MAX passes, which takes tens
+ * of milliseconds: a frame that outlasts it is an accelerator that stopped
+ * answering (KODE_IO_ERROR).
+ */
+#define DISPLAY_COMPOSE_RUN_MAX_MS 2000U
+
 /* ---- Mirror: the panel, live -------------------------------------------
  * A live stream of small JPEG frames from the panel's framebuffer, paced by a
  * credit window the host operates with display_mirror_ack(). AO_Display owns the

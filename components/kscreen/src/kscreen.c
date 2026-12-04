@@ -154,10 +154,12 @@ void kscreen_flush_settle(kscreen_t *s)
 }
 
 /**
- * @brief LVGL asks for a refresh: while staging, what it would redraw is owed
- *        to the layer, and its refresh stays stopped.
+ * @brief LVGL marks an area to redraw, or asks for a refresh: while staging,
+ *        the area is owed to the layer, and its refresh stays stopped.
  *
- * Runs after LVGL's own answer to the same event, which starts the refresh
+ * LVGL marks every area, also one inside an area it holds already, while it
+ * asks for a refresh only for a new one: the mark is what makes the layer
+ * owed. The refresh's answer runs after LVGL's own, which starts the refresh
  * again: added to the display after it.
  *
  * @param e The event; its target is the display.
@@ -173,7 +175,10 @@ static void refr_request_cb(lv_event_t *e)
     {
         lv_timer_t * const refr = lv_display_get_refr_timer(disp);
 
-        s->layer_owed = true;
+        if ( LV_EVENT_INVALIDATE_AREA == lv_event_get_code(e) )
+        {
+            s->layer_owed = true;
+        }
         if ( NULL != refr )
         {
             lv_timer_pause(refr);
@@ -442,6 +447,7 @@ void kscreen_ctor(kscreen_t *s, QActive *owner, enum_t tick_sig)
     s->present_h    = 0U;
     s->staging      = false;
     s->layer_owed   = false;
+    s->stage_lost   = false;
 }
 
 void kscreen_start(kscreen_t *s)
@@ -525,6 +531,7 @@ kode_status_t kscreen_open(kscreen_t *s, DisplayStateEvt const *d)
         lv_display_set_flush_cb(disp, &flush_cb);
         lv_display_set_flush_wait_cb(disp, &flush_wait_cb);
         (void)lv_display_add_event_cb(disp, &refr_request_cb, LV_EVENT_REFR_REQUEST, NULL);
+        (void)lv_display_add_event_cb(disp, &refr_request_cb, LV_EVENT_INVALIDATE_AREA, NULL);
         indev = indev_open(s, disp);
         if ( NULL == indev )
         {
