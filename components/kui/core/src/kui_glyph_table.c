@@ -8,53 +8,52 @@
  */
 #include "kui_glyphs.h"
 
-/** @brief Every glyph by name, as kui_glyph_names, and size, as kui_glyph_sizes; NULL where not drawn. */
-static const lv_image_dsc_t *const kui_glyph_images[KUI_GLYPH_COUNT][KUI_GLYPH_SIZE_COUNT] = {
-    { NULL, NULL, &kui_glyph_wifi_30, &kui_glyph_wifi_40, NULL, &kui_glyph_wifi_96 }, /* wifi */
-    { NULL, NULL, &kui_glyph_bt_30, &kui_glyph_bt_40, NULL, &kui_glyph_bt_96 }, /* bt */
-    { NULL, NULL, NULL, &kui_glyph_torch_40, &kui_glyph_torch_64, NULL }, /* torch */
-    { NULL, &kui_glyph_cup_28, NULL, &kui_glyph_cup_40, NULL, NULL }, /* cup */
-    { NULL, NULL, &kui_glyph_power_30, &kui_glyph_power_40, NULL, &kui_glyph_power_96 }, /* power */
-    { NULL, NULL, NULL, &kui_glyph_more_40, NULL, NULL }, /* more */
-    { NULL, NULL, NULL, &kui_glyph_spk0_40, NULL, NULL }, /* spk0 */
-    { NULL, NULL, NULL, &kui_glyph_vib_40, NULL, NULL }, /* vib */
-    { NULL, NULL, NULL, &kui_glyph_spk1_40, NULL, NULL }, /* spk1 */
-    { NULL, NULL, NULL, &kui_glyph_spk2_40, NULL, NULL }, /* spk2 */
-    { NULL, NULL, NULL, &kui_glyph_spk3_40, NULL, NULL }, /* spk3 */
-    { NULL, NULL, &kui_glyph_clock_30, NULL, NULL, NULL }, /* clock */
-    { NULL, NULL, &kui_glyph_moon_30, NULL, NULL, NULL }, /* moon */
-    { NULL, NULL, &kui_glyph_watch_30, NULL, NULL, NULL }, /* watch */
-    { NULL, NULL, &kui_glyph_scene_30, NULL, NULL, NULL }, /* scene */
-    { NULL, NULL, &kui_glyph_chip_30, NULL, NULL, &kui_glyph_chip_96 }, /* chip */
-    { NULL, NULL, &kui_glyph_info_30, NULL, NULL, NULL }, /* info */
-    { NULL, NULL, &kui_glyph_lock_30, NULL, NULL, NULL }, /* lock */
-    { NULL, NULL, &kui_glyph_check_30, NULL, NULL, NULL }, /* check */
-    { &kui_glyph_sd_16, NULL, NULL, NULL, NULL, NULL }, /* sd */
-    { NULL, NULL, &kui_glyph_phone_30, NULL, NULL, NULL }, /* phone */
-    { NULL, NULL, &kui_glyph_x_30, NULL, NULL, NULL }, /* x */
-    { NULL, NULL, NULL, &kui_glyph_games_40, NULL, NULL }, /* games */
-    { NULL, NULL, NULL, &kui_glyph_tool_40, NULL, NULL }, /* tool */
-    { NULL, NULL, NULL, &kui_glyph_talk_40, NULL, NULL }, /* talk */
-    { NULL, NULL, NULL, &kui_glyph_brush_40, NULL, NULL }, /* brush */
-    { NULL, NULL, NULL, &kui_glyph_maker_40, NULL, NULL }, /* maker */
-    { NULL, NULL, NULL, &kui_glyph_spark_40, NULL, NULL }, /* spark */
-    { NULL, NULL, &kui_glyph_chev_l_30, NULL, NULL, NULL }, /* chev_l */
-    { NULL, NULL, &kui_glyph_chev_r_30, NULL, NULL, NULL }, /* chev_r */
-    { NULL, NULL, &kui_glyph_share_30, &kui_glyph_share_40, NULL, &kui_glyph_share_96 }, /* share */
-    { NULL, NULL, &kui_glyph_apps_30, NULL, &kui_glyph_apps_64, NULL }, /* apps */
-    { NULL, NULL, NULL, &kui_glyph_sun0_40, NULL, NULL }, /* sun0 */
-    { NULL, NULL, NULL, &kui_glyph_sun1_40, NULL, NULL }, /* sun1 */
-    { NULL, NULL, NULL, &kui_glyph_sun2_40, NULL, NULL }, /* sun2 */
-    { NULL, NULL, NULL, &kui_glyph_sun3_40, NULL, NULL }, /* sun3 */
-};
-
 const void *kui_glyph_row(uint32_t g)
 {
+    /* Every glyph by name, as kui_glyph_names, and size, as kui_glyph_sizes; NULL where not drawn. */
+    static const lv_image_dsc_t *const images[KUI_GLYPH_COUNT][KUI_GLYPH_SIZE_COUNT] = {
+        { NULL, NULL, &kui_glyph_wifi_30, &kui_glyph_wifi_40, NULL, &kui_glyph_wifi_96 }, /* wifi */
+        { NULL, NULL, &kui_glyph_bt_30, &kui_glyph_bt_40, NULL, &kui_glyph_bt_96 }, /* bt */
+        { NULL, NULL, NULL, &kui_glyph_torch_40, &kui_glyph_torch_64, NULL }, /* torch */
+        { NULL, &kui_glyph_cup_28, NULL, &kui_glyph_cup_40, NULL, NULL }, /* cup */
+        { NULL, NULL, &kui_glyph_power_30, &kui_glyph_power_40, NULL, &kui_glyph_power_96 }, /* power */
+        { NULL, NULL, NULL, &kui_glyph_more_40, NULL, NULL }, /* more */
+        { NULL, NULL, NULL, &kui_glyph_spk0_40, NULL, NULL }, /* spk0 */
+        { NULL, NULL, NULL, &kui_glyph_vib_40, NULL, NULL }, /* vib */
+        { NULL, NULL, NULL, &kui_glyph_spk1_40, NULL, NULL }, /* spk1 */
+        { NULL, NULL, NULL, &kui_glyph_spk2_40, NULL, NULL }, /* spk2 */
+        { NULL, NULL, NULL, &kui_glyph_spk3_40, NULL, NULL }, /* spk3 */
+        { NULL, NULL, &kui_glyph_clock_30, NULL, NULL, NULL }, /* clock */
+        { NULL, NULL, &kui_glyph_moon_30, NULL, NULL, NULL }, /* moon */
+        { NULL, NULL, &kui_glyph_watch_30, NULL, NULL, NULL }, /* watch */
+        { NULL, NULL, &kui_glyph_scene_30, NULL, NULL, NULL }, /* scene */
+        { NULL, NULL, &kui_glyph_chip_30, NULL, NULL, &kui_glyph_chip_96 }, /* chip */
+        { NULL, NULL, &kui_glyph_info_30, NULL, NULL, NULL }, /* info */
+        { NULL, NULL, &kui_glyph_lock_30, NULL, NULL, NULL }, /* lock */
+        { NULL, NULL, &kui_glyph_check_30, NULL, NULL, NULL }, /* check */
+        { &kui_glyph_sd_16, NULL, NULL, NULL, NULL, NULL }, /* sd */
+        { NULL, NULL, &kui_glyph_phone_30, NULL, NULL, NULL }, /* phone */
+        { NULL, NULL, &kui_glyph_x_30, NULL, NULL, NULL }, /* x */
+        { NULL, NULL, NULL, &kui_glyph_games_40, NULL, NULL }, /* games */
+        { NULL, NULL, NULL, &kui_glyph_tool_40, NULL, NULL }, /* tool */
+        { NULL, NULL, NULL, &kui_glyph_talk_40, NULL, NULL }, /* talk */
+        { NULL, NULL, NULL, &kui_glyph_brush_40, NULL, NULL }, /* brush */
+        { NULL, NULL, NULL, &kui_glyph_maker_40, NULL, NULL }, /* maker */
+        { NULL, NULL, NULL, &kui_glyph_spark_40, NULL, NULL }, /* spark */
+        { NULL, NULL, &kui_glyph_chev_l_30, NULL, NULL, NULL }, /* chev_l */
+        { NULL, NULL, &kui_glyph_chev_r_30, NULL, NULL, NULL }, /* chev_r */
+        { NULL, NULL, &kui_glyph_share_30, &kui_glyph_share_40, NULL, &kui_glyph_share_96 }, /* share */
+        { NULL, NULL, &kui_glyph_apps_30, NULL, &kui_glyph_apps_64, NULL }, /* apps */
+        { NULL, NULL, NULL, &kui_glyph_sun0_40, NULL, NULL }, /* sun0 */
+        { NULL, NULL, NULL, &kui_glyph_sun1_40, NULL, NULL }, /* sun1 */
+        { NULL, NULL, NULL, &kui_glyph_sun2_40, NULL, NULL }, /* sun2 */
+        { NULL, NULL, NULL, &kui_glyph_sun3_40, NULL, NULL }, /* sun3 */
+    };
     const void *row = NULL;
 
     if ( KUI_GLYPH_COUNT > g )
     {
-        row = kui_glyph_images[g];
+        row = images[g];
     }
     return row;
 }

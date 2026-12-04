@@ -223,22 +223,21 @@ def table_c_text():
         " */",
         '#include "kui_glyphs.h"',
         "",
-        "/** @brief Every glyph by name, as kui_glyph_names, and size, as kui_glyph_sizes; NULL where not drawn. */",
-        "static const lv_image_dsc_t *const kui_glyph_images[KUI_GLYPH_COUNT][KUI_GLYPH_SIZE_COUNT] = {",
+        "const void *kui_glyph_row(uint32_t g)",
+        "{",
+        "    /* Every glyph by name, as kui_glyph_names, and size, as kui_glyph_sizes; NULL where not drawn. */",
+        "    static const lv_image_dsc_t *const images[KUI_GLYPH_COUNT][KUI_GLYPH_SIZE_COUNT] = {",
     ]
     for n in drawn_names():
         cells = [f"&kui_glyph_{n}_{z}" if n in SIZES[z] else "NULL" for z in sizes]
-        lines.append(f"    {{ {', '.join(cells)} }}, /* {n} */")
+        lines.append(f"        {{ {', '.join(cells)} }}, /* {n} */")
     lines += [
-        "};",
-        "",
-        "const void *kui_glyph_row(uint32_t g)",
-        "{",
+        "    };",
         "    const void *row = NULL;",
         "",
         "    if ( KUI_GLYPH_COUNT > g )",
         "    {",
-        "        row = kui_glyph_images[g];",
+        "        row = images[g];",
         "    }",
         "    return row;",
         "}",
