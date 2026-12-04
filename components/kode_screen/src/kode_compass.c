@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_compass.c
- * @brief kode_mag_calibrate(): the guided sweep of the field and its fit.
+ * @brief kode_mag_calibrate(): the guided sweep of the field and the sphere fitted to it.
  */
 #include "kode.h"
 
@@ -9,81 +9,93 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "kcompass.h"
 #include "khal_system.h"
 #include "kode_log.h"
 #include "kode_screen_priv.h"
 
 #define TAG "kode.compass"
 
-#define COMPASS_PERCENT        100U    /**< All of it: every span agrees with the widest, or the compass is ready. */
+#define COMPASS_PERCENT        100U    /**< All of it: the compass is ready. */
 #define COMPASS_UNDONE         99U     /**< The most the sheet shows before the sweep is complete. */
+#define COMPASS_TENTHS         10U     /**< The shares of the sheet's progress add up to this. */
 #define COMPASS_ASK            "Turn the Dot in every direction"      /**< What the sheet asks.       */
-#define COMPASS_AWAY           "Keep turning, away from metal and computers" /**< What it asks once the readings are off one sphere. */
+#define COMPASS_AWAY           "Keep turning, away from metal and computers" /**< What it asks while the readings are off one sphere. */
 #define COMPASS_DONE           "Compass ready"                        /**< What it says on success. */
 #define COMPASS_AGAIN          "Try again"                            /**< And when it failed.      */
 #define COMPASS_AGAIN_MORE     "Try again, in more directions"        /**< After a thin sweep.        */
-#define COMPASS_AGAIN_FAST     "Try again, a bit faster"              /**< After one still growing.   */
 #define COMPASS_AGAIN_AWAY     "Try again, away from metal and computers" /**< After one off one sphere. */
 #define COMPASS_NOT_ENOUGH     "not enough directions were covered"   /**< The error of a thin sweep. */
-#define COMPASS_UNSETTLED      "the Dot was still reaching new directions when the time ran out; keep turning it" /**< Still growing at the limit. */
-#define COMPASS_NOT_ROUND      "the readings did not form a sphere: turn the Dot in every direction, away from metal and computers" /**< Spans complete, readings off one sphere. */
+#define COMPASS_NOT_ROUND      "the readings did not form a sphere: turn the Dot in every direction, away from metal and computers" /**< Enough directions, readings off one sphere. */
 #define COMPASS_NO_MEMORY      "no memory for the calibration"        /**< The readings' block was refused. */
 #define COMPASS_OUT_OF_RANGE   "the field is too strong to calibrate" /**< The error of a fit past the limits. */
 #define COMPASS_GONE           ""                                     /**< What takes the sheet down. */
 #define COMPASS_WHY_MAX        128U    /**< Bytes of the error kept across the last words. */
 #define COMPASS_READS_ALIGN    4U      /**< Alignment of the readings' block.                    */
-#define COMPASS_HALF           0.5F    /**< A range's middle and half width are half its ends' sum and gap. */
-#define COMPASS_LEN_BINS       200U    /**< Lengths counted in steps of 1 % of the field, up to twice it. */
 
-_Static_assert(COMPASS_LEN_BINS == (2U * COMPASS_PERCENT), "lengths up to twice the field, 1 % a step");
+_Static_assert(COMPASS_TENTHS == (KODE_COMPASS_SPREAD_SHARE + KODE_COMPASS_OFF_SHARE + KODE_COMPASS_READS_SHARE),
+               "the three shares are the whole progress");
 
-/** @brief The least and greatest reading on each axis, and when a span last grew. */
+/** @brief The readings kept as the Dot turns, and the sphere they lie on. */
 typedef struct {
-    int32_t  lo[KDRV_QMC5883P_AXES];    /**< Least, mG.                              */
-    int32_t  hi[KDRV_QMC5883P_AXES];    /**< Greatest, mG.                           */
-    int32_t  mark[KDRV_QMC5883P_AXES];  /**< The spans when one last grew, mG.       */
-    uint32_t grew_ms;                   /**< kode_uptime_ms() of that growth.         */
-    int16_t *kept;                      /**< The readings, KDRV_QMC5883P_AXES each.  */
-    uint32_t n;                         /**< Readings kept, up to KODE_COMPASS_READS_MAX. */
-    uint32_t shown;                     /**< The progress on the sheet, per cent.    */
-    bool     unround;                   /**< Complete spans have met readings off one sphere. */
-    const char *again;                  /**< What the sheet says if the sweep fails. */
+    int16_t          *kept;                      /**< The readings, KDRV_QMC5883P_AXES each, mG.   */
+    uint32_t          n;                         /**< Readings kept, up to KODE_COMPASS_READS_MAX. */
+    int32_t           last[KDRV_QMC5883P_AXES];  /**< The last reading kept, mG.                   */
+    uint32_t          turned_ms;                 /**< kode_uptime_ms() when the Dot first turned.  */
+    bool              turned;                    /**< A second reading was kept: the Dot has turned. */
+    bool              fitted;                    /**< @p sphere is the sphere of the readings kept. */
+    kcompass_sphere_t sphere;                    /**< That sphere.                                 */
+    uint32_t          shown;                     /**< The progress on the sheet, per cent.         */
+    bool              unround;                   /**< The sheet asks to turn away from metal.      */
+    const char       *again;                     /**< What the sheet says if the sweep fails.      */
 } sweep_t;
 
 /** @brief Start a sweep that has seen nothing. */
-static void sweep_start(sweep_t *s, uint32_t now)
+static void sweep_start(sweep_t *s)
 {
     for ( uint32_t i = 0U; KDRV_QMC5883P_AXES > i; i++ )
     {
-        s->lo[i]   = INT32_MAX;
-        s->hi[i]   = INT32_MIN;
-        s->mark[i] = 0;
+        s->last[i] = 0;
     }
-    s->grew_ms = now;
-    s->n       = 0U;
-    s->shown   = 0U;
-    s->unround = false;
-    s->again   = COMPASS_AGAIN;
+    s->n         = 0U;
+    s->turned_ms = 0U;
+    s->turned    = false;
+    s->fitted    = false;
+    s->shown     = 0U;
+    s->unround   = false;
+    s->again     = COMPASS_AGAIN;
 }
 
-/** @brief The range axis @p i has covered, mG; 0 before its first reading. */
-static int32_t sweep_axis(const sweep_t *s, uint32_t i)
+/** @brief Whether @p mg is far enough from the last reading kept to be a new direction. */
+static bool sweep_apart(const sweep_t *s, const int32_t mg[KDRV_QMC5883P_AXES])
 {
-    int32_t span = 0;
+    bool apart = (0U == s->n);
 
-    if ( s->hi[i] >= s->lo[i] )
+    for ( uint32_t i = 0U; KDRV_QMC5883P_AXES > i; i++ )
     {
-        span = s->hi[i] - s->lo[i];
+        int32_t d = mg[i] - s->last[i];
+
+        if ( 0 > d )
+        {
+            d = -d;
+        }
+        if ( (0U < s->n) && (KODE_COMPASS_APART_MG <= d) )
+        {
+            apart = true;
+        }
     }
-    return span;
+    return apart;
 }
 
-/** @brief Take one reading into the sweep, noting when a span grows past its mark. */
+/**
+ * @brief Take one reading into the sweep.
+ *
+ * A reading is kept when the Dot has turned since the last one kept, so a Dot
+ * held still adds nothing; the sphere is fitted again to what is kept.
+ */
 static void sweep_add(sweep_t *s, const int32_t mg[KDRV_QMC5883P_AXES], uint32_t now)
 {
-    bool grew = false;
-
-    if ( KODE_COMPASS_READS_MAX > s->n )
+    if ( (KODE_COMPASS_READS_MAX > s->n) && sweep_apart(s, mg) )
     {
         for ( uint32_t i = 0U; KDRV_QMC5883P_AXES > i; i++ )
         {
@@ -98,156 +110,103 @@ static void sweep_add(sweep_t *s, const int32_t mg[KDRV_QMC5883P_AXES], uint32_t
                 v = INT16_MIN;
             }
             s->kept[(s->n * KDRV_QMC5883P_AXES) + i] = (int16_t)v;
+            s->last[i]                               = mg[i];
         }
         s->n++;
-    }
-    for ( uint32_t i = 0U; KDRV_QMC5883P_AXES > i; i++ )
-    {
-        if ( mg[i] < s->lo[i] )
+        if ( (!s->turned) && (1U < s->n) )
         {
-            s->lo[i] = mg[i];
+            s->turned    = true;
+            s->turned_ms = now;
         }
-        if ( mg[i] > s->hi[i] )
+        if ( KODE_COMPASS_READS_MIN <= s->n )
         {
-            s->hi[i] = mg[i];
+            s->fitted = kcompass_sphere_fit(s->kept, s->n, &s->sphere);
         }
-        if ( sweep_axis(s, i) > (s->mark[i] + KODE_COMPASS_GROWTH_MG) )
-        {
-            grew = true;
-        }
-    }
-    if ( grew )
-    {
-        for ( uint32_t i = 0U; KDRV_QMC5883P_AXES > i; i++ )
-        {
-            s->mark[i] = sweep_axis(s, i);
-        }
-        s->grew_ms = now;
     }
 }
 
-/**
- * @brief How far the spans agree, per cent of KODE_COMPASS_AGREE_PCT.
- *
- * The widest span is twice the field; 0 until it reaches KODE_COMPASS_SPAN_MIN_MG.
- * Readings are 16-bit, so no product overflows.
- */
-static uint32_t sweep_percent(const sweep_t *s)
+/** @brief Whether the readings kept open the three directions enough to place the sphere's centre. */
+static bool sweep_open(const sweep_t *s)
 {
-    int32_t  least = INT32_MAX;
-    int32_t  most  = 0;
-    uint32_t pct   = 0U;
-
-    for ( uint32_t i = 0U; KDRV_QMC5883P_AXES > i; i++ )
-    {
-        const int32_t span = sweep_axis(s, i);
-
-        if ( span < least )
-        {
-            least = span;
-        }
-        if ( span > most )
-        {
-            most = span;
-        }
-    }
-    if ( KODE_COMPASS_SPAN_MIN_MG <= most )
-    {
-        pct = ((uint32_t)least * COMPASS_PERCENT * COMPASS_PERCENT) / ((uint32_t)most * KODE_COMPASS_AGREE_PCT);
-        if ( COMPASS_PERCENT < pct )
-        {
-            pct = COMPASS_PERCENT;
-        }
-    }
-    return pct;
+    return s->fitted && (KODE_COMPASS_SPREAD_PCT <= s->sphere.spread_pct);
 }
 
-/**
- * @brief Whether the readings lie on one sphere about the sweep's centre.
- *
- * Each reading, centred on the middle of each axis's range and divided by its
- * half range, has a length; a sweep that covered every direction in an even
- * field gives them all the same, a partial cover or a bent field does not.
- * The lengths are counted in steps of 1 % of the field, and the band of
- * KODE_COMPASS_ROUND_PCT steps that holds the most must hold
- * KODE_COMPASS_ROUND_SHARE_PCT of the readings.
- *
- * @param s The sweep.
- * @return true when that band holds them.
- */
+/** @brief Whether the sphere's radius is a field the Earth has. */
+static bool sweep_earth(const sweep_t *s)
+{
+    return s->fitted && (KODE_COMPASS_FIELD_MIN_MG <= s->sphere.radius_mg)
+           && (KODE_COMPASS_FIELD_MAX_MG >= s->sphere.radius_mg);
+}
+
+/** @brief Whether the readings kept lie on one sphere of the Earth's field. */
 static bool sweep_round(const sweep_t *s)
 {
-    float    centre[KDRV_QMC5883P_AXES];
-    float    half[KDRV_QMC5883P_AXES];
-    uint16_t bins[COMPASS_LEN_BINS];
-    uint32_t in   = 0U;
-    uint32_t most = 0U;
-    bool     ok   = (0U < s->n);
+    return sweep_earth(s) && (KODE_COMPASS_OFF_PCT >= s->sphere.off_pct);
+}
 
-    (void)memset(bins, 0, sizeof(bins));
-    for ( uint32_t i = 0U; KDRV_QMC5883P_AXES > i; i++ )
-    {
-        centre[i] = ((float)s->lo[i] + (float)s->hi[i]) * COMPASS_HALF;
-        half[i]   = ((float)s->hi[i] - (float)s->lo[i]) * COMPASS_HALF;
-        if ( 0.0F >= half[i] )
-        {
-            ok = false;
-        }
-    }
-    for ( uint32_t k = 0U; ok && (k < s->n); k++ )
-    {
-        float sum = 0.0F;
-
-        for ( uint32_t i = 0U; KDRV_QMC5883P_AXES > i; i++ )
-        {
-            const float d = ((float)s->kept[(k * KDRV_QMC5883P_AXES) + i] - centre[i]) / half[i];
-
-            sum += d * d;
-        }
-        const float at = sqrtf(sum) * (float)COMPASS_PERCENT;
-
-        if ( (float)COMPASS_LEN_BINS > at )
-        {
-            bins[(uint32_t)at]++;
-        }
-    }
-    for ( uint32_t b = 0U; ok && (COMPASS_LEN_BINS > b); b++ )
-    {
-        in += bins[b];
-        if ( KODE_COMPASS_ROUND_PCT <= b )
-        {
-            in -= bins[b - KODE_COMPASS_ROUND_PCT];
-        }
-        if ( in > most )
-        {
-            most = in;
-        }
-    }
-    if ( ok )
-    {
-        ok = (most * COMPASS_PERCENT) >= (s->n * KODE_COMPASS_ROUND_SHARE_PCT);
-    }
-    return ok;
+/**
+ * @brief Whether the sweep is complete.
+ * @param s   The sweep.
+ * @param now kode_uptime_ms().
+ * @return true when the Dot has been turned for KODE_COMPASS_TURN_MS and its
+ *         readings open the three directions on one sphere of the Earth's field.
+ */
+static bool sweep_done(const sweep_t *s, uint32_t now)
+{
+    return s->turned && ((now - s->turned_ms) >= KODE_COMPASS_TURN_MS) && sweep_open(s) && sweep_round(s);
 }
 
 /**
  * @brief How far along the sweep is, per cent: COMPASS_UNDONE at most.
  *
- * The spans' agreement gives up to KODE_COMPASS_COVER_PCT; once they agree, the
- * time since one last grew gives the rest.
+ * The readings kept give KODE_COMPASS_READS_SHARE tenths, how far they open
+ * the three directions KODE_COMPASS_SPREAD_SHARE, and how well they lie on a
+ * sphere KODE_COMPASS_OFF_SHARE; a sphere that is not the Earth's field
+ * counts half.
  *
- * @param s   The sweep.
- * @param now kode_uptime_ms().
- * @return The progress; it falls back when a span grows.
+ * @param s The sweep.
+ * @return The progress.
  */
-static uint32_t sweep_progress(const sweep_t *s, uint32_t now)
+static uint32_t sweep_progress(const sweep_t *s)
 {
-    const uint32_t agree = sweep_percent(s);
-    uint32_t       pct   = (agree * KODE_COMPASS_COVER_PCT) / COMPASS_PERCENT;
+    uint32_t reads = (s->n * COMPASS_PERCENT) / KODE_COMPASS_READS_FULL;
+    uint32_t open  = 0U;
+    uint32_t round = 0U;
+    uint32_t pct;
 
-    if ( COMPASS_PERCENT == agree )
+    if ( COMPASS_PERCENT < reads )
     {
-        pct += ((now - s->grew_ms) * (COMPASS_PERCENT - KODE_COMPASS_COVER_PCT)) / KODE_COMPASS_SETTLE_MS;
+        reads = COMPASS_PERCENT;
+    }
+    if ( s->fitted )
+    {
+        const float spread = (s->sphere.spread_pct * (float)COMPASS_PERCENT) / KODE_COMPASS_SPREAD_PCT;
+        const float fits   = ((KODE_COMPASS_OFF_NONE_PCT - s->sphere.off_pct) * (float)COMPASS_PERCENT)
+                             / (KODE_COMPASS_OFF_NONE_PCT - KODE_COMPASS_OFF_PCT);
+
+        open = COMPASS_PERCENT;
+        if ( (float)COMPASS_PERCENT > spread )
+        {
+            open = (uint32_t)spread;
+        }
+        if ( (float)COMPASS_PERCENT <= fits )
+        {
+            round = COMPASS_PERCENT;
+        }
+        else if ( 0.0F < fits )
+        {
+            round = (uint32_t)fits;
+        }
+        else
+        {
+            /* too far from a sphere to count */
+        }
+    }
+    pct = ((open * KODE_COMPASS_SPREAD_SHARE) + (round * KODE_COMPASS_OFF_SHARE) + (reads * KODE_COMPASS_READS_SHARE))
+          / COMPASS_TENTHS;
+    if ( s->fitted && (!sweep_earth(s)) )
+    {
+        pct /= 2U;
     }
     if ( COMPASS_UNDONE < pct )
     {
@@ -258,15 +217,19 @@ static uint32_t sweep_progress(const sweep_t *s, uint32_t now)
 
 /**
  * @brief Show the sweep's progress, which never falls, and what to do.
- * @param s     The sweep.
- * @param now   kode_uptime_ms().
- * @param words What to do has changed: show it even if the progress did not grow.
+ *
+ * It asks to turn away from metal while the readings open the three
+ * directions and yet are off one sphere of the Earth's field.
+ *
+ * @param s The sweep.
  */
-static void sheet_progress(sweep_t *s, uint32_t now, bool words)
+static void sheet_progress(sweep_t *s)
 {
-    const uint32_t pct   = sweep_progress(s, now);
-    bool           fresh = words;
+    const uint32_t pct     = sweep_progress(s);
+    const bool     unround = sweep_open(s) && (!sweep_round(s));
+    bool           fresh   = (unround != s->unround);
 
+    s->unround = unround;
     if ( pct > s->shown )
     {
         s->shown = pct;
@@ -287,8 +250,7 @@ static void sheet_progress(sweep_t *s, uint32_t now, bool words)
 }
 
 /**
- * @brief Read the field until the spans agree and have settled and the readings
- *        lie on one sphere, or the time is up.
+ * @brief Read the field until the sweep is complete, or the time is up.
  * @param io   The readings.
  * @param s    The sweep, started.
  * @param done Out: true when the sweep was complete in time.
@@ -308,22 +270,12 @@ static bool sweep_collect(const kode_compass_io_t *io, sweep_t *s, bool *done)
         ok = io->read(mg);
         if ( ok )
         {
-            const uint32_t now   = kode_uptime_ms();
-            bool           words = false;
+            const uint32_t now = kode_uptime_ms();
 
             sweep_add(s, mg, now);
-            *done = false;
-            if ( (COMPASS_PERCENT == sweep_percent(s)) && ((now - s->grew_ms) >= KODE_COMPASS_SETTLE_MS) )
-            {
-                *done = sweep_round(s);
-                if ( !*done )
-                {
-                    words      = !s->unround;
-                    s->unround = true;
-                }
-            }
-            sheet_progress(s, now, words);
-            more  = (!*done) && ((now - start) < KODE_MAG_CALIBRATE_MS) && (KODE_COMPASS_READS_MAX > s->n);
+            *done = sweep_done(s, now);
+            sheet_progress(s);
+            more = (!*done) && ((now - start) < KODE_MAG_CALIBRATE_MS);
             if ( more )
             {
                 kode_delay(KODE_COMPASS_STEP_MS);
@@ -335,41 +287,60 @@ static bool sweep_collect(const kode_compass_io_t *io, sweep_t *s, bool *done)
 
 /**
  * @brief Keep what a complete sweep gives, or say why the sweep was not.
+ *
+ * The calibration is the sphere's centre as the offset, every scale at
+ * KDRV_QMC5883P_CAL_SCALE_UNIT.
+ *
  * @param io   The store.
  * @param s    The sweep; what the sheet says of it when it was not complete.
  * @param done The sweep was complete in time.
- * @return false with the error set when it was not, or the fit or the store refused.
+ * @return false with the error set when it was not, the centre is past
+ *         KDRV_QMC5883P_CAL_OFFSET_MAX_MG, or the store refused.
  */
 static bool sweep_keep(const kode_compass_io_t *io, sweep_t *s, bool done)
 {
-    kdrv_qmc5883p_cal_t corr;
-    bool                ok = false;
+    bool ok = false;
 
     if ( !done )
     {
-        if ( sweep_percent(s) < COMPASS_PERCENT )
-        {
-            kode_err_set(COMPASS_NOT_ENOUGH);
-            s->again = COMPASS_AGAIN_MORE;
-        }
-        else if ( s->unround )
+        if ( sweep_open(s) && (!sweep_round(s)) )
         {
             kode_err_set(COMPASS_NOT_ROUND);
             s->again = COMPASS_AGAIN_AWAY;
         }
         else
         {
-            kode_err_set(COMPASS_UNSETTLED);
-            s->again = COMPASS_AGAIN_FAST;
+            kode_err_set(COMPASS_NOT_ENOUGH);
+            s->again = COMPASS_AGAIN_MORE;
         }
-    }
-    else if ( kdrv_qmc5883p_cal_fit(s->lo, s->hi, &corr) != KODE_OK )
-    {
-        kode_err_set(COMPASS_OUT_OF_RANGE);
     }
     else
     {
-        ok = io->store(&corr);
+        kdrv_qmc5883p_cal_t corr   = { { 0, 0, 0 }, { 0, 0, 0 } };
+        bool                within = true;
+
+        for ( uint32_t i = 0U; KDRV_QMC5883P_AXES > i; i++ )
+        {
+            const float centre = roundf(s->sphere.centre_mg[i]);
+
+            if ( ((float)KDRV_QMC5883P_CAL_OFFSET_MAX_MG < centre) || ((float)(-KDRV_QMC5883P_CAL_OFFSET_MAX_MG) > centre) )
+            {
+                within = false;
+            }
+            else
+            {
+                corr.offset_mg[i] = (int32_t)centre;
+            }
+            corr.scale_milli[i] = KDRV_QMC5883P_CAL_SCALE_UNIT;
+        }
+        if ( within )
+        {
+            ok = io->store(&corr);
+        }
+        else
+        {
+            kode_err_set(COMPASS_OUT_OF_RANGE);
+        }
     }
     return ok;
 }
@@ -400,7 +371,7 @@ bool kode_compass_run(const kode_compass_io_t *io)
         bool    done = false;
         char    why[COMPASS_WHY_MAX];
 
-        sweep_start(&sweep, kode_uptime_ms());
+        sweep_start(&sweep);
         /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is readings */
         sweep.kept = (int16_t *)khal_alloc_psram(COMPASS_READS_ALIGN, sizeof(int16_t) * KDRV_QMC5883P_AXES
                                                  * KODE_COMPASS_READS_MAX);
