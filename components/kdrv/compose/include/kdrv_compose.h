@@ -18,7 +18,7 @@ extern "C" {
 
 #define KDRV_COMPOSE_ALIGN      64U   /**< An output's address and size are multiples of this: a cache line. */
 #define KDRV_COMPOSE_PX_BYTES   2U    /**< RGB565. */
-#define KDRV_COMPOSE_PX32_BYTES 4U    /**< A 32-bit pixel: KDRV_COMPOSE_FMT_RGBA8888 or _ARGB8888. */
+#define KDRV_COMPOSE_PX32_BYTES 4U    /**< A KDRV_COMPOSE_FMT_BGRA8888 pixel. */
 #define KDRV_COMPOSE_A8_BYTES   1U    /**< An A8 pixel. */
 #define KDRV_COMPOSE_SCALE_ONE  16U   /**< The same size, in the accelerator's sixteenths. */
 #define KDRV_COMPOSE_SCALE_MIN  1U    /**< The smallest scale: one sixteenth. */
@@ -28,13 +28,11 @@ extern "C" {
 #define KDRV_COMPOSE_TURNS      4U    /**< Quarter turns in a whole one: a turn is 0 to 3. */
 
 #define KDRV_COMPOSE_FMT_RGB565   0U  /**< Two bytes a pixel, native-endian, red in the top five bits. */
-#define KDRV_COMPOSE_FMT_RGBA8888 1U  /**< Four bytes a pixel in memory order red, green, blue, alpha,
-                                           not premultiplied: kstage's textures, read as they are. */
+#define KDRV_COMPOSE_FMT_BGRA8888 1U  /**< Four bytes a pixel in memory order blue, green, red, alpha,
+                                           not premultiplied: the order the accelerator reads with
+                                           no swap (its ARGB8888, LVGL's too) and kstage's textures. */
 #define KDRV_COMPOSE_FMT_A8       2U  /**< One byte of coverage a pixel: a mask laid in one colour. */
-#define KDRV_COMPOSE_FMT_ARGB8888 3U  /**< Four bytes a pixel in memory order blue, green, red, alpha,
-                                           not premultiplied: LVGL's ARGB8888 and the accelerator's
-                                           own order, the only 32-bit one a pass writes. */
-#define KDRV_COMPOSE_FMTS         4U  /**< How many formats there are. */
+#define KDRV_COMPOSE_FMTS         3U  /**< How many formats there are. */
 
 #define KDRV_COMPOSE_PASS_FILL    0U  /**< Paint a block of the destination one colour. */
 #define KDRV_COMPOSE_PASS_COPY    1U  /**< Copy a block of a picture, scaled, turned and mirrored. */
@@ -86,11 +84,11 @@ typedef struct {
  * A fill paints a block @c from.w by @c from.h. A copy writes a block of
  * @c src scaled by @c sx and @c sy along the block's own width and height,
  * then turned @c turns quarter turns counter-clockwise, then mirrored as
- * @c flags say; from RGB565, RGBA8888 or ARGB8888 into RGB565 or ARGB8888,
- * the alpha kept into ARGB8888 and dropped into RGB565: a copy writes its
+ * @c flags say; from RGB565 or BGRA8888 into RGB565 or BGRA8888, the alpha
+ * kept into BGRA8888 and dropped into RGB565: a copy writes its
  * pixels, it never lays them over what was there. A blend lays a block of
- * @c src over the destination, unscaled: RGB565 at @c opa; RGBA8888 or
- * ARGB8888 by each pixel's alpha scaled by @c opa; A8 as coverage of
+ * @c src over the destination, unscaled: RGB565 at @c opa; BGRA8888 by
+ * each pixel's alpha scaled by @c opa; A8 as coverage of
  * @c colour scaled by @c opa. A blend at @c opa 0 writes nothing.
  */
 typedef struct {
@@ -102,7 +100,7 @@ typedef struct {
     uint16_t            sx;      /**< A copy's scale along the block's width, in sixteenths. */
     uint16_t            sy;      /**< A copy's scale along its height. */
     uint32_t            colour;  /**< A fill's colour, 0xAARRGGBB, the alpha written only into
-                                      ARGB8888; an A8 blend's, 0x00RRGGBB. */
+                                      BGRA8888; an A8 blend's, 0x00RRGGBB. */
     uint8_t             kind;    /**< KDRV_COMPOSE_PASS_*. */
     uint8_t             opa;     /**< A blend's opacity, 0 to KDRV_COMPOSE_OPA_MAX. */
     uint8_t             turns;   /**< A copy's quarter turns counter-clockwise, 0 to 3. */
@@ -171,7 +169,7 @@ kode_status_t kdrv_compose_scale(const kdrv_compose_pic_t *dst, uint16_t x, uint
  * 0, write nothing and answer KODE_OK. Built with CONFIG_KODE_COMPOSE.
  *
  * @param dst   The picture the pass writes, as its @c into names it: the
- *              frame's destination or a scratch picture, RGB565 or ARGB8888.
+ *              frame's destination or a scratch picture, RGB565 or BGRA8888.
  * @param pass  The pass.
  * @param glass The frame on the glass, for a pass that reads it; NULL when
  *              there is none.

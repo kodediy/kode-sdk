@@ -158,26 +158,38 @@ static void in_of(ppa_in_pic_blk_config_t *in, const kdrv_compose_pic_t *src, ui
 }
 
 /**
- * @brief The accelerator's colour mode of a format, and whether red and blue are read swapped.
+ * @brief The accelerator's colour mode of a format.
  *
- * The accelerator's 32-bit mode is blue, green, red, alpha in memory; RGBA8888
- * is that with red and blue changed over, which the input's RGB swap undoes.
+ * Every input is read with both of the accelerator's swaps off. Its 32-bit
+ * mode reads memory blue, green, red, alpha, and its two input swaps cannot
+ * make it read red, green, blue, alpha: the RGB swap reverses all four bytes,
+ * the byte swap changes byte 0 with 1 and byte 2 with 3, and the four
+ * settings read the bytes 0..3 of memory as
  *
- * @param fmt  A KDRV_COMPOSE_FMT_*, checked.
- * @param swap Receives whether red and blue are swapped on the way in.
+ *     RGB swap  byte swap  memory order read
+ *     off       off        B, G, R, A
+ *     on        off        A, R, G, B
+ *     off       on         G, B, A, R
+ *     on        on         R, A, B, G
+ *
+ * So a 32-bit picture is kept in the first order, KDRV_COMPOSE_FMT_BGRA8888,
+ * converted once when it is loaded. A board checks it with one frame that
+ * blends each of these over black (white for the last) into RGB565:
+ *
+ *     red      memory 00,00,FF,FF              0xF800
+ *     green    memory 00,FF,00,FF              0x07E0
+ *     blue     memory FF,00,00,FF              0x001F
+ *     white    memory FF,FF,FF,FF              0xFFFF
+ *     half red memory 00,00,FF,80, over white  0xFBEF
+ *
+ * @param fmt A KDRV_COMPOSE_FMT_*, checked.
  * @return The mode, as a four character code; every pass's union takes it.
  */
-static esp_color_fourcc_t mode_of(uint8_t fmt, bool *swap)
+static esp_color_fourcc_t mode_of(uint8_t fmt)
 {
     esp_color_fourcc_t cm = (esp_color_fourcc_t)PPA_BLEND_COLOR_MODE_RGB565;
 
-    *swap = false;
-    if ( KDRV_COMPOSE_FMT_RGBA8888 == fmt )
-    {
-        cm    = (esp_color_fourcc_t)PPA_BLEND_COLOR_MODE_ARGB8888;
-        *swap = true;
-    }
-    else if ( KDRV_COMPOSE_FMT_ARGB8888 == fmt )
+    if ( KDRV_COMPOSE_FMT_BGRA8888 == fmt )
     {
         cm = (esp_color_fourcc_t)PPA_BLEND_COLOR_MODE_ARGB8888;
     }
@@ -232,15 +244,14 @@ static kode_status_t copy_run(const kdrv_compose_pic_t *dst, const kdrv_compose_
     if ( KODE_OK == rc )
     {
         ppa_srm_oper_config_t cfg;
-        bool                  swap = false;
-        bool                  none = false;
 
         (void)memset(&cfg, 0, sizeof(cfg));
         in_of(&cfg.in, src, cut->from.x, cut->from.y, cut->from.w, cut->from.h);
-        cfg.in.cm          = mode_of(src->fmt, &swap);
-        cfg.rgb_swap       = swap;
+        cfg.in.cm          = mode_of(src->fmt);
+        cfg.rgb_swap       = false;  /* Both swaps off: see mode_of(). */
+        cfg.byte_swap      = false;
         out_of(&cfg.out, dst, cut->x, cut->y);
-        cfg.out.cm         = mode_of(dst->fmt, &none);
+        cfg.out.cm         = mode_of(dst->fmt);
         cfg.rotation_angle = ANGLES[pass->turns];
         cfg.scale_x        = (float)pass->sx / COMPOSE_SCALE_ONE_F;
         cfg.scale_y        = (float)pass->sy / COMPOSE_SCALE_ONE_F;
@@ -277,11 +288,10 @@ static kode_status_t fill_run(const kdrv_compose_pic_t *dst, const kdrv_compose_
     if ( KODE_OK == rc )
     {
         ppa_fill_oper_config_t cfg;
-        bool                   none = false;
 
         (void)memset(&cfg, 0, sizeof(cfg));
         out_of(&cfg.out, dst, cut->x, cut->y);
-        cfg.out.cm              = mode_of(dst->fmt, &none);
+        cfg.out.cm              = mode_of(dst->fmt);
         cfg.fill_block_w        = cut->w;
         cfg.fill_block_h        = cut->h;
         cfg.fill_argb_color.val = pass->colour;
@@ -313,22 +323,21 @@ static kode_status_t blend_run(const kdrv_compose_pic_t *dst, const kdrv_compose
     if ( KODE_OK == rc )
     {
         ppa_blend_oper_config_t cfg;
-        bool                    swap = false;
-        bool                    none = false;
 
         /* The background is the destination itself: the driver writes its
          * rows back before the pass, so nothing beside the block is lost. */
         (void)memset(&cfg, 0, sizeof(cfg));
         in_of(&cfg.in_bg, dst, cut->x, cut->y, cut->from.w, cut->from.h);
-        cfg.in_bg.cm = mode_of(dst->fmt, &none);
+        cfg.in_bg.cm = mode_of(dst->fmt);
         if ( KDRV_COMPOSE_FMT_RGB565 == dst->fmt )
         {
             cfg.bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE;
             cfg.bg_alpha_fix_val     = KDRV_COMPOSE_OPA_MAX;
         }
         in_of(&cfg.in_fg, &pass->src, cut->from.x, cut->from.y, cut->from.w, cut->from.h);
-        cfg.in_fg.cm    = mode_of(pass->src.fmt, &swap);
-        cfg.fg_rgb_swap = swap;
+        cfg.in_fg.cm     = mode_of(pass->src.fmt);
+        cfg.fg_rgb_swap  = false;  /* Both swaps off: see mode_of(). */
+        cfg.fg_byte_swap = false;
         if ( KDRV_COMPOSE_FMT_RGB565 == pass->src.fmt )
         {
             /* No alpha of its own: the opacity is its alpha. */
@@ -349,7 +358,7 @@ static kode_status_t blend_run(const kdrv_compose_pic_t *dst, const kdrv_compose
         cfg.fg_fix_rgb_val.g = (uint8_t)((pass->colour >> COMPOSE_RGB_G_SHIFT) & COMPOSE_RGB_MASK);
         cfg.fg_fix_rgb_val.b = (uint8_t)(pass->colour & COMPOSE_RGB_MASK);
         out_of(&cfg.out, dst, cut->x, cut->y);
-        cfg.out.cm = mode_of(dst->fmt, &none);
+        cfg.out.cm = mode_of(dst->fmt);
         cfg.mode   = PPA_TRANS_MODE_BLOCKING;
 
         if ( ppa_do_blend(client, &cfg) != ESP_OK )

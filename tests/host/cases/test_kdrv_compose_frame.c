@@ -70,8 +70,7 @@ static kdrv_compose_why_t fr_why(kdrv_compose_pass_t const *p)
 TEST_CASE("a pixel's bytes are its format's", "[kdrv_compose]")
 {
     TEST_ASSERT_EQUAL_UINT32(2U, kdrv_compose_px_bytes(KDRV_COMPOSE_FMT_RGB565));
-    TEST_ASSERT_EQUAL_UINT32(4U, kdrv_compose_px_bytes(KDRV_COMPOSE_FMT_RGBA8888));
-    TEST_ASSERT_EQUAL_UINT32(4U, kdrv_compose_px_bytes(KDRV_COMPOSE_FMT_ARGB8888));
+    TEST_ASSERT_EQUAL_UINT32(4U, kdrv_compose_px_bytes(KDRV_COMPOSE_FMT_BGRA8888));
     TEST_ASSERT_EQUAL_UINT32(1U, kdrv_compose_px_bytes(KDRV_COMPOSE_FMT_A8));
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, kdrv_compose_px_bytes((uint8_t)KDRV_COMPOSE_FMTS),
                                      "no format there is");
@@ -90,9 +89,9 @@ TEST_CASE("each kind of pass takes the formats the accelerator offers it", "[kdr
 
     /* A copy: no A8, which the scaler cannot read. */
     p = fr_pass(KDRV_COMPOSE_PASS_COPY, 0, 0);
-    p.src = fr_sprite(KDRV_COMPOSE_FMT_RGBA8888);
+    p.src = fr_sprite(KDRV_COMPOSE_FMT_RGB565);
     TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_NONE, fr_why(&p));
-    p.src = fr_sprite(KDRV_COMPOSE_FMT_ARGB8888);
+    p.src = fr_sprite(KDRV_COMPOSE_FMT_BGRA8888);
     TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_NONE, fr_why(&p));
     p.src = fr_sprite(KDRV_COMPOSE_FMT_A8);
     TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_FORMAT, fr_why(&p));
@@ -100,7 +99,7 @@ TEST_CASE("each kind of pass takes the formats the accelerator offers it", "[kdr
     TEST_ASSERT_EQUAL_MESSAGE(KDRV_COMPOSE_WHY_SRC, fr_why(&p), "no format there is");
 
     /* A 32-bit picture needs four bytes a pixel. */
-    p.src       = fr_sprite(KDRV_COMPOSE_FMT_RGBA8888);
+    p.src       = fr_sprite(KDRV_COMPOSE_FMT_BGRA8888);
     p.src.bytes = (uint32_t)(SP_W * SP_H * KDRV_COMPOSE_PX_BYTES);
     TEST_ASSERT_EQUAL_MESSAGE(KDRV_COMPOSE_WHY_SRC, fr_why(&p), "room for RGB565 only");
 
@@ -109,28 +108,26 @@ TEST_CASE("each kind of pass takes the formats the accelerator offers it", "[kdr
     TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_KIND, fr_why(&p));
 }
 
-TEST_CASE("a frame writes RGB565 or the accelerator's ARGB8888, and nothing else", "[kdrv_compose]")
+TEST_CASE("a frame writes RGB565 or BGRA8888, and nothing else", "[kdrv_compose]")
 {
     kdrv_compose_pass_t const p   = fr_pass(KDRV_COMPOSE_PASS_FILL, 0, 0);
     kdrv_compose_pic_t        dst = fr_dst();
     kdrv_compose_why_t        why = KDRV_COMPOSE_WHY_NONE;
 
-    dst.fmt   = KDRV_COMPOSE_FMT_ARGB8888;
+    dst.fmt   = KDRV_COMPOSE_FMT_BGRA8888;
     dst.bytes = FR_32;
     TEST_ASSERT_EQUAL(KODE_OK, kdrv_compose_pass_check(&dst, &p, NULL, &why));
-    dst.fmt = KDRV_COMPOSE_FMT_RGBA8888;
-    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_compose_pass_check(&dst, &p, NULL, &why));
-    TEST_ASSERT_EQUAL_MESSAGE(KDRV_COMPOSE_WHY_DST, why, "no output swaps red and blue");
     dst.fmt = KDRV_COMPOSE_FMT_A8;
     TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_compose_pass_check(&dst, &p, NULL, &why));
+    TEST_ASSERT_EQUAL_MESSAGE(KDRV_COMPOSE_WHY_DST, why, "the accelerator writes no A8");
     dst     = fr_dst();
     dst.px  = &s_dst[2];
     TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_compose_pass_check(&dst, &p, NULL, &why));
     TEST_ASSERT_EQUAL_MESSAGE(KDRV_COMPOSE_WHY_DST, why, "not on a cache line");
     dst = fr_dst();
-    dst.fmt   = KDRV_COMPOSE_FMT_ARGB8888;
+    dst.fmt   = KDRV_COMPOSE_FMT_BGRA8888;
     TEST_ASSERT_EQUAL_MESSAGE(KODE_DENIED, kdrv_compose_pass_check(&dst, &p, NULL, &why),
-                              "an ARGB8888 picture with the room of an RGB565 one");
+                              "a BGRA8888 picture with the room of an RGB565 one");
     TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_compose_pass_check(NULL, &p, NULL, &why));
     TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_compose_pass_check(&dst, NULL, NULL, &why));
 }
@@ -457,7 +454,7 @@ TEST_CASE("a pass writes the picture its into names: the destination or a scratc
     static uint8_t           work[FR_32] __attribute__((aligned(KDRV_COMPOSE_ALIGN)));
     kdrv_compose_pic_t const dst = fr_dst();
     kdrv_compose_pic_t const tmp = { work, FR_32, (uint16_t)SP_W, (uint16_t)SP_H,
-                                     KDRV_COMPOSE_FMT_ARGB8888 };
+                                     KDRV_COMPOSE_FMT_BGRA8888 };
     kdrv_compose_why_t       why = KDRV_COMPOSE_WHY_NONE;
     uint16_t                 bad = 0U;
 
@@ -467,7 +464,7 @@ TEST_CASE("a pass writes the picture its into names: the destination or a scratc
     s_frame.scratch[0] = tmp;
     s_frame.count      = 2U;
     s_frame.pass[0]    = fr_pass(KDRV_COMPOSE_PASS_COPY, 0, 0);
-    s_frame.pass[0].src  = fr_sprite(KDRV_COMPOSE_FMT_RGBA8888);
+    s_frame.pass[0].src  = fr_sprite(KDRV_COMPOSE_FMT_BGRA8888);
     s_frame.pass[0].src.w = (uint16_t)(2U * SP_W);
     s_frame.pass[0].sx   = (uint16_t)(KDRV_COMPOSE_SCALE_ONE / 2U);
     s_frame.pass[0].from = (kdrv_compose_rect_t){ 0U, 0U, (uint16_t)(2U * SP_W), (uint16_t)SP_H };

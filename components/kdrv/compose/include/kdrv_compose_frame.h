@@ -71,7 +71,7 @@ typedef enum {
 typedef struct kdrv_compose_frame {
     kdrv_compose_pic_t  dst;        /**< The picture written, with KDRV_COMPOSE_TO_PIC. */
     kdrv_compose_pic_t  scratch[KDRV_COMPOSE_SCRATCH_MAX];  /**< Pictures a pass may write, by
-                                                                 its @c into; RGB565 or ARGB8888. */
+                                                                 its @c into; RGB565 or BGRA8888. */
     uint8_t             scratches;  /**< Scratch pictures in @c scratch. */
     uint8_t             to;         /**< KDRV_COMPOSE_TO_PIC or KDRV_COMPOSE_TO_BACK. */
     bool                flip;       /**< With KDRV_COMPOSE_TO_BACK: once every pass ran, the
