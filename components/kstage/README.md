@@ -1,9 +1,11 @@
 kstage
 ======
 
-The stage of the graphics engine: sprites, shapes and labels composed into an RGB565 picture, in pure C over blocks of PSRAM. No LVGL, no ESP-IDF and no Active Object, so the host suite runs all of it.
+The stage of the graphics engine, in pure C over blocks of PSRAM: the textures it draws from and the loops that draw them into an RGB565 picture. No LVGL, no ESP-IDF and no Active Object, so the host suite runs all of it.
 
 Textures. A texture table belongs to its caller (`kstage_tex.h`). It holds blocks of pixels, RGB565, RGBA8888 as a decoded PNG leaves them, or A8 for a label's mask, each under the file's path as the app gave it, so two nodes that show one file share one texture. A texture is freed with its last reference. The table never opens a file, and a texture with no key is never shared.
+
+Pixel loops. `kstage_px.h` draws into an RGB565 picture through a clip rectangle: a filled box, a filled circle and a line in one colour with an opacity, and a blit that copies an RGB565 source, blends an RGBA8888 one by its alpha or an A8 mask in one colour, scaled nearest neighbour into a box in 16.16, mirrored and turned by quarter turns. Every write is clipped to the picture. The file builds at -O2 whatever the app is built for.
 
 Depends on: kdefs, khal
 

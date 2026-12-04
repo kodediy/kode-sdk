@@ -1,0 +1,808 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/**
+ * @file kstage_px.c
+ * @brief The stage's pixel loops over an RGB565 picture, every write clipped to it.
+ *
+ * Built at -O2 on the target whatever the app is built for: these loops are
+ * the stage's frame time.
+ *
+ * Positions are 16.16. A blit walks the destination pixels its box covers
+ * and steps a source coordinate along each row: the mirror and the quarter
+ * turn only choose which source axis a destination axis walks and in which
+ * direction, so a row is one start and one step per source axis.
+ */
+#include "kstage_px.h"
+
+#include <stddef.h>
+#include <string.h>
+
+#define PX_R_SHIFT   11U    /**< Red's place in an RGB565 pixel. */
+#define PX_G_SHIFT   5U     /**< Green's place in an RGB565 pixel. */
+#define PX_5_MASK    0x1FU  /**< A five-bit channel: red or blue. */
+#define PX_6_MASK    0x3FU  /**< A six-bit channel: green. */
+#define PX_5_DROP    3U     /**< Bits an 8-bit channel loses to become five. */
+#define PX_6_DROP    2U     /**< Bits an 8-bit channel loses to become six. */
+#define PX_5_REFILL  2U     /**< A five-bit channel's top bits refill its low three: 5 - 3. */
+#define PX_6_REFILL  4U     /**< A six-bit channel's top bits refill its low two: 6 - 2. */
+
+#define RGB_R_SHIFT  16U    /**< Red's place in 0xRRGGBB. */
+#define RGB_G_SHIFT  8U     /**< Green's place in 0xRRGGBB. */
+#define BYTE_MASK    0xFFU  /**< One 8-bit channel. */
+#define ROUND_255    127U   /**< Half of KSTAGE_OPAQUE: rounds a division by it to nearest. */
+
+#define RGBA_R       0U     /**< Red's byte in an RGBA8888 pixel. */
+#define RGBA_G       1U     /**< Green's byte. */
+#define RGBA_B       2U     /**< Blue's byte. */
+#define RGBA_A       3U     /**< Alpha's byte. */
+
+#define FX_HALF      (KSTAGE_FX_ONE / 2)  /**< Half a pixel in 16.16: a pixel's centre. */
+#define SQRT_TOP_BIT 62U    /**< The highest even bit of a 64-bit number, where a square root starts. */
+
+/** @brief The pixels a call may write: columns x0..x1-1, rows y0..y1-1. */
+typedef struct {
+    int32_t x0; /**< First column. */
+    int32_t y0; /**< First row. */
+    int32_t x1; /**< Column past the last. */
+    int32_t y1; /**< Row past the last. */
+} bounds_t;
+
+/** @brief A colour ready to paint with: its channels, its alpha and its pixel. */
+typedef struct {
+    uint32_t r;   /**< Red, 0 to 255. */
+    uint32_t g;   /**< Green, 0 to 255. */
+    uint32_t b;   /**< Blue, 0 to 255. */
+    uint32_t a;   /**< Alpha, 1 to KSTAGE_OPAQUE. */
+    uint16_t px;  /**< The colour as an RGB565 pixel. */
+} paint_t;
+
+/** @brief One row of a blit: where the source walk starts and how it steps. */
+typedef struct {
+    const kstage_px_src_t *src;   /**< The source. */
+    kstage_px_rect_t       from;  /**< Its rectangle. */
+    int32_t                u;     /**< Source column at the first pixel, 16.16 in the rectangle. */
+    int32_t                v;     /**< Source row at the first pixel, 16.16 in the rectangle. */
+    int32_t                du;    /**< Column step per destination pixel. */
+    int32_t                dv;    /**< Row step per destination pixel. */
+    uint32_t               op;    /**< Opacity, 1 to KSTAGE_OPAQUE. */
+} walk_t;
+
+/**
+ * @brief The smallest whole pixel at or past a 16.16 position.
+ * @param v The position.
+ * @return ceil(v / KSTAGE_FX_ONE).
+ */
+static int64_t ceil_px(int64_t v)
+{
+    int64_t q = v / KSTAGE_FX_ONE;
+
+    if ( 0 < (v % KSTAGE_FX_ONE) )
+    {
+        q++;
+    }
+    return q;
+}
+
+/**
+ * @brief The whole pixel that holds a 16.16 position.
+ * @param v The position.
+ * @return floor(v / KSTAGE_FX_ONE).
+ */
+static int64_t floor_px(int64_t v)
+{
+    int64_t q = v / KSTAGE_FX_ONE;
+
+    if ( 0 > (v % KSTAGE_FX_ONE) )
+    {
+        q--;
+    }
+    return q;
+}
+
+/**
+ * @brief The pixels a destination lets a call write: its clip cut to the picture.
+ * @param d The destination.
+ * @param b Receives the bounds.
+ * @return false when the destination is unusable or nothing is left to write.
+ */
+static bool bounds_of(const kstage_px_dst_t *d, bounds_t *b)
+{
+    bool ok = (NULL != d) && (NULL != d->px) && (0U != d->w) && (0U != d->h) &&
+              (d->stride >= d->w) && ((uint32_t)INT32_MAX >= d->stride) &&
+              ((uint32_t)INT32_MAX >= d->h);
+
+    if ( ok )
+    {
+        int64_t x0 = d->clip.x;
+        int64_t y0 = d->clip.y;
+        int64_t x1 = (int64_t)d->clip.x + d->clip.w;
+        int64_t y1 = (int64_t)d->clip.y + d->clip.h;
+
+        if ( 0 > x0 )
+        {
+            x0 = 0;
+        }
+        if ( 0 > y0 )
+        {
+            y0 = 0;
+        }
+        if ( (int64_t)d->w < x1 )
+        {
+            x1 = (int64_t)d->w;
+        }
+        if ( (int64_t)d->h < y1 )
+        {
+            y1 = (int64_t)d->h;
+        }
+        ok = (x0 < x1) && (y0 < y1);
+        if ( ok )
+        {
+            b->x0 = (int32_t)x0;
+            b->y0 = (int32_t)y0;
+            b->x1 = (int32_t)x1;
+            b->y1 = (int32_t)y1;
+        }
+    }
+    return ok;
+}
+
+/**
+ * @brief The pixels whose centres lie in [start, start + len), cut to [lo, hi).
+ * @param start First edge, 16.16.
+ * @param len   Length, 16.16.
+ * @param lo    First pixel allowed.
+ * @param hi    Pixel past the last allowed.
+ * @param a     Receives the first pixel.
+ * @param b     Receives the pixel past the last.
+ * @return false when no pixel is left.
+ */
+static bool span(int64_t start, int64_t len, int32_t lo, int32_t hi, int32_t *a, int32_t *b)
+{
+    bool ok = false;
+
+    if ( 0 < len )
+    {
+        int64_t first = ceil_px(start - FX_HALF);
+        int64_t end   = ceil_px((start + len) - FX_HALF);
+
+        if ( (int64_t)lo > first )
+        {
+            first = lo;
+        }
+        if ( (int64_t)hi < end )
+        {
+            end = hi;
+        }
+        if ( first < end )
+        {
+            *a = (int32_t)first;
+            *b = (int32_t)end;
+            ok = true;
+        }
+    }
+    return ok;
+}
+
+/**
+ * @brief Pack three 8-bit channels into an RGB565 pixel.
+ * @param r Red.
+ * @param g Green.
+ * @param b Blue.
+ * @return The pixel.
+ */
+static uint16_t pack(uint32_t r, uint32_t g, uint32_t b)
+{
+    return (uint16_t)(((r >> PX_5_DROP) << PX_R_SHIFT) | ((g >> PX_6_DROP) << PX_G_SHIFT) |
+                      (b >> PX_5_DROP));
+}
+
+/**
+ * @brief Blend a colour over an RGB565 pixel.
+ * @param d The pixel under it.
+ * @param r Red, 0 to 255.
+ * @param g Green, 0 to 255.
+ * @param b Blue, 0 to 255.
+ * @param a Alpha, 0 to KSTAGE_OPAQUE.
+ * @return The blended pixel.
+ */
+static uint16_t mix(uint16_t d, uint32_t r, uint32_t g, uint32_t b, uint32_t a)
+{
+    uint32_t const dr5 = ((uint32_t)d >> PX_R_SHIFT) & PX_5_MASK;
+    uint32_t const dg6 = ((uint32_t)d >> PX_G_SHIFT) & PX_6_MASK;
+    uint32_t const db5 = (uint32_t)d & PX_5_MASK;
+    uint32_t const dr  = (dr5 << PX_5_DROP) | (dr5 >> PX_5_REFILL);
+    uint32_t const dg  = (dg6 << PX_6_DROP) | (dg6 >> PX_6_REFILL);
+    uint32_t const db  = (db5 << PX_5_DROP) | (db5 >> PX_5_REFILL);
+    uint32_t const na  = KSTAGE_OPAQUE - a;
+
+    return pack(((r * a) + (dr * na) + ROUND_255) / KSTAGE_OPAQUE,
+                ((g * a) + (dg * na) + ROUND_255) / KSTAGE_OPAQUE,
+                ((b * a) + (db * na) + ROUND_255) / KSTAGE_OPAQUE);
+}
+
+/**
+ * @brief Scale an alpha by an opacity.
+ * @param a  Alpha, 0 to KSTAGE_OPAQUE.
+ * @param op Opacity, 0 to KSTAGE_OPAQUE.
+ * @return Their product, 0 to KSTAGE_OPAQUE.
+ */
+static uint32_t times(uint32_t a, uint32_t op)
+{
+    uint32_t out = a;
+
+    if ( KSTAGE_OPAQUE != op )
+    {
+        out = ((a * op) + ROUND_255) / KSTAGE_OPAQUE;
+    }
+    return out;
+}
+
+/**
+ * @brief Write one pixel of a colour with alpha.
+ * @param d The pixel.
+ * @param r Red.
+ * @param g Green.
+ * @param b Blue.
+ * @param a Alpha; 0 leaves the pixel alone.
+ */
+static void put(uint16_t *d, uint32_t r, uint32_t g, uint32_t b, uint32_t a)
+{
+    if ( KSTAGE_OPAQUE == a )
+    {
+        *d = pack(r, g, b);
+    }
+    else if ( 0U != a )
+    {
+        *d = mix(*d, r, g, b, a);
+    }
+    else
+    {
+        /* Nothing to draw. */
+    }
+}
+
+/**
+ * @brief A colour and an opacity, ready to paint with.
+ * @param rgb     0xRRGGBB.
+ * @param opacity 1 to KSTAGE_OPAQUE.
+ * @return The paint.
+ */
+static paint_t paint_of(uint32_t rgb, uint8_t opacity)
+{
+    paint_t p;
+
+    p.r  = (rgb >> RGB_R_SHIFT) & BYTE_MASK;
+    p.g  = (rgb >> RGB_G_SHIFT) & BYTE_MASK;
+    p.b  = rgb & BYTE_MASK;
+    p.a  = opacity;
+    p.px = pack(p.r, p.g, p.b);
+    return p;
+}
+
+/**
+ * @brief Paint columns a..b-1 of one row.
+ * @param row The row's first pixel.
+ * @param a   First column.
+ * @param b   Column past the last.
+ * @param p   The paint.
+ */
+static void paint_span(uint16_t *row, int32_t a, int32_t b, const paint_t *p)
+{
+    if ( KSTAGE_OPAQUE == p->a )
+    {
+        for ( int32_t x = a; x < b; x++ )
+        {
+            row[x] = p->px;
+        }
+    }
+    else
+    {
+        for ( int32_t x = a; x < b; x++ )
+        {
+            row[x] = mix(row[x], p->r, p->g, p->b, p->a);
+        }
+    }
+}
+
+/**
+ * @brief A destination row's first pixel.
+ * @param d The destination.
+ * @param y The row, inside the picture.
+ * @return Its first pixel.
+ */
+static uint16_t *row_of(const kstage_px_dst_t *d, int32_t y)
+{
+    return &d->px[(size_t)(uint32_t)y * d->stride];
+}
+
+uint16_t kstage_px_rgb565(uint32_t rgb)
+{
+    return pack((rgb >> RGB_R_SHIFT) & BYTE_MASK, (rgb >> RGB_G_SHIFT) & BYTE_MASK, rgb & BYTE_MASK);
+}
+
+void kstage_px_fill(const kstage_px_dst_t *dst, const kstage_px_box_t *box, uint32_t rgb,
+                    uint8_t opacity)
+{
+    bounds_t bd;
+    int32_t  xa = 0;
+    int32_t  xb = 0;
+    int32_t  ya = 0;
+    int32_t  yb = 0;
+
+    if ( (NULL != box) && (0U != opacity) && bounds_of(dst, &bd) &&
+         span(box->x, box->w, bd.x0, bd.x1, &xa, &xb) && span(box->y, box->h, bd.y0, bd.y1, &ya, &yb) )
+    {
+        const paint_t p = paint_of(rgb, opacity);
+
+        for ( int32_t y = ya; y < yb; y++ )
+        {
+            paint_span(row_of(dst, y), xa, xb, &p);
+        }
+    }
+}
+
+/* ---- The blit ---- */
+
+/**
+ * @brief A 16.16 source coordinate as a pixel of a side, held inside it.
+ * @param c The coordinate, in the rectangle.
+ * @param n The rectangle's side, at least 1.
+ * @return floor(c), at least 0 and at most @p n - 1.
+ */
+static uint32_t idx(int32_t c, uint32_t n)
+{
+    uint32_t i = 0U;
+
+    if ( 0 < c )
+    {
+        i = (uint32_t)c >> KSTAGE_FX_SHIFT;
+        if ( i >= n )
+        {
+            i = n - 1U;
+        }
+    }
+    return i;
+}
+
+/**
+ * @brief Where a source pixel is: its index in the source's pixels.
+ * @param w The walk.
+ * @return Row times stride plus column.
+ */
+static size_t at_of(const walk_t *w)
+{
+    uint32_t const sx = idx(w->u, (uint32_t)w->from.w) + (uint32_t)w->from.x;
+    uint32_t const sy = idx(w->v, (uint32_t)w->from.h) + (uint32_t)w->from.y;
+
+    return ((size_t)sy * w->src->stride) + sx;
+}
+
+/**
+ * @brief One row of an RGB565 source.
+ * @param row The destination row.
+ * @param a   First column.
+ * @param b   Column past the last.
+ * @param w   The walk, moved along as it goes.
+ */
+static void row_565(uint16_t *row, int32_t a, int32_t b, walk_t *w)
+{
+    const uint16_t *const s = (const uint16_t *)w->src->px;
+
+    for ( int32_t x = a; x < b; x++ )
+    {
+        uint32_t const c = s[at_of(w)];
+
+        if ( KSTAGE_OPAQUE == w->op )
+        {
+            row[x] = (uint16_t)c;
+        }
+        else
+        {
+            uint32_t const r5 = (c >> PX_R_SHIFT) & PX_5_MASK;
+            uint32_t const g6 = (c >> PX_G_SHIFT) & PX_6_MASK;
+            uint32_t const b5 = c & PX_5_MASK;
+
+            row[x] = mix(row[x], (r5 << PX_5_DROP) | (r5 >> PX_5_REFILL),
+                         (g6 << PX_6_DROP) | (g6 >> PX_6_REFILL),
+                         (b5 << PX_5_DROP) | (b5 >> PX_5_REFILL), w->op);
+        }
+        w->u += w->du;
+        w->v += w->dv;
+    }
+}
+
+/**
+ * @brief One row of an RGBA8888 source, blended by alpha times the opacity.
+ * @param row The destination row.
+ * @param a   First column.
+ * @param b   Column past the last.
+ * @param w   The walk, moved along as it goes.
+ */
+static void row_rgba(uint16_t *row, int32_t a, int32_t b, walk_t *w)
+{
+    const uint8_t *const s = (const uint8_t *)w->src->px;
+
+    for ( int32_t x = a; x < b; x++ )
+    {
+        const uint8_t *const p = &s[at_of(w) * KSTAGE_RGBA_BYTES];
+
+        put(&row[x], p[RGBA_R], p[RGBA_G], p[RGBA_B], times(p[RGBA_A], w->op));
+        w->u += w->du;
+        w->v += w->dv;
+    }
+}
+
+/**
+ * @brief One row of an A8 source, its coverage times the opacity in one colour.
+ * @param row The destination row.
+ * @param a   First column.
+ * @param b   Column past the last.
+ * @param w   The walk, moved along as it goes.
+ * @param c   The colour; its alpha is not read.
+ */
+static void row_a8(uint16_t *row, int32_t a, int32_t b, walk_t *w, const paint_t *c)
+{
+    const uint8_t *const s = (const uint8_t *)w->src->px;
+
+    for ( int32_t x = a; x < b; x++ )
+    {
+        put(&row[x], c->r, c->g, c->b, times(s[at_of(w)], w->op));
+        w->u += w->du;
+        w->v += w->dv;
+    }
+}
+
+/**
+ * @brief A point of the box, as a point of the source rectangle.
+ *
+ * @p p runs along the box's width and @p r down its height, both in source
+ * pixels of the turned rectangle. The turn is undone, then the mirror.
+ *
+ * @param xf The transform.
+ * @param p  Along the box's width, 16.16.
+ * @param r  Down the box's height, 16.16.
+ * @param u  Receives the source column, 16.16.
+ * @param v  Receives the source row, 16.16.
+ */
+static void unturn(const kstage_px_xform_t *xf, int64_t p, int64_t r, int64_t *u, int64_t *v)
+{
+    int64_t const sw = (int64_t)xf->from.w * KSTAGE_FX_ONE;
+    int64_t const sh = (int64_t)xf->from.h * KSTAGE_FX_ONE;
+    int64_t       uu = p;
+    int64_t       vv = r;
+
+    switch ( xf->turns )
+    {
+        case 1U:
+            uu = r;
+            vv = sh - p;
+            break;
+        case 2U:
+            uu = sw - p;
+            vv = sh - r;
+            break;
+        case 3U:
+            uu = sw - r;
+            vv = p;
+            break;
+        default:
+            /* No turn. */
+            break;
+    }
+    if ( xf->across )
+    {
+        uu = sw - uu;
+    }
+    if ( xf->down )
+    {
+        vv = sh - vv;
+    }
+    *u = uu;
+    *v = vv;
+}
+
+/**
+ * @brief A 64-bit value held inside an int32_t.
+ * @param v The value.
+ * @return @p v, or the nearest int32_t.
+ */
+static int32_t clamp32(int64_t v)
+{
+    int64_t out = v;
+
+    if ( (int64_t)INT32_MAX < out )
+    {
+        out = INT32_MAX;
+    }
+    if ( (int64_t)INT32_MIN > out )
+    {
+        out = INT32_MIN;
+    }
+    return (int32_t)out;
+}
+
+/**
+ * @brief Whether a blit's arguments can draw anything.
+ * @param src The source.
+ * @param xf  The transform.
+ * @return true for a usable source, a rectangle inside it, a box of some
+ *         size, a known turn and an opacity above 0.
+ */
+static bool blit_ok(const kstage_px_src_t *src, const kstage_px_xform_t *xf)
+{
+    bool ok = (NULL != src) && (NULL != xf) && (NULL != src->px);
+
+    ok = ok && (0U != src->w) && (0U != src->h) && (src->stride >= src->w);
+    ok = ok && (KSTAGE_TEX_SIDE_MAX >= src->stride) && (KSTAGE_TEX_SIDE_MAX >= src->h);
+    ok = ok && ((uint32_t)src->fmt < (uint32_t)KSTAGE_FMT_COUNT);
+    ok = ok && (0U != xf->opacity) && (KSTAGE_TURNS > xf->turns);
+    ok = ok && (0 <= xf->from.x) && (0 <= xf->from.y) && (0 < xf->from.w) && (0 < xf->from.h);
+    ok = ok && (((int64_t)xf->from.x + xf->from.w) <= (int64_t)src->w);
+    ok = ok && (((int64_t)xf->from.y + xf->from.h) <= (int64_t)src->h);
+    ok = ok && (0 < xf->to.w) && (0 < xf->to.h);
+    return ok;
+}
+
+/**
+ * @brief Copy one row of an RGB565 source straight, when the walk is a plain
+ *        run of whole source pixels left to right.
+ * @param row The destination row.
+ * @param a   First column.
+ * @param b   Column past the last.
+ * @param w   The walk.
+ * @return true when the row was copied; false leaves it to the general loop.
+ */
+static bool row_copy(uint16_t *row, int32_t a, int32_t b, const walk_t *w)
+{
+    bool ok = (KSTAGE_FMT_RGB565 == w->src->fmt) && (KSTAGE_OPAQUE == w->op) &&
+              (KSTAGE_FX_ONE == w->du) && (0 == w->dv);
+
+    if ( ok )
+    {
+        uint32_t const n  = (uint32_t)(b - a);
+        uint32_t const sx = idx(w->u, (uint32_t)w->from.w);
+
+        ok = (sx + n) <= (uint32_t)w->from.w;
+        if ( ok )
+        {
+            const uint16_t *const s = (const uint16_t *)w->src->px;
+
+            (void)memcpy(&row[a], &s[at_of(w)], (size_t)n * KSTAGE_RGB565_BYTES);
+        }
+    }
+    return ok;
+}
+
+void kstage_px_blit(const kstage_px_dst_t *dst, const kstage_px_src_t *src,
+                    const kstage_px_xform_t *xf)
+{
+    bounds_t bd;
+    int32_t  xa = 0;
+    int32_t  xb = 0;
+    int32_t  ya = 0;
+    int32_t  yb = 0;
+
+    if ( blit_ok(src, xf) && bounds_of(dst, &bd) && span(xf->to.x, xf->to.w, bd.x0, bd.x1, &xa, &xb) &&
+         span(xf->to.y, xf->to.h, bd.y0, bd.y1, &ya, &yb) )
+    {
+        /* The turned rectangle's sides: a quarter or three swap them. */
+        int64_t tw = xf->from.w;
+        int64_t th = xf->from.h;
+
+        if ( 0U != (xf->turns & 1U) )
+        {
+            tw = xf->from.h;
+            th = xf->from.w;
+        }
+
+        int64_t const fx1 = KSTAGE_FX_ONE;
+        int64_t const sp  = (tw * fx1 * fx1) / xf->to.w;
+        int64_t const p0  = ((((int64_t)xa * fx1) + FX_HALF) - xf->to.x) * tw * fx1 / xf->to.w;
+        paint_t const c   = paint_of(xf->rgb, (uint8_t)KSTAGE_OPAQUE);
+        walk_t        w;
+
+        w.src  = src;
+        w.from = xf->from;
+        w.op   = xf->opacity;
+        for ( int32_t y = ya; y < yb; y++ )
+        {
+            int64_t const r = ((((int64_t)y * fx1) + FX_HALF) - xf->to.y) * th * fx1 / xf->to.h;
+            int64_t       u0 = 0;
+            int64_t       v0 = 0;
+            int64_t       u1 = 0;
+            int64_t       v1 = 0;
+            uint16_t     *row = row_of(dst, y);
+
+            /* One column on, to read the step; past one column a step is
+             * under a source side, so it fits an int32_t. */
+            unturn(xf, p0, r, &u0, &v0);
+            unturn(xf, p0 + sp, r, &u1, &v1);
+            w.u  = clamp32(u0);
+            w.v  = clamp32(v0);
+            w.du = clamp32(u1 - u0);
+            w.dv = clamp32(v1 - v0);
+
+            if ( !row_copy(row, xa, xb, &w) )
+            {
+                switch ( src->fmt )
+                {
+                    case KSTAGE_FMT_RGB565:
+                        row_565(row, xa, xb, &w);
+                        break;
+                    case KSTAGE_FMT_RGBA8888:
+                        row_rgba(row, xa, xb, &w);
+                        break;
+                    default:
+                        row_a8(row, xa, xb, &w, &c);
+                        break;
+                }
+            }
+        }
+    }
+}
+
+/* ---- Circle and line ---- */
+
+/**
+ * @brief The whole square root of a number.
+ * @param n The number.
+ * @return floor(sqrt(n)).
+ */
+static uint64_t isqrt64(uint64_t n)
+{
+    uint64_t rest = n;
+    uint64_t root = 0U;
+    uint64_t bit  = (uint64_t)1U << SQRT_TOP_BIT;
+
+    while ( bit > rest )
+    {
+        bit >>= 2U;
+    }
+    while ( 0U != bit )
+    {
+        if ( rest >= (root + bit) )
+        {
+            rest -= root + bit;
+            root  = (root >> 1U) + bit;
+        }
+        else
+        {
+            root >>= 1U;
+        }
+        bit >>= 2U;
+    }
+    return root;
+}
+
+void kstage_px_circle(const kstage_px_dst_t *dst, int32_t cx, int32_t cy, int32_t r,
+                      uint32_t rgb, uint8_t opacity)
+{
+    bounds_t bd;
+    int32_t  ya = 0;
+    int32_t  yb = 0;
+
+    /* A closed span: a centre exactly r away is inside, so one 16.16 step more. */
+    if ( (0 < r) && (0U != opacity) && bounds_of(dst, &bd) &&
+         span((int64_t)cy - r, ((int64_t)r * 2) + 1, bd.y0, bd.y1, &ya, &yb) )
+    {
+        const paint_t p  = paint_of(rgb, opacity);
+        int64_t const r2 = (int64_t)r * r;
+
+        for ( int32_t y = ya; y < yb; y++ )
+        {
+            int64_t const dy = (((int64_t)y * KSTAGE_FX_ONE) + FX_HALF) - cy;
+            int64_t const d2 = r2 - (dy * dy);
+            int32_t       xa = 0;
+            int32_t       xb = 0;
+
+            if ( 0 <= d2 )
+            {
+                int64_t const half = (int64_t)isqrt64((uint64_t)d2);
+
+                if ( span((int64_t)cx - half, (half * 2) + 1, bd.x0, bd.x1, &xa, &xb) )
+                {
+                    paint_span(row_of(dst, y), xa, xb, &p);
+                }
+            }
+        }
+    }
+}
+
+/**
+ * @brief Whether a line between two pixels misses the bounds whole.
+ * @param a0 One end, on one axis.
+ * @param a1 The other end, on the same axis.
+ * @param lo First pixel allowed on that axis.
+ * @param hi Pixel past the last allowed.
+ * @return true when both ends lie on the same side outside.
+ */
+static bool misses(int64_t a0, int64_t a1, int32_t lo, int32_t hi)
+{
+    return ((a0 < lo) && (a1 < lo)) || ((a0 >= hi) && (a1 >= hi));
+}
+
+/**
+ * @brief The step toward a pixel along one axis.
+ * @param from Where the walk is.
+ * @param to   Where it goes.
+ * @return 1 or -1.
+ */
+static int64_t step_to(int64_t from, int64_t to)
+{
+    int64_t s = 1;
+
+    if ( from > to )
+    {
+        s = -1;
+    }
+    return s;
+}
+
+/**
+ * @brief The distance between two pixels along one axis.
+ * @param a One.
+ * @param b The other.
+ * @return |a - b|.
+ */
+static int64_t dist(int64_t a, int64_t b)
+{
+    int64_t d = a - b;
+
+    if ( 0 > d )
+    {
+        d = -d;
+    }
+    return d;
+}
+
+void kstage_px_line(const kstage_px_dst_t *dst, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                    uint32_t rgb, uint8_t opacity)
+{
+    bounds_t bd;
+
+    if ( (0U != opacity) && ((x0 != x1) || (y0 != y1)) && bounds_of(dst, &bd) )
+    {
+        int64_t       px = floor_px(x0);
+        int64_t       py = floor_px(y0);
+        int64_t const ex = floor_px(x1);
+        int64_t const ey = floor_px(y1);
+
+        if ( !misses(px, ex, bd.x0, bd.x1) && !misses(py, ey, bd.y0, bd.y1) )
+        {
+            const paint_t p   = paint_of(rgb, opacity);
+            int64_t const dx  = dist(ex, px);
+            int64_t const dy  = -dist(ey, py);
+            int64_t const sx  = step_to(px, ex);
+            int64_t const sy  = step_to(py, ey);
+            int64_t       err = dx + dy;
+            bool          done = false;
+
+            /* Bresenham's walk, both ends drawn; a pixel outside is skipped. */
+            while ( !done )
+            {
+                if ( (px >= bd.x0) && (px < bd.x1) && (py >= bd.y0) && (py < bd.y1) )
+                {
+                    paint_span(row_of(dst, (int32_t)py), (int32_t)px, (int32_t)px + 1, &p);
+                }
+                if ( (px == ex) && (py == ey) )
+                {
+                    done = true;
+                }
+                else
+                {
+                    int64_t const e2 = err * 2;
+
+                    if ( e2 >= dy )
+                    {
+                        err += dy;
+                        px  += sx;
+                    }
+                    if ( e2 <= dx )
+                    {
+                        err += dx;
+                        py  += sy;
+                    }
+                }
+            }
+        }
+    }
+}

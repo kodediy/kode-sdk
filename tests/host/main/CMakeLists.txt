@@ -22,6 +22,7 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kscreen/src/kscreen_geom.c"
     # The stage: textures and pixel loops, pure C over blocks of PSRAM.
     "${SDK_DIR}/components/kstage/src/kstage_tex.c"
+    "${SDK_DIR}/components/kstage/src/kstage_px.c"
     "${SDK_DIR}/components/kdrv/jpeg/src/kdrv_jpeg_head.c"
     "${SDK_DIR}/components/kdrv/led/src/kdrv_led.c"
     "${SDK_DIR}/components/kdrv/power/src/kdrv_bq25896.c"

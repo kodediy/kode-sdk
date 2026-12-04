@@ -1,12 +1,17 @@
-# kstage: the stage of the graphics engine - textures, the stage's nodes, the
-# pixel loops and the compositor - pure C over blocks of PSRAM, with no LVGL,
-# no ESP-IDF and no Active Object, so the host suite runs all of it.
+# kstage: the stage of the graphics engine - its textures and the pixel loops
+# that compose them into an RGB565 picture - pure C over blocks of PSRAM, with
+# no LVGL, no ESP-IDF and no Active Object, so the host suite runs all of it.
 #
 # kdefs is public because the headers speak kode_status_t. khal is private:
 # every pixel block is khal_alloc_psram()'s, and khal_free() gives it back.
 idf_component_register(
-    SRCS "src/kstage_tex.c"
+    SRCS "src/kstage_tex.c" "src/kstage_px.c"
     INCLUDE_DIRS "include"
     REQUIRES kdefs
     PRIV_REQUIRES khal
 )
+
+# The pixel loops at -O2, whatever the firmware is optimised for: an app
+# builds at -Og by default and kodeOS at -Os, and these loops are the stage's
+# frame time. The option comes after the project's own, and the last -O wins.
+set_source_files_properties("src/kstage_px.c" PROPERTIES COMPILE_OPTIONS "-O2")
