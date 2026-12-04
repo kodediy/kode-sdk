@@ -104,7 +104,7 @@ void kstage_px_fill(const kstage_px_dst_t *dst, const kstage_px_box_t *box, uint
 
 /**
  * @brief Draw a source rectangle into a box: copied for an opaque RGB565
- *        source, blended for RGBA8888 by its alpha, and for A8 by its
+ *        source, blended for BGRA8888 by its alpha, and for A8 by its
  *        coverage in @c xf->rgb, every one times @c xf->opacity.
  *
  * Nothing is drawn for a rectangle that leaves the source, a turn past

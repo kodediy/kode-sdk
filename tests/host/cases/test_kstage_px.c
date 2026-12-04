@@ -251,16 +251,16 @@ TEST_CASE("an RGB565 source is copied whole, or blended by the opacity", "[kstag
     TEST_ASSERT_TRUE(guards_hold());
 }
 
-TEST_CASE("an RGBA8888 source is blended by its alpha times the opacity", "[kstage_px]")
+TEST_CASE("a BGRA8888 source is blended by its alpha times the opacity", "[kstage_px]")
 {
-    /* Red first in memory, as kode_png_decode() writes it. */
-    static const uint8_t px[4U * KSTAGE_RGBA_BYTES] = {
-        0xFFU, 0x00U, 0x00U, 0xFFU,   /* red, opaque     */
+    /* Blue first in memory, red third: the accelerator's order. */
+    static const uint8_t px[4U * KSTAGE_BGRA_BYTES] = {
+        0x00U, 0x00U, 0xFFU, 0xFFU,   /* red, opaque     */
         0xFFU, 0xFFU, 0xFFU, 0x80U,   /* white, half     */
         0xFFU, 0xFFU, 0xFFU, 0x00U,   /* white, none     */
         0xFFU, 0xFFU, 0xFFU, 0xFFU,   /* white, opaque   */
     };
-    const kstage_px_src_t src = { px, 4U, 1U, 4U, KSTAGE_FMT_RGBA8888 };
+    const kstage_px_src_t src = { px, 4U, 1U, 4U, KSTAGE_FMT_BGRA8888 };
     kstage_px_xform_t     xf  = xf_of(4, 1, 0, 0, 4, 1);
 
     pic_fresh();
@@ -672,26 +672,26 @@ TEST_CASE("a box far narrower than a pixel draws the one pixel it holds, at ever
     }
 }
 
-/** @brief A 3 x 2 RGBA8888 source: red, green, blue over white, black, grey, all opaque. */
-static const uint8_t RGBA6[6U * KSTAGE_RGBA_BYTES] = {
-    0xFFU, 0x00U, 0x00U, 0xFFU,  0x00U, 0xFFU, 0x00U, 0xFFU,  0x00U, 0x00U, 0xFFU, 0xFFU,
+/** @brief A 3 x 2 BGRA8888 source: red, green, blue over white, black, grey, all opaque. */
+static const uint8_t BGRA6[6U * KSTAGE_BGRA_BYTES] = {
+    0x00U, 0x00U, 0xFFU, 0xFFU,  0x00U, 0xFFU, 0x00U, 0xFFU,  0xFFU, 0x00U, 0x00U, 0xFFU,
     0xFFU, 0xFFU, 0xFFU, 0xFFU,  0x08U, 0x04U, 0x08U, 0xFFU,  0x84U, 0x82U, 0x84U, 0xFFU,
 };
 
-/** @brief RGBA6's pixels in RGB565, in the same order. */
-static const uint16_t RGBA6_565[6] = { 0xF800U, 0x07E0U, 0x001FU, 0xFFFFU, 0x0821U, 0x8410U };
+/** @brief BGRA6's pixels in RGB565, in the same order. */
+static const uint16_t BGRA6_565[6] = { 0xF800U, 0x07E0U, 0x001FU, 0xFFFFU, 0x0821U, 0x8410U };
 
-TEST_CASE("an RGBA8888 source scales, mirrors and turns as an RGB565 one does", "[kstage_px]")
+TEST_CASE("a BGRA8888 source scales, mirrors and turns as an RGB565 one does", "[kstage_px]")
 {
-    const kstage_px_src_t src = { RGBA6, 3U, 2U, 3U, KSTAGE_FMT_RGBA8888 };
+    const kstage_px_src_t src = { BGRA6, 3U, 2U, 3U, KSTAGE_FMT_BGRA8888 };
     kstage_px_xform_t     xf  = xf_of(3, 2, 0, 0, 6, 4);
 
     /* Scale 2: each pixel a 2 x 2 block. */
     pic_fresh();
     kstage_px_blit(&s_dst, &src, &xf);
-    TEST_ASSERT_EQUAL_HEX16(RGBA6_565[0], at(1U, 1U));
-    TEST_ASSERT_EQUAL_HEX16(RGBA6_565[1], at(2U, 0U));
-    TEST_ASSERT_EQUAL_HEX16(RGBA6_565[5], at(5U, 3U));
+    TEST_ASSERT_EQUAL_HEX16(BGRA6_565[0], at(1U, 1U));
+    TEST_ASSERT_EQUAL_HEX16(BGRA6_565[1], at(2U, 0U));
+    TEST_ASSERT_EQUAL_HEX16(BGRA6_565[5], at(5U, 3U));
     TEST_ASSERT_EQUAL_UINT32(24U, drawn());
 
     /* Mirrored across: 2 1 0 / 5 4 3. */
@@ -699,8 +699,8 @@ TEST_CASE("an RGBA8888 source scales, mirrors and turns as an RGB565 one does", 
     xf        = xf_of(3, 2, 0, 0, 3, 2);
     xf.across = true;
     kstage_px_blit(&s_dst, &src, &xf);
-    const uint16_t across[6] = { RGBA6_565[2], RGBA6_565[1], RGBA6_565[0],
-                                 RGBA6_565[5], RGBA6_565[4], RGBA6_565[3] };
+    const uint16_t across[6] = { BGRA6_565[2], BGRA6_565[1], BGRA6_565[0],
+                                 BGRA6_565[5], BGRA6_565[4], BGRA6_565[3] };
     block_is(0U, 0U, 3U, 2U, across);
 
     /* Mirrored down and turned a quarter: 0 3 / 1 4 / 2 5. */
@@ -709,8 +709,8 @@ TEST_CASE("an RGBA8888 source scales, mirrors and turns as an RGB565 one does", 
     xf.down   = true;
     xf.turns  = 1U;
     kstage_px_blit(&s_dst, &src, &xf);
-    const uint16_t turned[6] = { RGBA6_565[0], RGBA6_565[3], RGBA6_565[1],
-                                 RGBA6_565[4], RGBA6_565[2], RGBA6_565[5] };
+    const uint16_t turned[6] = { BGRA6_565[0], BGRA6_565[3], BGRA6_565[1],
+                                 BGRA6_565[4], BGRA6_565[2], BGRA6_565[5] };
     block_is(0U, 0U, 2U, 3U, turned);
     TEST_ASSERT_TRUE(guards_hold());
 }

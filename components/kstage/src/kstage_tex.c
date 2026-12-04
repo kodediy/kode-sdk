@@ -22,6 +22,23 @@
 _Static_assert(KSTAGE_TEX_MAX < TEX_ID_SLOT, "every slot's place plus one fits below the generation");
 _Static_assert(KSTAGE_TEX_SIDE_MAX <= (uint32_t)INT16_MAX, "a side in 16.16 stays inside an int32_t");
 
+void kstage_tex_from_rgba(void *pixels, uint32_t count)
+{
+    if ( NULL != pixels )
+    {
+        uint8_t *const px = (uint8_t *)pixels;
+
+        for ( uint32_t i = 0U; i < count; i++ )
+        {
+            uint8_t *const p   = &px[(size_t)i * KSTAGE_BGRA_BYTES];
+            uint8_t const  red = p[KSTAGE_BGRA_B];
+
+            p[KSTAGE_BGRA_B] = p[KSTAGE_BGRA_R];
+            p[KSTAGE_BGRA_R] = red;
+        }
+    }
+}
+
 /**
  * @brief The slot an id names while its texture is held.
  * @param t  The table, possibly NULL.

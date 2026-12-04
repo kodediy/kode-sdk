@@ -184,7 +184,7 @@ static uint32_t red_green(kstage_t *s, float x, float y)
 TEST_CASE("a rectangle, a sprite and a label compose over the background", "[kstage_compose]")
 {
     /* Opaque green, transparent, white at half, opaque white. */
-    static const uint8_t rgba[2U * 2U * KSTAGE_RGBA_BYTES] = {
+    static const uint8_t bgra[2U * 2U * KSTAGE_BGRA_BYTES] = {
         0x00U, 0xFFU, 0x00U, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0x00U,
         0xFFU, 0xFFU, 0xFFU, HALF_A, 0xFFU, 0xFFU, 0xFFU, 0xFFU,
     };
@@ -194,8 +194,8 @@ TEST_CASE("a rectangle, a sprite and a label compose over the background", "[kst
     (void)rect(s, 1.0f, 1.0f, 2.0f, 2.0f, RED);
     const uint32_t sp = add(s, KSTAGE_NODE_SPRITE);
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sp,
-                                                       texture(rgba, 2U, 2U, KSTAGE_FMT_RGBA8888,
-                                                               sizeof(rgba))));
+                                                       texture(bgra, 2U, 2U, KSTAGE_FMT_BGRA8888,
+                                                               sizeof(bgra))));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, sp, 5.0f, 5.0f));
     const uint32_t lb = add(s, KSTAGE_NODE_LABEL);
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, lb,

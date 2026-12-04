@@ -26,14 +26,21 @@ extern "C" {
 #define KSTAGE_TEX_NONE      0U     /**< The id of no texture. */
 
 #define KSTAGE_RGB565_BYTES  2U     /**< Bytes of an RGB565 pixel. */
-#define KSTAGE_RGBA_BYTES    4U     /**< Bytes of an RGBA8888 pixel. */
+#define KSTAGE_BGRA_BYTES    4U     /**< Bytes of a BGRA8888 pixel. */
 #define KSTAGE_A8_BYTES      1U     /**< Bytes of an A8 pixel. */
+
+#define KSTAGE_BGRA_B        0U     /**< Blue's byte in a BGRA8888 pixel. */
+#define KSTAGE_BGRA_G        1U     /**< Green's byte. */
+#define KSTAGE_BGRA_R        2U     /**< Red's byte. */
+#define KSTAGE_BGRA_A        3U     /**< Alpha's byte. */
 
 /** @brief How a texture's pixels are laid out; rows top to bottom, no padding. */
 typedef enum {
     KSTAGE_FMT_RGB565 = 0, /**< One native-endian uint16_t a pixel, red in the top five bits. */
-    KSTAGE_FMT_RGBA8888,   /**< Four bytes a pixel in memory order red, green, blue, alpha, not
-                                premultiplied: what kode_png_decode() writes, with no conversion. */
+    KSTAGE_FMT_BGRA8888,   /**< Four bytes a pixel in memory order blue, green, red, alpha, not
+                                premultiplied: the order the pixel accelerator reads with no swap,
+                                which no swap of its can make red, green, blue, alpha. A decoded
+                                picture is turned into it once, by kstage_tex_from_rgba(). */
     KSTAGE_FMT_A8,         /**< One byte of coverage a pixel, 0 none to 255 whole: a label's mask. */
     KSTAGE_FMT_COUNT       /**< How many formats there are; not a format. */
 } kstage_fmt_t;
@@ -53,6 +60,14 @@ typedef struct {
 typedef struct {
     kstage_tex_t slot[KSTAGE_TEX_MAX]; /**< The textures, free or held. */
 } kstage_tex_table_t;
+
+/**
+ * @brief Turn pixels of red, green, blue, alpha, as kode_png_decode() writes
+ *        them, into KSTAGE_FMT_BGRA8888 in place: red and blue change over.
+ * @param pixels The block; NULL does nothing.
+ * @param count  Pixels in it.
+ */
+void kstage_tex_from_rgba(void *pixels, uint32_t count);
 
 /**
  * @brief Empty a table that holds nothing; frees no block.

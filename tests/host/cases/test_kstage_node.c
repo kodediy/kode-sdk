@@ -63,7 +63,7 @@ static uint32_t texture(kstage_fmt_t fmt)
 
     TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(&s_tex, NULL,
                                               khal_alloc_psram(TEX_ALIGN, (size_t)TEX_W * TEX_H *
-                                                                              KSTAGE_RGBA_BYTES),
+                                                                              KSTAGE_BGRA_BYTES),
                                               TEX_W, TEX_H, fmt, &id));
     return id;
 }
@@ -107,7 +107,7 @@ TEST_CASE("a stage is one PSRAM block of a size in range, freed by its delete", 
     /* The sprite's texture, the label's and the background's go with it. */
     const uint32_t sp = add(s, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
     const uint32_t lb = add(s, KSTAGE_NODE_LABEL, KSTAGE_NODE_NONE);
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sp, texture(KSTAGE_FMT_RGBA8888)));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sp, texture(KSTAGE_FMT_BGRA8888)));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, lb, texture(KSTAGE_FMT_A8)));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_set_bg_tex(s, &s_tex, texture(KSTAGE_FMT_RGB565)));
     kstage_delete(s, &s_tex);
@@ -262,7 +262,7 @@ TEST_CASE("a removed node's handle names nothing, its place taken again or not",
     const uint32_t  mid   = add(s, KSTAGE_NODE_SPRITE, top);
     const uint32_t  leaf  = add(s, KSTAGE_NODE_LABEL, mid);
     const uint32_t  other = add(s, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
-    const uint32_t  shared = texture(KSTAGE_FMT_RGBA8888);
+    const uint32_t  shared = texture(KSTAGE_FMT_BGRA8888);
     kstage_box_t    b;
 
     /* Two sprites show one texture: two references. */
@@ -332,7 +332,7 @@ TEST_CASE("a node's kind decides which sizes and textures it takes", "[kstage_no
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sprite, texture(KSTAGE_FMT_RGB565)));
     box_is(s, sprite, 0.0f, 0.0f, (float)TEX_W, (float)TEX_H);
     const unsigned freed = fake_psram_free_count();
-    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_texture(s, &s_tex, label, texture(KSTAGE_FMT_RGBA8888)));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_texture(s, &s_tex, label, texture(KSTAGE_FMT_BGRA8888)));
     TEST_ASSERT_EQUAL_UINT(freed + 1U, fake_psram_free_count());
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_texture(s, &s_tex, r, texture(KSTAGE_FMT_A8)));
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_texture(s, &s_tex, label, KSTAGE_TEX_NONE));
@@ -589,7 +589,7 @@ TEST_CASE("a texture shown on two stages stays until the last node goes", "[ksta
 {
     kstage_t *const one    = stage_fresh();
     kstage_t *const two    = kstage_create(STAGE_W, STAGE_H);
-    const uint32_t  shared = texture(KSTAGE_FMT_RGBA8888);
+    const uint32_t  shared = texture(KSTAGE_FMT_BGRA8888);
     const uint32_t  a      = add(one, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
     const uint32_t  b      = add(two, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
 

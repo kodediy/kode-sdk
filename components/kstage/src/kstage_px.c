@@ -30,11 +30,6 @@
 #define BYTE_MASK    0xFFU  /**< One 8-bit channel. */
 #define ROUND_255    127U   /**< Half of KSTAGE_OPAQUE: rounds a division by it to nearest. */
 
-#define RGBA_R       0U     /**< Red's byte in an RGBA8888 pixel. */
-#define RGBA_G       1U     /**< Green's byte. */
-#define RGBA_B       2U     /**< Blue's byte. */
-#define RGBA_A       3U     /**< Alpha's byte. */
-
 #define FX_HALF      (KSTAGE_FX_ONE / 2)  /**< Half a pixel in 16.16: a pixel's centre. */
 #define SQRT_TOP_BIT 62U    /**< The highest even bit of a 64-bit number, where a square root starts. */
 
@@ -432,21 +427,22 @@ static void row_565(uint16_t *row, int32_t a, int32_t b, walk_t *w)
 }
 
 /**
- * @brief One row of an RGBA8888 source, blended by alpha times the opacity.
+ * @brief One row of a BGRA8888 source, blended by alpha times the opacity.
  * @param row The destination row.
  * @param a   First column.
  * @param b   Column past the last.
  * @param w   The walk, moved along as it goes.
  */
-static void row_rgba(uint16_t *row, int32_t a, int32_t b, walk_t *w)
+static void row_bgra(uint16_t *row, int32_t a, int32_t b, walk_t *w)
 {
     const uint8_t *const s = (const uint8_t *)w->src->px;
 
     for ( int32_t x = a; x < b; x++ )
     {
-        const uint8_t *const p = &s[at_of(w) * KSTAGE_RGBA_BYTES];
+        const uint8_t *const p = &s[at_of(w) * KSTAGE_BGRA_BYTES];
 
-        put(&row[x], p[RGBA_R], p[RGBA_G], p[RGBA_B], times(p[RGBA_A], w->op));
+        put(&row[x], p[KSTAGE_BGRA_R], p[KSTAGE_BGRA_G], p[KSTAGE_BGRA_B],
+            times(p[KSTAGE_BGRA_A], w->op));
         w->u += w->du;
         w->v += w->dv;
     }
@@ -659,8 +655,8 @@ void kstage_px_blit(const kstage_px_dst_t *dst, const kstage_px_src_t *src,
                     case KSTAGE_FMT_RGB565:
                         row_565(row, xa, xb, &w);
                         break;
-                    case KSTAGE_FMT_RGBA8888:
-                        row_rgba(row, xa, xb, &w);
+                    case KSTAGE_FMT_BGRA8888:
+                        row_bgra(row, xa, xb, &w);
                         break;
                     default:
                         row_a8(row, xa, xb, &w, &c);

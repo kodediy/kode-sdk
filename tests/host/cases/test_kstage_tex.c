@@ -24,7 +24,7 @@ static kstage_tex_table_t s_table;
 /** @brief A block of PSRAM as a decoded picture would be. */
 static void *block(void)
 {
-    return khal_alloc_psram(TEX_ALIGN, (size_t)TEX_W * TEX_H * KSTAGE_RGBA_BYTES);
+    return khal_alloc_psram(TEX_ALIGN, (size_t)TEX_W * TEX_H * KSTAGE_BGRA_BYTES);
 }
 
 /** @brief An empty table and a fresh count of PSRAM blocks. */
@@ -43,7 +43,7 @@ TEST_CASE("one file shown by two nodes is one texture with two references", "[ks
 
     void *const px = block();
     TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(&s_table, "/sd/ship.png", px, TEX_W, TEX_H,
-                                              KSTAGE_FMT_RGBA8888, &id));
+                                              KSTAGE_FMT_BGRA8888, &id));
     TEST_ASSERT_NOT_EQUAL(KSTAGE_TEX_NONE, id);
 
     /* The second node finds the first one's texture and takes a reference. */
@@ -56,7 +56,7 @@ TEST_CASE("one file shown by two nodes is one texture with two references", "[ks
     TEST_ASSERT_EQUAL_PTR(px, t->pixels);
     TEST_ASSERT_EQUAL_UINT32(TEX_W, t->w);
     TEST_ASSERT_EQUAL_UINT32(TEX_H, t->h);
-    TEST_ASSERT_EQUAL(KSTAGE_FMT_RGBA8888, t->fmt);
+    TEST_ASSERT_EQUAL(KSTAGE_FMT_BGRA8888, t->fmt);
     TEST_ASSERT_EQUAL_UINT32(2U, t->refs);
 
     /* The key is the path as given: another spelling is another file. */
@@ -67,7 +67,7 @@ TEST_CASE("one file shown by two nodes is one texture with two references", "[ks
     /* A second add under the same key is refused, and its block is taken. */
     uint32_t dup = KSTAGE_TEX_NONE;
     TEST_ASSERT_EQUAL(KODE_EXISTS, kstage_tex_add(&s_table, "/sd/ship.png", block(), TEX_W, TEX_H,
-                                                  KSTAGE_FMT_RGBA8888, &dup));
+                                                  KSTAGE_FMT_BGRA8888, &dup));
     TEST_ASSERT_EQUAL_UINT32(KSTAGE_TEX_NONE, dup);
     TEST_ASSERT_EQUAL_UINT(1U, fake_psram_free_count());
 
@@ -223,8 +223,33 @@ TEST_CASE("a key as long as the longest file path is held and found", "[kstage_t
     key[0]                  = '/';
     key[FILE_PATH_MAX - 1U] = '\0';
     TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(&s_table, key, block(), TEX_W, TEX_H,
-                                              KSTAGE_FMT_RGBA8888, &id));
+                                              KSTAGE_FMT_BGRA8888, &id));
     TEST_ASSERT_EQUAL_UINT32(id, kstage_tex_find(&s_table, key));
     kstage_tex_unref(&s_table, id);
     TEST_ASSERT_EQUAL_UINT(1U, fake_psram_free_count());
+}
+
+TEST_CASE("a decoded picture's red, green, blue, alpha become the stage's order in place", "[kstage_tex]")
+{
+    /* Red, green, blue and half red, as kode_png_decode() writes them. */
+    uint8_t              px[4U * KSTAGE_BGRA_BYTES] = {
+        0xFFU, 0x00U, 0x00U, 0xFFU,  0x00U, 0xFFU, 0x00U, 0xFFU,
+        0x00U, 0x00U, 0xFFU, 0xFFU,  0xFFU, 0x10U, 0x20U, 0x80U,
+    };
+    static const uint8_t bgra[4U * KSTAGE_BGRA_BYTES] = {
+        0x00U, 0x00U, 0xFFU, 0xFFU,  0x00U, 0xFFU, 0x00U, 0xFFU,
+        0xFFU, 0x00U, 0x00U, 0xFFU,  0x20U, 0x10U, 0xFFU, 0x80U,
+    };
+    uint8_t              tail[KSTAGE_BGRA_BYTES];
+
+    kstage_tex_from_rgba(px, 4U);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(bgra, px, sizeof(bgra));
+
+    /* Only the pixels counted are touched; none and NULL do nothing. */
+    (void)memcpy(tail, &px[3U * KSTAGE_BGRA_BYTES], sizeof(tail));
+    kstage_tex_from_rgba(px, 3U);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(tail, &px[3U * KSTAGE_BGRA_BYTES], sizeof(tail));
+    kstage_tex_from_rgba(px, 0U);
+    kstage_tex_from_rgba(NULL, 4U);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(tail, &px[3U * KSTAGE_BGRA_BYTES], sizeof(tail));
 }
