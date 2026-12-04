@@ -21,7 +21,7 @@
 
 _Static_assert(((int64_t)KSTAGE_DRAW_LIMIT * 2 * (int64_t)KSTAGE_FX_ONE) < (int64_t)INT32_MAX,
                "a side across the whole window is an int32_t in 16.16");
-_Static_assert(((int64_t)KSTAGE_SIDE_MAX * KSTAGE_FIT_ONE * KSTAGE_SIDE_MAX) < (int64_t)UINT32_MAX,
+_Static_assert(((uint64_t)KSTAGE_SIDE_MAX * KSTAGE_FIT_ONE * KSTAGE_SIDE_MAX) < (uint64_t)UINT32_MAX,
                "a fit's products, a side times a scale of up to a side's sixteenths, stay in a uint32_t");
 
 /**
@@ -56,7 +56,7 @@ static int32_t fx(float v)
  * @param v The value.
  * @return true for a finite value.
  */
-static bool is_number(float v)
+static bool is_finite_edge(float v)
 {
     return 0 != isfinite(v);
 }
@@ -186,7 +186,8 @@ static void draw_rect(const kstage_px_dst_t *d, const kstage_node_t *n, const ks
     float const x1     = fminf(right, KSTAGE_DRAW_LIMIT);
     float const y1     = fminf(bottom, KSTAGE_DRAW_LIMIT);
 
-    if ( is_number(b->x) && is_number(b->y) && is_number(right) && is_number(bottom) &&
+    if ( is_finite_edge(b->x) && is_finite_edge(b->y) && is_finite_edge(right) &&
+         is_finite_edge(bottom) &&
          (0.0f < b->w) && (0.0f < b->h) && (x0 < x1) && (y0 < y1) )
     {
         kstage_px_box_t box;
@@ -282,14 +283,14 @@ static void draw_node(const kstage_px_dst_t *d, const kstage_t *s, const kstage_
  */
 static void draw_background(const kstage_px_dst_t *d, const kstage_t *s, const kstage_tex_table_t *tex)
 {
-    kstage_px_box_t           all;
+    kstage_px_box_t           whole;
     const kstage_tex_t *const t = kstage_tex_get(tex, s->bg_tex);
 
-    all.x = 0;
-    all.y = 0;
-    all.w = (int32_t)s->w * KSTAGE_FX_ONE;
-    all.h = (int32_t)s->h * KSTAGE_FX_ONE;
-    kstage_px_fill(d, &all, s->bg_rgb, (uint8_t)KSTAGE_OPAQUE);
+    whole.x = 0;
+    whole.y = 0;
+    whole.w = (int32_t)s->w * KSTAGE_FX_ONE;
+    whole.h = (int32_t)s->h * KSTAGE_FX_ONE;
+    kstage_px_fill(d, &whole, s->bg_rgb, (uint8_t)KSTAGE_OPAQUE);
     if ( NULL != t )
     {
         kstage_px_src_t   src;
@@ -371,8 +372,11 @@ kode_status_t kstage_fit(uint32_t stage_w, uint32_t stage_h, uint32_t glass_w, u
             fit->scale = k;
             fit->w     = (stage_w * k) / KSTAGE_FIT_ONE;
             fit->h     = (stage_h * k) / KSTAGE_FIT_ONE;
-            fit->x     = (int32_t)((glass_w - fit->w) / FIT_SIDES);
-            fit->y     = (int32_t)((glass_h - fit->h) / FIT_SIDES);
+            uint32_t const room_x = (glass_w - fit->w) / FIT_SIDES;
+            uint32_t const room_y = (glass_h - fit->h) / FIT_SIDES;
+
+            fit->x = (int32_t)room_x;
+            fit->y = (int32_t)room_y;
             st         = KODE_OK;
         }
     }

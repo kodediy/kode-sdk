@@ -25,13 +25,14 @@
 #include "kstage_px.h"
 
 #define NODE_ID_SHIFT  9U                                 /**< Bits of a handle that hold the place plus one: 1 to KSTAGE_NODES_MAX. */
-#define NODE_ID_PLACE  ((uint32_t)((1UL << NODE_ID_SHIFT) - 1UL)) /**< Mask of those bits. */
+#define NODE_ID_PLACE  0x1FFU                             /**< Mask of those bits. */
 #define NODE_GEN_MAX   (UINT32_MAX >> NODE_ID_SHIFT)       /**< The last generation; the next is 0. */
 #define NODE_SCALE_ONE 1.0f                               /**< A new node's scale: its own size. */
 #define STAGE_ALIGN    8U                                 /**< Alignment asked for the stage's block. */
 #define HALF           0.5f                               /**< Half: a box's centre is its edge plus half its side. */
 #define TWICE          2.0f                               /**< A circle's box is twice its radius across. */
 
+_Static_assert(NODE_ID_PLACE == (((uint32_t)1U << NODE_ID_SHIFT) - 1U), "the mask covers the place's bits");
 _Static_assert(KSTAGE_NODES_MAX <= NODE_ID_PLACE, "every place plus one fits below the generation");
 _Static_assert(KSTAGE_NODES_MAX <= ((uint32_t)UINT16_MAX + 1U), "the draw order holds a place in a uint16_t");
 _Static_assert(KSTAGE_SIDE_MAX <= KSTAGE_TEX_SIDE_MAX, "a stage is never wider than a texture may be");
