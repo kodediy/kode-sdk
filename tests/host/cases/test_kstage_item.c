@@ -1,0 +1,303 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/**
+ * @file test_kstage_item.c
+ * @brief The walk of a stage into draw items; the masks and the turn by any angle it leads to.
+ */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "unity.h"
+
+#include "fakes.h"
+#include "khal_system.h"
+#include "kstage_item.h"
+#include "kstage_px.h"
+
+#define STAGE_W    40U        /**< The stage's width. */
+#define STAGE_H    30U        /**< The stage's height. */
+#define TEX_ALIGN  4U         /**< Alignment asked of the fake PSRAM. */
+#define RED        0xFF0000UL /**< 0xRRGGBB. */
+#define MASK_SIDE  12U        /**< A mask's side in the mask cases. */
+#define FX(v)      ((int32_t)((v) * KSTAGE_FX_ONE)) /**< A whole number of pixels in 16.16. */
+
+/** @brief The texture table, off the stack: it is several kilobytes. */
+static kstage_tex_table_t s_tex;
+
+/** @brief A fresh table and stage. */
+static kstage_t *stage_fresh(void)
+{
+    kstage_tex_init(&s_tex);
+    fake_psram_reset();
+
+    kstage_t *const s = kstage_create(STAGE_W, STAGE_H);
+
+    TEST_ASSERT_NOT_NULL(s);
+    return s;
+}
+
+/** @brief A texture of w x h BGRA8888 pixels, one reference held. */
+static uint32_t texture(uint32_t w, uint32_t h)
+{
+    uint32_t    id = KSTAGE_TEX_NONE;
+    void *const px = khal_alloc_psram(TEX_ALIGN, (size_t)w * h * KSTAGE_BGRA_BYTES);
+
+    TEST_ASSERT_NOT_NULL(px);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(&s_tex, NULL, px, w, h, KSTAGE_FMT_BGRA8888, &id));
+    return id;
+}
+
+/** @brief A node of a kind at (x, y). */
+static uint32_t node(kstage_t *s, kstage_kind_t kind, float x, float y)
+{
+    uint32_t n = KSTAGE_NODE_NONE;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_add(s, kind, KSTAGE_NODE_NONE, &n));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, n, x, y));
+    return n;
+}
+
+/** @brief A sprite of a w x h texture at (x, y). */
+static uint32_t sprite(kstage_t *s, uint32_t w, uint32_t h, float x, float y)
+{
+    uint32_t const n = node(s, KSTAGE_NODE_SPRITE, x, y);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, n, texture(w, h)));
+    return n;
+}
+
+/** @brief Every item of a walk, at most @p max. */
+static uint32_t walk(const kstage_t *s, kstage_item_t *items, uint32_t max)
+{
+    uint32_t at = KSTAGE_ITEM_START;
+    uint32_t n  = 0U;
+
+    while ( (n < max) && kstage_item_next(s, &s_tex, &at, &items[n]) )
+    {
+        n++;
+    }
+    return n;
+}
+
+TEST_CASE("the walk hands the background, then the shown nodes back to front", "[kstage_item]")
+{
+    kstage_t *const s     = stage_fresh();
+    uint32_t const  front = sprite(s, 4U, 4U, 1.0f, 2.0f);
+    uint32_t const  back  = node(s, KSTAGE_NODE_RECT, 3.0f, 4.0f);
+    uint32_t const  gone  = node(s, KSTAGE_NODE_RECT, 3.0f, 4.0f);
+    uint32_t const  group = node(s, KSTAGE_NODE_GROUP, 0.0f, 0.0f);
+    kstage_item_t   it[8];
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_layer(s, front, 1));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, back, 5.0f, 6.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, gone, 5.0f, 6.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_visible(s, gone, false));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_rgb(s, back, RED));
+    (void)group;
+
+    TEST_ASSERT_EQUAL_UINT(3U, walk(s, it, 8U));
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_FILL, it[0].kind);
+    TEST_ASSERT_EQUAL_UINT(KSTAGE_NODE_NONE, it[0].node);
+    TEST_ASSERT_EQUAL_UINT(KSTAGE_NODES_MAX, it[0].place);
+    TEST_ASSERT_EQUAL_INT(STAGE_W, it[0].clip.w);
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_FILL, it[1].kind);
+    TEST_ASSERT_EQUAL_UINT(back, it[1].node);
+    TEST_ASSERT_EQUAL_HEX32(RED, it[1].rgb);
+    TEST_ASSERT_EQUAL_INT(3, it[1].to.x);
+    TEST_ASSERT_EQUAL_INT(4, it[1].to.y);
+    TEST_ASSERT_EQUAL_INT(5, it[1].to.w);
+    TEST_ASSERT_EQUAL_INT(6, it[1].to.h);
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_TEX, it[2].kind);
+    TEST_ASSERT_EQUAL_UINT(front, it[2].node);
+    TEST_ASSERT_TRUE(it[2].plain);
+    TEST_ASSERT_EQUAL_INT(0, it[2].from.x);
+    TEST_ASSERT_EQUAL_INT(4, it[2].from.w);
+
+    /* A background texture comes second. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_set_bg_tex(s, &s_tex, texture(50U, 10U)));
+    TEST_ASSERT_EQUAL_UINT(4U, walk(s, it, 8U));
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_TEX, it[1].kind);
+    TEST_ASSERT_EQUAL_UINT(KSTAGE_NODE_NONE, it[1].node);
+    TEST_ASSERT_EQUAL_INT(STAGE_W, it[1].clip.w);
+    TEST_ASSERT_EQUAL_INT(STAGE_W, it[1].from.w);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("an item is clipped to the stage, its source with it", "[kstage_item]")
+{
+    kstage_t *const s = stage_fresh();
+    kstage_item_t   it[4];
+
+    (void)sprite(s, 8U, 8U, -3.0f, (float)STAGE_H - 2.0f);
+    (void)sprite(s, 8U, 8U, (float)STAGE_W, 0.0f);
+
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 4U));
+    TEST_ASSERT_EQUAL_INT(-3, it[1].to.x);
+    TEST_ASSERT_EQUAL_INT(0, it[1].clip.x);
+    TEST_ASSERT_EQUAL_INT(5, it[1].clip.w);
+    TEST_ASSERT_EQUAL_INT((int32_t)STAGE_H - 2, it[1].clip.y);
+    TEST_ASSERT_EQUAL_INT(2, it[1].clip.h);
+    TEST_ASSERT_EQUAL_INT(3, it[1].from.x);
+    TEST_ASSERT_EQUAL_INT(0, it[1].from.y);
+    TEST_ASSERT_EQUAL_INT(5, it[1].from.w);
+    TEST_ASSERT_EQUAL_INT(2, it[1].from.h);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a free turn lands a texture's turned box; shapes land on whole pixels", "[kstage_item]")
+{
+    kstage_t *const s      = stage_fresh();
+    uint32_t const  turned = sprite(s, 10U, 10U, 10.0f, 10.0f);
+    uint32_t const  circle = node(s, KSTAGE_NODE_CIRCLE, 20.0f, 15.0f);
+    uint32_t const  line   = node(s, KSTAGE_NODE_LINE, 2.5f, 3.5f);
+    kstage_item_t   it[4];
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_turn(s, turned, 45.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_radius(s, circle, 4.5f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, line, 3.0f, -2.0f));
+
+    TEST_ASSERT_EQUAL_UINT(4U, walk(s, it, 4U));
+    /* 10 x 10 at 45 degrees: 14.14 across, 15 whole, about the centre (15, 15). */
+    TEST_ASSERT_TRUE(it[1].free);
+    TEST_ASSERT_FALSE(it[1].plain);
+    TEST_ASSERT_EQUAL_INT(15, it[1].to.w);
+    TEST_ASSERT_EQUAL_INT(15, it[1].to.h);
+    TEST_ASSERT_EQUAL_INT(7, it[1].to.x);
+    TEST_ASSERT_EQUAL_FLOAT(45.0f, it[1].deg);
+    /* Radius 4.5: a square of 10 about the corner nearest (20, 15). */
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_CIRCLE, it[2].kind);
+    TEST_ASSERT_EQUAL_INT(15, it[2].to.x);
+    TEST_ASSERT_EQUAL_INT(10, it[2].to.y);
+    TEST_ASSERT_EQUAL_INT(10, it[2].to.w);
+    /* From (2.5, 3.5) to (5.5, 1.5): pixels 2..5 across, 1..3 down. */
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_LINE, it[3].kind);
+    TEST_ASSERT_EQUAL_INT(2, it[3].to.x);
+    TEST_ASSERT_EQUAL_INT(1, it[3].to.y);
+    TEST_ASSERT_EQUAL_INT(4, it[3].to.w);
+    TEST_ASSERT_EQUAL_INT(3, it[3].to.h);
+
+    /* A quarter turn is no free turn: the box turns, the item does not. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_turn(s, turned, -90.0f));
+    TEST_ASSERT_EQUAL_UINT(4U, walk(s, it, 4U));
+    TEST_ASSERT_FALSE(it[1].free);
+    TEST_ASSERT_EQUAL_UINT(KSTAGE_TURN_270, it[1].turns);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("nothing to draw is no item", "[kstage_item]")
+{
+    kstage_t *const s      = stage_fresh();
+    uint32_t const  clear  = sprite(s, 4U, 4U, 1.0f, 1.0f);
+    uint32_t const  none   = sprite(s, 4U, 4U, 1.0f, 1.0f);
+    uint32_t const  flat   = node(s, KSTAGE_NODE_RECT, 1.0f, 1.0f);
+    uint32_t const  dot    = node(s, KSTAGE_NODE_CIRCLE, 1.0f, 1.0f);
+    uint32_t const  point  = node(s, KSTAGE_NODE_LINE, 1.0f, 1.0f);
+    uint32_t const  parent = node(s, KSTAGE_NODE_GROUP, 0.0f, 0.0f);
+    uint32_t        child  = KSTAGE_NODE_NONE;
+    kstage_item_t   it[2];
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_opacity(s, clear, 0U));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, none, 0.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, flat, 0.0f, 3.0f));
+    (void)dot;
+    (void)point;
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_add(s, KSTAGE_NODE_RECT, parent, &child));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, child, 3.0f, 3.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_visible(s, parent, false));
+
+    TEST_ASSERT_EQUAL_UINT(1U, walk(s, it, 2U));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a mask holds the pixels the circle and the line paint", "[kstage_item]")
+{
+    static uint16_t px[MASK_SIDE * MASK_SIDE];
+    static uint8_t  mask[MASK_SIDE * MASK_SIDE];
+    kstage_px_dst_t const dst = { px, MASK_SIDE, MASK_SIDE, MASK_SIDE, { 0, 0, MASK_SIDE, MASK_SIDE } };
+    kstage_px_pic_t const pic = { mask, MASK_SIDE, MASK_SIDE, KSTAGE_FMT_A8 };
+
+    (void)memset(px, 0, sizeof(px));
+    (void)memset(mask, 0, sizeof(mask));
+    kstage_px_circle(&dst, FX(6), FX(6), FX(5) + (KSTAGE_FX_ONE / 2), 0xFFFFFFU, KSTAGE_OPAQUE);
+    kstage_px_line(&dst, FX(0), FX(11), FX(11), FX(2), 0xFFFFFFU, KSTAGE_OPAQUE);
+    kstage_px_circle_mask(&pic, FX(6), FX(6), FX(5) + (KSTAGE_FX_ONE / 2));
+    kstage_px_line_mask(&pic, FX(0), FX(11), FX(11), FX(2));
+
+    uint32_t marked = 0U;
+
+    for ( uint32_t i = 0U; i < (MASK_SIDE * MASK_SIDE); i++ )
+    {
+        uint8_t want = 0U;
+
+        if ( 0U != px[i] )
+        {
+            want = (uint8_t)KSTAGE_OPAQUE;
+            marked++;
+        }
+        TEST_ASSERT_EQUAL_UINT8(want, mask[i]);
+    }
+    TEST_ASSERT_TRUE(marked > 0U);
+    TEST_ASSERT_TRUE(marked < (MASK_SIDE * MASK_SIDE));
+
+    /* A picture that is no mask is never written. */
+    kstage_px_pic_t const wrong = { mask, MASK_SIDE, MASK_SIDE, KSTAGE_FMT_BGRA8888 };
+
+    (void)memset(mask, 0, sizeof(mask));
+    kstage_px_circle_mask(&wrong, FX(6), FX(6), FX(5));
+    TEST_ASSERT_EQUAL_UINT8(0U, mask[(6U * MASK_SIDE) + 6U]);
+}
+
+TEST_CASE("a picture turns by any angle into its turned box, mirrored first", "[kstage_item]")
+{
+    /* 3 x 1: coverage 10, 20, 30 left to right. */
+    static const uint8_t row[3] = { 10U, 20U, 30U };
+    uint8_t              out[9];
+    uint32_t             w = 0U;
+    uint32_t             h = 0U;
+    kstage_px_src_t const src = { row, 3U, 1U, 3U, KSTAGE_FMT_A8 };
+
+    TEST_ASSERT_TRUE(kstage_px_turned_size(3U, 1U, 90.0f, 1.0f, &w, &h));
+    TEST_ASSERT_EQUAL_UINT(1U, w);
+    TEST_ASSERT_EQUAL_UINT(3U, h);
+    TEST_ASSERT_TRUE(kstage_px_turned_size(10U, 10U, 45.0f, 1.0f, &w, &h));
+    TEST_ASSERT_EQUAL_UINT(15U, w);
+    TEST_ASSERT_TRUE(kstage_px_turned_size(10U, 10U, 45.0f, 2.0f, &w, &h));
+    TEST_ASSERT_EQUAL_UINT(29U, w);
+    TEST_ASSERT_FALSE(kstage_px_turned_size(10U, 10U, 45.0f, 0.0f, &w, &h));
+
+    /* A quarter clockwise: the left end lands on top. */
+    kstage_px_pic_t const tall = { out, 1U, 3U, KSTAGE_FMT_A8 };
+
+    kstage_px_turn(&tall, &src, false, false, 90.0f);
+    TEST_ASSERT_EQUAL_UINT8(10U, out[0]);
+    TEST_ASSERT_EQUAL_UINT8(20U, out[1]);
+    TEST_ASSERT_EQUAL_UINT8(30U, out[2]);
+
+    /* Mirrored, then the same turn: the right end lands on top. */
+    kstage_px_turn(&tall, &src, true, false, 90.0f);
+    TEST_ASSERT_EQUAL_UINT8(30U, out[0]);
+    TEST_ASSERT_EQUAL_UINT8(10U, out[2]);
+
+    /* Scaled up three times, no turn: each pixel three wide. */
+    kstage_px_pic_t const wide = { out, 9U, 1U, KSTAGE_FMT_A8 };
+
+    kstage_px_turn(&wide, &src, false, false, 0.0f);
+    TEST_ASSERT_EQUAL_UINT8(10U, out[2]);
+    TEST_ASSERT_EQUAL_UINT8(20U, out[3]);
+    TEST_ASSERT_EQUAL_UINT8(30U, out[8]);
+
+    /* An RGB565 source turns into opaque BGRA8888; a mask's format into BGRA does nothing. */
+    static const uint16_t red = 0xF800U;
+    uint8_t               bgra[KSTAGE_BGRA_BYTES] = { 0U, 0U, 0U, 0U };
+    kstage_px_src_t const one = { &red, 1U, 1U, 1U, KSTAGE_FMT_RGB565 };
+    kstage_px_pic_t const dot = { bgra, 1U, 1U, KSTAGE_FMT_BGRA8888 };
+
+    kstage_px_turn(&dot, &one, false, false, 180.0f);
+    TEST_ASSERT_EQUAL_UINT8(0xFFU, bgra[KSTAGE_BGRA_R]);
+    TEST_ASSERT_EQUAL_UINT8(0U, bgra[KSTAGE_BGRA_B]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, bgra[KSTAGE_BGRA_A]);
+    (void)memset(bgra, 0, sizeof(bgra));
+    kstage_px_turn(&dot, &src, false, false, 0.0f);
+    TEST_ASSERT_EQUAL_UINT8(0U, bgra[KSTAGE_BGRA_A]);
+}

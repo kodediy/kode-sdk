@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kstage_px.c
- * @brief The stage's pixel loops over an RGB565 picture, every write clipped to it.
+ * @brief The stage's pixel loops over an RGB565 picture, every write clipped to
+ *        it; the same circle and line into a mask; a picture turned by any angle.
  *
  * Built at -O2 on the target whatever the app is built for: these loops are
  * the stage's frame time.
@@ -13,6 +14,7 @@
  */
 #include "kstage_px.h"
 
+#include <math.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -32,6 +34,13 @@
 
 #define FX_HALF      (KSTAGE_FX_ONE / 2)  /**< Half a pixel in 16.16: a pixel's centre. */
 #define SQRT_TOP_BIT 62U    /**< The highest even bit of a 64-bit number, where a square root starts. */
+
+#define PX_CENTRE      0.5f          /**< Half a pixel: a pixel's centre, and half a side. */
+#define TURN_WHOLE_DEG 360.0f        /**< Degrees of a whole turn. */
+#define TURN_HALF_DEG  180.0f        /**< Degrees of a half turn: pi radians. */
+#define TURN_PI        3.14159265f   /**< Radians of a half turn. */
+#define TURN_SNAP      1.0e-6f       /**< A sine or cosine nearer 0 than this is 0: a quarter turn swaps sides exactly. */
+#define SIDE_SLACK     1.0e-3f       /**< How far past a whole pixel a turned side may round and stay that pixel. */
 
 /** @brief The pixels a call may write: columns x0..x1-1, rows y0..y1-1. */
 typedef struct {
@@ -669,6 +678,79 @@ void kstage_px_blit(const kstage_px_dst_t *dst, const kstage_px_src_t *src,
 
 /* ---- Circle and line ---- */
 
+/** @brief Where a circle or a line is painted: an RGB565 destination, or a mask. */
+typedef struct {
+    const kstage_px_dst_t *dst;  /**< The destination; NULL for a mask. */
+    uint8_t               *mask; /**< The mask's pixels, when @c dst is NULL. */
+    uint32_t               mw;   /**< The mask's width. */
+    paint_t                p;    /**< The paint, for a destination. */
+    bounds_t               bd;   /**< The pixels that may be written. */
+} sink_t;
+
+/**
+ * @brief A sink over an RGB565 destination.
+ * @param k       Filled in.
+ * @param dst     The destination.
+ * @param rgb     0xRRGGBB.
+ * @param opacity 1 to KSTAGE_OPAQUE.
+ * @return false when the destination lets nothing be written.
+ */
+static bool sink_dst(sink_t *k, const kstage_px_dst_t *dst, uint32_t rgb, uint8_t opacity)
+{
+    k->dst  = dst;
+    k->mask = NULL;
+    k->mw   = 0U;
+    k->p    = paint_of(rgb, opacity);
+    return bounds_of(dst, &k->bd);
+}
+
+/**
+ * @brief A sink over a mask.
+ * @param k    Filled in.
+ * @param mask The mask.
+ * @return false for a mask that is not one, or has no pixel.
+ */
+static bool sink_mask(sink_t *k, const kstage_px_pic_t *mask)
+{
+    bool const ok = (NULL != mask) && (NULL != mask->px) && (KSTAGE_FMT_A8 == mask->fmt) &&
+                    (0U != mask->w) && (0U != mask->h) && ((uint32_t)INT32_MAX >= mask->w) &&
+                    ((uint32_t)INT32_MAX >= mask->h);
+
+    if ( ok )
+    {
+        k->dst   = NULL;
+        k->mask  = (uint8_t *)mask->px;
+        k->mw    = mask->w;
+        k->p     = paint_of(0U, (uint8_t)KSTAGE_OPAQUE);
+        k->bd.x0 = 0;
+        k->bd.y0 = 0;
+        k->bd.x1 = (int32_t)mask->w;
+        k->bd.y1 = (int32_t)mask->h;
+    }
+    return ok;
+}
+
+/**
+ * @brief Paint columns a..b-1 of one row of a sink.
+ * @param k The sink.
+ * @param y The row, inside its bounds.
+ * @param a First column.
+ * @param b Column past the last.
+ */
+static void sink_span(const sink_t *k, int32_t y, int32_t a, int32_t b)
+{
+    if ( NULL != k->dst )
+    {
+        paint_span(row_of(k->dst, y), a, b, &k->p);
+    }
+    else
+    {
+        uint8_t *const row = &k->mask[(size_t)(uint32_t)y * k->mw];
+
+        (void)memset(&row[a], (int32_t)KSTAGE_OPAQUE, (size_t)(uint32_t)(b - a));
+    }
+}
+
 /**
  * @brief The whole square root of a number.
  * @param n The number.
@@ -700,26 +782,21 @@ static uint64_t isqrt64(uint64_t n)
     return root;
 }
 
-void kstage_px_circle(const kstage_px_dst_t *dst, int32_t cx, int32_t cy, int32_t r,
-                      uint32_t rgb, uint8_t opacity)
+/**
+ * @brief Paint a circle into a sink: the pixels whose centres lie within @p r.
+ * @param k  The sink.
+ * @param cx Centre's column, 16.16.
+ * @param cy Centre's row, 16.16.
+ * @param r  Radius, 16.16, above 0.
+ */
+static void circle_into(const sink_t *k, int32_t cx, int32_t cy, int32_t r)
 {
-    bounds_t bd;
-    int32_t  ya = 0;
-    int32_t  yb = 0;
-    bool     ok = (0 < r) && (0U != opacity);
+    int32_t ya = 0;
+    int32_t yb = 0;
 
-    if ( ok )
+    /* A closed span: a centre exactly r away is inside, so one 16.16 step more. */
+    if ( span((int64_t)cy - r, ((int64_t)r * 2) + 1, k->bd.y0, k->bd.y1, &ya, &yb) )
     {
-        ok = bounds_of(dst, &bd);
-    }
-    if ( ok )
-    {
-        /* A closed span: a centre exactly r away is inside, so one 16.16 step more. */
-        ok = span((int64_t)cy - r, ((int64_t)r * 2) + 1, bd.y0, bd.y1, &ya, &yb);
-    }
-    if ( ok )
-    {
-        const paint_t p  = paint_of(rgb, opacity);
         int64_t const r2 = (int64_t)r * r;
 
         for ( int32_t y = ya; y < yb; y++ )
@@ -733,12 +810,33 @@ void kstage_px_circle(const kstage_px_dst_t *dst, int32_t cx, int32_t cy, int32_
             {
                 int64_t const half = (int64_t)isqrt64((uint64_t)d2);
 
-                if ( span((int64_t)cx - half, (half * 2) + 1, bd.x0, bd.x1, &xa, &xb) )
+                if ( span((int64_t)cx - half, (half * 2) + 1, k->bd.x0, k->bd.x1, &xa, &xb) )
                 {
-                    paint_span(row_of(dst, y), xa, xb, &p);
+                    sink_span(k, y, xa, xb);
                 }
             }
         }
+    }
+}
+
+void kstage_px_circle(const kstage_px_dst_t *dst, int32_t cx, int32_t cy, int32_t r,
+                      uint32_t rgb, uint8_t opacity)
+{
+    sink_t k;
+
+    if ( (0 < r) && (0U != opacity) && sink_dst(&k, dst, rgb, opacity) )
+    {
+        circle_into(&k, cx, cy, r);
+    }
+}
+
+void kstage_px_circle_mask(const kstage_px_pic_t *mask, int32_t cx, int32_t cy, int32_t r)
+{
+    sink_t k;
+
+    if ( (0 < r) && sink_mask(&k, mask) )
+    {
+        circle_into(&k, cx, cy, r);
     }
 }
 
@@ -789,59 +887,288 @@ static int64_t dist(int64_t a, int64_t b)
     return d;
 }
 
+/**
+ * @brief Paint a line into a sink through the pixels that hold its two ends.
+ * @param k  The sink.
+ * @param x0 First end's column, 16.16.
+ * @param y0 First end's row, 16.16.
+ * @param x1 Last end's column, 16.16.
+ * @param y1 Last end's row, 16.16.
+ */
+static void line_into(const sink_t *k, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
+{
+    int64_t       px = floor_px(x0);
+    int64_t       py = floor_px(y0);
+    int64_t const ex = floor_px(x1);
+    int64_t const ey = floor_px(y1);
+
+    if ( !misses(px, ex, k->bd.x0, k->bd.x1) && !misses(py, ey, k->bd.y0, k->bd.y1) )
+    {
+        int64_t const dx   = dist(ex, px);
+        int64_t const dy   = -dist(ey, py);
+        int64_t const sx   = step_to(px, ex);
+        int64_t const sy   = step_to(py, ey);
+        int64_t       err  = dx + dy;
+        bool          done = false;
+
+        /* Bresenham's walk, both ends drawn; a pixel outside is skipped. */
+        while ( !done )
+        {
+            if ( (px >= k->bd.x0) && (px < k->bd.x1) && (py >= k->bd.y0) && (py < k->bd.y1) )
+            {
+                sink_span(k, (int32_t)py, (int32_t)px, (int32_t)px + 1);
+            }
+            if ( (px == ex) && (py == ey) )
+            {
+                done = true;
+            }
+            else
+            {
+                int64_t const e2 = err * 2;
+
+                if ( e2 >= dy )
+                {
+                    err += dy;
+                    px  += sx;
+                }
+                if ( e2 <= dx )
+                {
+                    err += dx;
+                    py  += sy;
+                }
+            }
+        }
+    }
+}
+
 void kstage_px_line(const kstage_px_dst_t *dst, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
                     uint32_t rgb, uint8_t opacity)
 {
-    bounds_t bd;
-    bool     ok = (0U != opacity) && ((x0 != x1) || (y0 != y1));
+    sink_t k;
 
-    if ( ok )
+    if ( (0U != opacity) && ((x0 != x1) || (y0 != y1)) && sink_dst(&k, dst, rgb, opacity) )
     {
-        ok = bounds_of(dst, &bd);
+        line_into(&k, x0, y0, x1, y1);
     }
+}
+
+void kstage_px_line_mask(const kstage_px_pic_t *mask, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
+{
+    sink_t k;
+
+    if ( ((x0 != x1) || (y0 != y1)) && sink_mask(&k, mask) )
+    {
+        line_into(&k, x0, y0, x1, y1);
+    }
+}
+
+/* ---- Any angle ---- */
+
+/** @brief The sine and cosine of a turn, and its bounding box's factors. */
+typedef struct {
+    float c;  /**< Cosine. */
+    float s;  /**< Sine. */
+    float ac; /**< |cosine|. */
+    float as; /**< |sine|. */
+} turn_t;
+
+/**
+ * @brief The sine and cosine of an angle, exact at the quarter turns.
+ * @param deg Degrees clockwise, finite.
+ * @return Them.
+ */
+static turn_t turn_of(float deg)
+{
+    turn_t t;
+    float  d = fmodf(deg, TURN_WHOLE_DEG);
+
+    if ( 0.0f > d )
+    {
+        d += TURN_WHOLE_DEG;
+    }
+
+    float const rad = d * (TURN_PI / TURN_HALF_DEG);
+
+    t.c = cosf(rad);
+    t.s = sinf(rad);
+    /* A quarter turn is a swap: no side grows by a rounding. */
+    if ( fabsf(t.c) < TURN_SNAP )
+    {
+        t.c = 0.0f;
+    }
+    if ( fabsf(t.s) < TURN_SNAP )
+    {
+        t.s = 0.0f;
+    }
+    t.ac = fabsf(t.c);
+    t.as = fabsf(t.s);
+    return t;
+}
+
+/**
+ * @brief A turned side in whole pixels.
+ * @param v The side, above 0.
+ * @param n Receives it, at least 1.
+ * @return false past KSTAGE_TEX_SIDE_MAX, or for no number.
+ */
+static bool whole_side(float v, uint32_t *n)
+{
+    /* A side a hair over a whole pixel, by the sine's rounding, is that pixel. */
+    float const up = ceilf(v - SIDE_SLACK);
+    bool const  ok = (up <= (float)KSTAGE_TEX_SIDE_MAX);
+
     if ( ok )
     {
-        int64_t       px = floor_px(x0);
-        int64_t       py = floor_px(y0);
-        int64_t const ex = floor_px(x1);
-        int64_t const ey = floor_px(y1);
-
-        if ( !misses(px, ex, bd.x0, bd.x1) && !misses(py, ey, bd.y0, bd.y1) )
+        *n = 1U;
+        if ( up >= 1.0f )
         {
-            const paint_t p   = paint_of(rgb, opacity);
-            int64_t const dx  = dist(ex, px);
-            int64_t const dy  = -dist(ey, py);
-            int64_t const sx  = step_to(px, ex);
-            int64_t const sy  = step_to(py, ey);
-            int64_t       err = dx + dy;
-            bool          done = false;
+            *n = (uint32_t)up;
+        }
+    }
+    return ok;
+}
 
-            /* Bresenham's walk, both ends drawn; a pixel outside is skipped. */
-            while ( !done )
+bool kstage_px_turned_size(uint32_t w, uint32_t h, float deg, float scale, uint32_t *bw,
+                           uint32_t *bh)
+{
+    bool ok = (NULL != bw) && (NULL != bh) && (0U != w) && (0U != h) &&
+              (KSTAGE_TEX_SIDE_MAX >= w) && (KSTAGE_TEX_SIDE_MAX >= h) && (0 != isfinite(deg)) &&
+              (0 != isfinite(scale)) && (0.0f < scale);
+
+    if ( ok )
+    {
+        turn_t const t  = turn_of(deg);
+        float const  fw = (((float)w * t.ac) + ((float)h * t.as)) * scale;
+        float const  fh = (((float)w * t.as) + ((float)h * t.ac)) * scale;
+        uint32_t     a  = 0U;
+        uint32_t     b  = 0U;
+
+        ok = whole_side(fw, &a) && whole_side(fh, &b);
+        if ( ok )
+        {
+            *bw = a;
+            *bh = b;
+        }
+    }
+    return ok;
+}
+
+/**
+ * @brief Whether a turn's arguments can draw.
+ * @param out The picture.
+ * @param src The source.
+ * @param deg The angle.
+ * @return true for a source and a picture with pixels, of formats that go
+ *         together, and a finite angle.
+ */
+static bool turn_ok(const kstage_px_pic_t *out, const kstage_px_src_t *src, float deg)
+{
+    bool ok = (NULL != out) && (NULL != src) && (NULL != out->px) && (NULL != src->px) &&
+              (0U != out->w) && (0U != out->h) && (0U != src->w) && (0U != src->h) &&
+              (src->stride >= src->w) && (KSTAGE_TEX_SIDE_MAX >= src->stride) &&
+              (KSTAGE_TEX_SIDE_MAX >= src->h) && (KSTAGE_TEX_SIDE_MAX >= out->w) &&
+              (KSTAGE_TEX_SIDE_MAX >= out->h) && (0 != isfinite(deg));
+
+    if ( ok )
+    {
+        if ( KSTAGE_FMT_A8 == src->fmt )
+        {
+            ok = (KSTAGE_FMT_A8 == out->fmt);
+        }
+        else
+        {
+            ok = (KSTAGE_FMT_BGRA8888 == out->fmt) &&
+                 ((KSTAGE_FMT_RGB565 == src->fmt) || (KSTAGE_FMT_BGRA8888 == src->fmt));
+        }
+    }
+    return ok;
+}
+
+/**
+ * @brief Write one pixel of a turned picture from a source pixel, or nothing.
+ * @param out The picture.
+ * @param at  The pixel's index in it.
+ * @param src The source.
+ * @param in  The source pixel's index, or SIZE_MAX for none.
+ */
+static void turn_put(const kstage_px_pic_t *out, size_t at, const kstage_px_src_t *src, size_t in)
+{
+    if ( KSTAGE_FMT_A8 == out->fmt )
+    {
+        uint8_t *const o = (uint8_t *)out->px;
+
+        o[at] = 0U;
+        if ( SIZE_MAX != in )
+        {
+            o[at] = ((const uint8_t *)src->px)[in];
+        }
+    }
+    else
+    {
+        uint8_t *const o = &((uint8_t *)out->px)[at * KSTAGE_BGRA_BYTES];
+
+        (void)memset(o, 0, KSTAGE_BGRA_BYTES);
+        if ( SIZE_MAX == in )
+        {
+            /* Outside the source: nothing. */
+        }
+        else if ( KSTAGE_FMT_BGRA8888 == src->fmt )
+        {
+            (void)memcpy(o, &((const uint8_t *)src->px)[in * KSTAGE_BGRA_BYTES], KSTAGE_BGRA_BYTES);
+        }
+        else
+        {
+            uint32_t const c  = ((const uint16_t *)src->px)[in];
+            uint32_t const r5 = (c >> PX_R_SHIFT) & PX_5_MASK;
+            uint32_t const g6 = (c >> PX_G_SHIFT) & PX_6_MASK;
+            uint32_t const b5 = c & PX_5_MASK;
+
+            o[KSTAGE_BGRA_R] = (uint8_t)((r5 << PX_5_DROP) | (r5 >> PX_5_REFILL));
+            o[KSTAGE_BGRA_G] = (uint8_t)((g6 << PX_6_DROP) | (g6 >> PX_6_REFILL));
+            o[KSTAGE_BGRA_B] = (uint8_t)((b5 << PX_5_DROP) | (b5 >> PX_5_REFILL));
+            o[KSTAGE_BGRA_A] = (uint8_t)KSTAGE_OPAQUE;
+        }
+    }
+}
+
+void kstage_px_turn(const kstage_px_pic_t *out, const kstage_px_src_t *src, bool across, bool down,
+                    float deg)
+{
+    if ( turn_ok(out, src, deg) )
+    {
+        turn_t const t  = turn_of(deg);
+        float const  sw = (float)src->w;
+        float const  sh = (float)src->h;
+        float const  fw = (sw * t.ac) + (sh * t.as);
+        float const  fh = (sw * t.as) + (sh * t.ac);
+        float const  kx = fw / (float)out->w;
+        float const  ky = fh / (float)out->h;
+
+        for ( uint32_t j = 0U; j < out->h; j++ )
+        {
+            float const qy = ((((float)j + PX_CENTRE) * ky) - (fh * PX_CENTRE));
+
+            for ( uint32_t i = 0U; i < out->w; i++ )
             {
-                if ( (px >= bd.x0) && (px < bd.x1) && (py >= bd.y0) && (py < bd.y1) )
-                {
-                    paint_span(row_of(dst, (int32_t)py), (int32_t)px, (int32_t)px + 1, &p);
-                }
-                if ( (px == ex) && (py == ey) )
-                {
-                    done = true;
-                }
-                else
-                {
-                    int64_t const e2 = err * 2;
+                float const qx = ((((float)i + PX_CENTRE) * kx) - (fw * PX_CENTRE));
+                /* The turn undone, then the mirror: the source point under the centre. */
+                float u   = ((qx * t.c) + (qy * t.s)) + (sw * PX_CENTRE);
+                float v   = ((qy * t.c) - (qx * t.s)) + (sh * PX_CENTRE);
+                size_t in = SIZE_MAX;
 
-                    if ( e2 >= dy )
-                    {
-                        err += dy;
-                        px  += sx;
-                    }
-                    if ( e2 <= dx )
-                    {
-                        err += dx;
-                        py  += sy;
-                    }
+                if ( across )
+                {
+                    u = sw - u;
                 }
+                if ( down )
+                {
+                    v = sh - v;
+                }
+                if ( (u >= 0.0f) && (u < sw) && (v >= 0.0f) && (v < sh) )
+                {
+                    in = ((size_t)(uint32_t)v * src->stride) + (size_t)(uint32_t)u;
+                }
+                turn_put(out, ((size_t)j * out->w) + i, src, in);
             }
         }
     }

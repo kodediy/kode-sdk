@@ -1,20 +1,18 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kstage_compose.c
- * @brief The compositor: background, then every shown node in draw order,
- *        through the pixel loops; and the fit of a stage on the glass.
+ * @brief The compositor: the stage's draw items through the pixel loops; and
+ *        the fit of a stage on the glass.
  *
- * Node geometry comes from kstage_node.c in stage pixels as float and is
- * turned into 16.16 here, only once it is known to lie inside the drawing
- * window, so no conversion overflows and no line walks further than twice
- * the window.
+ * The walk (kstage_item.h) hands only items that lie inside the drawing
+ * window, so their geometry turns into 16.16 here with no overflow and no
+ * line walks further than twice the window.
  */
 #include "kstage_compose.h"
 
 #include <math.h>
 #include <stddef.h>
 
-#include "kstage_num.h"
 
 #define HALF      0.5f                    /**< Half a pixel: rounds to nearest, and a pixel's centre. */
 #define FX_SCALE  ((float)KSTAGE_FX_ONE)  /**< One pixel in 16.16, as a float factor. */
@@ -25,16 +23,6 @@ _Static_assert(((int64_t)KSTAGE_DRAW_LIMIT * 2 * (int64_t)KSTAGE_FX_ONE) < (int6
                "a side across the whole window is an int32_t in 16.16");
 _Static_assert(((uint64_t)KSTAGE_SIDE_MAX * KSTAGE_FIT_ONE * KSTAGE_SIDE_MAX) < (uint64_t)UINT32_MAX,
                "a fit's products, a side times a scale of up to a side's sixteenths, stay in a uint32_t");
-
-/**
- * @brief Whether a coordinate lies inside the drawing window.
- * @param v The coordinate.
- * @return true from -KSTAGE_DRAW_LIMIT to KSTAGE_DRAW_LIMIT; false for a NaN.
- */
-static bool within(float v)
-{
-    return (v >= -KSTAGE_DRAW_LIMIT) && (v <= KSTAGE_DRAW_LIMIT);
-}
 
 /**
  * @brief A stage coordinate in 16.16, rounded to nearest.
@@ -54,17 +42,6 @@ static int32_t fx(float v)
 }
 
 /**
- * @brief Whether a box covers something and lies wholly inside the drawing window.
- * @param b The box.
- * @return true for a box of some area inside the window.
- */
-static bool box_drawable(const kstage_box_t *b)
-{
-    return (0.0f < b->w) && (0.0f < b->h) && within(b->x) && within(b->y) &&
-           within(b->x + b->w) && within(b->y + b->h);
-}
-
-/**
  * @brief A box in 16.16.
  * @param b The box, inside the drawing window.
  * @return It in 16.16.
@@ -81,15 +58,13 @@ static kstage_px_box_t fx_box(const kstage_box_t *b)
 }
 
 /**
- * @brief Draw a source into a node's box with the node's mirror, turn,
- *        opacity and colour.
- * @param d   The picture.
- * @param src The source; all of it is drawn.
- * @param n   The node.
- * @param b   Its box, drawable.
+ * @brief Draw a source into an item's box with the item's mirror, quarter
+ *        turn, opacity and colour.
+ * @param d    The picture.
+ * @param src  The source; all of it is drawn.
+ * @param item The item.
  */
-static void blit_node(const kstage_px_dst_t *d, const kstage_px_src_t *src, const kstage_node_t *n,
-                      const kstage_box_t *b)
+static void blit_item(const kstage_px_dst_t *d, const kstage_px_src_t *src, const kstage_item_t *item)
 {
     kstage_px_xform_t xf;
 
@@ -97,28 +72,27 @@ static void blit_node(const kstage_px_dst_t *d, const kstage_px_src_t *src, cons
     xf.from.y  = 0;
     xf.from.w  = (int32_t)src->w;
     xf.from.h  = (int32_t)src->h;
-    xf.to      = fx_box(b);
-    xf.across  = n->across;
-    xf.down    = n->down;
-    xf.turns   = kstage_quarters(n->turn);
-    xf.opacity = n->opacity;
-    xf.rgb     = n->rgb;
+    xf.to      = fx_box(&item->box);
+    xf.across  = item->across;
+    xf.down    = item->down;
+    xf.turns   = item->turns;
+    xf.opacity = item->opacity;
+    xf.rgb     = item->rgb;
     kstage_px_blit(d, src, &xf);
 }
 
 /**
- * @brief Draw a sprite or a label: its texture into its box.
- * @param d   The picture.
- * @param tex The table.
- * @param n   The node.
- * @param b   Its box.
+ * @brief Draw a texture item: the background's, a sprite's or a label's.
+ * @param d    The picture.
+ * @param tex  The table.
+ * @param item The item.
  */
 static void draw_texture(const kstage_px_dst_t *d, const kstage_tex_table_t *tex,
-                         const kstage_node_t *n, const kstage_box_t *b)
+                         const kstage_item_t *item)
 {
-    const kstage_tex_t *const t = kstage_tex_get(tex, n->tex);
+    const kstage_tex_t *const t = kstage_tex_get(tex, item->tex);
 
-    if ( (NULL != t) && box_drawable(b) )
+    if ( NULL != t )
     {
         kstage_px_src_t src;
 
@@ -127,23 +101,24 @@ static void draw_texture(const kstage_px_dst_t *d, const kstage_tex_table_t *tex
         src.h      = t->h;
         src.stride = t->w;
         src.fmt    = t->fmt;
-        blit_node(d, &src, n, b);
+        blit_item(d, &src, item);
     }
 }
 
 /**
  * @brief Draw a canvas: its owner's pixels into its box, under the owner's lock.
- * @param d The picture.
- * @param n The node.
- * @param b Its box.
+ * @param d    The picture.
+ * @param s    The stage.
+ * @param item The item.
  */
-static void draw_canvas(const kstage_px_dst_t *d, const kstage_node_t *n, const kstage_box_t *b)
+static void draw_canvas(const kstage_px_dst_t *d, const kstage_t *s, const kstage_item_t *item)
 {
-    const kstage_canvas_t *const c = &n->canvas;
+    const kstage_node_t *const n = kstage_node_get(s, item->node);
 
-    if ( (NULL != c->px) && box_drawable(b) )
+    if ( (NULL != n) && (NULL != n->canvas.px) )
     {
-        kstage_px_src_t src;
+        const kstage_canvas_t *const c = &n->canvas;
+        kstage_px_src_t              src;
 
         src.px     = c->px;
         src.w      = c->w;
@@ -154,7 +129,7 @@ static void draw_canvas(const kstage_px_dst_t *d, const kstage_node_t *n, const 
         {
             c->lock(c->ctx, true);
         }
-        blit_node(d, &src, n, b);
+        blit_item(d, &src, item);
         if ( NULL != c->lock )
         {
             c->lock(c->ctx, false);
@@ -163,150 +138,47 @@ static void draw_canvas(const kstage_px_dst_t *d, const kstage_node_t *n, const 
 }
 
 /**
- * @brief Draw a rectangle, cut to the drawing window first. A box whose
- *        edges overflowed to no number or to an infinity draws nothing.
- * @param d The picture.
- * @param n The node.
- * @param b Its box.
- */
-static void draw_rect(const kstage_px_dst_t *d, const kstage_node_t *n, const kstage_box_t *b)
-{
-    float const right  = b->x + b->w;
-    float const bottom = b->y + b->h;
-    float const x0     = fmaxf(b->x, -KSTAGE_DRAW_LIMIT);
-    float const y0     = fmaxf(b->y, -KSTAGE_DRAW_LIMIT);
-    float const x1     = fminf(right, KSTAGE_DRAW_LIMIT);
-    float const y1     = fminf(bottom, KSTAGE_DRAW_LIMIT);
-
-    if ( kstage_is_number(b->x) && kstage_is_number(b->y) && kstage_is_number(right) &&
-         kstage_is_number(bottom) &&
-         (0.0f < b->w) && (0.0f < b->h) && (x0 < x1) && (y0 < y1) )
-    {
-        kstage_px_box_t box;
-
-        box.x = fx(x0);
-        box.y = fx(y0);
-        box.w = fx(x1 - x0);
-        box.h = fx(y1 - y0);
-        kstage_px_fill(d, &box, n->rgb, n->opacity);
-    }
-}
-
-/**
  * @brief Draw a circle: the circle its box holds.
- * @param d The picture.
- * @param n The node.
- * @param b Its box.
+ * @param d    The picture.
+ * @param item The item.
  */
-static void draw_circle(const kstage_px_dst_t *d, const kstage_node_t *n, const kstage_box_t *b)
+static void draw_circle(const kstage_px_dst_t *d, const kstage_item_t *item)
 {
-    if ( box_drawable(b) )
-    {
-        float const r = b->w * HALF;
+    float const r = item->box.w * HALF;
 
-        kstage_px_circle(d, fx(b->x + r), fx(b->y + r), fx(r), n->rgb, n->opacity);
-    }
+    kstage_px_circle(d, fx(item->box.x + r), fx(item->box.y + r), fx(r), item->rgb, item->opacity);
 }
 
 /**
- * @brief Draw a line between its two ends.
- * @param d  The picture.
- * @param s  The stage.
- * @param id The line's handle.
- * @param n  The line.
+ * @brief Draw one item.
+ * @param d    The picture.
+ * @param s    The stage.
+ * @param tex  The table.
+ * @param item The item.
  */
-static void draw_line(const kstage_px_dst_t *d, const kstage_t *s, uint32_t id, const kstage_node_t *n)
+static void draw_item(const kstage_px_dst_t *d, const kstage_t *s, const kstage_tex_table_t *tex,
+                      const kstage_item_t *item)
 {
-    kstage_ends_t e;
+    kstage_px_box_t const box = fx_box(&item->box);
 
-    if ( (KODE_OK == kstage_node_ends(s, id, &e)) && within(e.x0) && within(e.y0) && within(e.x1) &&
-         within(e.y1) )
+    switch ( item->kind )
     {
-        kstage_px_line(d, fx(e.x0), fx(e.y0), fx(e.x1), fx(e.y1), n->rgb, n->opacity);
-    }
-}
-
-/**
- * @brief Draw one node, when shown and of some opacity.
- * @param d   The picture.
- * @param s   The stage.
- * @param tex The table.
- * @param id  The node's handle.
- */
-static void draw_node(const kstage_px_dst_t *d, const kstage_t *s, const kstage_tex_table_t *tex,
-                      uint32_t id)
-{
-    const kstage_node_t *const n = kstage_node_get(s, id);
-    kstage_box_t               b;
-
-    if ( (NULL != n) && (0U != n->opacity) && kstage_node_shown(s, id) &&
-         (KODE_OK == kstage_node_box(s, id, &b)) )
-    {
-        switch ( n->kind )
-        {
-            case KSTAGE_NODE_SPRITE:
-            case KSTAGE_NODE_LABEL:
-                draw_texture(d, tex, n, &b);
-                break;
-            case KSTAGE_NODE_CANVAS:
-                draw_canvas(d, n, &b);
-                break;
-            case KSTAGE_NODE_RECT:
-                draw_rect(d, n, &b);
-                break;
-            case KSTAGE_NODE_CIRCLE:
-                draw_circle(d, n, &b);
-                break;
-            case KSTAGE_NODE_LINE:
-                draw_line(d, s, id, n);
-                break;
-            default:
-                /* A group draws nothing. */
-                break;
-        }
-    }
-}
-
-/**
- * @brief Paint the background: its colour, then its texture at the top-left corner.
- * @param d   The picture.
- * @param s   The stage.
- * @param tex The table.
- */
-static void draw_background(const kstage_px_dst_t *d, const kstage_t *s, const kstage_tex_table_t *tex)
-{
-    kstage_px_box_t           whole;
-    const kstage_tex_t *const t = kstage_tex_get(tex, s->bg_tex);
-
-    whole.x = 0;
-    whole.y = 0;
-    whole.w = (int32_t)s->w * KSTAGE_FX_ONE;
-    whole.h = (int32_t)s->h * KSTAGE_FX_ONE;
-    kstage_px_fill(d, &whole, s->bg_rgb, (uint8_t)KSTAGE_OPAQUE);
-    if ( NULL != t )
-    {
-        kstage_px_src_t   src;
-        kstage_px_xform_t xf;
-
-        src.px      = t->pixels;
-        src.w       = t->w;
-        src.h       = t->h;
-        src.stride  = t->w;
-        src.fmt     = t->fmt;
-        xf.from.x   = 0;
-        xf.from.y   = 0;
-        xf.from.w   = (int32_t)t->w;
-        xf.from.h   = (int32_t)t->h;
-        xf.to.x     = 0;
-        xf.to.y     = 0;
-        xf.to.w     = (int32_t)t->w * KSTAGE_FX_ONE;
-        xf.to.h     = (int32_t)t->h * KSTAGE_FX_ONE;
-        xf.across   = false;
-        xf.down     = false;
-        xf.turns    = 0U;
-        xf.opacity  = (uint8_t)KSTAGE_OPAQUE;
-        xf.rgb      = s->bg_rgb;
-        kstage_px_blit(d, &src, &xf);
+        case KSTAGE_ITEM_FILL:
+            kstage_px_fill(d, &box, item->rgb, item->opacity);
+            break;
+        case KSTAGE_ITEM_TEX:
+            draw_texture(d, tex, item);
+            break;
+        case KSTAGE_ITEM_CANVAS:
+            draw_canvas(d, s, item);
+            break;
+        case KSTAGE_ITEM_CIRCLE:
+            draw_circle(d, item);
+            break;
+        default:
+            kstage_px_line(d, fx(item->ends.x0), fx(item->ends.y0), fx(item->ends.x1),
+                           fx(item->ends.y1), item->rgb, item->opacity);
+            break;
     }
 }
 
@@ -317,16 +189,17 @@ kode_status_t kstage_compose(kstage_t *s, const kstage_tex_table_t *tex, const k
     if ( (NULL != s) && (NULL != tex) && (NULL != dst) && (NULL != dst->px) && (dst->w == s->w) &&
          (dst->h == s->h) && (dst->stride >= dst->w) )
     {
-        kstage_px_dst_t d = *dst;
+        kstage_px_dst_t d    = *dst;
+        uint32_t        at   = KSTAGE_ITEM_START;
+        kstage_item_t   item;
 
         d.clip.x = 0;
         d.clip.y = 0;
         d.clip.w = (int32_t)s->w;
         d.clip.h = (int32_t)s->h;
-        draw_background(&d, s, tex);
-        for ( uint32_t i = 0U; i < kstage_count(s); i++ )
+        while ( kstage_item_next(s, tex, &at, &item) )
         {
-            draw_node(&d, s, tex, kstage_node_at(s, i));
+            draw_item(&d, s, tex, &item);
         }
         kstage_changed_clear(s);
         st = KODE_OK;

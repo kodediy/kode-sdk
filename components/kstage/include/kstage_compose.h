@@ -4,14 +4,10 @@
  * @brief The compositor: a stage drawn back to front into an RGB565 picture,
  *        and the fit of that picture on the glass.
  *
- * A compose paints the background's colour, then its texture at the top-left
- * corner, then every shown node in draw order with the pixel loops of
- * kstage_px.h, every write clipped to the picture.
- *
- * A node is drawn only inside a window of KSTAGE_DRAW_LIMIT pixels around
- * the stage's corner, which keeps every 16.16 coordinate and every line's
- * walk bounded: a rectangle is cut to the window; a sprite, label, canvas,
- * circle or line that reaches past it is not drawn.
+ * A compose draws the stage's walk (kstage_item.h) - the background's
+ * colour, its texture, then every shown node in draw order - with the pixel
+ * loops of kstage_px.h, every write clipped to the picture. A turn that is no
+ * quarter turn is drawn here as the nearest quarter turn.
  */
 #ifndef KSTAGE_COMPOSE_H_
 #define KSTAGE_COMPOSE_H_
@@ -20,6 +16,7 @@
 #include <stdint.h>
 
 #include "kode_defs.h"
+#include "kstage_item.h"
 #include "kstage_node.h"
 #include "kstage_px.h"
 #include "kstage_tex.h"
@@ -28,7 +25,6 @@
 extern "C" {
 #endif
 
-#define KSTAGE_DRAW_LIMIT 8192.0f /**< Pixels from the stage's corner, either way on either axis, a drawn node stays within. */
 #define KSTAGE_FIT_ONE    16U     /**< The present's scale in sixteenths: one glass pixel per stage pixel. */
 
 /** @brief Where a stage's picture sits on the glass. */

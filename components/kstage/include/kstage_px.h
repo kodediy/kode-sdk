@@ -2,7 +2,8 @@
 /**
  * @file kstage_px.h
  * @brief The stage's pixel loops: fill, blit, circle and line into an RGB565
- *        picture, every write clipped to it.
+ *        picture, every write clipped to it; the circle and the line into a
+ *        mask; a picture turned by any angle into a texture's block.
  *
  * Positions and sizes on the destination are 16.16 fixed point
  * (KSTAGE_FX_ONE is one pixel). A destination pixel is drawn when its centre
@@ -85,6 +86,14 @@ typedef struct {
     uint32_t         rgb;     /**< The colour an A8 source is drawn in, 0xRRGGBB. */
 } kstage_px_xform_t;
 
+/** @brief A texture's block drawn into: a mask (KSTAGE_FMT_A8) or a picture (KSTAGE_FMT_BGRA8888). */
+typedef struct {
+    void        *px;  /**< Its pixels, row after row, no padding. */
+    uint32_t     w;   /**< Width in pixels. */
+    uint32_t     h;   /**< Height in pixels. */
+    kstage_fmt_t fmt; /**< How a pixel is laid out. */
+} kstage_px_pic_t;
+
 /**
  * @brief A colour as an RGB565 pixel.
  * @param rgb 0xRRGGBB.
@@ -143,6 +152,61 @@ void kstage_px_circle(const kstage_px_dst_t *dst, int32_t cx, int32_t cy, int32_
  */
 void kstage_px_line(const kstage_px_dst_t *dst, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
                     uint32_t rgb, uint8_t opacity);
+
+/**
+ * @brief Mark a circle in a mask: KSTAGE_OPAQUE in the pixels kstage_px_circle()
+ *        would paint, the rest left as they are.
+ * @param mask A KSTAGE_FMT_A8 picture; any other marks nothing.
+ * @param cx   Centre's column, 16.16.
+ * @param cy   Centre's row, 16.16.
+ * @param r    Radius, 16.16; 0 or less marks nothing.
+ */
+void kstage_px_circle_mask(const kstage_px_pic_t *mask, int32_t cx, int32_t cy, int32_t r);
+
+/**
+ * @brief Mark a line in a mask: KSTAGE_OPAQUE in the pixels kstage_px_line()
+ *        would paint, the rest left as they are.
+ * @param mask A KSTAGE_FMT_A8 picture; any other marks nothing.
+ * @param x0   First end's column, 16.16.
+ * @param y0   First end's row, 16.16.
+ * @param x1   Last end's column, 16.16.
+ * @param y1   Last end's row, 16.16.
+ */
+void kstage_px_line_mask(const kstage_px_pic_t *mask, int32_t x0, int32_t y0, int32_t x1, int32_t y1);
+
+/**
+ * @brief The size of a picture turned by any angle: its bounding box times a
+ *        scale, in whole pixels.
+ * @param w     Width in pixels, at least 1.
+ * @param h     Height in pixels, at least 1.
+ * @param deg   Degrees clockwise, finite.
+ * @param scale Above 0, finite.
+ * @param bw    Receives the width, at least 1.
+ * @param bh    Receives the height, at least 1.
+ * @return false, with nothing written, for an argument out of range or a side
+ *         past KSTAGE_TEX_SIDE_MAX.
+ */
+bool kstage_px_turned_size(uint32_t w, uint32_t h, float deg, float scale, uint32_t *bw,
+                           uint32_t *bh);
+
+/**
+ * @brief Draw a source mirrored, then turned by any angle about its centre,
+ *        into a picture its turned bounding box fills.
+ *
+ * Every pixel of @p out is written: the source pixel under its centre,
+ * nearest neighbour, or nothing (coverage or alpha 0) outside the source. An
+ * A8 source draws into an A8 picture; an RGB565 source into BGRA8888 as
+ * opaque, a BGRA8888 one as it is. Nothing is drawn into a picture of the
+ * other format, for a NULL argument or for an angle that is not finite.
+ *
+ * @param out    The picture.
+ * @param src    The source; all of it is drawn.
+ * @param across Mirror left for right.
+ * @param down   Mirror top for bottom.
+ * @param deg    Degrees clockwise.
+ */
+void kstage_px_turn(const kstage_px_pic_t *out, const kstage_px_src_t *src, bool across, bool down,
+                    float deg);
 
 #ifdef __cplusplus
 }

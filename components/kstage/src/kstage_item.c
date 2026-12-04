@@ -1,0 +1,472 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/**
+ * @file kstage_item.c
+ * @brief The walk of a stage into draw items: order, what shows, boxes and clipping.
+ *
+ * The cursor counts the background's two layers, then the draw order: step
+ * WALK_BG_FILL is the colour, WALK_BG_TEX the texture, and step
+ * WALK_NODES + i the i-th node from the back.
+ */
+#include "kstage_item.h"
+
+#include <math.h>
+#include <stddef.h>
+#include <string.h>
+
+#include "kstage_num.h"
+
+#define WALK_BG_FILL 0U   /**< The cursor's step for the background's colour. */
+#define WALK_BG_TEX  1U   /**< Its step for the background's texture. */
+#define WALK_NODES   2U   /**< Its step for the back-most node. */
+#define HALF         0.5f /**< Half a pixel: a pixel's centre, and half a side. */
+
+/**
+ * @brief Whether a coordinate lies inside the drawing window.
+ * @param v The coordinate.
+ * @return true from -KSTAGE_DRAW_LIMIT to KSTAGE_DRAW_LIMIT; false for a NaN.
+ */
+static bool within(float v)
+{
+    return (v >= -KSTAGE_DRAW_LIMIT) && (v <= KSTAGE_DRAW_LIMIT);
+}
+
+/**
+ * @brief Whether a box covers something and lies wholly inside the drawing window.
+ * @param b The box.
+ * @return true for a box of some area inside the window.
+ */
+static bool box_drawable(const kstage_box_t *b)
+{
+    return (0.0f < b->w) && (0.0f < b->h) && within(b->x) && within(b->y) &&
+           within(b->x + b->w) && within(b->y + b->h);
+}
+
+/**
+ * @brief The first whole pixel whose centre lies at or past an edge.
+ * @param v The edge, inside the drawing window.
+ * @return ceil(v - 1/2).
+ */
+static int32_t first_px(float v)
+{
+    return (int32_t)ceilf(v - HALF);
+}
+
+/**
+ * @brief A side in whole pixels, rounded to nearest.
+ * @param v The side, inside the drawing window's width.
+ * @return It, 0 or more.
+ */
+static int32_t side_px(float v)
+{
+    int32_t n = 0;
+
+    if ( v > 0.0f )
+    {
+        n = (int32_t)floorf(v + HALF);
+    }
+    return n;
+}
+
+/**
+ * @brief A box in whole pixels.
+ * @param b   The box, inside the drawing window.
+ * @param out Receives it.
+ */
+static void whole(const kstage_box_t *b, kstage_px_rect_t *out)
+{
+    out->x = first_px(b->x);
+    out->y = first_px(b->y);
+    out->w = side_px(b->w);
+    out->h = side_px(b->h);
+}
+
+/**
+ * @brief Cut an item's landing to the stage.
+ * @param s    The stage.
+ * @param item The item, its @c to set; its @c clip is set.
+ * @return false when nothing of it lies on the stage.
+ */
+static bool clip_to_stage(const kstage_t *s, kstage_item_t *item)
+{
+    int64_t       x0 = item->to.x;
+    int64_t       y0 = item->to.y;
+    int64_t       x1 = (int64_t)item->to.x + item->to.w;
+    int64_t       y1 = (int64_t)item->to.y + item->to.h;
+    bool          ok = (0 < item->to.w) && (0 < item->to.h);
+
+    if ( 0 > x0 )
+    {
+        x0 = 0;
+    }
+    if ( 0 > y0 )
+    {
+        y0 = 0;
+    }
+    if ( (int64_t)s->w < x1 )
+    {
+        x1 = (int64_t)s->w;
+    }
+    if ( (int64_t)s->h < y1 )
+    {
+        y1 = (int64_t)s->h;
+    }
+    ok = ok && (x0 < x1) && (y0 < y1);
+    if ( ok )
+    {
+        item->clip.x = (int32_t)x0;
+        item->clip.y = (int32_t)y0;
+        item->clip.w = (int32_t)(x1 - x0);
+        item->clip.h = (int32_t)(y1 - y0);
+    }
+    return ok;
+}
+
+/**
+ * @brief Set whether a texture or a canvas is drawn plain, and the source pixels it reads.
+ * @param item The item, clipped, its source's size set.
+ */
+static void source_of(kstage_item_t *item)
+{
+    item->plain = !item->free && (KSTAGE_TURN_0 == item->turns) && !item->across && !item->down &&
+                  ((uint32_t)item->to.w == item->src_w) && ((uint32_t)item->to.h == item->src_h);
+    if ( item->plain )
+    {
+        item->from.x = item->clip.x - item->to.x;
+        item->from.y = item->clip.y - item->to.y;
+        item->from.w = item->clip.w;
+        item->from.h = item->clip.h;
+    }
+    else
+    {
+        item->from.x = 0;
+        item->from.y = 0;
+        item->from.w = (int32_t)item->src_w;
+        item->from.h = (int32_t)item->src_h;
+    }
+}
+
+/**
+ * @brief Whether an angle is no quarter turn.
+ * @param deg Degrees, finite.
+ * @return true when a quarter turn would not draw it.
+ */
+static bool is_free(float deg)
+{
+    return 0.0f != fmodf(deg, KSTAGE_QUARTER_DEG);
+}
+
+/**
+ * @brief Land a texture turned by its own angle: its turned bounding box, about the box's centre.
+ * @param item The item, its box, source and angle set.
+ * @param n    The node.
+ * @return false when the turned box leaves the window.
+ */
+static bool land_free(kstage_item_t *item, const kstage_node_t *n)
+{
+    uint32_t bw = 0U;
+    uint32_t bh = 0U;
+    bool     ok = kstage_px_turned_size(item->src_w, item->src_h, n->turn, n->scale, &bw, &bh);
+
+    if ( ok )
+    {
+        float const  cx = item->box.x + (item->box.w * HALF);
+        float const  cy = item->box.y + (item->box.h * HALF);
+        kstage_box_t b;
+
+        b.x = cx - ((float)bw * HALF);
+        b.y = cy - ((float)bh * HALF);
+        b.w = (float)bw;
+        b.h = (float)bh;
+        ok  = box_drawable(&b);
+        if ( ok )
+        {
+            item->to.x = first_px(b.x);
+            item->to.y = first_px(b.y);
+            item->to.w = (int32_t)bw;
+            item->to.h = (int32_t)bh;
+        }
+    }
+    return ok;
+}
+
+/**
+ * @brief A rectangle: its box cut to the drawing window.
+ * @param item The item, its box set; the box is cut.
+ * @return false for a box with no area once cut, or edges that are no number.
+ */
+static bool rect_item(kstage_item_t *item)
+{
+    kstage_box_t *const b      = &item->box;
+    float const         right  = b->x + b->w;
+    float const         bottom = b->y + b->h;
+    float const         x0     = fmaxf(b->x, -KSTAGE_DRAW_LIMIT);
+    float const         y0     = fmaxf(b->y, -KSTAGE_DRAW_LIMIT);
+    float const         x1     = fminf(right, KSTAGE_DRAW_LIMIT);
+    float const         y1     = fminf(bottom, KSTAGE_DRAW_LIMIT);
+    bool const          ok     = kstage_is_number(b->x) && kstage_is_number(b->y) &&
+                                 kstage_is_number(right) && kstage_is_number(bottom) &&
+                                 (0.0f < b->w) && (0.0f < b->h) && (x0 < x1) && (y0 < y1);
+
+    if ( ok )
+    {
+        b->x = x0;
+        b->y = y0;
+        b->w = x1 - x0;
+        b->h = y1 - y0;
+        whole(b, &item->to);
+        item->kind = KSTAGE_ITEM_FILL;
+    }
+    return ok;
+}
+
+/**
+ * @brief A sprite or a label: its texture into its box.
+ * @param item The item, its box set.
+ * @param n    The node.
+ * @param tex  The table.
+ * @return false with no texture or a box outside the window.
+ */
+static bool tex_item(kstage_item_t *item, const kstage_node_t *n, const kstage_tex_table_t *tex)
+{
+    const kstage_tex_t *const t  = kstage_tex_get(tex, n->tex);
+    bool                      ok = (NULL != t) && box_drawable(&item->box);
+
+    if ( ok )
+    {
+        item->kind  = KSTAGE_ITEM_TEX;
+        item->tex   = n->tex;
+        item->src_w = t->w;
+        item->src_h = t->h;
+        item->free  = is_free(n->turn);
+        if ( item->free )
+        {
+            ok = land_free(item, n);
+        }
+        else
+        {
+            whole(&item->box, &item->to);
+        }
+    }
+    return ok;
+}
+
+/**
+ * @brief A canvas: its owner's pixels into its box, at the nearest quarter turn.
+ * @param item The item, its box set.
+ * @param n    The node.
+ * @return false with no pixels or a box outside the window.
+ */
+static bool canvas_item(kstage_item_t *item, const kstage_node_t *n)
+{
+    bool const ok = (NULL != n->canvas.px) && box_drawable(&item->box);
+
+    if ( ok )
+    {
+        item->kind  = KSTAGE_ITEM_CANVAS;
+        item->src_w = n->canvas.w;
+        item->src_h = n->canvas.h;
+        whole(&item->box, &item->to);
+    }
+    return ok;
+}
+
+/**
+ * @brief A circle: a square of twice its radius rounded up, about the pixel
+ *        corner nearest its centre.
+ * @param item The item, its box set.
+ * @return false for a box outside the window or no radius.
+ */
+static bool circle_item(kstage_item_t *item)
+{
+    bool const ok = box_drawable(&item->box);
+
+    if ( ok )
+    {
+        float const   r  = item->box.w * HALF;
+        int32_t const n  = (int32_t)ceilf(r);
+        int32_t const cx = (int32_t)floorf((item->box.x + r) + HALF);
+        int32_t const cy = (int32_t)floorf((item->box.y + r) + HALF);
+
+        item->kind = KSTAGE_ITEM_CIRCLE;
+        item->to.x = cx - n;
+        item->to.y = cy - n;
+        item->to.w = n * 2;
+        item->to.h = n * 2;
+    }
+    return ok;
+}
+
+/**
+ * @brief A line: the pixels from the one that holds one end to the one that holds the other.
+ * @param item The item.
+ * @param s    The stage.
+ * @return false for a line of no length or an end outside the window.
+ */
+static bool line_item(kstage_item_t *item, const kstage_t *s)
+{
+    kstage_ends_t *const e  = &item->ends;
+    bool                 ok = (KODE_OK == kstage_node_ends(s, item->node, e)) && within(e->x0) &&
+                              within(e->y0) && within(e->x1) && within(e->y1) &&
+                              ((e->x0 != e->x1) || (e->y0 != e->y1));
+
+    if ( ok )
+    {
+        int32_t const x0 = (int32_t)floorf(fminf(e->x0, e->x1));
+        int32_t const y0 = (int32_t)floorf(fminf(e->y0, e->y1));
+        int32_t const x1 = (int32_t)floorf(fmaxf(e->x0, e->x1));
+        int32_t const y1 = (int32_t)floorf(fmaxf(e->y0, e->y1));
+
+        item->kind = KSTAGE_ITEM_LINE;
+        item->to.x = x0;
+        item->to.y = y0;
+        item->to.w = (x1 - x0) + 1;
+        item->to.h = (y1 - y0) + 1;
+    }
+    return ok;
+}
+
+/**
+ * @brief The item of the i-th node from the back, when it draws.
+ * @param s    The stage.
+ * @param tex  The table.
+ * @param i    The node's place in the draw order, below kstage_count().
+ * @param item Receives the item.
+ * @return true when the node draws something on the stage.
+ */
+static bool node_item(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t i,
+                      kstage_item_t *item)
+{
+    uint32_t const             id = kstage_node_at(s, i);
+    const kstage_node_t *const n  = kstage_node_get(s, id);
+    bool                       ok = (NULL != n) && (0U != n->opacity) &&
+                                    (KSTAGE_NODE_GROUP != n->kind) && kstage_node_shown(s, id) &&
+                                    (KODE_OK == kstage_node_box(s, id, &item->box));
+
+    if ( ok )
+    {
+        item->node    = id;
+        item->place   = s->order[i];
+        item->deg     = n->turn;
+        item->turns   = kstage_quarters(n->turn);
+        item->across  = n->across;
+        item->down    = n->down;
+        item->opacity = n->opacity;
+        item->rgb     = n->rgb;
+        switch ( n->kind )
+        {
+            case KSTAGE_NODE_RECT:
+                ok = rect_item(item);
+                break;
+            case KSTAGE_NODE_SPRITE:
+            case KSTAGE_NODE_LABEL:
+                ok = tex_item(item, n, tex);
+                break;
+            case KSTAGE_NODE_CANVAS:
+                ok = canvas_item(item, n);
+                break;
+            case KSTAGE_NODE_CIRCLE:
+                ok = circle_item(item);
+                break;
+            default:
+                ok = line_item(item, s);
+                break;
+        }
+    }
+    ok = ok && clip_to_stage(s, item);
+    if ( ok && ((KSTAGE_ITEM_TEX == item->kind) || (KSTAGE_ITEM_CANVAS == item->kind)) )
+    {
+        source_of(item);
+    }
+    return ok;
+}
+
+/**
+ * @brief The background's colour over the whole stage.
+ * @param s    The stage.
+ * @param item Receives the item.
+ */
+static void bg_fill(const kstage_t *s, kstage_item_t *item)
+{
+    item->kind  = KSTAGE_ITEM_FILL;
+    item->box.w = (float)s->w;
+    item->box.h = (float)s->h;
+    item->to.w  = (int32_t)s->w;
+    item->to.h  = (int32_t)s->h;
+    item->clip  = item->to;
+    item->rgb   = s->bg_rgb;
+}
+
+/**
+ * @brief The background's texture at the stage's corner, at its own size.
+ * @param s    The stage.
+ * @param tex  The table.
+ * @param item Receives the item.
+ * @return false when the stage has none.
+ */
+static bool bg_tex(const kstage_t *s, const kstage_tex_table_t *tex, kstage_item_t *item)
+{
+    const kstage_tex_t *const t  = kstage_tex_get(tex, s->bg_tex);
+    bool                      ok = (NULL != t);
+
+    if ( ok )
+    {
+        item->kind  = KSTAGE_ITEM_TEX;
+        item->tex   = s->bg_tex;
+        item->src_w = t->w;
+        item->src_h = t->h;
+        item->box.w = (float)t->w;
+        item->box.h = (float)t->h;
+        item->to.w  = (int32_t)t->w;
+        item->to.h  = (int32_t)t->h;
+        item->rgb   = s->bg_rgb;
+        ok          = clip_to_stage(s, item);
+    }
+    if ( ok )
+    {
+        source_of(item);
+    }
+    return ok;
+}
+
+bool kstage_item_next(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t *at,
+                      kstage_item_t *item)
+{
+    bool found = false;
+
+    if ( (NULL != s) && (NULL != tex) && (NULL != at) && (NULL != item) )
+    {
+        bool more = true;
+
+        while ( more && !found )
+        {
+            uint32_t const step = *at;
+
+            (void)memset(item, 0, sizeof(*item));
+            item->node    = KSTAGE_NODE_NONE;
+            item->place   = KSTAGE_NODES_MAX;
+            item->opacity = (uint8_t)KSTAGE_OPAQUE;
+            if ( WALK_BG_FILL == step )
+            {
+                bg_fill(s, item);
+                found = true;
+            }
+            else if ( WALK_BG_TEX == step )
+            {
+                found = bg_tex(s, tex, item);
+            }
+            else if ( (step - WALK_NODES) < kstage_count(s) )
+            {
+                found = node_item(s, tex, step - WALK_NODES, item);
+            }
+            else
+            {
+                more = false;
+            }
+            if ( more )
+            {
+                *at = step + 1U;
+            }
+        }
+    }
+    return found;
+}

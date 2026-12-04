@@ -20,8 +20,9 @@
  *
  * Positions and sizes are in stage pixels, as float. A node's position is
  * its top-left corner; a circle's is its centre and a line's its first end.
- * Scale and turn keep the node's centre still; a turn is kept in degrees and
- * drawn as the nearest quarter turn, clockwise. A child's position counts
+ * Scale and turn keep the node's centre still; a turn is kept in degrees,
+ * clockwise. A box and a line's ends take the nearest quarter turn; the walk
+ * (kstage_item.h) hands a sprite's or a label's angle itself as well. A child's position counts
  * from its parent's, and it is shown only while every parent is: it follows
  * neither their scale, turn, mirror nor opacity.
  *
@@ -113,7 +114,7 @@ typedef struct {
     float           h;       /**< Height; a line's other end lies @c h down from its first. */
     float           r;       /**< A circle's radius. */
     float           scale;   /**< 1 is the node's own size; 0 or less draws nothing. */
-    float           turn;    /**< Degrees clockwise, drawn as the nearest quarter turn. */
+    float           turn;    /**< Degrees clockwise; its box takes the nearest quarter turn. */
     uint32_t        rgb;     /**< 0xRRGGBB of a shape or a label. */
     uint32_t        tex;     /**< A sprite's or a label's texture, one reference held. */
     kstage_canvas_t canvas;  /**< A canvas node's pixels. */
@@ -311,7 +312,7 @@ kode_status_t kstage_node_set_mirror(kstage_t *s, uint32_t node, bool across, bo
  * @brief Turn a node about its centre.
  * @param s    The stage.
  * @param node The node.
- * @param deg  Degrees clockwise, finite; drawn as the nearest quarter turn.
+ * @param deg  Degrees clockwise, finite.
  * @return KODE_OK; KODE_DENIED for a NULL stage, a handle that names no node
  *         or an angle that is not finite.
  */

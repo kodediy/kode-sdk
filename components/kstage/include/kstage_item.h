@@ -1,0 +1,100 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/**
+ * @file kstage_item.h
+ * @brief The walk of a stage: what is drawn, back to front, one draw item at
+ *        a time, for every consumer that draws it.
+ *
+ * The walk decides the order, what shows, every box and its clipping; a
+ * consumer only draws what it is handed. It hands the background's colour
+ * first, then its texture, then every shown node in draw order. A node is
+ * left out when it is hidden (itself or a parent), at opacity 0, a group,
+ * with nothing to draw (no texture, no pixels, no area, a line of no length),
+ * outside the drawing window or wholly off the stage.
+ *
+ * A node is drawn only inside a window of KSTAGE_DRAW_LIMIT pixels around
+ * the stage's corner, which keeps every 16.16 coordinate, every pass's
+ * coordinate and every line's walk bounded: a rectangle is cut to the
+ * window; any other node that reaches past it is left out.
+ *
+ * Whole pixels: a box's first pixel is the first whose centre lies inside it,
+ * as the pixel loops count; its size is its size rounded, so it does not move
+ * with the box's position.
+ */
+#ifndef KSTAGE_ITEM_H_
+#define KSTAGE_ITEM_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "kstage_node.h"
+#include "kstage_px.h"
+#include "kstage_tex.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define KSTAGE_DRAW_LIMIT 8192.0f /**< Pixels from the stage's corner, either way on either axis, a drawn node stays within. */
+#define KSTAGE_ITEM_START 0U      /**< The cursor a walk starts from. */
+
+/** @brief What a draw item draws. */
+typedef enum {
+    KSTAGE_ITEM_FILL = 0,  /**< A box in one colour: the background's colour, or a rectangle. */
+    KSTAGE_ITEM_TEX,       /**< A texture: the background's, a sprite's, or a label's mask in a colour. */
+    KSTAGE_ITEM_CANVAS,    /**< A canvas node's RGB565 pixels, read under its owner's lock. */
+    KSTAGE_ITEM_CIRCLE,    /**< A circle in one colour. */
+    KSTAGE_ITEM_LINE,      /**< A line one pixel wide in one colour. */
+    KSTAGE_ITEM_KIND_COUNT /**< How many kinds there are; not a kind. */
+} kstage_item_kind_t;
+
+/**
+ * @brief One thing drawn: a node, or a layer of the background.
+ *
+ * A texture or a canvas lands on @c to mirrored, then turned, then scaled to
+ * fill it. With @c free it is turned by @c deg itself, and @c to holds its
+ * turned bounding box; without, by @c turns. A circle lands centred in
+ * @c to, a square of twice its radius rounded up; a line fills @c to from the
+ * pixel of one end to the pixel of the other.
+ */
+typedef struct {
+    kstage_item_kind_t kind;    /**< What it draws. */
+    uint32_t           node;    /**< The node's handle; KSTAGE_NODE_NONE for the background. */
+    uint32_t           place;   /**< The node's place, 0 to KSTAGE_NODES_MAX - 1: a key for a consumer's
+                                     cache of it, with @c node to tell a new node in the same place;
+                                     KSTAGE_NODES_MAX for the background. */
+    uint32_t           tex;     /**< A texture item's texture. */
+    uint32_t           src_w;   /**< A texture's or a canvas's width in pixels. */
+    uint32_t           src_h;   /**< Its height. */
+    kstage_box_t       box;     /**< Its box on the stage at the nearest quarter turn, as
+                                     kstage_node_box() gives it; a rectangle's cut to the window. */
+    kstage_ends_t      ends;    /**< A line's ends on the stage. */
+    kstage_px_rect_t   to;      /**< The stage pixels it lands on, whole, not clipped. */
+    kstage_px_rect_t   clip;    /**< @c to cut to the stage; never empty. */
+    kstage_px_rect_t   from;    /**< With @c plain, the source pixels @c clip shows; else the whole source. */
+    float              deg;     /**< The node's turn, degrees clockwise. */
+    uint8_t            turns;   /**< The nearest quarter turns clockwise, KSTAGE_TURN_0 to _270. */
+    bool               free;    /**< A sprite or a label turned by an angle that is no quarter turn. */
+    bool               across;  /**< Mirrored left for right. */
+    bool               down;    /**< Mirrored top for bottom. */
+    bool               plain;   /**< A texture or canvas with no mirror and no turn at its own size:
+                                     @c from lands on @c clip pixel for pixel. */
+    uint8_t            opacity; /**< 1 to KSTAGE_OPAQUE. */
+    uint32_t           rgb;     /**< 0xRRGGBB: a fill's, a shape's or a mask's colour. */
+} kstage_item_t;
+
+/**
+ * @brief The next thing drawn, back to front.
+ * @param s    The stage.
+ * @param tex  The table its textures belong to.
+ * @param at   The walk's cursor: KSTAGE_ITEM_START for the first item, moved on by each call.
+ * @param item Receives the item.
+ * @return true with an item; false once the walk is over, or for a NULL argument.
+ */
+bool kstage_item_next(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t *at,
+                      kstage_item_t *item);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* KSTAGE_ITEM_H_ */

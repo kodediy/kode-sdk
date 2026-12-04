@@ -1,5 +1,6 @@
-# kstage: the stage of the graphics engine - its textures, its nodes and the
-# compositor that draws them into an RGB565 picture with the pixel loops -
+# kstage: the stage of the graphics engine - its textures, its nodes, the walk
+# that turns them into draw items and the compositor that draws those into an
+# RGB565 picture with the pixel loops -
 # pure C over blocks of PSRAM, with
 # no LVGL, no ESP-IDF and no Active Object, so the host suite runs all of it.
 #
@@ -7,7 +8,7 @@
 # every pixel block is khal_alloc_psram()'s, and khal_free() gives it back.
 idf_component_register(
     SRCS "src/kstage_tex.c" "src/kstage_px.c"
-         "src/kstage_node.c" "src/kstage_compose.c"
+         "src/kstage_node.c" "src/kstage_item.c" "src/kstage_compose.c"
     INCLUDE_DIRS "include"
     REQUIRES kdefs
     PRIV_REQUIRES khal
