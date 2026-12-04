@@ -161,9 +161,14 @@ typedef struct {
  * this, and nothing else: a caller that reads back what a copy wrote reads
  * no more than it.
  *
- * @param pass The pass, kdrv_compose_pass_check() content with it.
+ * Pure arithmetic on the pass: it reads the kind, @c from, @c x, @c y, the
+ * scales, the turn, the mirrors and the clip, and needs no picture, so a
+ * pass may be cut before it is checked. A clip whose corner is at 0 or more,
+ * as every checked pass's is, gives a written block at 0 or more.
+ *
+ * @param pass The pass.
  * @param out  Receives what is written.
- * @return false when nothing of it lands inside the clip.
+ * @return false when nothing of it lands inside the clip, a scale of 0 included.
  */
 bool kdrv_compose_cut(const kdrv_compose_pass_t *pass, kdrv_compose_cut_t *out);
 
