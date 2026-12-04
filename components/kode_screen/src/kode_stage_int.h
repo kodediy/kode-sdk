@@ -44,16 +44,24 @@ typedef struct {
     uint32_t          w;      /**< The block's width in pixels. */
     uint32_t          h;      /**< Its height. */
     int32_t           a;      /**< A circle's radius in 16.16; a line's run across in pixels. */
-    int32_t           b;      /**< A line's run down in pixels. */
+    int32_t           b;      /**< A circle's centre's column in 16.16 from the landing's corner;
+                                   a line's run down in pixels. */
+    int32_t           c;      /**< A circle's centre's row, likewise. */
     float             deg;    /**< The angle it is turned by. */
     bool              across; /**< Mirrored left for right. */
     bool              down;   /**< Mirrored top for bottom. */
 } kode_stage_key_t;
 
+/** The place of the background's block, past every node's. */
+#define KODE_STAGE_BG_PLACE KSTAGE_NODES_MAX
+/** Places with a block: every node's and the background's. */
+#define KODE_STAGE_PLACES   (KSTAGE_NODES_MAX + 1U)
+
 /** @brief A node's block. */
 typedef struct {
-    uint32_t         node;  /**< The node it belongs to; KSTAGE_NODE_NONE for none. */
-    void            *px;    /**< The pixels, from khal_alloc_psram(). */
+    uint32_t         node;  /**< The node it belongs to; KSTAGE_NODE_NONE for none, or the background. */
+    void            *px;    /**< The pixels, from khal_alloc_psram(); NULL for none. */
+    uint32_t         bytes; /**< What @c px holds: a block that needs no more is drawn again in it. */
     kode_stage_key_t key;   /**< What they hold. */
     bool             stale; /**< A canvas's pixels changed since they were copied. */
 } kode_stage_block_t;
@@ -76,7 +84,7 @@ struct kode_stage {
     kode_stages_t     *e;                       /**< Its engine. */
     kstage_t          *stage;                   /**< Its nodes. */
     bool               force;                   /**< The next frame is made whatever changed. */
-    kode_stage_block_t block[KSTAGE_NODES_MAX]; /**< Each place's block. */
+    kode_stage_block_t block[KODE_STAGE_PLACES]; /**< Each place's block; the background's last. */
 };
 
 /**
@@ -88,8 +96,9 @@ struct kode_stage {
 bool kode_stage_pic_hold(kode_stage_pic_t *p, uint32_t need);
 
 /**
- * @brief The block of an item's node, held for a key: the one it has when
- *        the key is the same, else a new one, zeroed, the old one freed.
+ * @brief The block of an item's place, held for a key: the one it has when
+ *        the key is the same; else zeroed for drawing again, in the same
+ *        allocation when it holds the bytes, or in a new one, the old freed.
  * @param s     The stage.
  * @param item  A node's item.
  * @param key   What the block is to hold.
@@ -103,7 +112,7 @@ kode_stage_block_t *kode_stage_block_hold(kode_stage_t *s, const kstage_item_t *
 /**
  * @brief Free the block of an item's place, when it has one.
  * @param s    The stage.
- * @param item The item; the background's has no place and frees nothing.
+ * @param item The item.
  */
 void kode_stage_block_drop(kode_stage_t *s, const kstage_item_t *item);
 

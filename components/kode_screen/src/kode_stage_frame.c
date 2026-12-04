@@ -8,10 +8,11 @@
  * boxes the passes take as they are: a texture drawn plain reads the walk's
  * @c from onto its @c clip, a block holds exactly the @c clip, a copy reads
  * the walk's @c from. Only a copy's landing is the accelerator's own - a
- * scale in whole sixteenths - so what of it the stage shows is its landing
- * cut to the walk's @c clip. The scratch picture's size is known only at
- * the walk's end: the blends that read it are noted by index and given it
- * once it is held.
+ * scale in whole sixteenths, cut in whole source pixels - so a copy into the
+ * scratch picture is cut by kdrv_compose_cut(), and its blend reads what the
+ * copy wrote of the walk's @c clip, never more. The scratch picture's size
+ * is known only at the walk's end: the blends that read it are noted by
+ * index and given it once it is held.
  */
 #include "kode_stage.h"
 
@@ -25,11 +26,11 @@
 #include "kstage_item.h"
 #include "kstage_px.h"
 
-#define CLEAR          0x00000000U /**< A fill's colour that clears a BGRA8888 picture: alpha 0. */
 #define OPAQUE_ARGB    0xFF000000U /**< A fill's alpha: whole. */
 #define RGB_MASK       0x00FFFFFFU /**< The 0xRRGGBB of a colour. */
 #define FX_ROUND       0.5f        /**< Added before a floor: rounds a 16.16 conversion to nearest. */
-#define RADIUS_OF_SIDE 0.5f        /**< A circle's radius as a part of its box's side. */
+#define RADIUS_OF_SIDE 0.5f        /**< A circle's radius, and its centre's place, as a part of its box's side. */
+#define SNAP_PIXELS    2U          /**< Scaled pixels past a view's far edge a widened view reaches. */
 #define ROOM_SIDES     4U          /**< The glass round a smaller stage's picture: above, below, left, right. */
 #define LEND_BITS      8U          /**< Passes noted in one byte of a frame's lend marks. */
 #define LEND_BYTES     (((KDRV_COMPOSE_FRAME_MAX + LEND_BITS) - 1U) / LEND_BITS) /**< Bytes of the lend marks. */
@@ -281,30 +282,86 @@ static uint32_t sixteenths(int32_t want, uint32_t n)
 }
 
 /**
- * @brief Whether a copy cut to a span of its landed side writes all of that
- *        span, as the accelerator cuts it: whole source pixels, the first
- *        whose start and the last whose end land inside.
- * @param u0    The span's first place along the landed side.
- * @param u1    The place past its last.
+ * @brief Widen one side of a scratch view so a copy cut to it writes all of it.
+ *
+ * A landed side the accelerator writes whole (KDRV_COMPOSE_SIDE_MAX or
+ * less) is taken whole: the copy is not cut on it at all. A longer one, at a
+ * scale of one or more, is widened outward: the near edge back to the start
+ * of the scaled pixel it falls in, where the accelerator lands that pixel,
+ * the far edge SNAP_PIXELS scaled pixels on, so the pixel it falls in is
+ * kept whole. A downscale, or a widened side past KDRV_COMPOSE_SIDE_MAX, is
+ * left as it is.
+ *
+ * @param at    The view's first place along the landed side; moved back.
+ * @param len   Its length; grown.
  * @param whole The landed side's length.
- * @param len   The source's pixels along it.
- * @param s     Its scale in sixteenths, 1 or more.
- * @return true when the kept pixels land exactly on the span.
+ * @param s     The scale along it, in sixteenths, 1 or more.
  */
-static bool cut_exact(int64_t u0, int64_t u1, int64_t whole, int64_t len, int64_t s)
+static void snap_side(int32_t *at, int32_t *len, int32_t whole, uint32_t s)
 {
-    int64_t const one = (int64_t)KDRV_COMPOSE_SCALE_ONE;
-    int64_t const a   = ((u0 * one) + s - 1) / s;
-    int64_t       e   = len;
-
-    if ( u1 < whole )
+    if ( (int32_t)KDRV_COMPOSE_SIDE_MAX >= whole )
     {
-        e = (u1 * one) / s;
+        *at  = 0;
+        *len = whole;
     }
+    else if ( KDRV_COMPOSE_SCALE_ONE <= s )
+    {
+        int64_t const one  = (int64_t)KDRV_COMPOSE_SCALE_ONE;
+        int64_t const k    = ((int64_t)*at * one) / (int64_t)s;
+        int64_t const v0   = (k * (int64_t)s) / one;
+        int64_t const step = (((int64_t)s + one) - 1) / one;
+        int64_t       v1   = (int64_t)*at + (int64_t)*len + ((int64_t)SNAP_PIXELS * step);
 
-    int64_t const off = (a * s) / one;
+        if ( v1 > (int64_t)whole )
+        {
+            v1 = (int64_t)whole;
+        }
+        if ( (v1 - v0) <= (int64_t)KDRV_COMPOSE_SIDE_MAX )
+        {
+            *at  = (int32_t)v0;
+            *len = (int32_t)(v1 - v0);
+        }
+    }
+    else
+    {
+        /* A downscale longer than the accelerator writes: cut where it is shown. */
+    }
+}
 
-    return (off == u0) && ((off + (((e - a) * s) / one)) == u1);
+/**
+ * @brief The part of a block that is also inside another.
+ * @param a   One block; receives the part.
+ * @param x   The other's first column.
+ * @param y   Its first row.
+ * @param w   Its columns.
+ * @param h   Its rows.
+ * @return false when they share no pixel.
+ */
+static bool rect_cut(kstage_px_rect_t *a, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    int32_t x0 = a->x;
+    int32_t y0 = a->y;
+    int32_t x1 = a->x + a->w;
+    int32_t y1 = a->y + a->h;
+
+    if ( x > x0 )
+    {
+        x0 = x;
+    }
+    if ( y > y0 )
+    {
+        y0 = y;
+    }
+    if ( (x + w) < x1 )
+    {
+        x1 = x + w;
+    }
+    if ( (y + h) < y1 )
+    {
+        y1 = y + h;
+    }
+    *a = px_rect(x0, y0, x1 - x0, y1 - y0);
+    return (x0 < x1) && (y0 < y1);
 }
 
 /**
@@ -316,18 +373,29 @@ static bool cut_exact(int64_t u0, int64_t u1, int64_t whole, int64_t len, int64_
  * turn, so the turn is counted the other way and, after an odd one, the two
  * mirrors change places.
  *
+ * The copy lands the node whole on each side the accelerator writes whole,
+ * else the part the stage shows widened to whole scaled pixels
+ * (snap_side()), and the blend reads the part shown of what
+ * kdrv_compose_cut() says the copy wrote: where the stage's edge cuts the
+ * node, all of it shows. Two cases are left short: a side longer than
+ * KDRV_COMPOSE_SIDE_MAX whose widened view is longer still, or which is a
+ * downscale, may stop short of the stage's edge by part of a scaled pixel;
+ * and a side longer than KDRV_COMPOSE_SIDE_MAX cut at its near end may land
+ * a pixel short of its own far end, the accelerator scaling the part kept
+ * anew. That strip shows what is under the node.
+ *
  * @param b    The frame being built.
  * @param src  The picture, RGB565 or BGRA8888, the walk's @c from all of it.
  * @param item The item.
  */
 static void through_scratch(build_t *b, const kdrv_compose_pic_t *src, const kstage_item_t *item)
 {
-    uint8_t const  q   = (uint8_t)((KDRV_COMPOSE_TURNS - (uint32_t)item->turns) % KDRV_COMPOSE_TURNS);
-    bool const     odd = (0U != (q & 1U));
-    bool           mx  = item->across;
-    bool           my  = item->down;
-    uint32_t       ax  = src->w; /* Source pixels along the landed width. */
-    uint32_t       ay  = src->h; /* And along the landed height. */
+    uint8_t const q   = (uint8_t)((KDRV_COMPOSE_TURNS - (uint32_t)item->turns) % KDRV_COMPOSE_TURNS);
+    bool const    odd = (0U != (q & 1U));
+    bool          mx  = item->across;
+    bool          my  = item->down;
+    uint32_t      ax  = src->w; /* Source pixels along the landed width. */
+    uint32_t      ay  = src->h; /* And along the landed height. */
 
     if ( odd )
     {
@@ -357,52 +425,28 @@ static void through_scratch(build_t *b, const kdrv_compose_pic_t *src, const kst
     }
     else if ( (0U != sx) && (0U != sy) )
     {
-        int32_t const lw = (int32_t)kdrv_compose_scaled(ax, (uint16_t)lsx);
-        int32_t const lh = (int32_t)kdrv_compose_scaled(ay, (uint16_t)lsy);
-        int32_t const x0 = item->clip.x;
-        int32_t const y0 = item->clip.y;
-        int32_t       x1 = item->clip.x + item->clip.w;
-        int32_t       y1 = item->clip.y + item->clip.h;
+        int32_t const    lw    = (int32_t)kdrv_compose_scaled(ax, (uint16_t)lsx);
+        int32_t const    lh    = (int32_t)kdrv_compose_scaled(ay, (uint16_t)lsy);
+        /* The part shown, in the landing's places: the walk's clip, cut where the copy lands short. */
+        kstage_px_rect_t shown = px_rect(item->clip.x - item->to.x, item->clip.y - item->to.y,
+                                         item->clip.w, item->clip.h);
 
-        /* The walk's clip, short of its far edges where the copy lands short. */
-        if ( (item->to.x + lw) < x1 )
+        if ( rect_cut(&shown, 0, 0, lw, lh) )
         {
-            x1 = item->to.x + lw;
-        }
-        if ( (item->to.y + lh) < y1 )
-        {
-            y1 = item->to.y + lh;
-        }
-        if ( (x0 < x1) && (y0 < y1) )
-        {
-            int32_t const          vw   = x1 - x0;
-            int32_t const          vh   = y1 - y0;
-            kstage_px_rect_t const view = px_rect(0, 0, vw, vh);
-            kstage_px_rect_t const at   = px_rect(x0, y0, vw, vh);
-            bool const             cut  = (x0 != item->to.x) || (y0 != item->to.y) ||
-                                          (vw != lw) || (vh != lh);
+            kstage_px_rect_t view = shown;
+
+            snap_side(&view.x, &view.w, lw, lsx);
+            snap_side(&view.y, &view.h, lh, lsy);
+
             kdrv_compose_pass_t    p    = pass_new((uint8_t)KDRV_COMPOSE_PASS_COPY, b->sc_into);
+            kstage_px_rect_t const size = px_rect(0, 0, view.w, view.h);
+            kstage_px_rect_t       read = px_rect(shown.x - view.x, shown.y - view.y, shown.w, shown.h);
+            kdrv_compose_cut_t     cut;
 
-            if ( (uint32_t)vw > b->sc_w )
-            {
-                b->sc_w = (uint32_t)vw;
-            }
-            if ( (uint32_t)vh > b->sc_h )
-            {
-                b->sc_h = (uint32_t)vh;
-            }
-            if ( cut &&
-                 !(cut_exact((int64_t)x0 - item->to.x, (int64_t)x1 - item->to.x, lw, (int64_t)ax, (int64_t)lsx) &&
-                   cut_exact((int64_t)y0 - item->to.y, (int64_t)y1 - item->to.y, lh, (int64_t)ay, (int64_t)lsy)) )
-            {
-                /* The copy stops short of the view by part of a scaled
-                 * pixel: the view starts clear. */
-                fill(b, b->sc_into, &view, CLEAR);
-            }
             p.src   = *src;
             p.from  = rect_of(&item->from);
-            p.x     = (int16_t)(item->to.x - x0);
-            p.y     = (int16_t)(item->to.y - y0);
+            p.x     = (int16_t)(-view.x);
+            p.y     = (int16_t)(-view.y);
             p.sx    = (uint16_t)sx;
             p.sy    = (uint16_t)sy;
             p.turns = q;
@@ -414,23 +458,37 @@ static void through_scratch(build_t *b, const kdrv_compose_pic_t *src, const kst
             {
                 p.flags |= (uint8_t)KDRV_COMPOSE_MIRROR_Y;
             }
-            p.clip = rect_of(&view);
-            (void)push(b, &p);
-
-            kdrv_compose_pass_t m = pass_new((uint8_t)KDRV_COMPOSE_PASS_BLEND, b->into);
-
-            m.src.fmt = (uint8_t)KDRV_COMPOSE_FMT_BGRA8888;
-            m.from    = rect_of(&view);
-            m.x       = (int16_t)x0;
-            m.y       = (int16_t)y0;
-            m.clip    = rect_of(&at);
-            m.opa     = item->opacity;
-
-            uint32_t const i = push(b, &m);
-
-            if ( KDRV_COMPOSE_NO_PASS != i )
+            p.clip = rect_of(&size);
+            (void)memset(&cut, 0, sizeof(cut));
+            if ( kdrv_compose_cut(&p, &cut) &&
+                 rect_cut(&read, (int32_t)cut.x, (int32_t)cut.y, (int32_t)cut.w, (int32_t)cut.h) )
             {
-                b->lend[i / LEND_BITS] |= (uint8_t)(1U << (i % LEND_BITS));
+                kstage_px_rect_t const at = px_rect(item->to.x + view.x + read.x,
+                                                    item->to.y + view.y + read.y, read.w, read.h);
+                kdrv_compose_pass_t    m  = pass_new((uint8_t)KDRV_COMPOSE_PASS_BLEND, b->into);
+
+                if ( (uint32_t)view.w > b->sc_w )
+                {
+                    b->sc_w = (uint32_t)view.w;
+                }
+                if ( (uint32_t)view.h > b->sc_h )
+                {
+                    b->sc_h = (uint32_t)view.h;
+                }
+                (void)push(b, &p);
+                m.src.fmt = (uint8_t)KDRV_COMPOSE_FMT_BGRA8888;
+                m.from    = rect_of(&read);
+                m.x       = (int16_t)at.x;
+                m.y       = (int16_t)at.y;
+                m.clip    = rect_of(&at);
+                m.opa     = item->opacity;
+
+                uint32_t const i = push(b, &m);
+
+                if ( KDRV_COMPOSE_NO_PASS != i )
+                {
+                    b->lend[i / LEND_BITS] |= (uint8_t)(1U << (i % LEND_BITS));
+                }
             }
         }
     }
@@ -517,6 +575,9 @@ static void draw_circle(build_t *b, const kstage_item_t *item)
 
     key_clip(&key, KODE_STAGE_HOLD_CIRCLE, item);
     key.a = fx_of(item->box.w * RADIUS_OF_SIDE);
+    /* Its centre, the box's own, in 16.16 from the landing's corner. */
+    key.b = fx_of((item->box.x + (item->box.w * RADIUS_OF_SIDE)) - (float)item->to.x);
+    key.c = fx_of((item->box.y + (item->box.h * RADIUS_OF_SIDE)) - (float)item->to.y);
 
     kode_stage_block_t *const nb = block_for(b, item, &key, key.w * key.h, &fresh);
 
@@ -525,8 +586,8 @@ static void draw_circle(build_t *b, const kstage_item_t *item)
         if ( fresh )
         {
             kstage_px_pic_t const mask = { nb->px, key.w, key.h, KSTAGE_FMT_A8 };
-            int32_t const         cx   = ((item->to.w / 2) - key.ox) * KSTAGE_FX_ONE;
-            int32_t const         cy   = ((item->to.h / 2) - key.oy) * KSTAGE_FX_ONE;
+            int32_t const         cx   = key.b - (key.ox * KSTAGE_FX_ONE);
+            int32_t const         cy   = key.c - (key.oy * KSTAGE_FX_ONE);
 
             kstage_px_circle_mask(&mask, cx, cy, key.a);
         }
@@ -596,7 +657,8 @@ static kstage_px_src_t src_of(const kstage_tex_t *t)
 
 /**
  * @brief A texture the accelerator cannot land: a label's mask not drawn as
- *        it is, or a sprite turned by an angle that is no quarter turn. It is
+ *        it is, a sprite turned by an angle that is no quarter turn, or a
+ *        texture wider or taller than the accelerator reads. It is
  *        mirrored, turned and scaled to its landing into a block of the part
  *        of the landing on the stage: A8 for a mask, BGRA8888 else.
  * @param b    The frame being built.
@@ -655,14 +717,11 @@ static bool draw_texture(build_t *b, const kstage_item_t *item)
     {
         /* The walk handed a held texture: nothing to draw. */
     }
-    else if ( item->free || ((KSTAGE_FMT_A8 == t->fmt) && !item->plain) )
+    else if ( item->free || ((KSTAGE_FMT_A8 == t->fmt) && !item->plain) ||
+              !kode_stage_tex_ok(t->w, t->h) )
     {
         draw_baked(b, item, t);
         block = true;
-    }
-    else if ( !kode_stage_tex_ok(t->w, t->h) )
-    {
-        refuse(b, KODE_STAGE_WHY_SIDE);
     }
     else
     {
@@ -740,9 +799,11 @@ static void draw_fill(build_t *b, const kstage_item_t *item)
     else
     {
         kode_stage_pic_t *const solid = &b->s->e->solid;
-        uint32_t const          need  = (uint32_t)item->clip.w * (uint32_t)item->clip.h;
+        uint32_t const          need  = b->s->stage->w * b->s->stage->h;
 
-        /* A fill paints opaque: a see-through rectangle is a whole mask in its colour. */
+        /* A fill paints opaque: a see-through rectangle is a whole mask in its
+         * colour. The mask is the stage's size, so it is held once a frame and
+         * never moves under an earlier pass of the same frame. */
         if ( (solid->bytes < need) && kode_stage_pic_hold(solid, need) )
         {
             (void)memset(solid->px, (int32_t)KSTAGE_OPAQUE, (size_t)solid->bytes);
@@ -789,7 +850,8 @@ static void draw_item(build_t *b, const kstage_item_t *item)
             draw_line(b, item);
             break;
     }
-    if ( !block )
+    /* The background's colour shares its place with the background's texture. */
+    if ( !block && !((KSTAGE_ITEM_FILL == item->kind) && (KSTAGE_NODE_NONE == item->node)) )
     {
         kode_stage_block_drop(b->s, item);
     }

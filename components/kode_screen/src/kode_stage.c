@@ -91,7 +91,8 @@ static bool key_same(const kode_stage_key_t *a, const kode_stage_key_t *b)
 {
     return (a->hold == b->hold) && (a->tex == b->tex) && (a->lw == b->lw) && (a->lh == b->lh) &&
            (a->ox == b->ox) && (a->oy == b->oy) && (a->w == b->w) && (a->h == b->h) &&
-           (a->a == b->a) && (a->b == b->b) && (a->across == b->across) && (a->down == b->down) &&
+           (a->a == b->a) && (a->b == b->b) && (a->c == b->c) && (a->across == b->across) &&
+           (a->down == b->down) &&
            !(a->deg < b->deg) && !(a->deg > b->deg);
 }
 
@@ -103,8 +104,15 @@ kode_stage_block_t *kode_stage_block_hold(kode_stage_t *s, const kstage_item_t *
     *fresh = (nb->node != item->node) || (NULL == nb->px) || !key_same(&nb->key, key);
     if ( *fresh )
     {
-        block_free(nb);
-        nb->px = khal_alloc_psram(BLOCK_ALIGN, (size_t)bytes);
+        if ( (NULL == nb->px) || (nb->bytes < bytes) )
+        {
+            block_free(nb);
+            nb->px = khal_alloc_psram(BLOCK_ALIGN, (size_t)bytes);
+            if ( NULL != nb->px )
+            {
+                nb->bytes = bytes;
+            }
+        }
         if ( NULL == nb->px )
         {
             nb = NULL;
@@ -112,8 +120,9 @@ kode_stage_block_t *kode_stage_block_hold(kode_stage_t *s, const kstage_item_t *
         else
         {
             (void)memset(nb->px, 0, (size_t)bytes);
-            nb->node = item->node;
-            nb->key  = *key;
+            nb->node  = item->node;
+            nb->key   = *key;
+            nb->stale = false;
         }
     }
     return nb;
@@ -121,7 +130,7 @@ kode_stage_block_t *kode_stage_block_hold(kode_stage_t *s, const kstage_item_t *
 
 void kode_stage_block_drop(kode_stage_t *s, const kstage_item_t *item)
 {
-    if ( (KSTAGE_NODES_MAX > item->place) && (NULL != s->block[item->place].px) )
+    if ( (KODE_STAGE_PLACES > item->place) && (NULL != s->block[item->place].px) )
     {
         block_free(&s->block[item->place]);
     }
@@ -216,7 +225,7 @@ kode_stage_t *kode_stage_make(kode_stages_t *e, uint32_t w, uint32_t h)
         }
         else
         {
-            for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+            for ( uint32_t i = 0U; i < KODE_STAGE_PLACES; i++ )
             {
                 s->block[i].node = KSTAGE_NODE_NONE;
             }
@@ -230,7 +239,7 @@ void kode_stage_free(kode_stage_t *s)
 {
     if ( NULL != s )
     {
-        for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+        for ( uint32_t i = 0U; i < KODE_STAGE_PLACES; i++ )
         {
             block_free(&s->block[i]);
         }
@@ -311,6 +320,10 @@ kode_status_t kode_stage_set_bg_tex(kode_stage_t *s, uint32_t id)
     if ( NULL != s )
     {
         st = kstage_set_bg_tex(s->stage, &s->e->tex, id);
+        if ( KODE_OK == st )
+        {
+            block_free(&s->block[KODE_STAGE_BG_PLACE]);
+        }
     }
     return st;
 }

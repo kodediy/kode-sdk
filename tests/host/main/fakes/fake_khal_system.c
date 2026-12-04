@@ -627,10 +627,11 @@ void *khal_alloc_psram(size_t align, size_t size)
     {
         /* Nothing armed: the host's heap answers. */
     }
-    /* An alignment past what calloc() gives is honoured, as the board's
-     * allocator honours it: a picture the accelerator writes is checked for it. */
+    /* An alignment past what calloc() guarantees (max_align_t's) is
+     * honoured, as the board's allocator honours it: a picture the
+     * accelerator writes is checked for it. */
     size_t pad = 0U;
-    if ( align > sizeof(psram_hdr_t) )
+    if ( align > _Alignof(max_align_t) )
     {
         pad = align;
     }
