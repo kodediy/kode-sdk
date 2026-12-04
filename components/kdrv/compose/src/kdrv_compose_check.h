@@ -13,15 +13,6 @@
 extern "C" {
 #endif
 
-/** @brief What of a pass is written, once its clip has cut it. */
-typedef struct {
-    kdrv_compose_rect_t from;  /**< The block read: of the source, or the fill's size. */
-    uint16_t            x;     /**< Column of the destination it lands on. */
-    uint16_t            y;     /**< Row it lands on. */
-    uint16_t            w;     /**< Columns it writes. */
-    uint16_t            h;     /**< Rows it writes. */
-} kdrv_compose_cut_t;
-
 /**
  * @brief The bytes of one pixel of a format.
  * @param fmt A KDRV_COMPOSE_FMT_*.
@@ -46,19 +37,6 @@ uint32_t kdrv_compose_px_bytes(uint8_t fmt);
  */
 bool kdrv_compose_pass_make(kdrv_compose_pass_t *pass, uint8_t kind, uint16_t x, uint16_t y,
                             const kdrv_compose_pic_t *src, const kdrv_compose_rect_t *from);
-
-/**
- * @brief Cut a checked pass to its clip.
- *
- * Each side of the landed block that lies past the clip is cut in whole
- * source pixels, chosen so that what lands stays inside the clip. A turned or
- * mirrored side is cut from the source's other end.
- *
- * @param pass The pass, kdrv_compose_pass_check() content with it.
- * @param out  Receives what is written.
- * @return false when nothing of it lands inside the clip.
- */
-bool kdrv_compose_cut(const kdrv_compose_pass_t *pass, kdrv_compose_cut_t *out);
 
 /**
  * @brief The size a block lands with after a scale and a turn.
