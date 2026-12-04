@@ -449,7 +449,9 @@ kode_status_t kstage_node_ends(const kstage_t *s, uint32_t node, kstage_ends_t *
  * @brief The front-most shown node whose box holds a point of the stage.
  *
  * A box holds the points from its left edge up to, not on, its right edge,
- * and likewise down. Groups and nodes with no area are never found.
+ * and likewise down. Groups and nodes with no area are never found. A sprite
+ * or a label turned by an angle that is no quarter turn is found in its box
+ * at the nearest quarter turn, kstage_node_box()'s, not in its turned picture.
  *
  * @param s The stage.
  * @param x Column on the stage.

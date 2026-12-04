@@ -259,7 +259,8 @@ TEST_CASE("a picture stretched by two scales turns as a stretched picture, never
     uint32_t w = 0U;
     uint32_t h = 0U;
 
-    /* 10 x 4 twice across: 20 x 4; a quarter turn makes it 4 x 20. */
+    /* 10 x 4 twice across and three times down: 20 x 12. Twice across
+     * alone, a quarter turn makes it 4 x 20. */
     TEST_ASSERT_TRUE(kstage_px_turned_size(10U, 4U, 0.0f, 2.0f, 3.0f, &w, &h));
     TEST_ASSERT_EQUAL_UINT(20U, w);
     TEST_ASSERT_EQUAL_UINT(12U, h);

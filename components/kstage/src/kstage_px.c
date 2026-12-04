@@ -787,8 +787,8 @@ static uint64_t isqrt64(uint64_t n)
  *        ((x - cx) / rx)^2 + ((y - cy) / ry)^2 <= 1.
  *
  * Each row is one span about the centre: half its width is
- * rx * sqrt(ry^2 - dy^2) / ry, so equal radii paint a circle, the same pixels
- * as sqrt(r^2 - dy^2). Every product stays in 64 bits: both factors are under
+ * rx * sqrt(ry^2 - dy^2) / ry, rounded to the nearest 16.16 step, so equal
+ * radii paint a circle, the same pixels as sqrt(r^2 - dy^2). Every product stays in 64 bits: both factors are under
  * 2^31.
  *
  * @param k  The sink.
@@ -818,9 +818,10 @@ static void ellipse_into(const sink_t *k, int32_t cx, int32_t cy, int32_t rx, in
             {
                 int64_t half = (int64_t)isqrt64((uint64_t)d2);
 
+                /* Equal radii keep the circle's own span; else rounded to nearest. */
                 if ( rx != ry )
                 {
-                    half = (half * rx) / ry;
+                    half = ((half * rx) + (ry / 2)) / ry;
                 }
                 if ( span((int64_t)cx - half, (half * 2) + 1, k->bd.x0, k->bd.x1, &xa, &xb) )
                 {

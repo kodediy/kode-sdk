@@ -245,7 +245,15 @@ kode_status_t kode_stage_set_layer(kode_stage_t *s, uint32_t node, int32_t layer
 /** @brief As kstage_node_set_parent(). @param s The stage. @param node The node. @param parent The parent, or KSTAGE_NODE_NONE. @return As it. */
 kode_status_t kode_stage_set_parent(kode_stage_t *s, uint32_t node, uint32_t parent);
 
-/** @brief As kstage_node_set_scale(). @param s The stage. @param node The node. @param sx Across: 1 for its own width. @param sy Down: 1 for its own height. @return As it. */
+/**
+ * @brief As kstage_node_set_scale(). A circle scaled by two scales is an
+ *        ellipse; like a rectangle it turns by the nearest quarter turn.
+ * @param s    The stage.
+ * @param node The node.
+ * @param sx   Across: 1 for its own width.
+ * @param sy   Down: 1 for its own height.
+ * @return As it.
+ */
 kode_status_t kode_stage_set_scale(kode_stage_t *s, uint32_t node, float sx, float sy);
 
 /** @brief As kstage_node_set_mirror(). @param s The stage. @param node The node. @param across Left for right. @param down Top for bottom. @return As it. */
