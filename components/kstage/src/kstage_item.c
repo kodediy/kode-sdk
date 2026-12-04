@@ -443,7 +443,7 @@ bool kstage_item_next(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t
 
             (void)memset(item, 0, sizeof(*item));
             item->node    = KSTAGE_NODE_NONE;
-            item->place   = KSTAGE_NODES_MAX;
+            item->place   = KSTAGE_ITEM_BG_PLACE;
             item->opacity = (uint8_t)KSTAGE_OPAQUE;
             if ( WALK_BG_FILL == step )
             {

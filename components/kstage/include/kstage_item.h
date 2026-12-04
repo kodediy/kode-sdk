@@ -36,6 +36,7 @@ extern "C" {
 
 #define KSTAGE_DRAW_LIMIT 8192.0f /**< Pixels from the stage's corner, either way on either axis, a drawn node stays within. */
 #define KSTAGE_ITEM_START 0U      /**< The cursor a walk starts from. */
+#define KSTAGE_ITEM_BG_PLACE KSTAGE_NODES_MAX /**< The place the walk gives the background's items, past every node's. */
 
 /** @brief What a draw item draws. */
 typedef enum {
@@ -61,7 +62,7 @@ typedef struct {
     uint32_t           node;    /**< The node's handle; KSTAGE_NODE_NONE for the background. */
     uint32_t           place;   /**< The node's place, 0 to KSTAGE_NODES_MAX - 1: a key for a consumer's
                                      cache of it, with @c node to tell a new node in the same place;
-                                     KSTAGE_NODES_MAX for the background. */
+                                     KSTAGE_ITEM_BG_PLACE for the background. */
     uint32_t           tex;     /**< A texture item's texture. */
     uint32_t           src_w;   /**< A texture's or a canvas's width in pixels. */
     uint32_t           src_h;   /**< Its height. */
