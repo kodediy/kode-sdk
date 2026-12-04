@@ -13,10 +13,14 @@
  * circle's or a line's mask, a label's mask scaled, mirrored or turned, a
  * sprite turned by an angle that is no quarter turn, a canvas's copy.
  *
- * Such a block is made when its node first draws, and made again only when
- * what it holds changes: a radius, a line's run, a texture, a size, an angle,
- * a mirror. A colour, an opacity or a position never makes one. It is freed
- * with its node or its stage.
+ * A mask or a turned picture holds only the part of its landing on the
+ * stage. A block is made when its node first draws, and made again only when
+ * what it holds changes: a radius, a line's run, a texture, a size, a scale of
+ * a turned picture, an angle, a mirror, or the part the stage's edge cuts. A
+ * colour, an opacity or a move that keeps the node whole on the stage never
+ * makes one. A canvas's copy is taken again only after kode_stage_redraw() or
+ * kode_stage_set_canvas(). A block is freed with its node, its stage, or the
+ * first frame its node draws without one.
  *
  * A frame lends the engine's pictures and the stage's blocks to the
  * accelerator's owner: no call on the engine or any of its stages may come
@@ -39,6 +43,21 @@ extern "C" {
 
 /** Stage nodes one screen holds: the value of the public limit kode.h is to name. */
 #define KODE_STAGE_NODES 256U
+
+/** The background's passes at most: its colour and its texture. */
+#define KODE_STAGE_BG_PASSES 2U
+/** A node's passes at most: a clear of the scratch picture, a copy into it, a blend of it. */
+#define KODE_STAGE_NODE_PASSES 3U
+/** A smaller stage's present at most: the room on four sides, then the scaled copy. */
+#define KODE_STAGE_PRESENT_PASSES 5U
+/**
+ * The most passes one frame of a stage can ask for: 775. KDRV_COMPOSE_FRAME_MAX
+ * (514) holds two passes a node; a frame past it is refused with
+ * KODE_STAGE_WHY_PASSES. A node takes three only when it is scaled and cut by
+ * the stage's edge between two of its scaled pixels.
+ */
+#define KODE_STAGE_PASSES_MOST \
+    (KODE_STAGE_BG_PASSES + (KODE_STAGE_NODE_PASSES * KODE_STAGE_NODES) + KODE_STAGE_PRESENT_PASSES)
 
 /** @brief Why no frame was made. */
 typedef enum {
@@ -69,6 +88,29 @@ typedef struct kode_stages kode_stages_t;
 typedef struct kode_stage kode_stage_t;
 
 /**
+ * @brief Whether the accelerator scales a node by a scale in one pass.
+ *
+ * The node's own scale; a parent's multiplies it, and a frame still refuses
+ * the product past it. A scale under one sixteenth draws nothing.
+ *
+ * @param scale The scale.
+ * @return true for 0 to KDRV_COMPOSE_SCALE_MAX sixteenths, finite.
+ */
+bool kode_stage_scale_ok(float scale);
+
+/**
+ * @brief Whether the accelerator reads a texture or a canvas of a size.
+ *
+ * A label's texture, or one turned by an angle that is no quarter turn, is
+ * drawn by the CPU into a block and may be larger, up to KSTAGE_TEX_SIDE_MAX.
+ *
+ * @param w Width in pixels.
+ * @param h Height in pixels.
+ * @return true for 1 to KDRV_COMPOSE_SIDE_MAX on both sides.
+ */
+bool kode_stage_tex_ok(uint32_t w, uint32_t h);
+
+/**
  * @brief Make an engine with an empty texture table and no picture.
  * @return The engine, a PSRAM block; NULL with no PSRAM.
  */
@@ -77,7 +119,9 @@ kode_stages_t *kode_stages_create(void);
 /**
  * @brief Free an engine and its pictures.
  * @param e The engine; NULL does nothing.
- * @return KODE_OK; KODE_DENIED while a stage of it is held, with the engine kept.
+ * @return KODE_OK; KODE_DENIED while a stage of it is held or a texture is
+ *         in its table, with the engine kept: every reference is given back
+ *         first, so no texture is lost with the table.
  */
 kode_status_t kode_stages_delete(kode_stages_t *e);
 
@@ -221,10 +265,13 @@ kode_status_t kode_stage_redraw(kode_stage_t *s, uint32_t node);
  * The background is filled, then every draw item lands as one pass or a few:
  * a fill; a blend of a texture, a node's block or a canvas's copy; or a copy
  * into the scratch picture - scaled, quarter-turned, mirrored - and a blend of
- * it, behind a clear of the scratch picture when the node is cut by the
- * stage's edge. A stage of the glass's size is drawn into the destination; any
- * other into the stage's picture, which a last copy scales onto the glass by
- * kstage_fit(), the room round it filled with the background's colour.
+ * it, behind a clear of the scratch picture when the stage's edge cuts the
+ * node between two of its scaled pixels. A copy scales by the most sixteenths
+ * that do not land it past its box, so it may land up to a sixteenth of its
+ * source short of the box's far edges. A stage of the glass's size is drawn
+ * into the destination; any other into the stage's picture, which a last copy
+ * scales onto the glass by kstage_fit(), the room round it filled with the
+ * background's colour.
  *
  * A refused frame holds no pass. A frame made lowers the stage's changed flag.
  *

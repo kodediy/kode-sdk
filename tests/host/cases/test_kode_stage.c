@@ -36,8 +36,11 @@
 /** @brief The frame, off the stack: it is tens of kilobytes. */
 static kdrv_compose_frame_t s_frame;
 
-/** @brief A destination picture whole cache lines long, for kdrv_compose_pass_check(). */
+/** @brief A destination picture whole cache lines long, as kdrv_compose_frame_check() wants it. */
 static kdrv_compose_pic_t s_dst;
+
+/** @brief The panel's back framebuffer as a frame that writes it is checked against. */
+static kdrv_compose_pic_t s_back;
 
 /** @brief Calls to a canvas's lock. */
 static uint32_t s_locks;
@@ -52,6 +55,21 @@ static void canvas_lock(void *ctx, bool hold)
     }
 }
 
+/** @brief A glass-sized RGB565 picture whole cache lines long, as a picture a pass writes must be. */
+static kdrv_compose_pic_t glass_pic(void)
+{
+    kdrv_compose_pic_t p;
+
+    p.bytes = (((GLASS_W * GLASS_H * KDRV_COMPOSE_PX_BYTES) + KDRV_COMPOSE_ALIGN) - 1U)
+              & ~(KDRV_COMPOSE_ALIGN - 1U);
+    p.px    = (uint8_t *)aligned_alloc(KDRV_COMPOSE_ALIGN, p.bytes);
+    p.w     = (uint16_t)GLASS_W;
+    p.h     = (uint16_t)GLASS_H;
+    p.fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB565;
+    TEST_ASSERT_NOT_NULL(p.px);
+    return p;
+}
+
 /** @brief Where frames draw: the destination picture, the glass's size. */
 static kode_stage_dst_t dst_glass(void)
 {
@@ -59,13 +77,8 @@ static kode_stage_dst_t dst_glass(void)
 
     if ( NULL == s_dst.px )
     {
-        /* Whole cache lines, as a picture a pass writes must be. */
-        s_dst.bytes = (((GLASS_W * GLASS_H * KDRV_COMPOSE_PX_BYTES) + KDRV_COMPOSE_ALIGN) - 1U)
-                      & ~(KDRV_COMPOSE_ALIGN - 1U);
-        s_dst.px    = (uint8_t *)aligned_alloc(KDRV_COMPOSE_ALIGN, s_dst.bytes);
-        s_dst.w     = (uint16_t)GLASS_W;
-        s_dst.h     = (uint16_t)GLASS_H;
-        s_dst.fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB565;
+        s_dst  = glass_pic();
+        s_back = glass_pic();
     }
     (void)memset(&d, 0, sizeof(d));
     d.pic = s_dst;
@@ -73,30 +86,47 @@ static kode_stage_dst_t dst_glass(void)
     return d;
 }
 
-/** @brief A frame that must be made. */
+/**
+ * @brief A frame that must be made, and that the accelerator's owner takes
+ *        whole: its destination, every scratch picture, every pass and the
+ *        picture each one's @c into names.
+ */
 static void frame_ok(kode_stage_t *s, const kode_stage_dst_t *d)
 {
-    kode_stage_why_t why = KODE_STAGE_WHY_ARGS;
+    kode_stage_why_t   why  = KODE_STAGE_WHY_ARGS;
+    kdrv_compose_why_t kwhy = KDRV_COMPOSE_WHY_NONE;
+    uint16_t           bad  = (uint16_t)KDRV_COMPOSE_NO_PASS;
+    kdrv_compose_pic_t written = s_frame.dst;
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_frame(s, d, &s_frame, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
+    written = s_frame.dst;
+    if ( KDRV_COMPOSE_TO_BACK == s_frame.to )
+    {
+        written = s_back;
+    }
+    TEST_ASSERT_EQUAL_MESSAGE(KODE_OK, kdrv_compose_frame_check(&s_frame, &written, NULL, &bad, &kwhy),
+                              "the frame passes the accelerator's check");
+    TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_NONE, kwhy);
 }
 
-/** @brief Whether every pass that writes the destination fits it as kdrv checks a pass. */
-static void dst_passes_fit(void)
+/** @brief A texture of a side and a format in an engine's table, one reference held. */
+static uint32_t texture_of(kode_stages_t *e, uint32_t side, kstage_fmt_t fmt)
 {
-    for ( uint32_t i = 0U; i < s_frame.count; i++ )
+    uint32_t       id    = KSTAGE_TEX_NONE;
+    uint32_t       bytes = KSTAGE_BGRA_BYTES;
+
+    if ( KSTAGE_FMT_A8 == fmt )
     {
-        if ( KDRV_COMPOSE_INTO_DST == s_frame.pass[i].into )
-        {
-            kdrv_compose_why_t why = KDRV_COMPOSE_WHY_NONE;
-
-            kode_status_t const st = kdrv_compose_pass_check(&s_dst, &s_frame.pass[i], NULL, &why);
-
-            TEST_ASSERT_EQUAL_MESSAGE(KDRV_COMPOSE_WHY_NONE, why, "a pass into the destination fits it");
-            TEST_ASSERT_EQUAL(KODE_OK, st);
-        }
+        bytes = KSTAGE_A8_BYTES;
     }
+
+    void *const px = khal_alloc_psram(TEX_ALIGN, (size_t)side * side * bytes);
+
+    TEST_ASSERT_NOT_NULL(px);
+    (void)memset(px, (int32_t)KSTAGE_OPAQUE, (size_t)side * side * bytes);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(kode_stages_tex(e), NULL, px, side, side, fmt, &id));
+    return id;
 }
 
 /** @brief A BGRA8888 texture of SIDE x SIDE in an engine's table, one reference held. */
@@ -189,7 +219,6 @@ TEST_CASE("three nodes on two layers give their passes in draw order", "[kode_st
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[3].kind);
     TEST_ASSERT_EQUAL_INT16(100, s_frame.pass[3].x);
     TEST_ASSERT_EQUAL_INT16(110, s_frame.pass[3].y);
-    dst_passes_fit();
     done(e, s);
 }
 
@@ -234,7 +263,6 @@ TEST_CASE("a sprite partly off the stage is cut with its source; wholly off, it 
     TEST_ASSERT_EQUAL_UINT16(SIDE - 5U, s_frame.pass[1].from.w);
     TEST_ASSERT_EQUAL_UINT16(4U, s_frame.pass[1].from.h);
     TEST_ASSERT_EQUAL_UINT16(SIDE - 5U, s_frame.pass[1].clip.w);
-    dst_passes_fit();
     done(e, s);
 }
 
@@ -262,7 +290,6 @@ TEST_CASE("a scaled, mirrored or turned sprite goes through the scratch picture"
     TEST_ASSERT_EQUAL_PTR(s_frame.scratch[0].px, s_frame.pass[2].src.px);
     TEST_ASSERT_EQUAL_INT16(92, s_frame.pass[2].x);
     TEST_ASSERT_EQUAL_UINT16(2U * SIDE, s_frame.pass[2].from.w);
-    dst_passes_fit();
 
     /* Mirrored left for right, then a quarter clockwise: the accelerator's
      * three counter-clockwise, the mirror top for bottom after it. */
@@ -275,20 +302,31 @@ TEST_CASE("a scaled, mirrored or turned sprite goes through the scratch picture"
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_MIRROR_Y, s_frame.pass[1].flags);
     TEST_ASSERT_EQUAL_UINT16(KDRV_COMPOSE_SCALE_ONE, s_frame.pass[1].sx);
 
-    /* Partly off the stage: the scratch block is cleared, the copy lands short of its corner. */
+    /* Partly off the stage at its own size: the cut falls between whole
+     * pixels, the copy writes all the view, so no clear. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, n, 0.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, -4.0f, 10.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL_INT16(-4, s_frame.pass[1].x);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_MIRROR_X, s_frame.pass[1].flags);
+    TEST_ASSERT_EQUAL_INT16(0, s_frame.pass[2].x);
+    TEST_ASSERT_EQUAL_UINT16(SIDE - 4U, s_frame.pass[2].from.w);
+
+    /* Scaled by 1.5, the stage's edge cuts a scaled pixel: the copy stops
+     * short of the view, which is cleared first. 24 wide from x -8. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.5f));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(4U, s_frame.count);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_FILL, s_frame.pass[1].kind);
     TEST_ASSERT_EQUAL_UINT8(1U, s_frame.pass[1].into);
     TEST_ASSERT_EQUAL_HEX32(0U, s_frame.pass[1].colour);
-    TEST_ASSERT_EQUAL_UINT16(SIDE - 4U, s_frame.pass[1].clip.w);
-    TEST_ASSERT_EQUAL_INT16(-4, s_frame.pass[2].x);
-    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_MIRROR_X, s_frame.pass[2].flags);
-    TEST_ASSERT_EQUAL_INT16(0, s_frame.pass[3].x);
-    TEST_ASSERT_EQUAL_UINT16(SIDE - 4U, s_frame.pass[3].from.w);
-    dst_passes_fit();
+    TEST_ASSERT_EQUAL_UINT16(24U - 8U, s_frame.pass[1].clip.w);
+    TEST_ASSERT_EQUAL_INT16(-8, s_frame.pass[2].x);
+    TEST_ASSERT_EQUAL_UINT16(24U, s_frame.pass[2].sx);
+    TEST_ASSERT_EQUAL_UINT16(24U - 8U, s_frame.pass[3].from.w);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.0f));
 
     /* Its own size, no turn, no mirror: one blend. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mirror(s, n, false, false));
@@ -351,7 +389,7 @@ TEST_CASE("a circle's mask is made once and again only for a new radius", "[kode
     done(e, s);
 }
 
-TEST_CASE("a free turn makes the sprite's own picture, remade only for a new angle",
+TEST_CASE("a free turn makes the sprite's own picture, remade for a new angle or scale, freed at no turn",
           "[kode_stage]")
 {
     kode_stages_t     *e  = NULL;
@@ -372,18 +410,35 @@ TEST_CASE("a free turn makes the sprite's own picture, remade only for a new ang
     TEST_ASSERT_EQUAL_UINT16(22U, s_frame.pass[1].from.w);
     TEST_ASSERT_EQUAL_INT16(97, s_frame.pass[1].x);
 
-    /* A move and a scale make none: the scale goes through the scratch picture. */
+    unsigned const frees = fake_psram_free_count();
+
+    /* A move makes none. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, 120.0f, 100.0f));
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 2.0f));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_PTR(turned, kode_stage_block(s, n));
-    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[1].kind);
-    TEST_ASSERT_EQUAL_PTR(turned, s_frame.pass[1].src.px);
+    TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
 
-    /* A new angle makes a new one. */
+    /* A scale is drawn into it: a new one at the landing's size, the old one freed. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 2.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT(allocs + 1U, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_UINT(frees + 1U, fake_psram_free_count());
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL_UINT16(44U, s_frame.pass[1].from.w);
+
+    /* A new angle makes a new one and frees the old. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, n, 31.0f));
     frame_ok(s, &d);
-    TEST_ASSERT_EQUAL_UINT(allocs + 1U + 1U, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_UINT(allocs + 2U, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_UINT(frees + 2U, fake_psram_free_count());
+
+    /* No turn: the accelerator scales it itself, and the block goes. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, n, 0.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_NULL(kode_stage_block(s, n));
+    TEST_ASSERT_EQUAL_UINT(frees + 3U, fake_psram_free_count());
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[1].kind);
     done(e, s);
 }
 
@@ -427,7 +482,6 @@ TEST_CASE("a label and a see-through rectangle blend masks in their colours; a c
     TEST_ASSERT_EQUAL_UINT(1U, s_locks);
     TEST_ASSERT_EQUAL_PTR(kode_stage_block(s, can), s_frame.pass[3].src.px);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_RGB565, s_frame.pass[3].src.fmt);
-    dst_passes_fit();
 
     /* Scaled, the label is drawn from a mask of its own. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, label, 2.0f));
@@ -436,6 +490,31 @@ TEST_CASE("a label and a see-through rectangle blend masks in their colours; a c
     TEST_ASSERT_EQUAL_PTR(kode_stage_block(s, label), s_frame.pass[1].src.px);
     TEST_ASSERT_EQUAL_UINT16(2U * SIDE, s_frame.pass[1].from.w);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_A8, s_frame.pass[1].src.fmt);
+
+    /* A new texture: the texture and a new block, the old block freed. */
+    unsigned const allocs = fake_psram_alloc_count();
+    unsigned const frees  = fake_psram_free_count();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, label, texture_of(e, SIDE, KSTAGE_FMT_A8)));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT(allocs + 2U, fake_psram_alloc_count());
+    /* The old texture went with its last reference, the old block with the new one. */
+    TEST_ASSERT_EQUAL_UINT(frees + 2U, fake_psram_free_count());
+
+    /* The canvas's copy is taken again only once it is said to have changed. */
+    TEST_ASSERT_EQUAL_UINT(1U, s_locks);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_redraw(s, can));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT(2U, s_locks);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, can, 61.0f, 70.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT(2U, s_locks);
+
+    /* At its own size again, the label is its texture: its block goes. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, label, 1.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_NULL(kode_stage_block(s, label));
+    TEST_ASSERT_EQUAL_UINT(frees + 3U, fake_psram_free_count());
     done(e, s);
 }
 
@@ -513,7 +592,6 @@ TEST_CASE("a smaller stage is drawn into its picture, then scaled onto the glass
     TEST_ASSERT_EQUAL_INT16(fit.y, last->y);
     TEST_ASSERT_EQUAL_UINT16(fit.w, last->clip.w);
     TEST_ASSERT_EQUAL_UINT16(fit.h, last->clip.h);
-    dst_passes_fit();
 
     /* A scaled sprite on it takes scratch picture 2. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, kstage_node_at(kode_stage_read(s), 0U), 2.0f));
@@ -605,4 +683,138 @@ TEST_CASE("a scale past the accelerator's, or a stage it cannot read, is refused
     TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_frame(s, NULL, &s_frame, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_ARGS, why);
     done(e, s);
+}
+
+TEST_CASE("a node larger than the accelerator reads is drawn from its part on the stage",
+          "[kode_stage]")
+{
+    kode_stages_t     *e  = NULL;
+    kode_stage_t *const s = fresh(&e);
+    uint32_t const      c = node(s, KSTAGE_NODE_CIRCLE, (float)GLASS_W / 2.0f, (float)GLASS_H / 2.0f);
+    kode_stage_dst_t const d = dst_glass();
+
+    /* A radius of 300: a 600 x 600 landing, the glass's part of it a mask. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_radius(s, c, 300.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_INT16(0, s_frame.pass[1].x);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_W, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_H, s_frame.pass[1].from.h);
+
+    const uint8_t *const mask = (const uint8_t *)kode_stage_block(s, c);
+
+    TEST_ASSERT_NOT_NULL(mask);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[((GLASS_H / 2U) * GLASS_W) + (GLASS_W / 2U)]);
+    TEST_ASSERT_EQUAL_UINT8(0U, mask[0]);
+
+    /* A line far longer than the glass, mostly off it. */
+    uint32_t const l = node(s, KSTAGE_NODE_LINE, -300.0f, 10.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, l, 1000.0f, 10.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
+    TEST_ASSERT_EQUAL_INT16(0, s_frame.pass[2].x);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_W, s_frame.pass[2].from.w);
+
+    /* A label scaled past the glass, about the glass's centre. */
+    uint32_t const t = node(s, KSTAGE_NODE_LABEL, ((float)GLASS_W / 2.0f) - ((float)SIDE / 2.0f),
+                            ((float)GLASS_H / 2.0f) - ((float)SIDE / 2.0f));
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, t, texture_of(e, SIDE, KSTAGE_FMT_A8)));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, t, 40.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(4U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_A8, s_frame.pass[3].src.fmt);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_W, s_frame.pass[3].from.w);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_H, s_frame.pass[3].from.h);
+
+    /* A sprite of 400 turned 45 degrees: a turned box of 566, its glass part drawn. */
+    uint32_t const big = sprite(s, texture_of(e, 400U, KSTAGE_FMT_BGRA8888), 5.0f, 51.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, big, 45.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(5U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_BGRA8888, s_frame.pass[4].src.fmt);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_W, s_frame.pass[4].from.w);
+    TEST_ASSERT_EQUAL_PTR(kode_stage_block(s, big), s_frame.pass[4].src.px);
+
+    /* A move that keeps a cut node cut draws its part again. */
+    unsigned const allocs = fake_psram_alloc_count();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, c, ((float)GLASS_W / 2.0f) + 1.0f, (float)GLASS_H / 2.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT(allocs + 1U, fake_psram_alloc_count());
+    done(e, s);
+}
+
+TEST_CASE("a line's mask lives with its run; removing a parent frees its children's blocks",
+          "[kode_stage]")
+{
+    kode_stages_t     *e     = NULL;
+    kode_stage_t *const s    = fresh(&e);
+    uint32_t const      group = node(s, KSTAGE_NODE_GROUP, 10.0f, 10.0f);
+    uint32_t            l     = KSTAGE_NODE_NONE;
+    uint32_t            c     = KSTAGE_NODE_NONE;
+    kode_stage_dst_t const d  = dst_glass();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_add(s, KSTAGE_NODE_LINE, group, &l));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, l, 20.0f, 5.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_add(s, KSTAGE_NODE_CIRCLE, group, &c));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, c, 50.0f, 50.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_radius(s, c, 5.0f));
+    frame_ok(s, &d);
+
+    const uint8_t *const mask   = (const uint8_t *)kode_stage_block(s, l);
+    unsigned const       allocs = fake_psram_alloc_count();
+    unsigned const       frees  = fake_psram_free_count();
+
+    TEST_ASSERT_NOT_NULL(mask);
+    TEST_ASSERT_NOT_NULL(kode_stage_block(s, c));
+    TEST_ASSERT_EQUAL_UINT16(21U, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT16(6U, s_frame.pass[1].from.h);
+    /* Both ends marked. */
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[0]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[(5U * 21U) + 20U]);
+
+    /* A colour and a move of its parent make none. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_rgb(s, l, RED));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, group, 30.0f, 10.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
+
+    /* A new run makes one, the old one freed. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, l, 20.0f, 8.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT(allocs + 1U, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_UINT(frees + 1U, fake_psram_free_count());
+    TEST_ASSERT_EQUAL_UINT16(9U, s_frame.pass[1].from.h);
+
+    /* The parent goes, and both children's blocks with it. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_remove(s, group));
+    TEST_ASSERT_NULL(kode_stage_block(s, l));
+    TEST_ASSERT_NULL(kode_stage_block(s, c));
+    TEST_ASSERT_EQUAL_UINT(frees + 3U, fake_psram_free_count());
+    done(e, s);
+}
+
+TEST_CASE("an engine is deleted only with no stage and no texture left; the limits a call can check",
+          "[kode_stage]")
+{
+    kode_stages_t     *e  = NULL;
+    kode_stage_t *const s = fresh(&e);
+    uint32_t const      id = texture(e, NULL);
+
+    kode_stage_free(s);
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stages_delete(e));
+    kstage_tex_unref(kode_stages_tex(e), id);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+
+    TEST_ASSERT_TRUE(kode_stage_scale_ok(16.0f));
+    TEST_ASSERT_TRUE(kode_stage_scale_ok(0.0f));
+    TEST_ASSERT_FALSE(kode_stage_scale_ok(16.5f));
+    TEST_ASSERT_FALSE(kode_stage_scale_ok(-1.0f));
+    TEST_ASSERT_TRUE(kode_stage_tex_ok(KDRV_COMPOSE_SIDE_MAX, 1U));
+    TEST_ASSERT_FALSE(kode_stage_tex_ok(KDRV_COMPOSE_SIDE_MAX + 1U, 1U));
+    TEST_ASSERT_FALSE(kode_stage_tex_ok(0U, 1U));
+    TEST_ASSERT_EQUAL_UINT(775U, KODE_STAGE_PASSES_MOST);
 }
