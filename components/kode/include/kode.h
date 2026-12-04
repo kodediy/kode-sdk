@@ -870,7 +870,7 @@ kode_mag_t kode_mag_read(void);
 
 /* The part's own field and the board's are in every reading, so a raw one is
  * no compass. kode_mag_calibrate() measures the correction by having the Dot
- * turned in every direction and stores it, and kode_mag_read_axis() and
+ * turned in the hand and stores it, and kode_mag_read_axis() and
  * kode_mag_read() then answer the corrected field. The correction is
  * AO_Imu's `mag_cal` setting, so `config` shows and clears it. The heading
  * follows the Dot's top; hold the Dot roughly flat for the best one, though
@@ -907,10 +907,13 @@ bool kode_mag_clear_calibration(void);
  *
  * Takes the glass: a sheet asks the user to turn the Dot in every direction
  * and shows how far along they are; the number never falls, and is 100 only once
- * the compass is ready. Blocks until the readings cover every direction and lie
- * on one sphere, or KODE_MAG_CALIBRATE_MS have passed; metal or a computer near
- * the Dot bends the field off that sphere: the sheet then asks to keep turning
- * away from them, and the sweep may run out of time. The Dot keeps turning until
+ * the compass is ready. A few seconds of turning the wrist are enough: it blocks
+ * until the readings open the three directions and lie on one sphere of the
+ * Earth's field, whose centre is the correction, or KODE_MAG_CALIBRATE_MS have
+ * passed; metal or a computer near the Dot bends the field off that sphere: the
+ * sheet then asks to keep turning away from them, and the sweep may run out of
+ * time. A Dot turned flat on a table opens two directions only, and is asked
+ * for more. The Dot keeps turning until
  * the sheet says how it went: a second and a half when the compass is ready,
  * three seconds and what to do differently when it is not. Then the app's screen
  * is back: its widgets and canvases are the app's throughout, hidden while the

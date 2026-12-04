@@ -87,13 +87,18 @@ void kode_widget_tapped(uint32_t gen, uint32_t place);
 #define KODE_COMPASS_WHO "kode_mag_calibrate"  /**< The call, as its errors name it. */
 
 #define KODE_COMPASS_STEP_MS     50U    /**< Between two readings: the part converts at 50 Hz.           */
-#define KODE_COMPASS_SPAN_MIN_MG 200    /**< The widest span must reach this: the Dot was turned.        */
-#define KODE_COMPASS_GROWTH_MG   10     /**< A span grown by more than this found a new extreme, mG.     */
-#define KODE_COMPASS_SETTLE_MS   3000U  /**< No span has grown for this long: the spans are complete.    */
-#define KODE_COMPASS_AGREE_PCT   80U    /**< Every span is at least this per cent of the widest.         */
-#define KODE_COMPASS_COVER_PCT   80U    /**< What the sheet shows once every span agrees; settling gives the rest. */
-#define KODE_COMPASS_ROUND_PCT   30U    /**< The corrected readings' lengths fall in a band this many per cent of the field wide. */
-#define KODE_COMPASS_ROUND_SHARE_PCT 95U /**< Per cent of the readings that band must hold: a stray few do not count. */
+#define KODE_COMPASS_APART_MG    40     /**< A reading is kept when an axis is this far from the last one kept: the Dot has turned. */
+#define KODE_COMPASS_READS_MIN   24U    /**< Readings kept before a sphere is fitted to them.            */
+#define KODE_COMPASS_READS_FULL  40U    /**< Readings kept that count as enough on the sheet.            */
+#define KODE_COMPASS_TURN_MS     2500U  /**< The Dot is turned at least this long: a single shake is no sweep. */
+#define KODE_COMPASS_FIELD_MIN_MG 200.0F /**< The least radius of the sphere that is the Earth's field, mG. */
+#define KODE_COMPASS_FIELD_MAX_MG 700.0F /**< The greatest.                                              */
+#define KODE_COMPASS_OFF_PCT     10.0F  /**< The readings' distances to the centre deviate this per cent of the field at most. */
+#define KODE_COMPASS_OFF_NONE_PCT 20.0F /**< A deviation that counts for nothing on the sheet.           */
+#define KODE_COMPASS_SPREAD_PCT  8.5F   /**< The readings spread this per cent of the field at least along the direction they cover least. */
+#define KODE_COMPASS_SPREAD_SHARE 6U    /**< Tenths of the sheet's progress the spread gives.            */
+#define KODE_COMPASS_OFF_SHARE   2U     /**< Tenths the deviation gives.                                 */
+#define KODE_COMPASS_READS_SHARE 2U     /**< Tenths the readings kept give.                              */
 #define KODE_COMPASS_RESULT_MS   1500U  /**< How long the sheet says the compass is ready.               */
 #define KODE_COMPASS_WHY_MS      3000U  /**< How long it asks to try again: the reason takes longer to read. */
 #define KODE_COMPASS_READS_SLACK 8U     /**< Readings past the time limit's count that the clock may allow. */

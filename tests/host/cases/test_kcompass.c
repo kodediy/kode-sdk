@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file test_kcompass.c
- * @brief kcompass_heading(): the compass's arithmetic on synthetic fields.
+ * @brief kcompass_heading() and kcompass_sphere_fit(): the compass's arithmetic on synthetic fields.
  *
  * Each case describes a pose on the board's axes (x right, y top, z out of the
  * glass) and turns it into what the chips read through the inverse of
@@ -234,4 +234,145 @@ TEST_CASE("heading: a Dot in free fall or shaken hard has no up", "[kcompass]")
     TEST_ASSERT_EQUAL_INT(KCOMPASS_MOVING, kcompass_heading(field, falling, &got));
     TEST_ASSERT_EQUAL_INT(KCOMPASS_MOVING, kcompass_heading(field, shaken, &got));
     TEST_ASSERT_EQUAL_FLOAT(-1.0F, got);
+}
+
+/* ---- The sphere ------------------------------------------------------------------ */
+
+#define SPHERE_READS    120U          /**< Readings of one synthetic sweep.                    */
+#define SPHERE_FIELD_MG 450.0F        /**< Its field, mG.                                      */
+#define SPHERE_GOLDEN   2.39996323F   /**< The golden angle, rad: spreads a spiral evenly.     */
+#define SPHERE_CAP_COS  0.5F          /**< The cosine of the cap's half-angle: 60 degrees.     */
+#define SPHERE_TOL_MG   2.0F          /**< How far a fitted centre or radius may be off, mG.   */
+#define SPHERE_FLAT_PCT 1.0F          /**< The most a plane's readings spread, per cent.       */
+#define SPHERE_FULL_PCT 50.0F         /**< The least a whole sphere's do: 58 % in theory.      */
+#define SPHERE_EGG      1.3F          /**< How much longer the egg is along z.                 */
+#define SPHERE_EGG_PCT  5.0F          /**< The least an egg's readings are off one sphere.     */
+
+/** @brief The centre the synthetic sweeps turn about, mG: a board's own field. */
+static const float s_centre[AXES] = { 1134.0F, -624.0F, -238.0F };
+
+/** @brief The readings of the case. */
+static int16_t s_sweep[SPHERE_READS * AXES];
+
+/**
+ * @brief Fill s_sweep with a spiral about s_centre.
+ * @param low  The cosine of the polar angle the spiral ends at: -1 for the whole sphere.
+ * @param tall How much longer the field is along z: 1 for a sphere.
+ */
+static void sweep_fill(float low, float tall)
+{
+    for ( uint32_t k = 0U; SPHERE_READS > k; k++ )
+    {
+        const float c    = 1.0F - (((1.0F - low) * (float)k) / (float)(SPHERE_READS - 1U));
+        const float side = sqrtf(1.0F - (c * c));
+        const float turn = (float)k * SPHERE_GOLDEN;
+
+        s_sweep[(k * AXES) + 0U] = (int16_t)lroundf(s_centre[0] + (SPHERE_FIELD_MG * side * cosf(turn)));
+        s_sweep[(k * AXES) + 1U] = (int16_t)lroundf(s_centre[1] + (SPHERE_FIELD_MG * side * sinf(turn)));
+        s_sweep[(k * AXES) + 2U] = (int16_t)lroundf(s_centre[2] + (SPHERE_FIELD_MG * tall * c));
+    }
+}
+
+/** @brief Check that @p got is the synthetic sphere. */
+static void sphere_is_true(const kcompass_sphere_t *got)
+{
+    for ( uint32_t i = 0U; AXES > i; i++ )
+    {
+        TEST_ASSERT_FLOAT_WITHIN(SPHERE_TOL_MG, s_centre[i], got->centre_mg[i]);
+    }
+    TEST_ASSERT_FLOAT_WITHIN(SPHERE_TOL_MG, SPHERE_FIELD_MG, got->radius_mg);
+    TEST_ASSERT_FLOAT_WITHIN(0.5F, 0.0F, got->off_pct);
+}
+
+TEST_CASE("sphere: a whole sweep gives the centre, the field and a wide spread", "[kcompass]")
+{
+    kcompass_sphere_t got;
+
+    sweep_fill(-1.0F, 1.0F);
+    TEST_ASSERT_TRUE(kcompass_sphere_fit(s_sweep, SPHERE_READS, &got));
+    sphere_is_true(&got);
+    TEST_ASSERT_GREATER_THAN_FLOAT(SPHERE_FULL_PCT, got.spread_pct);
+}
+
+TEST_CASE("sphere: a 60 degree cap gives the same centre with a narrower spread", "[kcompass]")
+{
+    kcompass_sphere_t whole;
+    kcompass_sphere_t cap;
+
+    sweep_fill(-1.0F, 1.0F);
+    TEST_ASSERT_TRUE(kcompass_sphere_fit(s_sweep, SPHERE_READS, &whole));
+    sweep_fill(SPHERE_CAP_COS, 1.0F);
+    TEST_ASSERT_TRUE(kcompass_sphere_fit(s_sweep, SPHERE_READS, &cap));
+    sphere_is_true(&cap);
+    TEST_ASSERT_GREATER_THAN_FLOAT(SPHERE_FLAT_PCT, cap.spread_pct);
+    TEST_ASSERT_LESS_THAN_FLOAT(whole.spread_pct, cap.spread_pct);
+}
+
+TEST_CASE("sphere: readings in one plane have no spread across it, or give no sphere", "[kcompass]")
+{
+    kcompass_sphere_t got = { { 0.0F, 0.0F, 0.0F }, 0.0F, 0.0F, 0.0F };
+
+    for ( uint32_t k = 0U; SPHERE_READS > k; k++ )
+    {
+        const float turn = (float)k * SPHERE_GOLDEN;
+
+        s_sweep[(k * AXES) + 0U] = (int16_t)lroundf(s_centre[0] + (SPHERE_FIELD_MG * cosf(turn)));
+        s_sweep[(k * AXES) + 1U] = (int16_t)lroundf(s_centre[1] + (SPHERE_FIELD_MG * sinf(turn)));
+        s_sweep[(k * AXES) + 2U] = (int16_t)s_centre[2];
+    }
+    if ( kcompass_sphere_fit(s_sweep, SPHERE_READS, &got) )
+    {
+        TEST_ASSERT_LESS_THAN_FLOAT(SPHERE_FLAT_PCT, got.spread_pct);
+    }
+}
+
+TEST_CASE("sphere: one stray reading is left out of the answer", "[kcompass]")
+{
+    kcompass_sphere_t got;
+
+    sweep_fill(SPHERE_CAP_COS, 1.0F);
+    for ( uint32_t i = 0U; AXES > i; i++ )
+    {
+        s_sweep[((SPHERE_READS / 2U) * AXES) + i] = (int16_t)s_centre[i];
+    }
+    TEST_ASSERT_TRUE(kcompass_sphere_fit(s_sweep, SPHERE_READS, &got));
+    sphere_is_true(&got);
+}
+
+TEST_CASE("sphere: an egg's readings are off one sphere", "[kcompass]")
+{
+    kcompass_sphere_t got;
+
+    sweep_fill(-1.0F, SPHERE_EGG);
+    TEST_ASSERT_TRUE(kcompass_sphere_fit(s_sweep, SPHERE_READS, &got));
+    TEST_ASSERT_GREATER_THAN_FLOAT(SPHERE_EGG_PCT, got.off_pct);
+}
+
+TEST_CASE("sphere: too few readings, one point, one line or a NULL give none", "[kcompass]")
+{
+    kcompass_sphere_t got = { { 1.0F, 2.0F, 3.0F }, 4.0F, 5.0F, 6.0F };
+
+    sweep_fill(-1.0F, 1.0F);
+    TEST_ASSERT_FALSE(kcompass_sphere_fit(s_sweep, KCOMPASS_SPHERE_READS_MIN - 1U, &got));
+    TEST_ASSERT_FALSE(kcompass_sphere_fit(NULL, SPHERE_READS, &got));
+    TEST_ASSERT_FALSE(kcompass_sphere_fit(s_sweep, SPHERE_READS, NULL));
+
+    for ( uint32_t k = 0U; (SPHERE_READS * AXES) > k; k++ )
+    {
+        s_sweep[k] = 300;
+    }
+    TEST_ASSERT_FALSE(kcompass_sphere_fit(s_sweep, SPHERE_READS, &got));
+
+    for ( uint32_t k = 0U; SPHERE_READS > k; k++ )
+    {
+        s_sweep[(k * AXES) + 0U] = (int16_t)(k * 4U);
+        s_sweep[(k * AXES) + 1U] = (int16_t)(k * 2U);
+        s_sweep[(k * AXES) + 2U] = (int16_t)k;
+    }
+    TEST_ASSERT_FALSE(kcompass_sphere_fit(s_sweep, SPHERE_READS, &got));
+
+    /* A refusal writes nothing. */
+    TEST_ASSERT_EQUAL_FLOAT(1.0F, got.centre_mg[0]);
+    TEST_ASSERT_EQUAL_FLOAT(4.0F, got.radius_mg);
+    TEST_ASSERT_EQUAL_FLOAT(6.0F, got.spread_pct);
 }
