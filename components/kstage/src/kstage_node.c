@@ -6,10 +6,11 @@
  *
  * A handle is the node's place plus one in its low bits and the place's
  * generation above them; a removal moves the generation on, so the handles
- * of a removed node, and of every child removed with it, name nothing. Free
- * places queue first in, first out, so a place comes back only after all the
- * others freed before it: a generation wraps after 2^23 uses of one place,
- * which spread over 256 places is about two thousand million removals.
+ * of a removed node, and of every child removed with it, name nothing, until
+ * the generation wraps: 23 bits, so after 2^23 reuses of one place. Free
+ * places queue first in, first out, so reuse spreads over the places that are
+ * free; with 255 nodes held one place takes every reuse, and an old handle of
+ * it names a node again after 2^23 removals (about 78 hours at 30 a second).
  *
  * The draw order is kept sorted as nodes come, go and change layer: by
  * layer, then by the order of making. A parent is always a held node, so
@@ -22,6 +23,7 @@
 #include <string.h>
 
 #include "khal_system.h"
+#include "kstage_num.h"
 #include "kstage_px.h"
 
 #define NODE_ID_SHIFT  9U                                 /**< Bits of a handle that hold the place plus one: 1 to KSTAGE_NODES_MAX. */
@@ -37,12 +39,7 @@ _Static_assert(KSTAGE_NODES_MAX <= NODE_ID_PLACE, "every place plus one fits bel
 _Static_assert(KSTAGE_NODES_MAX <= ((uint32_t)UINT16_MAX + 1U), "the draw order holds a place in a uint16_t");
 _Static_assert(KSTAGE_SIDE_MAX <= KSTAGE_TEX_SIDE_MAX, "a stage is never wider than a texture may be");
 
-/**
- * @brief Whether a float is a number that is not infinite.
- * @param v The value.
- * @return true for a finite value.
- */
-static bool is_number(float v)
+bool kstage_is_number(float v)
 {
     return 0 != isfinite(v);
 }
@@ -483,7 +480,7 @@ kode_status_t kstage_node_set_pos(kstage_t *s, uint32_t node, float x, float y)
     kode_status_t        st = KODE_DENIED;
     kstage_node_t *const n  = live(s, node);
 
-    if ( (NULL != n) && is_number(x) && is_number(y) )
+    if ( (NULL != n) && kstage_is_number(x) && kstage_is_number(y) )
     {
         if ( (n->x != x) || (n->y != y) )
         {
@@ -590,7 +587,7 @@ kode_status_t kstage_node_set_scale(kstage_t *s, uint32_t node, float scale)
     kode_status_t        st = KODE_DENIED;
     kstage_node_t *const n  = live(s, node);
 
-    if ( (NULL != n) && is_number(scale) )
+    if ( (NULL != n) && kstage_is_number(scale) )
     {
         if ( n->scale != scale )
         {
@@ -625,7 +622,7 @@ kode_status_t kstage_node_set_turn(kstage_t *s, uint32_t node, float deg)
     kode_status_t        st = KODE_DENIED;
     kstage_node_t *const n  = live(s, node);
 
-    if ( (NULL != n) && is_number(deg) )
+    if ( (NULL != n) && kstage_is_number(deg) )
     {
         if ( n->turn != deg )
         {
@@ -675,7 +672,7 @@ kode_status_t kstage_node_set_size(kstage_t *s, uint32_t node, float w, float h)
 {
     kode_status_t        st = KODE_DENIED;
     kstage_node_t *const n  = live(s, node);
-    bool                 ok = (NULL != n) && is_number(w) && is_number(h);
+    bool                 ok = (NULL != n) && kstage_is_number(w) && kstage_is_number(h);
 
     if ( ok )
     {
@@ -700,7 +697,7 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r)
     kode_status_t        st = KODE_DENIED;
     kstage_node_t *const n  = live(s, node);
 
-    if ( (NULL != n) && (KSTAGE_NODE_CIRCLE == n->kind) && is_number(r) && (0.0f <= r) )
+    if ( (NULL != n) && (KSTAGE_NODE_CIRCLE == n->kind) && kstage_is_number(r) && (0.0f <= r) )
     {
         if ( n->r != r )
         {
@@ -842,7 +839,7 @@ uint8_t kstage_quarters(float deg)
 {
     uint8_t q = 0U;
 
-    if ( is_number(deg) )
+    if ( kstage_is_number(deg) )
     {
         float d = fmodf(deg, KSTAGE_WHOLE_DEG);
 
@@ -1026,7 +1023,9 @@ uint32_t kstage_hit(const kstage_t *s, float x, float y)
     /* A comparison with a NaN is false: such a point is off the stage. */
     if ( (NULL != s) && (0.0f <= x) && (x < (float)s->w) && (0.0f <= y) && (y < (float)s->h) )
     {
-        for ( uint32_t i = s->count; (KSTAGE_NODE_NONE == found) && (0U < i); i-- )
+        uint32_t i = s->count;
+
+        while ( (KSTAGE_NODE_NONE == found) && (0U < i) )
         {
             uint32_t const at = s->order[i - 1U];
             uint32_t const id = handle_of(s, at);
@@ -1038,6 +1037,7 @@ uint32_t kstage_hit(const kstage_t *s, float x, float y)
             {
                 found = id;
             }
+            i--;
         }
     }
     return found;

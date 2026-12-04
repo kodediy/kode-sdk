@@ -10,9 +10,13 @@
  * made within a layer.
  *
  * A node is named by a handle: its place plus the place's generation, so a
- * handle kept past its node's removal names nothing, even once the place is
- * taken again. Every call refuses such a handle. A freed place is taken again
- * only after every place freed before it, so reuse spreads over all of them.
+ * handle kept past its node's removal names nothing when the place is taken
+ * again, for 2^23 - 1 reuses of that place; at the 2^23rd the generation
+ * returns to its first value and the old handle names the new node. Every
+ * call refuses a handle that names nothing. A freed place is taken again only
+ * after every place freed before it, so reuse spreads over the free places:
+ * with 255 nodes held one place takes every reuse, which at 30 removals a
+ * second reaches 2^23 in about 78 hours.
  *
  * Positions and sizes are in stage pixels, as float. A node's position is
  * its top-left corner; a circle's is its centre and a line's its first end.

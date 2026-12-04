@@ -14,6 +14,8 @@
 #include <math.h>
 #include <stddef.h>
 
+#include "kstage_num.h"
+
 #define HALF      0.5f                    /**< Half a pixel: rounds to nearest, and a pixel's centre. */
 #define FX_SCALE  ((float)KSTAGE_FX_ONE)  /**< One pixel in 16.16, as a float factor. */
 #define FX_LIMIT  (2.0f * KSTAGE_DRAW_LIMIT) /**< The largest magnitude converted to 16.16: a side across the whole window. */
@@ -49,16 +51,6 @@ static int32_t fx(float v)
         out = (int32_t)floorf((v * FX_SCALE) + HALF);
     }
     return out;
-}
-
-/**
- * @brief Whether a float is a number that is not infinite.
- * @param v The value.
- * @return true for a finite value.
- */
-static bool is_finite_edge(float v)
-{
-    return 0 != isfinite(v);
 }
 
 /**
@@ -186,8 +178,8 @@ static void draw_rect(const kstage_px_dst_t *d, const kstage_node_t *n, const ks
     float const x1     = fminf(right, KSTAGE_DRAW_LIMIT);
     float const y1     = fminf(bottom, KSTAGE_DRAW_LIMIT);
 
-    if ( is_finite_edge(b->x) && is_finite_edge(b->y) && is_finite_edge(right) &&
-         is_finite_edge(bottom) &&
+    if ( kstage_is_number(b->x) && kstage_is_number(b->y) && kstage_is_number(right) &&
+         kstage_is_number(bottom) &&
          (0.0f < b->w) && (0.0f < b->h) && (x0 < x1) && (y0 < y1) )
     {
         kstage_px_box_t box;

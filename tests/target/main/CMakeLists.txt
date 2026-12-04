@@ -3,8 +3,8 @@
 # kode_sys.h reaches kaos and kqp through kode_sys's public requirements.
 # kscreen is compiled, not started: this project runs no Active Object of its
 # own, and the screen calls are linked, never made. kstage, the graphics
-# engine's stage, is named too until a component above it requires it: no
-# call reaches it here, but naming it compiles it for the chip.
+# engine's stage, is named because no other component requires it: naming it
+# here compiles it for the chip, though no call reaches it.
 #
 # The variants `minimal`, `minimal_noradio` and `minimal_ble`
 # (KODE_TARGET_VARIANT) build minimal.c instead: the LED and the buttons on an

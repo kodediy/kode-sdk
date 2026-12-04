@@ -513,32 +513,75 @@ TEST_CASE("the changed flag rises with what is drawn and nothing else", "[kstage
 
 TEST_CASE("a handle stays stale however often its place is used again", "[kstage_node]")
 {
-    /* Past the wrap of a 16-bit generation at one place. */
+    /* 255 places held: the one left free is taken by every add, far past the
+     * 65,536 uses a 16-bit generation would hold. */
     const uint32_t  churn = 70000U;
     kstage_t *const s     = stage_fresh();
-    const uint32_t  first = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
-    uint32_t        n     = first;
+
+    for ( uint32_t i = 0U; i < (KSTAGE_NODES_MAX - 1U); i++ )
+    {
+        (void)add(s, KSTAGE_NODE_GROUP, KSTAGE_NODE_NONE);
+    }
+    const uint32_t             first = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    const kstage_node_t *const place = kstage_node_get(s, first);
+    uint32_t                   n     = first;
 
     for ( uint32_t i = 0U; i < churn; i++ )
     {
         TEST_ASSERT_EQUAL(KODE_OK, kstage_node_remove(s, &s_tex, n));
         n = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+        TEST_ASSERT_TRUE(place == kstage_node_get(s, n));
         TEST_ASSERT_NULL(kstage_node_get(s, first));
     }
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_pos(s, first, 1.0f, 1.0f));
-    TEST_ASSERT_NOT_NULL(kstage_node_get(s, n));
+    kstage_delete(s, &s_tex);
+}
 
-    /* A place freed waits behind the others before it is taken again. */
+TEST_CASE("a freed place is taken again only after the places freed before it", "[kstage_node]")
+{
+    kstage_t *const            s     = stage_fresh();
     const uint32_t             a     = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
     const kstage_node_t *const place = kstage_node_get(s, a);
+
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_remove(s, &s_tex, a));
-    for ( uint32_t i = 0U; i < (KSTAGE_NODES_MAX - 2U); i++ )
+    for ( uint32_t i = 0U; i < (KSTAGE_NODES_MAX - 1U); i++ )
     {
         const uint32_t b = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
 
         TEST_ASSERT_TRUE(place != kstage_node_get(s, b));
     }
-    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODES_MAX - 1U, kstage_count(s));
+    TEST_ASSERT_TRUE(place == kstage_node_get(s, add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE)));
+    kstage_delete(s, &s_tex);
+}
+
+TEST_CASE("a place's generation runs to its last value and starts again at 0", "[kstage_node]")
+{
+    /* The last generation as kstage_node.c lays a handle out: 23 bits above
+     * the place's 9. A case cannot reuse one place 2^23 times in reasonable
+     * time, so it writes the place's generation in the stage's struct, the
+     * one write here that does not go through a call. */
+    const uint32_t  gen_top = UINT32_MAX >> 9U;
+    kstage_t *const s       = stage_fresh();
+    const uint32_t  first   = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    const size_t    at      = (size_t)(kstage_node_get(s, first) - &s->node[0]);
+
+    for ( uint32_t i = 0U; i < (KSTAGE_NODES_MAX - 1U); i++ )
+    {
+        (void)add(s, KSTAGE_NODE_GROUP, KSTAGE_NODE_NONE);
+    }
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_remove(s, &s_tex, first));
+    s->node[at].gen = gen_top;
+
+    const uint32_t top = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    TEST_ASSERT_EQUAL_UINT32(gen_top, kstage_node_get(s, top)->gen);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_remove(s, &s_tex, top));
+    TEST_ASSERT_EQUAL_UINT32(0U, s->node[at].gen);
+
+    /* Back at 0, the place answers to its first handle again: the limit of a
+     * stale handle, 2^23 reuses of one place. */
+    const uint32_t again = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    TEST_ASSERT_EQUAL_UINT32(first, again);
+    TEST_ASSERT_NULL(kstage_node_get(s, top));
     kstage_delete(s, &s_tex);
 }
 
