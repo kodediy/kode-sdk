@@ -676,7 +676,9 @@ uint32_t kode_look_percent(int32_t min, int32_t max, int32_t v)
     const int64_t along = (int64_t)v - (int64_t)min;
     const int64_t range = (int64_t)max - (int64_t)min;
 
-    return (uint32_t)((along * (int64_t)KODE_LOOK_PERCENT_FULL) / range);
+    const int64_t pct   = (along * (int64_t)KODE_LOOK_PERCENT_FULL) / range;
+
+    return (uint32_t)pct;
 }
 
 void kode_look_list(kode_look_mode_t mode, int32_t room, kode_look_list_t *out)

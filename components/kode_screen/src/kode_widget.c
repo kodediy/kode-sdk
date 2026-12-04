@@ -114,7 +114,7 @@ typedef struct {
 } send_t;
 
 /** @brief The kept screens by slot, each from khal_alloc_psram(); NULL for a free slot. Guarded by s_screen_lock. */
-static kept_t *s_kept[KODE_SCREENS_MAX];
+static kept_t *s_kept_screens[KODE_SCREENS_MAX];
 
 /** @brief The screen being built, KODE_SLOT_NONE for none; guarded by s_screen_lock. */
 static uint32_t s_built = KODE_SLOT_NONE;
@@ -143,7 +143,7 @@ static khal_mutex_t s_screen_lock;
 /**
  * @brief The connections' lock; made by the first call.
  *
- * Guards the kept screens' connections and values, the pointers of s_kept
+ * Guards the kept screens' connections and values, the pointers of s_kept_screens
  * and their generations, which are written under s_screen_lock as well. Held
  * for a read or a write and never across a request, so neither the listener
  * task that looks a connection up nor the Active Object that keeps a value a
@@ -164,13 +164,13 @@ static atomic_uint_least32_t s_wait_done[KODE_WAIT_SLOTS];
 static atomic_uint_least32_t s_wait_at[KODE_WAIT_SLOTS];
 
 /** @brief The app has waited for a frame: its property changes are noted in s_frame. Set under s_screen_lock. */
-static atomic_bool s_frames;
+static atomic_bool s_wait_frames;
 
 /** @brief The changes noted since the last hand-over, from khal_alloc_psram(); NULL for none. Guarded by s_screen_lock. */
 static kode_frame_t *s_frame;
 
 /** @brief The task whose wait returned last, khal_task_self(); NULL before the first. Guarded by s_screen_lock. */
-static void *s_waiter;
+static void *s_frame_waiter;
 
 /** @brief khal_time_ms() when the last wait returned; guarded by s_screen_lock. */
 static uint32_t s_waited_ms;
@@ -191,7 +191,7 @@ static bool s_frame_two;
  * @brief Make the lock, take the screen's memory and attach it: what the first call runs.
  * @return true when both are done; false with the task's error set.
  */
-static bool screen_start(void)
+static bool wait_screen_start(void)
 {
     bool ok = true;
 
@@ -260,7 +260,7 @@ static bool screen_enter(const char *name)
 
     if ( ok )
     {
-        ok = khal_once_try(&once, &screen_start);
+        ok = khal_once_try(&once, &wait_screen_start);
     }
     return ok;
 }
@@ -517,7 +517,7 @@ static bool frame_note(send_t *s, uint32_t gen)
  */
 static bool frame_holds(void)
 {
-    const bool     waiter = (khal_task_self() == s_waiter);
+    const bool     waiter = (khal_task_self() == s_frame_waiter);
     const uint32_t since  = khal_time_ms() - s_waited_ms;
 
     return waiter && (KODE_FRAME_HOLD_MS > since);
@@ -538,7 +538,7 @@ static bool change_send(send_t *s, uint32_t gen)
 {
     bool ok;
 
-    if ( atomic_load(&s_frames) )
+    if ( atomic_load(&s_wait_frames) )
     {
         ok = frame_note(s, gen);
         if ( ok && (NULL != s_frame) && !frame_holds() )
@@ -595,16 +595,16 @@ static uint32_t gen_next(void)
 /**
  * @brief Take a free slot and the memory of a screen kept in it; the caller holds s_screen_lock.
  * @param slot Out: the slot.
- * @return The screen's memory, not yet in s_kept; NULL with the error set.
+ * @return The screen's memory, not yet in s_kept_screens; NULL with the error set.
  */
-static kept_t *slot_take(uint32_t *slot)
+static kept_t *kept_slot_take(uint32_t *slot)
 {
     kept_t  *k    = NULL;
     uint32_t found = KODE_SLOT_NONE;
 
     for ( uint32_t i = 0U; (KODE_SCREENS_MAX > i) && (KODE_SLOT_NONE == found); i++ )
     {
-        if ( NULL == s_kept[i] )
+        if ( NULL == s_kept_screens[i] )
         {
             found = i;
         }
@@ -644,7 +644,7 @@ static kode_screen_t screen_keep(kept_t *k, uint32_t slot, uint32_t gen, const c
     khal_mutex_lock(s_conn_lock);
     k->gen       = gen;
     (void)memset(k->conn, 0, sizeof(k->conn));
-    s_kept[slot] = k;
+    s_kept_screens[slot] = k;
     khal_mutex_unlock(s_conn_lock);
     s_gen_last  = gen;
     s_built     = slot;
@@ -668,11 +668,11 @@ static bool screen_renew(const char *t)
 
     if ( fresh )
     {
-        k = slot_take(&slot);
+        k = kept_slot_take(&slot);
     }
     else
     {
-        k = s_kept[slot];
+        k = s_kept_screens[slot];
     }
 
     bool ok = (NULL != k);
@@ -724,7 +724,7 @@ kode_screen_t kode_screen_make(const char *title)
         uint32_t slot = KODE_SLOT_NONE;
 
         khal_mutex_lock(s_screen_lock);
-        kept_t *const k = slot_take(&slot);
+        kept_t *const k = kept_slot_take(&slot);
 
         if ( NULL != k )
         {
@@ -759,9 +759,9 @@ static kept_t *screen_named(kode_screen_t s, uint32_t *slot)
     kept_t  *k     = NULL;
 
     if ( kode_node_split(s, &n, &gen, &place) && (KODE_NODE_PLACE_ROOT == place)
-         && (KODE_SCREENS_MAX > n) && (NULL != s_kept[n]) && (gen == s_kept[n]->gen) )
+         && (KODE_SCREENS_MAX > n) && (NULL != s_kept_screens[n]) && (gen == s_kept_screens[n]->gen) )
     {
-        k     = s_kept[n];
+        k     = s_kept_screens[n];
         *slot = n;
     }
     else
@@ -844,7 +844,7 @@ bool kode_screen_remove(kode_screen_t s)
             if ( ok )
             {
                 khal_mutex_lock(s_conn_lock);
-                s_kept[slot] = NULL;
+                s_kept_screens[slot] = NULL;
                 khal_mutex_unlock(s_conn_lock);
                 khal_free(k);
                 if ( s_built == slot )
@@ -880,7 +880,7 @@ bool kode_built_slot(uint32_t *slot, uint32_t *gen)
     if ( ok )
     {
         *slot = s_built;
-        *gen  = s_kept[s_built]->gen;
+        *gen  = s_kept_screens[s_built]->gen;
     }
     return ok;
 }
@@ -897,7 +897,7 @@ static kept_t *screen_built(uint32_t *slot)
 
     if ( kode_built_slot(slot, &gen) )
     {
-        k = s_kept[*slot];
+        k = s_kept_screens[*slot];
     }
     return k;
 }
@@ -1129,10 +1129,17 @@ kode_widget_t kode_screen_add_switch(const char *label, bool on)
     }
     if ( ok )
     {
-        const int32_t value = (int32_t)on;
-        const send_t  add   = { KODE_SCREEN_OP_SWITCH, 0U, 0U, { value, 0, 0, 0 }, label, NULL, NULL, NULL, NULL };
+        int32_t value = 0;
 
-        widget = screen_widget_put((uint8_t)KIND_SWITCH, &add, value);
+        if ( on )
+        {
+            value = 1;
+        }
+        {
+            const send_t add = { KODE_SCREEN_OP_SWITCH, 0U, 0U, { value, 0, 0, 0 }, label, NULL, NULL, NULL, NULL };
+
+            widget = screen_widget_put((uint8_t)KIND_SWITCH, &add, value);
+        }
     }
     return widget;
 }
@@ -1488,8 +1495,9 @@ bool kode_screen_set_background(kode_color_t color)
         ok = (NULL != k);
         if ( ok )
         {
-            send_t s = { KODE_SCREEN_OP_BACKGROUND, slot, 0U,
-                         { (int32_t)k->gen, (int32_t)(color & KODE_TEXT_RGB_MASK), 0, 0 }, "", NULL, NULL, NULL, NULL };
+            const uint32_t rgb = color & KODE_TEXT_RGB_MASK;
+            send_t         s   = { KODE_SCREEN_OP_BACKGROUND, slot, 0U,
+                                   { (int32_t)k->gen, (int32_t)rgb, 0, 0 }, "", NULL, NULL, NULL, NULL };
 
             ok = screen_send(&s);
         }
@@ -1679,7 +1687,7 @@ static bool text_send(kode_canvas_t c, int32_t x, int32_t y, const char *text, k
     khal_mutex_lock(s_screen_lock);
     if ( named && (KODE_SCREENS_MAX > cslot) )
     {
-        k = s_kept[cslot];
+        k = s_kept_screens[cslot];
     }
     if ( named && ((NULL == k) || (cgen != k->gen)) )
     {
@@ -1799,7 +1807,7 @@ static float frame_dt(uint32_t at_us)
     {
         /* An older frame than the newest returned for: one refresh. */
     }
-    s_waiter    = khal_task_self();
+    s_frame_waiter    = khal_task_self();
     s_waited_ms = khal_time_ms();
     return (float)us / FRAME_US_PER_S;
 }
@@ -1823,7 +1831,7 @@ float kode_screen_wait_frame(void)
 
         khal_mutex_lock(s_screen_lock);
         /* From the first wait on, the app's property changes wait for a frame. */
-        atomic_store(&s_frames, true);
+        atomic_store(&s_wait_frames, true);
         ticket = (s_wait_ticket + 1U) & WAIT_TICKET_MASK;
         ok     = frame_hand((ticket << WAIT_SLOT_BITS) | slot);
         if ( ok )
@@ -1858,7 +1866,7 @@ void kode_widget_frame_forget(void)
     {
         khal_mutex_lock(s_screen_lock);
     }
-    atomic_store(&s_frames, false);
+    atomic_store(&s_wait_frames, false);
     if ( NULL != s_frame )
     {
         khal_free(s_frame);
@@ -1866,7 +1874,7 @@ void kode_widget_frame_forget(void)
     }
     s_frame_known = false;
     s_frame_two   = false;
-    s_waiter      = NULL;
+    s_frame_waiter      = NULL;
     if ( NULL != s_screen_lock )
     {
         khal_mutex_unlock(s_screen_lock);
@@ -1889,7 +1897,7 @@ static kept_t *widget_find(kode_widget_t p, uint32_t *slot, uint32_t *place)
 
     if ( kode_node_split(p, &n, &pgen, &at) && (KODE_SCREENS_MAX > n) )
     {
-        k = s_kept[n];
+        k = s_kept_screens[n];
     }
     if ( (NULL == k) || (pgen != k->gen) || (1U > at) || (at > k->count)
          || ((uint8_t)KIND_GONE == k->kind[at - 1U]) )
@@ -2131,8 +2139,9 @@ bool kode_widget_set_color(kode_widget_t p, kode_color_t color)
         }
         else
         {
-            send_t s = { KODE_SCREEN_OP_COLOR, slot, place - 1U,
-                         { (int32_t)(color & KODE_TEXT_RGB_MASK), 0, 0, 0 }, "", NULL, NULL, NULL, NULL };
+            const uint32_t rgb = color & KODE_TEXT_RGB_MASK;
+            send_t         s   = { KODE_SCREEN_OP_COLOR, slot, place - 1U,
+                                   { (int32_t)rgb, 0, 0, 0 }, "", NULL, NULL, NULL, NULL };
 
             ok = change_send(&s, k->gen);
         }
@@ -2208,7 +2217,7 @@ void kode_widget_value_changed(uint32_t slot, uint32_t gen, uint32_t place, int3
     if ( (NULL != s_conn_lock) && (KODE_SCREENS_MAX > slot) && (KODE_WIDGETS_MAX > place) )
     {
         khal_mutex_lock(s_conn_lock);
-        kept_t *const k = s_kept[slot];
+        kept_t *const k = s_kept_screens[slot];
 
         /* A finger on an older screen of the slot changes nothing kept now. */
         if ( (NULL != k) && (g == k->gen) )
@@ -2396,7 +2405,13 @@ bool kode_node_set_visible(kode_node_t n, bool visible)
 
     if ( ok )
     {
-        ok = kode_node_post(n, KODE_NODE_PROP_VISIBLE, (int32_t)visible, 0);
+        int32_t shown = 0;
+
+        if ( visible )
+        {
+            shown = 1;
+        }
+        ok = kode_node_post(n, KODE_NODE_PROP_VISIBLE, shown, 0);
     }
     return ok;
 }
@@ -2488,7 +2503,7 @@ static bool position_ok(float v)
  * @param v The width or the height.
  * @return true when it is; false with the error set.
  */
-static bool size_ok(float v)
+static bool extent_ok(float v)
 {
     const bool ok = (!isnan(v)) && (v >= KODE_NODE_SIZE_MIN) && (v <= (float)KODE_NODE_POSITION_MAX);
 
@@ -2512,7 +2527,7 @@ static bool values_ok(uint32_t prop, float a, float b)
 
     if ( KODE_NODE_PROP_SIZE == prop )
     {
-        ok = size_ok(a) && size_ok(b);
+        ok = extent_ok(a) && extent_ok(b);
     }
     else
     {
@@ -2833,7 +2848,7 @@ kode_listener_t kode_node_connection(uint32_t node, const char *name)
          && (KODE_SCREENS_MAX > slot) && (NODE_PLACES > place) )
     {
         khal_mutex_lock(s_conn_lock);
-        const kept_t *const k = s_kept[slot];
+        const kept_t *const k = s_kept_screens[slot];
 
         /* The screen the node was made on; a node removed has no connection left. */
         if ( (NULL != k) && (gen == k->gen) )

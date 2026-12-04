@@ -544,7 +544,7 @@ static void slider_cb(lv_event_t *e)
 {
     /* cppcheck-suppress misra-c2012-11.5 ; the user data is the press_t slider_create() passed */
     const press_t *const b     = (const press_t *)lv_event_get_user_data(e);
-    lv_obj_t *const      level = lv_event_get_target_obj(e);
+    const lv_obj_t *const level = lv_event_get_target_obj(e);
 
     /* A finger on a screen since replaced on the glass moves nothing. */
     if ( (NULL != s_glass) && (s_glass->shown == b->slot) && (NULL != s_glass->kept[b->slot]) )
@@ -569,7 +569,7 @@ static void slider_cb(lv_event_t *e)
  */
 static void list_paint(const screen_t *s, uint32_t i)
 {
-    lv_obj_t *const box = lv_obj_find_by_name(s->widget[i], "rows");
+    const lv_obj_t *const box = lv_obj_find_by_name(s->widget[i], "rows");
 
     if ( NULL != box )
     {
@@ -648,7 +648,7 @@ static void list_step_say(const screen_t *s, uint32_t i)
  */
 static void list_choose(screen_t *s, uint32_t i, int32_t row)
 {
-    lv_obj_t *const word = lv_obj_find_by_name(s->widget[i], "word");
+    const lv_obj_t *const word = lv_obj_find_by_name(s->widget[i], "word");
 
     s->value[i] = row;
     kode_widget_value_changed(s->slot, s->gen, i, row);
@@ -675,7 +675,7 @@ static void list_cb(lv_event_t *e)
 {
     /* cppcheck-suppress misra-c2012-11.5 ; the user data is the press_t list_create() passed */
     press_t *const    b      = (press_t *)lv_event_get_user_data(e);
-    lv_obj_t *const   target = lv_event_get_current_target_obj(e);
+    const lv_obj_t *const target = lv_event_get_current_target_obj(e);
     const lv_indev_t *indev  = lv_indev_active();
     lv_point_t        at     = { 0, 0 };
 
@@ -738,8 +738,8 @@ static void list_cb(lv_event_t *e)
  */
 static void list_say(screen_t *s, uint32_t i)
 {
-    lv_obj_t *const word = lv_obj_find_by_name(s->widget[i], "word");
-    lv_obj_t *const box  = lv_obj_find_by_name(s->widget[i], "rows");
+    const lv_obj_t *const word = lv_obj_find_by_name(s->widget[i], "word");
+    lv_obj_t *const       box  = lv_obj_find_by_name(s->widget[i], "rows");
 
     if ( NULL == s->rows[i] )
     {
@@ -3319,7 +3319,7 @@ static void frame_arm(glass_t *g)
  * @brief Answer every caller waiting for a frame with the time it is answered at.
  * @param g The glass.
  */
-static void frame_answer(glass_t *g)
+static void glass_frame_answer(glass_t *g)
 {
     const uint32_t at = (uint32_t)khal_time_us();
 
@@ -3422,7 +3422,7 @@ static void frame_fired(glass_t *g)
         g->frame_last  = g->frame_due;
         g->frame_once  = true;
         render_pass(g);
-        frame_answer(g);
+        glass_frame_answer(g);
     }
 }
 
