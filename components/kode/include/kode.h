@@ -3059,6 +3059,8 @@ bool kode_screen_edit(kode_screen_t s);
  *
  * The screen it replaces stays kept as it was left, its widgets and what they
  * say. A finger resting on a button of the screen left behind is no tap.
+ * Waits for a free slot and the screen's queue in turn, each up to
+ * KODE_SCREEN_BUSY_MS: at worst twice that.
  *
  * @param s A kept screen.
  * @return true when the screen is on its way; false with kode_error() saying
@@ -3083,7 +3085,7 @@ bool kode_screen_remove(kode_screen_t s);
  * @brief Wait for the next frame; the time since the frame before.
  *
  * Call it once in the app's loop. From the app's first call on, a widget's
- * property changes - its text, colour, visibility, layer, position and size -
+ * property changes - its text, value, colour, visibility, layer, position and size -
  * that the loop's task makes within KODE_FRAME_HOLD_MS of its last wait
  * wait for the frame: those made between two waits reach the glass
  * together, sent at the next wait, and a property changed twice keeps the
