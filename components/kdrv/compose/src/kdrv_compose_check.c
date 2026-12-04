@@ -86,6 +86,24 @@ static bool pic_writable(const kdrv_compose_pic_t *pic)
 }
 
 /**
+ * @brief Whether two pictures share a byte of their allocations.
+ * @param a A picture with pixels.
+ * @param b Another.
+ * @return true when their byte ranges meet.
+ */
+static bool pics_share(const kdrv_compose_pic_t *a, const kdrv_compose_pic_t *b)
+{
+    /* cppcheck-suppress misra-c2012-11.4 ; the addresses are compared, never used */
+    uint64_t const a0 = (uint64_t)(uintptr_t)a->px;
+    /* cppcheck-suppress misra-c2012-11.4 ; likewise */
+    uint64_t const b0 = (uint64_t)(uintptr_t)b->px;
+    uint64_t const a1 = a0 + (uint64_t)a->bytes;
+    uint64_t const b1 = b0 + (uint64_t)b->bytes;
+
+    return (a0 < b1) && (b0 < a1);
+}
+
+/**
  * @brief Whether a block of @p w by @p h at @p x, @p y lies inside @p pic.
  * @param pic The picture, readable.
  * @param x   First column.
@@ -203,7 +221,7 @@ static kdrv_compose_why_t read_why(const kdrv_compose_pic_t *dst, const kdrv_com
     {
         /* said */
     }
-    else if ( dst->px == src->px )
+    else if ( (dst->px == src->px) || pics_share(dst, src) )
     {
         why = KDRV_COMPOSE_WHY_SAME;
     }
@@ -223,21 +241,19 @@ static kdrv_compose_why_t read_why(const kdrv_compose_pic_t *dst, const kdrv_com
     return why;
 }
 
-kode_status_t kdrv_compose_pass_check(const kdrv_compose_pic_t *dst, const kdrv_compose_pass_t *pass,
-                                      const kdrv_compose_pic_t *glass, kdrv_compose_why_t *why)
+/**
+ * @brief Why a pass cannot write a picture known to be writable.
+ * @param dst   The picture it writes, writable.
+ * @param pass  The pass, of a kind there is.
+ * @param glass The frame on the glass, or NULL.
+ * @return KDRV_COMPOSE_WHY_NONE, or the first reason.
+ */
+static kdrv_compose_why_t pass_why(const kdrv_compose_pic_t *dst, const kdrv_compose_pass_t *pass,
+                                   const kdrv_compose_pic_t *glass)
 {
-    kdrv_compose_why_t w  = KDRV_COMPOSE_WHY_NONE;
-    kode_status_t      rc = KODE_DENIED;
+    kdrv_compose_why_t w = KDRV_COMPOSE_WHY_NONE;
 
-    if ( (NULL == pass) || (KDRV_COMPOSE_PASS_KINDS <= pass->kind) )
-    {
-        w = KDRV_COMPOSE_WHY_KIND;
-    }
-    else if ( !pic_writable(dst) )
-    {
-        w = KDRV_COMPOSE_WHY_DST;
-    }
-    else if ( !pass_turn_valid(pass) )
+    if ( !pass_turn_valid(pass) )
     {
         w = KDRV_COMPOSE_WHY_TURN;
     }
@@ -258,11 +274,23 @@ kode_status_t kdrv_compose_pass_check(const kdrv_compose_pic_t *dst, const kdrv_
     {
         w = KDRV_COMPOSE_WHY_CLIP;
     }
-    if ( KDRV_COMPOSE_WHY_NONE == w )
+    return w;
+}
+
+/**
+ * @brief The answer a reason makes.
+ * @param why The reason.
+ * @return KODE_OK for none, KODE_NO_RESOURCES for no frame on the glass, else KODE_DENIED.
+ */
+static kode_status_t rc_of(kdrv_compose_why_t why)
+{
+    kode_status_t rc = KODE_DENIED;
+
+    if ( KDRV_COMPOSE_WHY_NONE == why )
     {
         rc = KODE_OK;
     }
-    else if ( KDRV_COMPOSE_WHY_GLASS == w )
+    else if ( KDRV_COMPOSE_WHY_GLASS == why )
     {
         rc = KODE_NO_RESOURCES;
     }
@@ -270,11 +298,82 @@ kode_status_t kdrv_compose_pass_check(const kdrv_compose_pic_t *dst, const kdrv_
     {
         /* refused */
     }
+    return rc;
+}
+
+kode_status_t kdrv_compose_pass_check(const kdrv_compose_pic_t *dst, const kdrv_compose_pass_t *pass,
+                                      const kdrv_compose_pic_t *glass, kdrv_compose_why_t *why)
+{
+    kdrv_compose_why_t w = KDRV_COMPOSE_WHY_NONE;
+
+    if ( (NULL == pass) || (KDRV_COMPOSE_PASS_KINDS <= pass->kind) )
+    {
+        w = KDRV_COMPOSE_WHY_KIND;
+    }
+    else if ( !pic_writable(dst) )
+    {
+        w = KDRV_COMPOSE_WHY_DST;
+    }
+    else
+    {
+        w = pass_why(dst, pass, glass);
+    }
     if ( NULL != why )
     {
         *why = w;
     }
-    return rc;
+    return rc_of(w);
+}
+
+/**
+ * @brief Whether a frame's scratch pictures can be written, each apart from the rest.
+ * @param frame The frame, its count of scratch pictures within the limit.
+ * @param dst   Its destination, writable.
+ * @param glass The frame on the glass, or NULL.
+ * @return true when every one is writable and shares no byte with @p dst,
+ *         @p glass or another.
+ */
+static bool scratches_sound(const kdrv_compose_frame_t *frame, const kdrv_compose_pic_t *dst,
+                            const kdrv_compose_pic_t *glass)
+{
+    bool ok = true;
+
+    for ( uint32_t i = 0U; (i < (uint32_t)frame->scratches) && ok; i++ )
+    {
+        const kdrv_compose_pic_t *const one = &frame->scratch[i];
+
+        ok = pic_writable(one) && !pics_share(one, dst);
+        if ( ok && (NULL != glass) && (NULL != glass->px) )
+        {
+            ok = !pics_share(one, glass);
+        }
+        for ( uint32_t j = 0U; (j < i) && ok; j++ )
+        {
+            ok = !pics_share(one, &frame->scratch[j]);
+        }
+    }
+    return ok;
+}
+
+const kdrv_compose_pic_t *kdrv_compose_pass_into(const kdrv_compose_frame_t *frame,
+                                                 const kdrv_compose_pic_t *dst,
+                                                 const kdrv_compose_pass_t *pass)
+{
+    const kdrv_compose_pic_t *into = NULL;
+
+    if ( KDRV_COMPOSE_INTO_DST == pass->into )
+    {
+        into = dst;
+    }
+    else if ( pass->into <= frame->scratches )
+    {
+        into = &frame->scratch[pass->into - 1U];
+    }
+    else
+    {
+        /* names no picture */
+    }
+    return into;
 }
 
 kode_status_t kdrv_compose_frame_check(const kdrv_compose_frame_t *frame,
@@ -284,7 +383,6 @@ kode_status_t kdrv_compose_frame_check(const kdrv_compose_frame_t *frame,
 {
     kdrv_compose_why_t w  = KDRV_COMPOSE_WHY_NONE;
     uint16_t           at = (uint16_t)KDRV_COMPOSE_NO_PASS;
-    kode_status_t      rc = KODE_DENIED;
 
     if ( (NULL == frame) || (NULL == dst) || (KDRV_COMPOSE_TO_BACK < frame->to) )
     {
@@ -298,13 +396,35 @@ kode_status_t kdrv_compose_frame_check(const kdrv_compose_frame_t *frame,
     {
         w = KDRV_COMPOSE_WHY_FLIP;
     }
+    else if ( !pic_writable(dst) )
+    {
+        w = KDRV_COMPOSE_WHY_DST;
+    }
+    else if ( (KDRV_COMPOSE_SCRATCH_MAX < frame->scratches) || !scratches_sound(frame, dst, glass) )
+    {
+        w = KDRV_COMPOSE_WHY_SCRATCH;
+    }
     else
     {
-        rc = KODE_OK;
-        for ( uint16_t i = 0U; (i < frame->count) && (KODE_OK == rc); i++ )
+        /* Each picture is sound: each pass is judged against the one it writes. */
+        for ( uint16_t i = 0U; (i < frame->count) && (KDRV_COMPOSE_WHY_NONE == w); i++ )
         {
-            rc = kdrv_compose_pass_check(dst, &frame->pass[i], glass, &w);
-            if ( KODE_OK != rc )
+            const kdrv_compose_pass_t *const pass = &frame->pass[i];
+            const kdrv_compose_pic_t *const  into = kdrv_compose_pass_into(frame, dst, pass);
+
+            if ( KDRV_COMPOSE_PASS_KINDS <= pass->kind )
+            {
+                w = KDRV_COMPOSE_WHY_KIND;
+            }
+            else if ( NULL == into )
+            {
+                w = KDRV_COMPOSE_WHY_DST;
+            }
+            else
+            {
+                w = pass_why(into, pass, glass);
+            }
+            if ( KDRV_COMPOSE_WHY_NONE != w )
             {
                 at = i;
             }
@@ -318,7 +438,7 @@ kode_status_t kdrv_compose_frame_check(const kdrv_compose_frame_t *frame,
     {
         *why = w;
     }
-    return rc;
+    return rc_of(w);
 }
 
 bool kdrv_compose_pass_whole(kdrv_compose_pass_t *pass)
@@ -523,82 +643,3 @@ bool kdrv_compose_cut(const kdrv_compose_pass_t *pass, kdrv_compose_cut_t *out)
     }
     return ok;
 }
-
-/**
- * @brief Whether a single-pass call's pass may run: whole, inside the destination.
- * @param dst  The picture written.
- * @param pass The pass, made by kdrv_compose_pass_make().
- * @param made What kdrv_compose_pass_make() answered.
- * @return KODE_OK, or KODE_DENIED.
- */
-static kode_status_t single_check(const kdrv_compose_pic_t *dst, kdrv_compose_pass_t *pass, bool made)
-{
-    kode_status_t rc = KODE_DENIED;
-
-    if ( made && kdrv_compose_pass_whole(pass)
-        && (KODE_OK == kdrv_compose_pass_check(dst, pass, NULL, NULL)) )
-    {
-        rc = KODE_OK;
-    }
-    return rc;
-}
-
-#if defined(CONFIG_KODE_COMPOSE)
-kode_status_t kdrv_compose_check_fill(const kdrv_compose_pic_t *dst, const kdrv_compose_rect_t *at)
-{
-    kdrv_compose_pass_t pass;
-    bool                made = false;
-
-    if ( NULL != at )
-    {
-        made = kdrv_compose_pass_make(&pass, KDRV_COMPOSE_PASS_FILL, at->x, at->y, NULL, at);
-    }
-    else
-    {
-        (void)memset(&pass, 0, sizeof(pass));
-    }
-    return single_check(dst, &pass, made);
-}
-#endif
-
-kode_status_t kdrv_compose_check_scale(const kdrv_compose_pic_t *dst, uint16_t x, uint16_t y,
-                                       const kdrv_compose_pic_t *src,
-                                       const kdrv_compose_rect_t *from, uint16_t sx, uint16_t sy,
-                                       uint8_t turns)
-{
-    kdrv_compose_pass_t pass;
-    bool                made = false;
-
-    if ( NULL != src )
-    {
-        made = kdrv_compose_pass_make(&pass, KDRV_COMPOSE_PASS_COPY, x, y, src, from);
-    }
-    else
-    {
-        (void)memset(&pass, 0, sizeof(pass));
-    }
-    pass.sx    = sx;
-    pass.sy    = sy;
-    pass.turns = turns;
-    return single_check(dst, &pass, made);
-}
-
-#if defined(CONFIG_KODE_COMPOSE)
-kode_status_t kdrv_compose_check_blend(const kdrv_compose_pic_t *dst, uint16_t x, uint16_t y,
-                                       const kdrv_compose_pic_t *fg,
-                                       const kdrv_compose_rect_t *from)
-{
-    kdrv_compose_pass_t pass;
-    bool                made = false;
-
-    if ( NULL != fg )
-    {
-        made = kdrv_compose_pass_make(&pass, KDRV_COMPOSE_PASS_BLEND, x, y, fg, from);
-    }
-    else
-    {
-        (void)memset(&pass, 0, sizeof(pass));
-    }
-    return single_check(dst, &pass, made);
-}
-#endif

@@ -411,23 +411,6 @@ kode_status_t kdrv_compose_pass_run(const kdrv_compose_pic_t *dst, const kdrv_co
     return rc;
 }
 
-#if defined(CONFIG_KODE_COMPOSE)
-kode_status_t kdrv_compose_fill(const kdrv_compose_pic_t *dst, const kdrv_compose_rect_t *at,
-                                uint32_t argb8888)
-{
-    kdrv_compose_pass_t pass;
-    kode_status_t       rc = KODE_DENIED;
-
-    if ( (NULL != at) && kdrv_compose_pass_make(&pass, KDRV_COMPOSE_PASS_FILL, at->x, at->y, NULL, at)
-        && kdrv_compose_pass_whole(&pass) )
-    {
-        pass.colour = argb8888;
-        rc = kdrv_compose_pass_run(dst, &pass, NULL);
-    }
-    return rc;
-}
-#endif /* CONFIG_KODE_COMPOSE */
-
 kode_status_t kdrv_compose_scale(const kdrv_compose_pic_t *dst, uint16_t x, uint16_t y,
                                  const kdrv_compose_pic_t *src, const kdrv_compose_rect_t *from,
                                  uint16_t sx, uint16_t sy, uint8_t turns)
@@ -447,21 +430,3 @@ kode_status_t kdrv_compose_scale(const kdrv_compose_pic_t *dst, uint16_t x, uint
     }
     return rc;
 }
-
-#if defined(CONFIG_KODE_COMPOSE)
-kode_status_t kdrv_compose_blend(const kdrv_compose_pic_t *dst, uint16_t x, uint16_t y,
-                                 const kdrv_compose_pic_t *fg, const kdrv_compose_rect_t *from,
-                                 uint8_t opa)
-{
-    kdrv_compose_pass_t pass;
-    kode_status_t       rc = KODE_DENIED;
-
-    if ( (NULL != fg) && kdrv_compose_pass_make(&pass, KDRV_COMPOSE_PASS_BLEND, x, y, fg, from)
-        && kdrv_compose_pass_whole(&pass) )
-    {
-        pass.opa = opa;
-        rc = kdrv_compose_pass_run(dst, &pass, NULL);
-    }
-    return rc;
-}
-#endif /* CONFIG_KODE_COMPOSE */

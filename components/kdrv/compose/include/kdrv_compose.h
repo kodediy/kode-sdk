@@ -46,6 +46,8 @@ extern "C" {
 #define KDRV_COMPOSE_GLASS        0x04U  /**< A copy reads the frame on the glass, not @c src. */
 #define KDRV_COMPOSE_FLAGS        0x07U  /**< Every flag a pass may carry. */
 
+#define KDRV_COMPOSE_INTO_DST     0U     /**< A pass writes its frame's own destination. */
+
 /**
  * The longest a picture's side may be, in pixels: the glass's longer side.
  * A picture is then at most 1.23 times the glass, so the largest pass - one
@@ -73,20 +75,23 @@ typedef struct {
 /**
  * @brief One pass of a frame: what it reads, where it lands, and what may be written.
  *
- * The destination is the frame's. A pass lands its block with its top left
- * at @c x, @c y of the destination, which may lie off it; only what lands
- * inside @c clip is written, the block cut in whole source pixels: exact at
- * the same size, and a scaled edge cut by the clip may stop short of it by
- * less than one scaled source pixel.
+ * The destination is the picture @c into names: the frame's own, or one of
+ * its scratch pictures, so a pass can scale or turn a block into a scratch
+ * picture and a later pass blend that picture by its alpha. A pass lands its
+ * block with its top left at @c x, @c y of the destination, which may lie off
+ * it; only what lands inside @c clip is written, the block cut in whole
+ * source pixels: exact at the same size, and a scaled edge cut by the clip
+ * may stop short of it by less than one scaled source pixel.
  *
  * A fill paints a block @c from.w by @c from.h. A copy writes a block of
  * @c src scaled by @c sx and @c sy along the block's own width and height,
  * then turned @c turns quarter turns counter-clockwise, then mirrored as
  * @c flags say; from RGB565, RGBA8888 or ARGB8888 into RGB565 or ARGB8888,
- * the alpha kept into ARGB8888. A blend lays a block of @c src over the
- * destination, unscaled: RGB565 at @c opa; RGBA8888 or ARGB8888 by each
- * pixel's alpha scaled by @c opa; A8 as coverage of @c colour scaled by
- * @c opa. A blend at @c opa 0 writes nothing.
+ * the alpha kept into ARGB8888 and dropped into RGB565: a copy writes its
+ * pixels, it never lays them over what was there. A blend lays a block of
+ * @c src over the destination, unscaled: RGB565 at @c opa; RGBA8888 or
+ * ARGB8888 by each pixel's alpha scaled by @c opa; A8 as coverage of
+ * @c colour scaled by @c opa. A blend at @c opa 0 writes nothing.
  */
 typedef struct {
     kdrv_compose_pic_t  src;     /**< The picture read; unused by a fill and by a copy of the glass. */
@@ -102,6 +107,8 @@ typedef struct {
     uint8_t             opa;     /**< A blend's opacity, 0 to KDRV_COMPOSE_OPA_MAX. */
     uint8_t             turns;   /**< A copy's quarter turns counter-clockwise, 0 to 3. */
     uint8_t             flags;   /**< KDRV_COMPOSE_MIRROR_X, _MIRROR_Y and _GLASS; a copy's only. */
+    uint8_t             into;    /**< The picture written: KDRV_COMPOSE_INTO_DST, or n for the
+                                      frame's scratch picture n - 1. */
 } kdrv_compose_pass_t;
 
 /**
@@ -131,24 +138,11 @@ static inline uint32_t kdrv_compose_scaled(uint32_t pixels, uint16_t sixteenths)
 kode_status_t kdrv_compose_init(void);
 
 /**
- * @brief Paint a block of @p dst one colour.
+ * @brief Copy a block of @p src into @p dst, scaled and turned: one copy pass, landed whole.
  *
  * The PPA's owner's thread only, as every pass here. An output picture's
  * address and @c bytes are multiples of KDRV_COMPOSE_ALIGN, and no picture
  * has a side longer than KDRV_COMPOSE_SIDE_MAX.
- *
- * @param dst      The picture written.
- * @param at       The block.
- * @param argb8888 The colour, 0xAARRGGBB; the alpha is not used.
- * @return KODE_OK; KODE_DENIED for a NULL, malformed or oversized picture or
- *         a block that does not fit; KODE_NO_RESOURCES with no accelerator;
- *         KODE_ERROR when the accelerator refused the pass.
- */
-kode_status_t kdrv_compose_fill(const kdrv_compose_pic_t *dst, const kdrv_compose_rect_t *at,
-                                uint32_t argb8888);
-
-/**
- * @brief Copy a block of @p src into @p dst, scaled and turned.
  *
  * @param dst  The picture written; never @p src.
  * @param x    Column of @p dst the block's left edge lands on.
@@ -160,27 +154,14 @@ kode_status_t kdrv_compose_fill(const kdrv_compose_pic_t *dst, const kdrv_compos
  * @param sy    Scale along its height, likewise.
  * @param turns Quarter turns counter-clockwise the block is turned on its
  *              way, 0 to 3; an odd one lands it as tall as it was wide.
- * @return As kdrv_compose_fill(); KODE_DENIED also for a scale or a turn out
- *         of range, or a result that is empty or does not fit @p dst.
+ * @return KODE_OK; KODE_DENIED for a NULL, malformed or oversized picture, a
+ *         scale or a turn out of range, or a result that is empty or does
+ *         not fit @p dst; KODE_NO_RESOURCES with no accelerator; KODE_ERROR
+ *         when the accelerator refused the pass.
  */
 kode_status_t kdrv_compose_scale(const kdrv_compose_pic_t *dst, uint16_t x, uint16_t y,
                                  const kdrv_compose_pic_t *src, const kdrv_compose_rect_t *from,
                                  uint16_t sx, uint16_t sy, uint8_t turns);
-
-/**
- * @brief Lay a block of @p fg over @p dst: each pixel is @p fg at @p opa over what @p dst held.
- *
- * @param dst  The picture under it, written in place; never @p fg.
- * @param x    Column of @p dst the block's left edge lands on.
- * @param y    Row of @p dst the block's top edge lands on.
- * @param fg   The picture laid over.
- * @param from The block of @p fg.
- * @param opa  0 leaves @p dst as it is, KDRV_COMPOSE_OPA_MAX replaces it.
- * @return As kdrv_compose_fill().
- */
-kode_status_t kdrv_compose_blend(const kdrv_compose_pic_t *dst, uint16_t x, uint16_t y,
-                                 const kdrv_compose_pic_t *fg, const kdrv_compose_rect_t *from,
-                                 uint8_t opa);
 
 /**
  * @brief Run one pass of a frame on the accelerator, into @p dst.
@@ -189,7 +170,8 @@ kode_status_t kdrv_compose_blend(const kdrv_compose_pic_t *dst, uint16_t x, uint
  * its clip; a pass with nothing left inside its clip, and a blend at opacity
  * 0, write nothing and answer KODE_OK. Built with CONFIG_KODE_COMPOSE.
  *
- * @param dst   The frame's destination, RGB565 or ARGB8888, written.
+ * @param dst   The picture the pass writes, as its @c into names it: the
+ *              frame's destination or a scratch picture, RGB565 or ARGB8888.
  * @param pass  The pass.
  * @param glass The frame on the glass, for a pass that reads it; NULL when
  *              there is none.

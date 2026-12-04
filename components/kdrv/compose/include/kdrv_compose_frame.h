@@ -16,12 +16,18 @@
 extern "C" {
 #endif
 
+/** Passes a frame gives each of a stage's nodes: a copy into a scratch picture, then a blend of it. */
+#define KDRV_COMPOSE_NODE_PASSES   2U
+/** The nodes of a stage a frame draws, kstage's most. */
+#define KDRV_COMPOSE_NODES         256U
 /**
- * The most passes a frame holds: a background, a pass for each of a stage's
- * 256 nodes and a widget layer, with room for the four strips and the scale
- * of a present.
+ * The most passes a frame holds: a background, two passes for each of a
+ * stage's 256 nodes and a widget layer, 1 + 512 + 1. A present's strips and
+ * scale are far fewer.
  */
-#define KDRV_COMPOSE_FRAME_MAX     264U
+#define KDRV_COMPOSE_FRAME_MAX     (1U + (KDRV_COMPOSE_NODE_PASSES * KDRV_COMPOSE_NODES) + 1U)
+/** The most scratch pictures a frame names. */
+#define KDRV_COMPOSE_SCRATCH_MAX   8U
 
 #define KDRV_COMPOSE_TO_PIC        0U       /**< A frame writes the picture @c dst. */
 #define KDRV_COMPOSE_TO_BACK       1U       /**< A frame writes the panel's back framebuffer. */
@@ -38,7 +44,7 @@ typedef enum {
     KDRV_COMPOSE_WHY_KIND,      /**< A pass of no kind there is. */
     KDRV_COMPOSE_WHY_SRC,       /**< The source is no picture that can be read. */
     KDRV_COMPOSE_WHY_FORMAT,    /**< A source format the kind of pass does not take. */
-    KDRV_COMPOSE_WHY_SAME,      /**< The source is the destination. */
+    KDRV_COMPOSE_WHY_SAME,      /**< The source shares bytes with the picture the pass writes. */
     KDRV_COMPOSE_WHY_BOX,       /**< The source block is empty or outside its picture. */
     KDRV_COMPOSE_WHY_CLIP,      /**< The clip is empty or outside the destination. */
     KDRV_COMPOSE_WHY_SCALE,     /**< A scale outside KDRV_COMPOSE_SCALE_MIN..._MAX. */
@@ -46,29 +52,41 @@ typedef enum {
     KDRV_COMPOSE_WHY_GLASS,     /**< The glass is read and there is no frame on it. */
     KDRV_COMPOSE_WHY_REFUSED,   /**< The accelerator refused the pass, or gave no client. */
     KDRV_COMPOSE_WHY_ASLEEP,    /**< The glass is asleep: nothing more runs. */
-    KDRV_COMPOSE_WHY_BUSY       /**< Frames waited already as many as can wait. */
+    KDRV_COMPOSE_WHY_BUSY,      /**< Frames waited already as many as can wait. */
+    KDRV_COMPOSE_WHY_SCRATCH,   /**< More scratch pictures than KDRV_COMPOSE_SCRATCH_MAX, one a
+                                     pass cannot write, or one sharing bytes with the
+                                     destination, the glass or another scratch picture. */
+    KDRV_COMPOSE_WHY_ABANDONED  /**< Its asker gave up waiting: nothing more runs, no flip. */
 } kdrv_compose_why_t;
 
 /**
- * @brief A frame: passes run in order into one destination, then perhaps a flip.
+ * @brief A frame: passes run in order into its destination and its scratch pictures, then perhaps a flip.
  *
  * A PSRAM block of its asker's. It goes to the accelerator's owner with the
  * request and comes back with the answer, which the owner writes into
- * @c done, @c failed, @c why and @c owed.
+ * @c done, @c failed, @c why and @c owed. Its scratch pictures are the
+ * asker's too, lent with the frame as its sources are: the owner writes them
+ * and never frees them, and they hold whatever the last pass left.
  */
 typedef struct kdrv_compose_frame {
-    kdrv_compose_pic_t  dst;     /**< The picture written, with KDRV_COMPOSE_TO_PIC. */
-    uint16_t            count;   /**< Passes in @c pass. */
-    uint8_t             to;      /**< KDRV_COMPOSE_TO_PIC or KDRV_COMPOSE_TO_BACK. */
-    bool                flip;    /**< With KDRV_COMPOSE_TO_BACK: once every pass ran, the
-                                      panel shows the back framebuffer at its next refresh. */
-    uint16_t            done;    /**< Answer: passes run. */
-    uint16_t            failed;  /**< Answer: the pass refused or stopped, or KDRV_COMPOSE_NO_PASS. */
-    uint8_t             why;     /**< Answer: a kdrv_compose_why_t. */
-    bool                owed;    /**< Answer: a flip was handed to the panel, and its completion
-                                      is to be waited for before the back framebuffer is drawn
-                                      again. */
-    uint32_t            us;      /**< Answer: microseconds inside the accelerator's passes. */
+    kdrv_compose_pic_t  dst;        /**< The picture written, with KDRV_COMPOSE_TO_PIC. */
+    kdrv_compose_pic_t  scratch[KDRV_COMPOSE_SCRATCH_MAX];  /**< Pictures a pass may write, by
+                                                                 its @c into; RGB565 or ARGB8888. */
+    uint8_t             scratches;  /**< Scratch pictures in @c scratch. */
+    uint8_t             to;         /**< KDRV_COMPOSE_TO_PIC or KDRV_COMPOSE_TO_BACK. */
+    bool                flip;       /**< With KDRV_COMPOSE_TO_BACK: once every pass ran, the
+                                         panel shows the back framebuffer at its next refresh.
+                                         Asked by the renderer alone: the flip is a renderer's
+                                         flush, and its owner counts it as one. */
+    bool                owed;       /**< Answer: a flip was handed to the panel, and its
+                                         completion is to be waited for before the back
+                                         framebuffer is drawn again. */
+    uint16_t            count;      /**< Passes in @c pass. */
+    uint16_t            done;       /**< Answer: passes run. */
+    uint16_t            failed;     /**< Answer: the pass refused or stopped, or
+                                         KDRV_COMPOSE_NO_PASS. */
+    uint8_t             why;        /**< Answer: a kdrv_compose_why_t. */
+    uint32_t            us;         /**< Answer: microseconds inside the accelerator's passes. */
     kdrv_compose_pass_t pass[KDRV_COMPOSE_FRAME_MAX];  /**< The passes. */
 } kdrv_compose_frame_t;
 
@@ -85,7 +103,12 @@ kode_status_t kdrv_compose_pass_check(const kdrv_compose_pic_t *dst, const kdrv_
                                       const kdrv_compose_pic_t *glass, kdrv_compose_why_t *why);
 
 /**
- * @brief Whether a whole frame may run: every pass checked before any runs.
+ * @brief Whether a whole frame may run: its pictures and every pass checked before any runs.
+ *
+ * The destination and each scratch picture are checked once; then each pass
+ * against the picture its @c into names, its source never sharing a byte
+ * with that picture.
+ *
  * @param frame The frame.
  * @param dst   Its destination as it will be written: @c frame->dst, or the
  *              panel's back framebuffer as a picture.
@@ -93,13 +116,27 @@ kode_status_t kdrv_compose_pass_check(const kdrv_compose_pic_t *dst, const kdrv_
  * @param bad   Receives the first pass refused, or KDRV_COMPOSE_NO_PASS.
  * @param why   Receives the reason.
  * @return As kdrv_compose_pass_check(); KODE_DENIED also for a NULL frame, too
- *         many passes, a destination no pass writes, and a flip of a frame that
- *         does not write the back framebuffer.
+ *         many passes, a destination no pass writes, a flip of a frame that
+ *         does not write the back framebuffer, a scratch picture that
+ *         KDRV_COMPOSE_WHY_SCRATCH names, and a pass whose @c into names no
+ *         picture of the frame (KDRV_COMPOSE_WHY_DST).
  */
 kode_status_t kdrv_compose_frame_check(const kdrv_compose_frame_t *frame,
                                        const kdrv_compose_pic_t *dst,
                                        const kdrv_compose_pic_t *glass, uint16_t *bad,
                                        kdrv_compose_why_t *why);
+
+/**
+ * @brief The picture a pass of a frame writes.
+ * @param frame The frame, checked.
+ * @param dst   Its destination as it is written.
+ * @param pass  The pass.
+ * @return @p dst, or the scratch picture the pass's @c into names; NULL when
+ *         it names none.
+ */
+const kdrv_compose_pic_t *kdrv_compose_pass_into(const kdrv_compose_frame_t *frame,
+                                                 const kdrv_compose_pic_t *dst,
+                                                 const kdrv_compose_pass_t *pass);
 
 /**
  * @brief Set a pass's clip to the whole block it lands as, for a pass that lands whole or not at all.

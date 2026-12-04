@@ -448,3 +448,146 @@ TEST_CASE("a pass that lands whole or not at all is clipped to exactly its block
     TEST_ASSERT_FALSE_MESSAGE(kdrv_compose_pass_whole(&p), "four rows at a sixteenth are none");
     TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_CLIP, fr_why(&p));
 }
+
+/* A sprite scaled and with an alpha of its own is two passes of one frame:
+ * the copy scales it into a scratch picture, the blend lays that picture by
+ * its alpha. Each pass is judged against the picture its into names. */
+TEST_CASE("a pass writes the picture its into names: the destination or a scratch one", "[kdrv_compose]")
+{
+    static uint8_t           work[FR_32] __attribute__((aligned(KDRV_COMPOSE_ALIGN)));
+    kdrv_compose_pic_t const dst = fr_dst();
+    kdrv_compose_pic_t const tmp = { work, FR_32, (uint16_t)SP_W, (uint16_t)SP_H,
+                                     KDRV_COMPOSE_FMT_ARGB8888 };
+    kdrv_compose_why_t       why = KDRV_COMPOSE_WHY_NONE;
+    uint16_t                 bad = 0U;
+
+    (void)memset(&s_frame, 0, sizeof(s_frame));
+    s_frame.dst        = dst;
+    s_frame.scratches  = 1U;
+    s_frame.scratch[0] = tmp;
+    s_frame.count      = 2U;
+    s_frame.pass[0]    = fr_pass(KDRV_COMPOSE_PASS_COPY, 0, 0);
+    s_frame.pass[0].src  = fr_sprite(KDRV_COMPOSE_FMT_RGBA8888);
+    s_frame.pass[0].src.w = (uint16_t)(2U * SP_W);
+    s_frame.pass[0].sx   = (uint16_t)(KDRV_COMPOSE_SCALE_ONE / 2U);
+    s_frame.pass[0].from = (kdrv_compose_rect_t){ 0U, 0U, (uint16_t)(2U * SP_W), (uint16_t)SP_H };
+    s_frame.pass[0].clip = (kdrv_compose_rect_t){ 0U, 0U, (uint16_t)SP_W, (uint16_t)SP_H };
+    s_frame.pass[0].into = 1U;
+    s_frame.pass[1]      = fr_pass(KDRV_COMPOSE_PASS_BLEND, 20, 2);
+    s_frame.pass[1].src  = tmp;
+    TEST_ASSERT_EQUAL(KODE_OK, kdrv_compose_frame_check(&s_frame, &dst, NULL, &bad, &why));
+    TEST_ASSERT_EQUAL_PTR(&s_frame.scratch[0], kdrv_compose_pass_into(&s_frame, &dst, &s_frame.pass[0]));
+    TEST_ASSERT_EQUAL_PTR(&dst, kdrv_compose_pass_into(&s_frame, &dst, &s_frame.pass[1]));
+
+    /* The copy's clip is the scratch picture's, not the destination's. */
+    s_frame.pass[0].clip.w = (uint16_t)(SP_W + 1U);
+    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_compose_frame_check(&s_frame, &dst, NULL, &bad, &why));
+    TEST_ASSERT_EQUAL_UINT16(0U, bad);
+    TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_CLIP, why);
+    s_frame.pass[0].clip.w = (uint16_t)SP_W;
+
+    /* An into past the table names no picture. */
+    s_frame.pass[1].into = 2U;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_compose_frame_check(&s_frame, &dst, NULL, &bad, &why));
+    TEST_ASSERT_EQUAL_UINT16(1U, bad);
+    TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_DST, why);
+    TEST_ASSERT_NULL(kdrv_compose_pass_into(&s_frame, &dst, &s_frame.pass[1]));
+
+    /* A pass never reads the picture it writes. */
+    s_frame.pass[1].into = 1U;
+    s_frame.pass[1].x    = 0;
+    s_frame.pass[1].y    = 0;
+    s_frame.pass[1].clip = (kdrv_compose_rect_t){ 0U, 0U, (uint16_t)SP_W, (uint16_t)SP_H };
+    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_compose_frame_check(&s_frame, &dst, NULL, &bad, &why));
+    TEST_ASSERT_EQUAL_UINT16(1U, bad);
+    TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_SAME, why);
+}
+
+TEST_CASE("each scratch picture is checked once, and none shares a byte with another picture",
+          "[kdrv_compose]")
+{
+    static uint8_t           work[2U * FR_32] __attribute__((aligned(KDRV_COMPOSE_ALIGN)));
+    static uint8_t           front[FR_BYTES] __attribute__((aligned(KDRV_COMPOSE_ALIGN)));
+    kdrv_compose_pic_t const dst   = fr_dst();
+    kdrv_compose_pic_t const glass = { front, FR_BYTES, (uint16_t)FR_W, (uint16_t)FR_H,
+                                       KDRV_COMPOSE_FMT_RGB565 };
+    kdrv_compose_pic_t const one   = { work, FR_BYTES, (uint16_t)FR_W, (uint16_t)FR_H,
+                                       KDRV_COMPOSE_FMT_RGB565 };
+    kdrv_compose_pic_t const two   = { &work[FR_32], FR_BYTES, (uint16_t)FR_W, (uint16_t)FR_H,
+                                       KDRV_COMPOSE_FMT_RGB565 };
+    kdrv_compose_why_t       why   = KDRV_COMPOSE_WHY_NONE;
+    uint16_t                 bad   = 0U;
+
+    (void)memset(&s_frame, 0, sizeof(s_frame));
+    s_frame.dst        = dst;
+    s_frame.scratches  = 2U;
+    s_frame.scratch[0] = one;
+    s_frame.scratch[1] = two;
+    TEST_ASSERT_EQUAL(KODE_OK, kdrv_compose_frame_check(&s_frame, &dst, &glass, &bad, &why));
+
+    /* Two that overlap by a cache line. */
+    s_frame.scratch[1].px = &work[FR_BYTES - KDRV_COMPOSE_ALIGN];
+    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_compose_frame_check(&s_frame, &dst, &glass, &bad, &why));
+    TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_SCRATCH, why);
+    TEST_ASSERT_EQUAL_UINT16_MESSAGE(KDRV_COMPOSE_NO_PASS, bad, "the frame's own fault, no pass's");
+    s_frame.scratch[1] = two;
+
+    /* One inside the destination, one on the glass. */
+    s_frame.scratch[1].px = &s_dst[KDRV_COMPOSE_ALIGN];
+    s_frame.scratch[1].bytes = KDRV_COMPOSE_ALIGN;
+    s_frame.scratch[1].w = 1U;
+    s_frame.scratch[1].h = 1U;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_compose_frame_check(&s_frame, &dst, &glass, &bad, &why));
+    TEST_ASSERT_EQUAL_MESSAGE(KDRV_COMPOSE_WHY_SCRATCH, why, "inside the destination");
+    s_frame.scratch[1].px = front;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_compose_frame_check(&s_frame, &dst, &glass, &bad, &why));
+    TEST_ASSERT_EQUAL_MESSAGE(KDRV_COMPOSE_WHY_SCRATCH, why, "on the glass");
+    s_frame.scratch[1] = two;
+
+    /* One a pass cannot write, and more than the table holds. */
+    s_frame.scratch[1].fmt = KDRV_COMPOSE_FMT_A8;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_compose_frame_check(&s_frame, &dst, &glass, &bad, &why));
+    TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_SCRATCH, why);
+    s_frame.scratch[1] = two;
+    s_frame.scratches  = (uint8_t)(KDRV_COMPOSE_SCRATCH_MAX + 1U);
+    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_compose_frame_check(&s_frame, &dst, &glass, &bad, &why));
+    TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_SCRATCH, why);
+
+    /* The destination is checked before any of them. */
+    s_frame.scratches = 2U;
+    s_frame.dst.px    = &s_dst[2];
+    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_compose_frame_check(&s_frame, &s_frame.dst, &glass, &bad,
+                                                            &why));
+    TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_DST, why);
+}
+
+/* Not the same base address is not enough: a source that starts inside the
+ * picture written, or a picture that starts inside the source, shares bytes. */
+TEST_CASE("a source that overlaps the picture written is the same picture", "[kdrv_compose]")
+{
+    kdrv_compose_pass_t p = fr_pass(KDRV_COMPOSE_PASS_BLEND, 0, 0);
+
+    p.src.px    = &s_dst[KDRV_COMPOSE_ALIGN];
+    p.src.bytes = (uint32_t)(SP_W * SP_H * KDRV_COMPOSE_PX_BYTES);
+    TEST_ASSERT_EQUAL_MESSAGE(KDRV_COMPOSE_WHY_SAME, fr_why(&p), "starts inside it");
+    p.src.px = &s_dst[FR_BYTES];
+    TEST_ASSERT_EQUAL_MESSAGE(KDRV_COMPOSE_WHY_NONE, fr_why(&p), "starts where it ends");
+}
+
+TEST_CASE("a frame holds a background, two passes for each of 256 nodes and a widget layer",
+          "[kdrv_compose]")
+{
+    kdrv_compose_pic_t const dst = fr_dst();
+    kdrv_compose_why_t       why = KDRV_COMPOSE_WHY_NONE;
+    uint16_t                 bad = 0U;
+
+    TEST_ASSERT_EQUAL_UINT32(1U + (2U * 256U) + 1U, KDRV_COMPOSE_FRAME_MAX);
+    (void)memset(&s_frame, 0, sizeof(s_frame));
+    s_frame.dst   = dst;
+    s_frame.count = (uint16_t)KDRV_COMPOSE_FRAME_MAX;
+    for ( uint32_t i = 0U; i < KDRV_COMPOSE_FRAME_MAX; i++ )
+    {
+        s_frame.pass[i] = fr_pass(KDRV_COMPOSE_PASS_FILL, 0, 0);
+    }
+    TEST_ASSERT_EQUAL(KODE_OK, kdrv_compose_frame_check(&s_frame, &dst, NULL, &bad, &why));
+}
