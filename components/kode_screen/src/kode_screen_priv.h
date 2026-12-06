@@ -611,6 +611,13 @@ typedef struct {
 } kode_send_t;
 
 /**
+ * @brief The prologue of a public screen call: kode_enter(), then the screen attached.
+ * @param name The public name of the call, for its errors.
+ * @return true when the call may go on; false with the error set.
+ */
+bool kode_screen_enter(const char *name);
+
+/**
  * @brief The prologue of a screen call that posts: kode_enter(), the screen
  *        attached, then the screen lock taken.
  * @param name The public name of the call, for its errors.
@@ -718,6 +725,7 @@ bool kode_stage_node_remove(const char *who, kode_node_t n);
  *        COLOR, PARENT, MIRROR or OPACITY.
  *
  * Posted by itself, or noted for the next frame once the app has waited for one.
+ * A colour is refused on a sprite, a group or a canvas.
  *
  * @param who  The public call, for its errors.
  * @param n    The node.
@@ -731,7 +739,10 @@ bool kode_stage_node_set(const char *who, kode_node_t n, uint32_t prop, int32_t 
 /**
  * @brief Change a stage node's property of floats: POSITION, SIZE, SCALE, TURN or RADIUS.
  *
- * As kode_stage_node_set(). The values are checked by the caller.
+ * As kode_stage_node_set(). The values are finite; a rectangle's size and a
+ * circle's radius are 0 or more, a line's run takes either sign, and the
+ * other kinds have neither. A position is kept for kode_stage_node_move()
+ * and kode_stage_node_at(); any other check is the caller's.
  *
  * @param who  The public call, for its errors.
  * @param n    The node.
@@ -741,6 +752,41 @@ bool kode_stage_node_set(const char *who, kode_node_t n, uint32_t prop, int32_t 
  * @return true when posted or noted; false with kode_error() saying why.
  */
 bool kode_stage_node_setf(const char *who, kode_node_t n, uint32_t prop, float a, float b);
+
+/**
+ * @brief Move a stage node by a distance from the position kept for it, as
+ *        kode_stage_node_setf() sets one; a new node's is (0, 0).
+ * @param who The public call, for its errors.
+ * @param n   The node.
+ * @param dx  Stage pixels to the right; negative to the left.
+ * @param dy  Stage pixels down; negative up.
+ * @return true when posted or noted; false with kode_error() saying why.
+ */
+bool kode_stage_node_move(const char *who, kode_node_t n, float dx, float dy);
+
+/**
+ * @brief The position kept for a stage node.
+ * @param who The public call, for its errors.
+ * @param n   The node.
+ * @param x   Out: across, stage pixels; untouched on a refusal.
+ * @param y   Out: down, likewise.
+ * @return true when it names a node; false with kode_error() saying why.
+ */
+bool kode_stage_node_at(const char *who, kode_node_t n, float *x, float *y);
+
+/**
+ * @brief Add a decoded PNG to the stage of the screen being built as a sprite.
+ *
+ * kode_screen_add_sprite() after the file is read. A picture with no
+ * transparency becomes KSTAGE_FMT_RGB565, any other KSTAGE_FMT_BGRA8888.
+ *
+ * @param path The file's path: the texture's key, and its name in an error.
+ * @param png  The picture; its pixels are taken on every outcome.
+ * @return The node; 0 with kode_error() saying why: a picture
+ *         kode_stage_tex_ok() refuses, no memory, or a refusal of
+ *         kode_stage_node_add().
+ */
+kode_node_t kode_stage_sprite_add(const char *path, kode_png_t *png);
 
 /**
  * @brief Set the size of the stage of the screen being built. Posted.

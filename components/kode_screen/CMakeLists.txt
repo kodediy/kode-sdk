@@ -2,8 +2,9 @@
 # declared in kode.h). An app that draws names it; kode does not, so an app
 # that never draws downloads no LVGL.
 #
-# Two halves. kode_widget.c, kode_canvas.c, kode_png.c and kode_compass.c run in the
-# app's tasks: they post, draw, read PNG files and guide the compass.
+# Two halves. kode_widget.c, kode_canvas.c, kode_png.c, kode_compass.c,
+# kode_stage_app.c and kode_stage_nodes.c run in the app's tasks: they post,
+# draw, read PNG files, guide the compass and keep the stage's nodes.
 # kode_screen.c runs on the standard layer's Active Object, drives kscreen and
 # is the only file that calls LVGL; kode_look.c holds what it decides about a
 # screen's look, and kode_stage.c a screen's stage and kode_stage_frame.c its
@@ -17,7 +18,7 @@
 idf_component_register(
     SRCS "src/kode_widget.c" "src/kode_canvas.c" "src/kode_png.c" "src/kode_compass.c" "src/kode_look.c"
          "src/kode_stage.c" "src/kode_stage_frame.c" "src/kode_stage_screen.c" "src/kode_screen_stage.c"
-         "src/kode_stage_app.c" "src/kode_screen.c"
+         "src/kode_stage_app.c" "src/kode_stage_nodes.c" "src/kode_screen.c"
     PRIV_INCLUDE_DIRS "src"
     REQUIRES kode
     PRIV_REQUIRES kscreen kstage kui kbsp kdrv khal klog kqp

@@ -335,6 +335,11 @@ static bool screen_send(send_t *s)
     return posted;
 }
 
+bool kode_screen_enter(const char *name)
+{
+    return screen_enter(name);
+}
+
 bool kode_screen_lock_enter(const char *name)
 {
     const bool ok = screen_enter(name);
@@ -1542,8 +1547,11 @@ bool kode_screen_set_background(kode_color_t color)
             const uint32_t rgb = color & KODE_TEXT_RGB_MASK;
             send_t         s   = { KODE_SCREEN_OP_BACKGROUND, slot, 0U,
                                    { (int32_t)k->gen, (int32_t)rgb, 0, 0 }, "", NULL, NULL, NULL, NULL };
+            /* The same colour is the first layer of the screen's stage, made now or later. */
+            send_t         st  = { KODE_SCREEN_OP_STAGE_BG, slot, 0U, { (int32_t)rgb, 0, 0, 0 }, "", NULL, NULL,
+                                   NULL, NULL };
 
-            ok = screen_send(&s);
+            ok = screen_send(&s) && screen_send(&st);
         }
         khal_mutex_unlock(s_screen_lock);
     }
@@ -2479,7 +2487,14 @@ bool kode_node_set_visible(kode_node_t n, bool visible)
         {
             shown = 1;
         }
-        ok = kode_node_post(n, KODE_NODE_PROP_VISIBLE, shown, 0);
+        if ( kode_stage_node_split(n, NULL, NULL, NULL) )
+        {
+            ok = kode_stage_node_set("kode_node_set_visible", n, KODE_NODE_PROP_VISIBLE, shown, 0);
+        }
+        else
+        {
+            ok = kode_node_post(n, KODE_NODE_PROP_VISIBLE, shown, 0);
+        }
     }
     return ok;
 }
@@ -2488,9 +2503,17 @@ bool kode_node_set_layer(kode_node_t n, int32_t layer)
 {
     bool ok = screen_enter("kode_node_set_layer");
 
-    if ( ok )
+    if ( ok && kode_stage_node_split(n, NULL, NULL, NULL) )
+    {
+        ok = kode_stage_node_set("kode_node_set_layer", n, KODE_NODE_PROP_LAYER, layer, 0);
+    }
+    else if ( ok )
     {
         ok = kode_node_post(n, KODE_NODE_PROP_LAYER, layer, 0);
+    }
+    else
+    {
+        /* screen_enter() said why */
     }
     return ok;
 }
@@ -2503,6 +2526,10 @@ bool kode_node_remove(kode_node_t n)
     if ( ok && kode_node_split(n, NULL, NULL, &place) && (KODE_NODE_PLACE_ROOT == place) )
     {
         ok = kode_screen_remove(n);
+    }
+    else if ( ok && kode_stage_node_split(n, NULL, NULL, NULL) )
+    {
+        ok = kode_stage_node_remove("kode_node_remove", n);
     }
     else if ( ok )
     {
@@ -2674,13 +2701,72 @@ static bool node_place(kode_node_t n, uint32_t prop, float a, float b, bool rela
     return ok;
 }
 
+/**
+ * @brief Place a stage node, or size it: any finite numbers, in stage pixels.
+ * @param who  The public call, for its errors.
+ * @param n    A stage node's handle.
+ * @param prop KODE_NODE_PROP_POSITION or KODE_NODE_PROP_SIZE.
+ * @param a    x, or the width or run across.
+ * @param b    y, or the height or run down.
+ * @return true when posted or noted; false with the error set.
+ */
+static bool stage_place(const char *who, kode_node_t n, uint32_t prop, float a, float b)
+{
+    bool ok = (0 != isfinite(a)) && (0 != isfinite(b));
+
+    if ( ok )
+    {
+        ok = kode_stage_node_setf(who, n, prop, a, b);
+    }
+    else if ( KODE_NODE_PROP_SIZE == prop )
+    {
+        kode_err_set("a size is a finite number");
+    }
+    else
+    {
+        kode_err_set("a position is a finite number");
+    }
+    return ok;
+}
+
+/**
+ * @brief Move a stage node by a distance.
+ * @param who The public call, for its errors.
+ * @param n   A stage node's handle.
+ * @param dx  Stage pixels to the right.
+ * @param dy  Stage pixels down.
+ * @return true when posted or noted; false with the error set.
+ */
+static bool stage_move(const char *who, kode_node_t n, float dx, float dy)
+{
+    bool ok = (0 != isfinite(dx)) && (0 != isfinite(dy));
+
+    if ( ok )
+    {
+        ok = kode_stage_node_move(who, n, dx, dy);
+    }
+    else
+    {
+        kode_err_set("a position is a finite number");
+    }
+    return ok;
+}
+
 bool kode_node_set_position(kode_node_t n, float x, float y)
 {
     bool ok = screen_enter("kode_node_set_position");
 
-    if ( ok )
+    if ( ok && kode_stage_node_split(n, NULL, NULL, NULL) )
+    {
+        ok = stage_place("kode_node_set_position", n, KODE_NODE_PROP_POSITION, x, y);
+    }
+    else if ( ok )
     {
         ok = node_place(n, KODE_NODE_PROP_POSITION, x, y, false);
+    }
+    else
+    {
+        /* screen_enter() said why */
     }
     return ok;
 }
@@ -2689,9 +2775,17 @@ bool kode_node_move(kode_node_t n, float dx, float dy)
 {
     bool ok = screen_enter("kode_node_move");
 
-    if ( ok )
+    if ( ok && kode_stage_node_split(n, NULL, NULL, NULL) )
+    {
+        ok = stage_move("kode_node_move", n, dx, dy);
+    }
+    else if ( ok )
     {
         ok = node_place(n, KODE_NODE_PROP_POSITION, dx, dy, true);
+    }
+    else
+    {
+        /* screen_enter() said why */
     }
     return ok;
 }
@@ -2700,9 +2794,17 @@ bool kode_node_set_size(kode_node_t n, float w, float h)
 {
     bool ok = screen_enter("kode_node_set_size");
 
-    if ( ok )
+    if ( ok && kode_stage_node_split(n, NULL, NULL, NULL) )
+    {
+        ok = stage_place("kode_node_set_size", n, KODE_NODE_PROP_SIZE, w, h);
+    }
+    else if ( ok )
     {
         ok = node_place(n, KODE_NODE_PROP_SIZE, w, h, false);
+    }
+    else
+    {
+        /* screen_enter() said why */
     }
     return ok;
 }
@@ -2749,11 +2851,43 @@ static float node_coord(kode_node_t n, uint32_t which)
     return v;
 }
 
+/**
+ * @brief Read where a stage node stands.
+ * @param who   The public call, for its errors.
+ * @param n     A stage node's handle.
+ * @param which 0 for x, 1 for y.
+ * @return The coordinate; 0 with the error set when it names no node.
+ */
+static float stage_coord(const char *who, kode_node_t n, uint32_t which)
+{
+    float x = 0.0f;
+    float y = 0.0f;
+    float v = 0.0f;
+
+    if ( kode_stage_node_at(who, n, &x, &y) )
+    {
+        v = x;
+        if ( 0U != which )
+        {
+            v = y;
+        }
+    }
+    return v;
+}
+
 float kode_node_get_x(kode_node_t n)
 {
     float v = 0.0f;
 
-    if ( screen_enter("kode_node_get_x") )
+    if ( !screen_enter("kode_node_get_x") )
+    {
+        /* screen_enter() said why */
+    }
+    else if ( kode_stage_node_split(n, NULL, NULL, NULL) )
+    {
+        v = stage_coord("kode_node_get_x", n, 0U);
+    }
+    else
     {
         v = node_coord(n, 0U);
     }
@@ -2764,7 +2898,15 @@ float kode_node_get_y(kode_node_t n)
 {
     float v = 0.0f;
 
-    if ( screen_enter("kode_node_get_y") )
+    if ( !screen_enter("kode_node_get_y") )
+    {
+        /* screen_enter() said why */
+    }
+    else if ( kode_stage_node_split(n, NULL, NULL, NULL) )
+    {
+        v = stage_coord("kode_node_get_y", n, 1U);
+    }
+    else
     {
         v = node_coord(n, 1U);
     }

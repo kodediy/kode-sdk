@@ -3125,9 +3125,10 @@ float kode_screen_wait_frame(void);
  *
  * A hidden widget takes no room and is not drawn; the screen is laid out
  * again with the widgets that are seen. It keeps what it says and its
- * handle, and a hidden button cannot be tapped.
+ * handle, and a hidden button cannot be tapped. A hidden stage node is not
+ * drawn, nor are the nodes under it.
  *
- * @param n       A widget of a kept screen.
+ * @param n       A widget or a stage node of a kept screen.
  * @param visible true to show it, false to hide it.
  * @return true when the screen has it on its way; false with kode_error()
  *         saying why ("no such widget", or "a screen has no visibility").
@@ -3140,9 +3141,10 @@ bool kode_node_set_visible(kode_node_t n, bool visible);
  * A higher layer is in front; widgets of one layer stand in the order they
  * were added. The first layer of every widget is 0. A layer orders the placed
  * widgets among themselves and the laid-out widgets among themselves: a placed
- * widget (see kode_node_set_position()) draws over the laid-out ones.
+ * widget (see kode_node_set_position()) draws over the laid-out ones. Stage
+ * nodes are ordered among themselves, all under the widgets.
  *
- * @param n     A widget of a kept screen.
+ * @param n     A widget or a stage node of a kept screen.
  * @param layer Its layer, any value.
  * @return true when the screen has it on its way; false with kode_error()
  *         saying why ("no such widget", or "a screen has no layer").
@@ -3154,12 +3156,15 @@ bool kode_node_set_layer(kode_node_t n, int32_t layer);
  *
  * A widget's handle names nothing afterwards and its place is not used
  * again on that screen; the other widgets keep theirs. A canvas's or an
- * image's pixels go with it. Given a screen, this is kode_screen_remove().
- * It never waits for a frame (see kode_screen_wait_frame()).
+ * image's pixels go with it. A stage node takes the nodes under it along, and
+ * a sprite's pixels go with the last node that shows them. Given a screen,
+ * this is kode_screen_remove(). It never waits for a frame (see
+ * kode_screen_wait_frame()).
  *
- * @param n A widget of a kept screen, or a kept screen not on the glass.
+ * @param n A widget or a stage node of a kept screen, or a kept screen not on the glass.
  * @return true when it is on its way out; false with kode_error() saying why
- *         ("no such widget", "no such screen" or "the screen is on the glass").
+ *         ("no such widget", "no such stage node", "no such screen" or "the
+ *         screen is on the glass").
  */
 bool kode_node_remove(kode_node_t n);
 
@@ -3208,20 +3213,27 @@ bool kode_node_disconnect(kode_node_t n, const char *signal);
  * as a float and drawn rounded to the nearest pixel. A placed widget draws
  * over the laid-out ones; kode_node_set_layer() orders it among the placed ones.
  *
- * @param n A widget of a kept screen.
- * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX.
+ * A stage node's position is in stage pixels, any finite number, kept as
+ * given: its top-left corner, a circle's centre, a line's first end; under a
+ * parent, counted from the parent's. With a stage smaller than the glass
+ * (kode_screen_set_stage_size()) the two grids differ.
+ *
+ * @param n A widget or a stage node of a kept screen.
+ * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX;
+ *          a stage node's, stage pixels.
  * @param y Top edge, likewise.
  * @return true when the screen has it on its way; false with kode_error()
- *         saying why ("no such widget", "a screen has no position",
- *         "a position is a number" or "a position is within
- *         KODE_NODE_POSITION_MAX pixels of the corner").
+ *         saying why ("no such widget", "no such stage node", "a screen has
+ *         no position", "a position is a number", "a position is a finite
+ *         number" or "a position is within KODE_NODE_POSITION_MAX pixels of
+ *         the corner").
  */
 bool kode_node_set_position(kode_node_t n, float x, float y);
 
 /**
- * @brief Move a placed widget by a distance, so a speed times a step adds up.
+ * @brief Move a placed widget or a stage node by a distance, so a speed times a step adds up.
  *
- * @param n  A placed widget.
+ * @param n  A placed widget, or a stage node: from (0, 0) until it is placed.
  * @param dx Pixels to the right; negative to the left.
  * @param dy Pixels down; negative up.
  * @return true when the screen has it on its way; false with kode_error()
@@ -3231,33 +3243,37 @@ bool kode_node_set_position(kode_node_t n, float x, float y);
 bool kode_node_move(kode_node_t n, float dx, float dy);
 
 /**
- * @brief Where a placed widget stands: its left edge.
- * @param n A placed widget.
- * @return The x last set, fractions included; 0 with kode_error() saying why
- *         when the widget is laid out or is not a widget.
+ * @brief Where a placed widget or a stage node stands: its left edge, a circle's centre, a line's first end.
+ * @param n A placed widget, or a stage node.
+ * @return The x last set, fractions included, a stage node's 0 until it is
+ *         placed; 0 with kode_error() saying why when the widget is laid out
+ *         or the handle names no node.
  */
 float kode_node_get_x(kode_node_t n);
 
 /**
- * @brief Where a placed widget stands: its top edge.
- * @param n A placed widget.
- * @return The y last set, fractions included; 0 with kode_error() saying why
- *         when the widget is laid out or is not a widget.
+ * @brief Where a placed widget or a stage node stands: its top edge, a circle's centre, a line's first end.
+ * @param n A placed widget, or a stage node.
+ * @return The y last set, as kode_node_get_x().
  */
 float kode_node_get_y(kode_node_t n);
 
 /**
  * @brief Give a placed widget a width and a height, in glass pixels, rounded.
  *
- * Without a call a placed widget takes the room its content needs.
+ * Without a call a placed widget takes the room its content needs. On the
+ * stage, a rectangle's size is in stage pixels, 0 or more, not rounded, and a
+ * line's is where its other end lies from its first, either sign; a sprite,
+ * a circle and a group have no size to set.
  *
- * @param n A placed widget.
+ * @param n A placed widget, a rectangle or a line.
  * @param w Width, 1 to KODE_NODE_POSITION_MAX.
  * @param h Height, likewise.
  * @return true when the screen has it on its way; false with kode_error()
  *         saying why ("this widget is laid out", "no such widget",
- *         "a screen has no size" or "a size is a number from 1 to
- *         KODE_NODE_POSITION_MAX").
+ *         "a screen has no size", "a size is a number from 1 to
+ *         KODE_NODE_POSITION_MAX", "a size is a finite number", "a
+ *         rectangle's size is 0 or more" or "a circle has no size of its own").
  */
 bool kode_node_set_size(kode_node_t n, float w, float h);
 
@@ -3695,6 +3711,183 @@ bool kode_draw_pixels(kode_canvas_t c, int32_t x, int32_t y, int32_t w, int32_t 
  */
 kode_widget_t kode_screen_add_image(const char *path);
 
+/* ---- Stage ---- */
+
+/* A screen's stage is a picture behind its widgets, drawn by the chip's pixel
+ * accelerator: sprites, rectangles, circles, lines and groups, placed by
+ * hand in stage pixels, as floats, so a speed times kode_screen_wait_frame()'s
+ * answer adds up. A node is added to the screen being built, as a widget is,
+ * and a screen with one has a stage, under every widget, whose first layer is
+ * the screen's background colour (kode_screen_set_background()). A node's
+ * position is its top-left corner, a circle's its centre and a line's its
+ * first end; a new node stands at (0, 0). Scale, mirror and turn keep the
+ * node's centre still. A higher layer is in front; nodes of one layer draw in
+ * the order they were made. Nothing farther than 8192 stage pixels from the
+ * stage's corner is drawn. kode_node_set_position(), kode_node_move(),
+ * kode_node_get_x(), kode_node_get_y(), kode_node_set_size(),
+ * kode_node_set_visible(), kode_node_set_layer() and kode_node_remove() take a
+ * stage node too; the calls below take only stage nodes. Each refuses at the
+ * call what the stage cannot draw. A node's properties wait for the frame as
+ * a widget's do (see kode_screen_wait_frame()); adding and removing never
+ * wait. */
+
+#define KODE_STAGE_NODES_MAX 256U /**< Stage nodes on one screen. */
+
+/** @brief A sprite of a kept screen's stage, 0 for none; valid until it or its screen is removed. */
+typedef uint32_t kode_sprite_t;
+
+/** @brief A rectangle, a circle or a line of a kept screen's stage, 0 for none; valid likewise. */
+typedef uint32_t kode_shape_t;
+
+/** @brief A group of a kept screen's stage, 0 for none; valid likewise. */
+typedef uint32_t kode_group_t;
+
+/**
+ * @brief Add a PNG file to the stage as a sprite, at its own size.
+ *
+ * Reads and decodes the file in the caller's task, which waits for it. A file
+ * a node of any kept screen already shows is not read again: the sprites of
+ * one path share its pixels until the last of them goes. A picture with no
+ * transparency takes 2 bytes a pixel, any other 4. The same PNGs as
+ * kode_draw_png(), at most the glass's size.
+ *
+ * @param path "sd/..." or "flash/...".
+ * @return The sprite; 0 with kode_error() saying why, as kode_draw_png() does
+ *         for the file, "<path>: out of memory (<n> bytes)", also when the
+ *         stage holds KODE_STAGE_NODES_MAX nodes or no screen is being built.
+ */
+kode_sprite_t kode_screen_add_sprite(const char *path);
+
+/**
+ * @brief Add a filled rectangle to the stage.
+ * @param w Width, stage pixels, 0 or more; 0 draws nothing.
+ * @param h Height, likewise.
+ * @param c The colour, such as KODE_BLUE or kode_rgb(r, g, b); the top byte is ignored.
+ * @return The rectangle; 0 with kode_error() saying why ("a size is a finite
+ *         number, 0 or more", "a stage holds 256 nodes at most", "no screen
+ *         is being built" or "the screen is busy").
+ */
+kode_shape_t kode_screen_add_rect(float w, float h, kode_color_t c);
+
+/**
+ * @brief Add a filled circle to the stage; its position is its centre.
+ *
+ * Scaled by two different scales it is an ellipse.
+ *
+ * @param r The radius, stage pixels, 0 or more; 0 draws nothing.
+ * @param c The colour.
+ * @return The circle; 0 with kode_error() saying why ("a radius is a finite
+ *         number, 0 or more", or as kode_screen_add_rect()).
+ */
+kode_shape_t kode_screen_add_circle(float r, kode_color_t c);
+
+/**
+ * @brief Add a line one pixel wide to the stage, from its position to its position plus (dx, dy).
+ * @param dx Stage pixels across to its other end; negative to the left.
+ * @param dy Stage pixels down; negative up.
+ * @param c  The colour.
+ * @return The line; 0 with kode_error() saying why ("a line's run is a finite
+ *         number", or as kode_screen_add_rect()).
+ */
+kode_shape_t kode_screen_add_line(float dx, float dy, kode_color_t c);
+
+/**
+ * @brief Add a group to the stage: it draws nothing, and moves and hides the nodes under it.
+ * @return The group; 0 with kode_error() saying why, as kode_screen_add_rect().
+ */
+kode_group_t kode_screen_add_group(void);
+
+/**
+ * @brief Give the stage of the screen being built a size smaller than the glass.
+ *
+ * The stage is drawn scaled up by the largest scale in sixteenths that fits
+ * it on the glass, in the middle; the glass's own size scales by one. The
+ * nodes keep their positions in stage pixels, so they move on the glass with
+ * the scale. Widgets stay in glass pixels.
+ *
+ * @param w Width, 1 to KODE_CANVAS_WIDTH_MAX; 0 with @p h 0 for the glass's size.
+ * @param h Height, 1 to KODE_CANVAS_HEIGHT_MAX; 0 with @p w 0 likewise.
+ * @return true when the change is on its way; false with kode_error() saying
+ *         why ("a stage is 1 to 410 wide and 1 to 502 high, or 0 x 0 for the
+ *         glass", or "no screen is being built").
+ */
+bool kode_screen_set_stage_size(uint32_t w, uint32_t h);
+
+/**
+ * @brief Put a stage node under another, or back on the stage.
+ *
+ * A child's position counts from its parent's, and it is hidden while its
+ * parent is; it does not take its parent's scale, turn or opacity. Removing a
+ * parent removes the nodes under it.
+ *
+ * @param n      A stage node.
+ * @param parent A stage node of the same screen, not @p n or one under it; 0 for the stage.
+ * @return true when the change is on its way; false with kode_error() saying
+ *         why ("no such stage node", "a widget has no parent", "the parent is
+ *         no node of this screen's stage" or "a node cannot go under itself").
+ */
+bool kode_node_set_parent(kode_node_t n, kode_node_t parent);
+
+/**
+ * @brief Scale a stage node about its centre, across and down by themselves.
+ *
+ * A scale of 0 on either axis draws nothing; the node is still there. A
+ * scale under one sixteenth draws nothing either. The mirror flips a node,
+ * not a negative scale.
+ *
+ * @param n  A stage node.
+ * @param sx Scale across, 0 to 16; 1 for its own size.
+ * @param sy Scale down, likewise.
+ * @return true when the change is on its way; false with kode_error() saying
+ *         why ("no such stage node", "a widget has no scale" or "a scale is
+ *         a finite number from 0 to 16").
+ */
+bool kode_node_set_scale(kode_node_t n, float sx, float sy);
+
+/**
+ * @brief Flip a stage node about its centre.
+ * @param n      A stage node.
+ * @param across true to flip it left for right.
+ * @param down   true to flip it top for bottom.
+ * @return true when the change is on its way; false with kode_error() saying
+ *         why ("no such stage node", or "a widget has no mirror").
+ */
+bool kode_node_set_mirror(kode_node_t n, bool across, bool down);
+
+/**
+ * @brief Turn a stage node about its centre, clockwise.
+ *
+ * A sprite turns by any angle. A rectangle, a circle or a line turns by the
+ * nearest quarter turn. A group draws nothing, and its children do not turn
+ * with it.
+ *
+ * @param n       A stage node.
+ * @param degrees The angle, any finite number; 360 is a whole turn.
+ * @return true when the change is on its way; false with kode_error() saying
+ *         why ("no such stage node", "a widget has no turn" or "a turn is a
+ *         finite number of degrees").
+ */
+bool kode_node_set_turn(kode_node_t n, float degrees);
+
+/**
+ * @brief Make a stage node see-through.
+ * @param n       A stage node.
+ * @param opacity 0, which draws nothing while the node is still there, to 255, whole.
+ * @return true when the change is on its way; false with kode_error() saying
+ *         why ("no such stage node", or "a widget has no opacity").
+ */
+bool kode_node_set_opacity(kode_node_t n, uint8_t opacity);
+
+/**
+ * @brief Paint a rectangle, a circle or a line.
+ * @param n A shape of a kept screen's stage.
+ * @param c The colour, such as KODE_BLUE or kode_rgb(r, g, b); the top byte is ignored.
+ * @return true when the change is on its way; false with kode_error() saying
+ *         why ("no such stage node", "a sprite has no colour", "a group has
+ *         no colour", or "kode_widget_set_color() paints a widget").
+ */
+bool kode_node_set_color(kode_node_t n, kode_color_t c);
+
 /* ---- Background ---- */
 
 /**
@@ -3702,7 +3895,7 @@ kode_widget_t kode_screen_add_image(const char *path);
  *
  * It is behind every widget and is no widget: the widgets keep their colours
  * and the layout does not count it. A picture the screen had is taken away.
- * Each screen keeps its own.
+ * Each screen keeps its own. It is also the first layer of the screen's stage.
  *
  * @param color The colour, such as KODE_BLUE or kode_rgb(r, g, b); the top byte is ignored.
  * @return true when the change is on its way; false with kode_error() saying

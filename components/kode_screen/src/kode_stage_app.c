@@ -38,6 +38,9 @@ typedef struct {
     uint32_t gen[KSTAGE_NODES_MAX];     /**< Each place's node's generation; 0 for a free place. */
     uint16_t parent[KSTAGE_NODES_MAX];  /**< Each node's parent's place; PLACE_NONE for the stage. */
     uint8_t  tex[KSTAGE_NODES_MAX];     /**< The texture each node shows; TEX_NONE for none. */
+    uint8_t  kind[KSTAGE_NODES_MAX];    /**< Each node's kstage_kind_t. */
+    float    x[KSTAGE_NODES_MAX];       /**< Each node's position across, as last set; stage pixels. */
+    float    y[KSTAGE_NODES_MAX];       /**< Each node's position down, likewise. */
     uint8_t  bg_tex;                    /**< The texture over the background; TEX_NONE for none. */
 } app_stage_t;
 
@@ -280,6 +283,8 @@ static void place_free(app_stage_t *t, uint32_t place)
     t->tex[place]    = TEX_NONE;
     t->gen[place]    = 0U;
     t->parent[place] = PLACE_NONE;
+    t->x[place]      = 0.0f;
+    t->y[place]      = 0.0f;
     t->count--;
 }
 
@@ -488,6 +493,7 @@ kode_node_t kode_stage_node_add(const char *who, kstage_kind_t kind, kode_node_t
                 t->gen[place]    = ngen;
                 t->parent[place] = (uint16_t)up;
                 t->tex[place]    = (uint8_t)t_index;
+                t->kind[place]   = (uint8_t)kind;
                 t->count++;
                 node = kode_stage_node_make(slot, ngen, place);
             }
@@ -600,6 +606,102 @@ static bool parent_ok(const app_stage_t *t, uint32_t slot, uint32_t place, kode_
     return ok;
 }
 
+/**
+ * @brief What a kind is called in an error.
+ * @param kind The node's kind.
+ * @return "a sprite", "a rectangle"...
+ */
+static const char *kind_name(kstage_kind_t kind)
+{
+    static const char *const NAMES[KSTAGE_NODE_KIND_COUNT] = {
+        "a sprite", "a rectangle", "a circle", "a line", "a label", "a canvas", "a group",
+    };
+    const char *name = "a stage node";
+
+    if ( (uint32_t)KSTAGE_NODE_KIND_COUNT > (uint32_t)kind )
+    {
+        name = NAMES[kind];
+    }
+    return name;
+}
+
+/**
+ * @brief Whether a kind has a colour of its own: a shape's or a label's.
+ * @param kind The node's kind.
+ * @return true when it has; false with the error set.
+ */
+static bool colour_ok(kstage_kind_t kind)
+{
+    const bool ok = (KSTAGE_NODE_RECT == kind) || (KSTAGE_NODE_CIRCLE == kind) || (KSTAGE_NODE_LINE == kind)
+                    || (KSTAGE_NODE_LABEL == kind);
+
+    if ( !ok )
+    {
+        kode_err_set("%s has no colour", kind_name(kind));
+    }
+    return ok;
+}
+
+/**
+ * @brief Whether a size or a radius fits the kind it is set on.
+ *
+ * A rectangle's size and a circle's radius are 0 or more; a line's run
+ * takes either sign; the other kinds have neither. Any other property passes.
+ *
+ * @param kind The node's kind.
+ * @param prop The KODE_NODE_PROP_*.
+ * @param a    Its first value, finite.
+ * @param b    Its second value, finite.
+ * @return true when it fits; false with the error set.
+ */
+static bool extent_ok(kstage_kind_t kind, uint32_t prop, float a, float b)
+{
+    bool ok = true;
+
+    if ( KODE_NODE_PROP_SIZE == prop )
+    {
+        if ( KSTAGE_NODE_RECT == kind )
+        {
+            ok = (0.0f <= a) && (0.0f <= b);
+            if ( !ok )
+            {
+                kode_err_set("a rectangle's size is 0 or more");
+            }
+        }
+        else if ( KSTAGE_NODE_LINE != kind )
+        {
+            kode_err_set("%s has no size of its own", kind_name(kind));
+            ok = false;
+        }
+        else
+        {
+            /* a line runs either way */
+        }
+    }
+    else if ( KODE_NODE_PROP_RADIUS == prop )
+    {
+        if ( KSTAGE_NODE_CIRCLE != kind )
+        {
+            kode_err_set("%s has no radius", kind_name(kind));
+            ok = false;
+        }
+        else if ( 0.0f > a )
+        {
+            kode_err_set("a circle's radius is 0 or more");
+            ok = false;
+        }
+        else
+        {
+            /* a radius it may have */
+        }
+    }
+    else
+    {
+        /* no extent */
+    }
+    return ok;
+}
+
 bool kode_stage_node_set(const char *who, kode_node_t n, uint32_t prop, int32_t a, int32_t b)
 {
     bool ok = kode_screen_lock_enter(who);
@@ -618,6 +720,10 @@ bool kode_stage_node_set(const char *who, kode_node_t n, uint32_t prop, int32_t 
         {
             kode_err_set("no such property of whole numbers");
             ok = false;
+        }
+        if ( ok && (KODE_NODE_PROP_COLOR == prop) )
+        {
+            ok = colour_ok((kstage_kind_t)t->kind[place]);
         }
         if ( ok && (KODE_NODE_PROP_PARENT == prop) )
         {
@@ -647,9 +753,9 @@ bool kode_stage_node_setf(const char *who, kode_node_t n, uint32_t prop, float a
 
     if ( ok )
     {
-        uint32_t                 slot  = KODE_SLOT_NONE;
-        uint32_t                 place = 0U;
-        const app_stage_t *const t     = node_find(n, &slot, &place);
+        uint32_t           slot  = KODE_SLOT_NONE;
+        uint32_t           place = 0U;
+        app_stage_t *const t     = node_find(n, &slot, &place);
 
         ok = (NULL != t);
         if ( ok && (KODE_NODE_PROP_POSITION != prop) && (KODE_NODE_PROP_SIZE != prop)
@@ -666,7 +772,74 @@ bool kode_stage_node_setf(const char *who, kode_node_t n, uint32_t prop, float a
         }
         if ( ok )
         {
+            ok = extent_ok((kstage_kind_t)t->kind[place], prop, a, b);
+        }
+        if ( ok )
+        {
             ok = change_post(slot, n, prop, kode_f32_bits(a), kode_f32_bits(b));
+        }
+        if ( ok && (KODE_NODE_PROP_POSITION == prop) )
+        {
+            t->x[place] = a;
+            t->y[place] = b;
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+bool kode_stage_node_move(const char *who, kode_node_t n, float dx, float dy)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t           slot  = KODE_SLOT_NONE;
+        uint32_t           place = 0U;
+        app_stage_t *const t     = node_find(n, &slot, &place);
+        float              x     = 0.0f;
+        float              y     = 0.0f;
+
+        ok = (NULL != t);
+        if ( ok )
+        {
+            x  = t->x[place] + dx;
+            y  = t->y[place] + dy;
+            ok = (0 != isfinite(x)) && (0 != isfinite(y));
+            if ( !ok )
+            {
+                kode_err_set("a position is a finite number");
+            }
+        }
+        if ( ok )
+        {
+            ok = change_post(slot, n, KODE_NODE_PROP_POSITION, kode_f32_bits(x), kode_f32_bits(y));
+        }
+        if ( ok )
+        {
+            t->x[place] = x;
+            t->y[place] = y;
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+bool kode_stage_node_at(const char *who, kode_node_t n, float *x, float *y)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t                 slot  = KODE_SLOT_NONE;
+        uint32_t                 place = 0U;
+        const app_stage_t *const t     = node_find(n, &slot, &place);
+
+        ok = (NULL != t);
+        if ( ok )
+        {
+            *x = t->x[place];
+            *y = t->y[place];
         }
         kode_screen_lock_leave();
     }
