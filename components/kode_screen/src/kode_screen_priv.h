@@ -786,11 +786,12 @@ bool kode_text_vformat(char *text, const char *fmt, va_list ap);
 void kode_stage_label_texts_forget(void);
 
 /**
- * @brief Whether a handle names a live stage node; the caller holds the screen lock.
- * @param n The handle.
- * @return true when it does; false with kode_error() "no such stage node".
+ * @brief The kind of the live stage node a handle names; the caller holds the screen lock.
+ * @param n    The handle.
+ * @param kind Out: the node's kstage_kind_t, untouched on false.
+ * @return true when the handle names one; false with kode_error() "no such stage node".
  */
-bool kode_stage_node_named(kode_node_t n);
+bool kode_stage_node_kind(kode_node_t n, uint32_t *kind);
 
 /**
  * @brief Drop the connections of the stage node at @p place of the kept

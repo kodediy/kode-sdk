@@ -6646,15 +6646,65 @@ TEST_CASE("a stage canvas's size is checked, and no memory for it names the byte
 /** @brief A side of the rectangles the touched cases add, stage pixels. */
 #define TOUCH_BOX 20.0f
 
+/** @brief A point a quarter of TOUCH_BOX inside a box at the origin; a full-glass stage is fitted one to one. */
+#define TOUCH_IN ((int16_t)(TOUCH_BOX / 4.0f))
+
+/** @brief A point a box at the origin does not hold. */
+#define TOUCH_OUT ((int16_t)(TOUCH_BOX * 2.0f))
+
 /** @brief The widget layer of the touched cases: nothing over the stage. */
-static bool no_widget_at(int32_t x, int32_t y)
+static bool no_widget_at(const void *ctx, int32_t x, int32_t y)
 {
+    (void)ctx;
     (void)x;
     (void)y;
     return false;
 }
 
-TEST_CASE("touched connects on every kind of stage node, and on nothing else", "[kode_stage]")
+/** @brief Lets sig_gate() go on. */
+static SemaphoreHandle_t s_gate;
+
+/** @brief A listener that records its call, then holds the listener task until s_gate is given. */
+static void sig_gate(const kode_event_t *e)
+{
+    sig_record(7, e);
+    (void)xSemaphoreTake(s_gate, pdMS_TO_TICKS(TEST_WAIT_MS));
+}
+
+/** @brief A touch sample at a glass point. */
+static TouchEvt touch_at(int16_t x, int16_t y, bool pressed)
+{
+    TouchEvt t;
+
+    (void)memset(&t, 0, sizeof(t));
+    t.x       = x;
+    t.y       = y;
+    t.pressed = pressed;
+    return t;
+}
+
+/**
+ * @brief The Active Object's side of a stage node the app made: a holder for
+ *        its screen with the node built in it as a rectangle of TOUCH_BOX at
+ *        the origin.
+ */
+static kode_stage_screen_t *touch_holder(kode_stages_t *e, kode_node_t n)
+{
+    uint32_t slot  = 0U;
+    uint32_t gen   = 0U;
+    uint32_t place = 0U;
+
+    TEST_ASSERT_TRUE(kode_stage_node_split(n, &slot, &gen, &place));
+    kode_stage_screen_t *const h = kode_stage_screen_make(e, slot, KBSP_LCD_H_RES, KBSP_LCD_V_RES);
+
+    TEST_ASSERT_NOT_NULL(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(h, place, gen, KSTAGE_NODE_RECT, 0U, KSTAGE_TEX_NONE));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, n, KODE_NODE_PROP_SIZE, kode_f32_bits(TOUCH_BOX),
+                                                     kode_f32_bits(TOUCH_BOX)));
+    return h;
+}
+
+TEST_CASE("node_touched connects on every kind of stage node but a group, and on nothing else", "[kode_stage]")
 {
     signals_case();
     const kode_screen_t s = kode_screen_make("Stage");
@@ -6667,23 +6717,32 @@ TEST_CASE("touched connects on every kind of stage node, and on nothing else", "
         kode_screen_add_rect(TOUCH_BOX, TOUCH_BOX, KODE_RED),
         kode_screen_add_circle(TOUCH_BOX, KODE_RED),
         kode_screen_add_line(TOUCH_BOX, TOUCH_BOX, KODE_RED),
-        kode_screen_add_group(),
         kode_screen_add_label("L"),
         kode_screen_add_stage_canvas(CANVAS_W, CANVAS_H),
     };
+    const kode_node_t   g = kode_screen_add_group();
 
     TEST_ASSERT_TRUE(seen_wait(15U));
     for ( uint32_t i = 0U; i < (sizeof(nodes) / sizeof(nodes[0])); i++ )
     {
         TEST_ASSERT_NOT_EQUAL_UINT32(0U, nodes[i]);
         TEST_ASSERT_TRUE(kode_node_connect(nodes[i], KODE_EVENT_NODE_TOUCHED, &sig_a));
-        TEST_ASSERT_TRUE(kode_node_disconnect(nodes[i], "TOUCHED"));
+        TEST_ASSERT_TRUE(kode_node_disconnect(nodes[i], "NODE_TOUCHED"));
     }
+
+    /* A group is never touched: its children are. */
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, g);
+    TEST_ASSERT_FALSE(kode_node_connect(g, KODE_EVENT_NODE_TOUCHED, &sig_a));
+    TEST_ASSERT_EQUAL_STRING("a group is not touched: connect its children", kode_error());
+    TEST_ASSERT_FALSE(kode_node_disconnect(g, KODE_EVENT_NODE_TOUCHED));
+    TEST_ASSERT_EQUAL_STRING("a group is not touched: connect its children", kode_error());
 
     const kode_node_t r = nodes[1];
 
     TEST_ASSERT_FALSE(kode_node_disconnect(r, KODE_EVENT_NODE_TOUCHED));
-    TEST_ASSERT_EQUAL_STRING("no listener is connected to 'touched' of this node", kode_error());
+    TEST_ASSERT_EQUAL_STRING("no listener is connected to 'node_touched' of this node", kode_error());
+    TEST_ASSERT_FALSE(kode_node_connect(r, "touched", &sig_a));
+    TEST_ASSERT_EQUAL_STRING("unknown signal 'touched'", kode_error());
     TEST_ASSERT_FALSE(kode_node_connect(r, KODE_EVENT_NODE_PRESSED, &sig_a));
     TEST_ASSERT_EQUAL_STRING("a stage node does not send 'node_pressed'", kode_error());
     TEST_ASSERT_FALSE(kode_node_connect(r, KODE_EVENT_SCREEN_SHOWN, &sig_a));
@@ -6695,9 +6754,9 @@ TEST_CASE("touched connects on every kind of stage node, and on nothing else", "
     TEST_ASSERT_FALSE(kode_node_connect(r, "node_tapped", &sig_a));
     TEST_ASSERT_EQUAL_STRING("unknown signal 'node_tapped'", kode_error());
     TEST_ASSERT_FALSE(kode_node_connect(b, KODE_EVENT_NODE_TOUCHED, &sig_a));
-    TEST_ASSERT_EQUAL_STRING("a widget does not send 'touched'", kode_error());
+    TEST_ASSERT_EQUAL_STRING("a widget does not send 'node_touched'", kode_error());
     TEST_ASSERT_FALSE(kode_node_connect(s, KODE_EVENT_NODE_TOUCHED, &sig_a));
-    TEST_ASSERT_EQUAL_STRING("a screen does not send 'touched'", kode_error());
+    TEST_ASSERT_EQUAL_STRING("a screen does not send 'node_touched'", kode_error());
 
     /* A stage node that is no more, or never was. */
     TEST_ASSERT_TRUE(kode_node_remove(r));
@@ -6712,6 +6771,81 @@ TEST_CASE("touched connects on every kind of stage node, and on nothing else", "
     screen_drop(s);
 }
 
+TEST_CASE("the touch samples send node_touched on each landing alone, while the glass is open and lit", "[kode_stage]")
+{
+    signals_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const kode_shape_t r = kode_screen_add_rect(TOUCH_BOX, TOUCH_BOX, KODE_RED);
+
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    TEST_ASSERT_TRUE(kode_node_connect(r, KODE_EVENT_NODE_TOUCHED, &sig_a));
+    kode_stages_t *const       e = kode_stages_create();
+    kode_stage_screen_t *const h = touch_holder(e, r);
+
+    /* Each sample in the order AO_Touch publishes them, the press before it kept as the widget layer keeps it. */
+    const struct {
+        TouchEvt t;      /* The sample. */
+        bool     parked; /* The glass is dark. */
+        bool     open;   /* The glass shows the app's screens. */
+        bool     sent;   /* It sends node_touched. */
+    } run[] = {
+        { touch_at(TOUCH_IN, TOUCH_IN, true), false, true, true },               /* down on the box */
+        { touch_at(TOUCH_IN + 1, TOUCH_IN, true), false, true, false },          /* a move */
+        { touch_at(TOUCH_IN + 1, TOUCH_IN, false), false, true, false },         /* the lift */
+        { touch_at(TOUCH_IN, TOUCH_IN, true), true, true, false },               /* down on a dark glass */
+        { touch_at(TOUCH_IN, TOUCH_IN, false), false, true, false },             /* its lift */
+        { touch_at(TOUCH_OUT, TOUCH_OUT, true), false, true, false },            /* down beside the box */
+        { touch_at(TOUCH_OUT, TOUCH_OUT, false), false, true, false },           /* its lift */
+        { touch_at(TOUCH_IN, TOUCH_IN, true), false, false, false },             /* down, the glass not the app's */
+        { touch_at(TOUCH_IN, TOUCH_IN, false), false, false, false },            /* its lift */
+        { touch_at(TOUCH_IN, TOUCH_IN, true), false, true, true },               /* a second landing after a lift */
+    };
+    bool     pressed = false;
+    uint32_t sent    = 0U;
+
+    for ( uint32_t i = 0U; i < (sizeof(run) / sizeof(run[0])); i++ )
+    {
+        const kode_stage_glass_t g = {
+            .open        = run[i].open,
+            .parked      = run[i].parked,
+            .was_pressed = pressed,
+            .widget_at   = &no_widget_at,
+            .ctx         = NULL,
+            .glass_w     = KBSP_LCD_H_RES,
+            .glass_h     = KBSP_LCD_V_RES,
+        };
+
+        TEST_ASSERT_EQUAL(run[i].sent, kode_stage_screen_touch(h, &run[i].t, &g));
+        pressed = run[i].t.pressed;
+        if ( run[i].sent )
+        {
+            sent++;
+        }
+    }
+    TEST_ASSERT_TRUE(sig_wait(sent));
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(sent, atomic_load(&s_sig_n));
+    for ( uint32_t i = 0U; i < sent; i++ )
+    {
+        TEST_ASSERT_EQUAL_INT(1, s_sig[i].who);
+        TEST_ASSERT_EQUAL_STRING(KODE_EVENT_NODE_TOUCHED, s_sig[i].name);
+        TEST_ASSERT_EQUAL_UINT32(r, s_sig[i].node);
+    }
+
+    /* No holder, no glass: nothing. */
+    const TouchEvt           down = touch_at(TOUCH_IN, TOUCH_IN, true);
+    const kode_stage_glass_t lit  = { .open = true, .widget_at = &no_widget_at,
+                                      .glass_w = KBSP_LCD_H_RES, .glass_h = KBSP_LCD_V_RES };
+
+    TEST_ASSERT_FALSE(kode_stage_screen_touch(NULL, &down, &lit));
+    TEST_ASSERT_FALSE(kode_stage_screen_touch(h, &down, NULL));
+    screen_drop(s);
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
 TEST_CASE("a landing on a stage node reaches its listener with the app's handle, and only while it lives", "[kode_stage]")
 {
     signals_case();
@@ -6722,27 +6856,13 @@ TEST_CASE("a landing on a stage node reaches its listener with the app's handle,
 
     TEST_ASSERT_TRUE(seen_wait(3U));
     TEST_ASSERT_TRUE(kode_node_connect(r, KODE_EVENT_NODE_TOUCHED, &sig_a));
-
-    /* The Active Object's side: the screen's stage, as the requests built it. */
-    uint32_t slot  = 0U;
-    uint32_t gen   = 0U;
-    uint32_t place = 0U;
-
-    TEST_ASSERT_TRUE(kode_stage_node_split(r, &slot, &gen, &place));
     kode_stages_t *const       e = kode_stages_create();
-    kode_stage_screen_t *const h = kode_stage_screen_make(e, slot, KBSP_LCD_H_RES, KBSP_LCD_V_RES);
+    kode_stage_screen_t *const h = touch_holder(e, r);
+    uint32_t                   place = 0U;
 
-    TEST_ASSERT_NOT_NULL(h);
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(h, place, gen, KSTAGE_NODE_RECT, 0U, KSTAGE_TEX_NONE));
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, r, KODE_NODE_PROP_SIZE, kode_f32_bits(TOUCH_BOX),
-                                                     kode_f32_bits(TOUCH_BOX)));
-    TouchEvt t;
-
-    (void)memset(&t, 0, sizeof(t));
-    t.x       = 5;
-    t.y       = 5;
-    t.pressed = true;
-    const uint32_t hit = kode_stage_screen_touched(h, &t, false, &no_widget_at, KBSP_LCD_H_RES, KBSP_LCD_V_RES);
+    TEST_ASSERT_TRUE(kode_stage_node_split(r, NULL, NULL, &place));
+    const TouchEvt t   = touch_at(TOUCH_IN, TOUCH_IN, true);
+    const uint32_t hit = kode_stage_screen_touched(h, &t, false, &no_widget_at, NULL, KBSP_LCD_H_RES, KBSP_LCD_V_RES);
 
     TEST_ASSERT_EQUAL_UINT32(r, hit);
     TEST_ASSERT_TRUE(kode_event_push_node(KODE_EVENT_NODE_TOUCHED, hit, 0));
@@ -6787,4 +6907,75 @@ TEST_CASE("a landing on a stage node reaches its listener with the app's handle,
 
     kode_stage_screen_free(h);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("a group removed takes its children's node_touched along", "[kode_stage]")
+{
+    signals_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const kode_node_t  g = kode_screen_add_group();
+    const kode_shape_t r = kode_screen_add_rect(TOUCH_BOX, TOUCH_BOX, KODE_RED);
+
+    TEST_ASSERT_TRUE(seen_wait(4U));
+    TEST_ASSERT_TRUE(kode_node_set_parent(r, g));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_node_connect(r, KODE_EVENT_NODE_TOUCHED, &sig_a));
+    TEST_ASSERT_TRUE(kode_event_push_node(KODE_EVENT_NODE_TOUCHED, r, 0));
+    TEST_ASSERT_TRUE(sig_wait(1U));
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(1U, atomic_load(&s_sig_n));
+
+    TEST_ASSERT_TRUE(kode_node_remove(g));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_event_push_node(KODE_EVENT_NODE_TOUCHED, r, 0));
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(1U, atomic_load(&s_sig_n));
+    TEST_ASSERT_FALSE(kode_node_connect(r, KODE_EVENT_NODE_TOUCHED, &sig_a));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+    screen_drop(s);
+}
+
+TEST_CASE("an event queued for a stage node reaches nobody once a new screen takes its slot and place", "[kode_stage]")
+{
+    signals_case();
+    if ( NULL == s_gate )
+    {
+        s_gate = xSemaphoreCreateBinary();
+    }
+    const kode_screen_t s = kode_screen_make("Old");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const kode_shape_t r = kode_screen_add_rect(TOUCH_BOX, TOUCH_BOX, KODE_RED);
+
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    TEST_ASSERT_TRUE(kode_node_connect(r, KODE_EVENT_NODE_TOUCHED, &sig_gate));
+
+    /* The first event holds the listener task; the second waits behind it. */
+    TEST_ASSERT_TRUE(kode_event_push_node(KODE_EVENT_NODE_TOUCHED, r, 0));
+    TEST_ASSERT_TRUE(sig_wait(1U));
+    TEST_ASSERT_TRUE(kode_event_push_node(KODE_EVENT_NODE_TOUCHED, r, 0));
+
+    /* The screen goes, and a new one takes its slot with a node at the same place, connected. */
+    screen_drop(s);
+    const kode_screen_t s2 = kode_screen_make("New");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const kode_shape_t r2 = kode_screen_add_rect(TOUCH_BOX, TOUCH_BOX, KODE_RED);
+    uint32_t           place  = KSTAGE_NODES_MAX;
+    uint32_t           place2 = 0U;
+
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    TEST_ASSERT_EQUAL_UINT32(slot_of(s), slot_of(s2));
+    TEST_ASSERT_TRUE(kode_stage_node_split(r, NULL, NULL, &place));
+    TEST_ASSERT_TRUE(kode_stage_node_split(r2, NULL, NULL, &place2));
+    TEST_ASSERT_EQUAL_UINT32(place, place2);
+    TEST_ASSERT_TRUE(kode_node_connect(r2, KODE_EVENT_NODE_TOUCHED, &sig_b));
+
+    (void)xSemaphoreGive(s_gate);
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(1U, atomic_load(&s_sig_n));
+    TEST_ASSERT_EQUAL_INT(7, s_sig[0].who);
+    screen_drop(s2);
 }

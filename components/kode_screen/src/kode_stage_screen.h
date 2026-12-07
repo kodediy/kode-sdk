@@ -388,11 +388,12 @@ kode_status_t kode_stage_screen_bg_tex(kode_stage_screen_t *s, uint32_t tex);
 
 /**
  * @brief Whether a widget over the stage takes a finger landing at a glass point.
- * @param x The point's column on the glass.
- * @param y Its row.
+ * @param ctx What the caller handed with the callback.
+ * @param x   The point's column on the glass.
+ * @param y   Its row.
  * @return true when a widget takes it.
  */
-typedef bool (*kode_stage_widget_at_t)(int32_t x, int32_t y);
+typedef bool (*kode_stage_widget_at_t)(const void *ctx, int32_t x, int32_t y);
 
 /**
  * @brief The stage node a touch sample lands on, as the app holds it.
@@ -408,6 +409,7 @@ typedef bool (*kode_stage_widget_at_t)(int32_t x, int32_t y);
  * @param t           The sample.
  * @param was_pressed The sample before it was pressed.
  * @param widget_at   The widget layer, asked only on a landing.
+ * @param ctx         Handed to @p widget_at.
  * @param glass_w     The glass's width.
  * @param glass_h     Its height.
  * @return The node's handle, kode_stage_node_make() of its screen, the
@@ -416,7 +418,30 @@ typedef bool (*kode_stage_widget_at_t)(int32_t x, int32_t y);
  *         no shown node there.
  */
 uint32_t kode_stage_screen_touched(const kode_stage_screen_t *s, TouchEvt const *t, bool was_pressed,
-                                   kode_stage_widget_at_t widget_at, uint32_t glass_w, uint32_t glass_h);
+                                   kode_stage_widget_at_t widget_at, const void *ctx, uint32_t glass_w,
+                                   uint32_t glass_h);
+
+/** @brief Where a touch sample meets the glass, for kode_stage_screen_touch(). */
+typedef struct {
+    bool                   open;        /**< The glass shows the app's screens.           */
+    bool                   parked;      /**< The glass is dark; a finger only wakes it.   */
+    bool                   was_pressed; /**< The sample before this one was pressed.      */
+    kode_stage_widget_at_t widget_at;   /**< The widget layer.                            */
+    const void            *ctx;         /**< Handed to widget_at.                         */
+    uint32_t               glass_w;     /**< The glass's width.                           */
+    uint32_t               glass_h;     /**< Its height.                                  */
+} kode_stage_glass_t;
+
+/**
+ * @brief Send KODE_EVENT_NODE_TOUCHED for a touch sample that lands on a
+ *        stage node of the shown screen; called with every sample, before
+ *        the widget layer reads it.
+ * @param s The shown screen's holder; NULL for none.
+ * @param t The sample.
+ * @param g The glass: nothing is sent while it is not open or parked.
+ * @return true when the event was queued.
+ */
+bool kode_stage_screen_touch(const kode_stage_screen_t *s, TouchEvt const *t, const kode_stage_glass_t *g);
 
 /**
  * @brief The stage's frame into the panel's back framebuffer, with its flip,

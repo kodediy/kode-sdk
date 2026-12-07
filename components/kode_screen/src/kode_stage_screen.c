@@ -779,7 +779,8 @@ static uint32_t hit_at(const kode_stage_screen_t *s, float x, float y)
 }
 
 uint32_t kode_stage_screen_touched(const kode_stage_screen_t *s, TouchEvt const *t, bool was_pressed,
-                                   kode_stage_widget_at_t widget_at, uint32_t glass_w, uint32_t glass_h)
+                                   kode_stage_widget_at_t widget_at, const void *ctx, uint32_t glass_w,
+                                   uint32_t glass_h)
 {
     uint32_t found = 0U;
 
@@ -790,7 +791,7 @@ uint32_t kode_stage_screen_touched(const kode_stage_screen_t *s, TouchEvt const 
         float                 x = 0.0f;
         float                 y = 0.0f;
 
-        if ( widget_at((int32_t)t->x, (int32_t)t->y) )
+        if ( widget_at(ctx, (int32_t)t->x, (int32_t)t->y) )
         {
             /* the widget layer takes it */
         }
@@ -808,4 +809,21 @@ uint32_t kode_stage_screen_touched(const kode_stage_screen_t *s, TouchEvt const 
         }
     }
     return found;
+}
+
+bool kode_stage_screen_touch(const kode_stage_screen_t *s, TouchEvt const *t, const kode_stage_glass_t *g)
+{
+    bool sent = false;
+
+    if ( (NULL != g) && g->open && !g->parked )
+    {
+        const uint32_t node = kode_stage_screen_touched(s, t, g->was_pressed, g->widget_at, g->ctx, g->glass_w,
+                                                        g->glass_h);
+
+        if ( 0U != node )
+        {
+            sent = kode_event_push_node(KODE_EVENT_NODE_TOUCHED, node, 0);
+        }
+    }
+    return sent;
 }

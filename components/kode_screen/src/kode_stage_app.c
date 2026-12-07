@@ -746,12 +746,17 @@ void kode_stage_label_texts_forget(void)
     }
 }
 
-bool kode_stage_node_named(kode_node_t n)
+bool kode_stage_node_kind(kode_node_t n, uint32_t *kind)
 {
-    uint32_t slot  = KODE_SLOT_NONE;
-    uint32_t place = 0U;
+    uint32_t                 slot  = KODE_SLOT_NONE;
+    uint32_t                 place = 0U;
+    const app_stage_t *const t     = node_find(n, &slot, &place);
 
-    return NULL != node_find(n, &slot, &place);
+    if ( NULL != t )
+    {
+        *kind = (uint32_t)t->kind[place];
+    }
+    return NULL != t;
 }
 
 bool kode_stage_canvas_named(kode_node_t n)
