@@ -17,6 +17,8 @@ Stage canvases. kode_screen_add_stage_canvas() puts RGB565 pixels in PSRAM on th
 
 Signals. A node sends KODE_EVENT_NODE_PRESSED, KODE_EVENT_NODE_CHANGED or KODE_EVENT_NODE_SELECTED, a screen KODE_EVENT_SCREEN_SHOWN or KODE_EVENT_SCREEN_HIDDEN. kode_node_connect() calls a listener for one signal of one node, in the listener task; the connection goes with the node.
 
+Touched. A stage node sends KODE_EVENT_NODE_TOUCHED, "touched", when a finger lands on it: the landing alone, to the front-most shown node whose box holds the point, brought back to stage pixels on a smaller stage. A widget that answers a press under the finger, as LVGL's pointer finds it, takes the landing first.
+
 The frame. kode_screen_wait_frame() returns once per refresh, 59.4 a second, with the seconds since the frame before. The property changes an app makes between two waits reach the glass together, in the frame that follows.
 
 Widgets. Text, value, button, switch, slider, progress bar, list (rows added with kode_widget_add_row(), up to KODE_LIST_ROWS_MAX), icon (a glyph by name), image, and the canvas an app draws on.

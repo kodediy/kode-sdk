@@ -22,6 +22,7 @@
 #include "kdrv_compose_frame.h"
 #include "kode_defs.h"
 #include "kode_stage.h"
+#include "kqp_signals.h"
 #include "kstage_node.h"
 
 #ifdef __cplusplus
@@ -384,6 +385,38 @@ kode_status_t kode_stage_screen_bg_rgb(kode_stage_screen_t *s, uint32_t rgb);
  * @return KODE_OK; KODE_DENIED for a NULL holder or a texture the stage refuses.
  */
 kode_status_t kode_stage_screen_bg_tex(kode_stage_screen_t *s, uint32_t tex);
+
+/**
+ * @brief Whether a widget over the stage takes a finger landing at a glass point.
+ * @param x The point's column on the glass.
+ * @param y Its row.
+ * @return true when a widget takes it.
+ */
+typedef bool (*kode_stage_widget_at_t)(int32_t x, int32_t y);
+
+/**
+ * @brief The stage node a touch sample lands on, as the app holds it.
+ *
+ * A landing is a sample pressed whose last one was not: the travel and the
+ * lift land on nothing, and remote samples count as a thumb's. On a landing
+ * the widget layer is asked first; when it takes the point nothing more is
+ * done. Else the point goes from glass pixels to stage pixels by the fit a
+ * frame puts the stage on the glass with (kstage_fit(), kstage_to_stage()),
+ * and kstage_hit() finds the node there.
+ *
+ * @param s           The shown screen's holder; NULL for none.
+ * @param t           The sample.
+ * @param was_pressed The sample before it was pressed.
+ * @param widget_at   The widget layer, asked only on a landing.
+ * @param glass_w     The glass's width.
+ * @param glass_h     Its height.
+ * @return The node's handle, kode_stage_node_make() of its screen, the
+ *         generation the app gave it and its place; 0 for none: no landing,
+ *         no stage, a widget took it, a point beside the stage's picture, or
+ *         no shown node there.
+ */
+uint32_t kode_stage_screen_touched(const kode_stage_screen_t *s, TouchEvt const *t, bool was_pressed,
+                                   kode_stage_widget_at_t widget_at, uint32_t glass_w, uint32_t glass_h);
 
 /**
  * @brief The stage's frame into the panel's back framebuffer, with its flip,

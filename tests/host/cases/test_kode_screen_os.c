@@ -51,6 +51,7 @@
 #define kode_node_connect              kode_node_connect_os
 #define kode_node_disconnect           kode_node_disconnect_os
 #define kode_node_connection           kode_node_connection_os
+#define kode_widget_stage_dropped      kode_widget_stage_dropped_os
 #define kode_screen_wait_frame         kode_screen_wait_frame_os
 #define kode_widget_frame_done         kode_widget_frame_done_os
 #define kode_widget_frame_forget       kode_widget_frame_forget_os

@@ -703,3 +703,184 @@ TEST_CASE("the frames' pace steps up at once and back down after frames that fit
     (void)kode_look_pace_note(&p, LONG_US, FRAME_US);
     TEST_ASSERT_EQUAL_UINT32(KODE_LOOK_PACE_DIV_MAX * FRAME_US, kode_look_pace_period(&p, FRAME_US));
 }
+
+/* ---- A finger landing on the stage ---- */
+
+#define HALF_W    205U    /**< A half-size stage's width: the glass's at two glass pixels a stage pixel. */
+#define HALF_H    251U    /**< Its height. */
+#define SQUARE    200U    /**< A square stage's side: fitted to 400 x 400 with bars round it. */
+#define BOX_SIDE  20.0f   /**< A rectangle's side. */
+#define BOX_AT    100.0f  /**< Where it stands, both axes. */
+
+/** @brief What the fake widget layer answers. */
+static bool s_widget_here;
+
+/** @brief Times the fake widget layer was asked. */
+static uint32_t s_widget_asked;
+
+/** @brief The fake widget layer: asked where a finger landed, it answers s_widget_here. */
+static bool widget_at(int32_t x, int32_t y)
+{
+    (void)x;
+    (void)y;
+    s_widget_asked++;
+    return s_widget_here;
+}
+
+/** @brief A touch sample at a glass point. */
+static TouchEvt touch(int16_t x, int16_t y, bool pressed, bool remote)
+{
+    TouchEvt t;
+
+    (void)memset(&t, 0, sizeof(t));
+    t.x       = x;
+    t.y       = y;
+    t.pressed = pressed;
+    t.remote  = remote;
+    return t;
+}
+
+/** @brief The node a landing at a glass point finds, nothing below it pressed before. */
+static uint32_t landing(const kode_stage_screen_t *h, int16_t x, int16_t y)
+{
+    const TouchEvt t = touch(x, y, true, false);
+
+    return kode_stage_screen_touched(h, &t, false, &widget_at, GLASS_W, GLASS_H);
+}
+
+/** @brief A rectangle of BOX_SIDE at (@p x, @p y) at a place, as rect() makes it. */
+static uint32_t box_at(kode_stage_screen_t *h, uint32_t place, uint32_t gen, uint32_t parent, float x, float y)
+{
+    const uint32_t n = rect(h, place, gen, parent);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, n, KODE_NODE_PROP_SIZE, bits(BOX_SIDE), bits(BOX_SIDE)));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, n, KODE_NODE_PROP_POSITION, bits(x), bits(y)));
+    return n;
+}
+
+TEST_CASE("a touch is the landing alone: the travel and the lift find nothing, a remote one lands as a thumb's", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e = engine();
+    kode_stage_screen_t *const h = holder(e, SLOT_A);
+    const uint32_t             n = box_at(h, PLACE_2, GEN_C, 0U, BOX_AT, BOX_AT);
+    const TouchEvt             down   = touch(105, 105, true, false);
+    const TouchEvt             remote = touch(105, 105, true, true);
+    const TouchEvt             up     = touch(105, 105, false, false);
+
+    s_widget_here  = false;
+    s_widget_asked = 0U;
+    /* The handle is the one the app holds: its screen, the generation it gave, its place. */
+    TEST_ASSERT_EQUAL_UINT32(kode_stage_node_make(SLOT_A, GEN_C, PLACE_2), n);
+    TEST_ASSERT_EQUAL_UINT32(n, kode_stage_screen_touched(h, &down, false, &widget_at, GLASS_W, GLASS_H));
+    TEST_ASSERT_EQUAL_UINT32(1U, s_widget_asked);
+    /* The finger travels or stays: no landing, the widget layer is not asked. */
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_screen_touched(h, &down, true, &widget_at, GLASS_W, GLASS_H));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_screen_touched(h, &up, true, &widget_at, GLASS_W, GLASS_H));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_screen_touched(h, &up, false, &widget_at, GLASS_W, GLASS_H));
+    TEST_ASSERT_EQUAL_UINT32(1U, s_widget_asked);
+    TEST_ASSERT_EQUAL_UINT32(n, kode_stage_screen_touched(h, &remote, false, &widget_at, GLASS_W, GLASS_H));
+
+    /* A widget at the point takes it. */
+    s_widget_here = true;
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_screen_touched(h, &down, false, &widget_at, GLASS_W, GLASS_H));
+    s_widget_here = false;
+
+    /* No holder, or a holder with no stage yet: nothing, and the widget layer is not asked. */
+    kode_stage_screen_t *const bare = holder(e, SLOT_B);
+
+    s_widget_asked = 0U;
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_screen_touched(NULL, &down, false, &widget_at, GLASS_W, GLASS_H));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_screen_touched(bare, &down, false, &widget_at, GLASS_W, GLASS_H));
+    TEST_ASSERT_EQUAL_UINT32(0U, s_widget_asked);
+    kode_stage_screen_free(bare);
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("a landing finds the front-most shown node: the higher layer, then the one made last", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e = engine();
+    kode_stage_screen_t *const h = holder(e, SLOT_A);
+    const uint32_t             a = box_at(h, PLACE_0, GEN_A, 0U, BOX_AT, BOX_AT);
+    const uint32_t             b = box_at(h, PLACE_1, GEN_B, 0U, BOX_AT + 10.0f, BOX_AT);
+    const uint32_t             g = kode_stage_node_make(SLOT_A, GEN_C, PLACE_2);
+
+    s_widget_here = false;
+    /* Off both, on a alone, on both: the one made last. */
+    TEST_ASSERT_EQUAL_UINT32(0U, landing(h, 50, 50));
+    TEST_ASSERT_EQUAL_UINT32(a, landing(h, 105, 105));
+    TEST_ASSERT_EQUAL_UINT32(b, landing(h, 115, 105));
+    /* The box holds its left edge, not its right. */
+    TEST_ASSERT_EQUAL_UINT32(b, landing(h, 129, 105));
+    TEST_ASSERT_EQUAL_UINT32(0U, landing(h, 130, 105));
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, a, KODE_NODE_PROP_LAYER, 1, 0));
+    TEST_ASSERT_EQUAL_UINT32(a, landing(h, 115, 105));
+
+    /* Opacity 0 still takes it; hidden passes it through. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, a, KODE_NODE_PROP_OPACITY, 0, 0));
+    TEST_ASSERT_EQUAL_UINT32(a, landing(h, 115, 105));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, a, KODE_NODE_PROP_VISIBLE, 0, 0));
+    TEST_ASSERT_EQUAL_UINT32(b, landing(h, 115, 105));
+
+    /* A group is never found itself; a removed node is passed through. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(h, PLACE_2, GEN_C, KSTAGE_NODE_GROUP, 0U, KSTAGE_TEX_NONE));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, g, KODE_NODE_PROP_LAYER, 9, 0));
+    TEST_ASSERT_EQUAL_UINT32(b, landing(h, 115, 105));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, b, KODE_NODE_PROP_REMOVE, 0, 0));
+    TEST_ASSERT_EQUAL_UINT32(0U, landing(h, 115, 105));
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("a smaller stage takes a landing at its stage pixel, and a bar beside it hits nothing", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e = engine();
+    kode_stage_screen_t *const h = holder(e, SLOT_A);
+
+    s_widget_here = false;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_size(h, HALF_W, HALF_H));
+    const uint32_t n = box_at(h, PLACE_0, GEN_A, 0U, BOX_AT, BOX_AT);
+
+    /* Two glass pixels a stage pixel: the box is 200..240 on the glass. */
+    TEST_ASSERT_EQUAL_UINT32(0U, landing(h, 105, 105));
+    TEST_ASSERT_EQUAL_UINT32(0U, landing(h, 199, 199));
+    TEST_ASSERT_EQUAL_UINT32(n, landing(h, 200, 200));
+    TEST_ASSERT_EQUAL_UINT32(n, landing(h, 239, 239));
+    TEST_ASSERT_EQUAL_UINT32(0U, landing(h, 240, 239));
+
+    /* A square stage sits in 400 x 400 at (5, 51): the bars round it hit nothing. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_size(h, SQUARE, SQUARE));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, n, KODE_NODE_PROP_POSITION, bits(0.0f), bits(0.0f)));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, n, KODE_NODE_PROP_SIZE, bits((float)SQUARE),
+                                                     bits((float)SQUARE)));
+    TEST_ASSERT_EQUAL_UINT32(n, landing(h, 5, 51));
+    TEST_ASSERT_EQUAL_UINT32(n, landing(h, 404, 450));
+    TEST_ASSERT_EQUAL_UINT32(0U, landing(h, 4, 251));
+    TEST_ASSERT_EQUAL_UINT32(0U, landing(h, 405, 251));
+    TEST_ASSERT_EQUAL_UINT32(0U, landing(h, 205, 50));
+    TEST_ASSERT_EQUAL_UINT32(0U, landing(h, 205, 451));
+    TEST_ASSERT_EQUAL_UINT32(0U, landing(h, -1, -1));
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("a child of a moved group is found at its place on the stage", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e = engine();
+    kode_stage_screen_t *const h = holder(e, SLOT_A);
+    const uint32_t             g = kode_stage_node_make(SLOT_A, GEN_A, PLACE_0);
+
+    s_widget_here = false;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(h, PLACE_0, GEN_A, KSTAGE_NODE_GROUP, 0U, KSTAGE_TEX_NONE));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, g, KODE_NODE_PROP_POSITION, bits(BOX_AT), bits(50.0f)));
+    const uint32_t c = box_at(h, PLACE_1, GEN_B, g, 10.0f, 10.0f);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, landing(h, 15, 15));
+    TEST_ASSERT_EQUAL_UINT32(c, landing(h, 115, 65));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, g, KODE_NODE_PROP_POSITION, bits(0.0f), bits(0.0f)));
+    TEST_ASSERT_EQUAL_UINT32(c, landing(h, 15, 15));
+    TEST_ASSERT_EQUAL_UINT32(0U, landing(h, 115, 65));
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}

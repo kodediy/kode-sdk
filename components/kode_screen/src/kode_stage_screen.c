@@ -12,6 +12,7 @@
 #include "khal_system.h"
 #include "kode_screen_priv.h"
 #include "kode_stage_int.h"
+#include "kstage_compose.h"
 #include "kstage_px.h"
 
 #define HOLD_ALIGN 8U /**< Alignment asked for a holder's block. */
@@ -751,4 +752,60 @@ kode_status_t kode_stage_screen_frame(kode_stage_screen_t *s, const kdrv_compose
         out->count++;
     }
     return st;
+}
+
+/* ---- A finger landing ---- */
+
+/**
+ * @brief The node a stage point falls on.
+ * @param s The holder, with a stage.
+ * @param x Column on the stage.
+ * @param y Row on the stage.
+ * @return Its handle as the app holds it; 0 for none.
+ */
+static uint32_t hit_at(const kode_stage_screen_t *s, float x, float y)
+{
+    const uint32_t hit   = kstage_hit(kode_stage_read(s->stage), x, y);
+    uint32_t       found = 0U;
+
+    for ( uint32_t i = 0U; (KSTAGE_NODE_NONE != hit) && (0U == found) && (i < KSTAGE_NODES_MAX); i++ )
+    {
+        if ( (0U != s->place[i].gen) && (hit == s->place[i].node) )
+        {
+            found = kode_stage_node_make(s->slot, s->place[i].gen, i);
+        }
+    }
+    return found;
+}
+
+uint32_t kode_stage_screen_touched(const kode_stage_screen_t *s, TouchEvt const *t, bool was_pressed,
+                                   kode_stage_widget_at_t widget_at, uint32_t glass_w, uint32_t glass_h)
+{
+    uint32_t found = 0U;
+
+    if ( (NULL != s) && (NULL != s->stage) && (NULL != t) && (NULL != widget_at) && t->pressed && !was_pressed )
+    {
+        const kstage_t *const k = kode_stage_read(s->stage);
+        kstage_fit_t          fit;
+        float                 x = 0.0f;
+        float                 y = 0.0f;
+
+        if ( widget_at((int32_t)t->x, (int32_t)t->y) )
+        {
+            /* the widget layer takes it */
+        }
+        else if ( KODE_OK != kstage_fit(k->w, k->h, glass_w, glass_h, &fit) )
+        {
+            /* a stage the glass cannot show touches nothing */
+        }
+        else if ( kstage_to_stage(&fit, (int32_t)t->x, (int32_t)t->y, &x, &y) )
+        {
+            found = hit_at(s, x, y);
+        }
+        else
+        {
+            /* beside the stage's picture */
+        }
+    }
+    return found;
 }

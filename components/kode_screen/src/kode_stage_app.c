@@ -310,7 +310,7 @@ static app_stage_t *node_find(kode_node_t n, uint32_t *slot, uint32_t *place)
 
 /**
  * @brief Free a place, and give back the texture it showed, a label's text
- *        and a canvas's pixels, closed to the draw calls.
+ *        and a canvas's pixels, closed to the draw calls; its connections go.
  * @param t     The slot's table.
  * @param place The place.
  */
@@ -320,6 +320,7 @@ static void place_free(app_stage_t *t, uint32_t place)
     {
         kode_canvasbuf_close(kode_stage_node_make(t->slot, t->gen[place], place));
     }
+    kode_widget_stage_dropped(t->slot, place);
     khal_free(t->text[place]);
     t->text[place] = NULL;
     tex_unref(t->tex[place]);
@@ -743,6 +744,14 @@ void kode_stage_label_texts_forget(void)
             t->known[i] = false;
         }
     }
+}
+
+bool kode_stage_node_named(kode_node_t n)
+{
+    uint32_t slot  = KODE_SLOT_NONE;
+    uint32_t place = 0U;
+
+    return NULL != node_find(n, &slot, &place);
 }
 
 bool kode_stage_canvas_named(kode_node_t n)

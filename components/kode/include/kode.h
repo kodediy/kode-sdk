@@ -329,6 +329,7 @@ kode_buttons_t kode_button_read_all(void);
 #define KODE_EVENT_NODE_SELECTED          "node_selected"           /**< A row of a list was chosen.           */
 #define KODE_EVENT_SCREEN_SHOWN           "screen_shown"            /**< A kept screen went on the glass.      */
 #define KODE_EVENT_SCREEN_HIDDEN          "screen_hidden"           /**< A kept screen left the glass.         */
+#define KODE_EVENT_NODE_TOUCHED           "touched"                 /**< A finger landed on a stage node.      */
 
 /* cppcheck-suppress misra-c2012-2.5 ; a name for the apps that listen, never used inside the SDK */
 /** @brief "ir_received", naming the infrared so the app links it. */
@@ -3178,28 +3179,44 @@ bool kode_node_remove(kode_node_t n);
  *
  * A signal is one of the node's events: KODE_EVENT_NODE_PRESSED,
  * KODE_EVENT_NODE_CHANGED and KODE_EVENT_NODE_SELECTED for a widget,
- * KODE_EVENT_SCREEN_SHOWN and KODE_EVENT_SCREEN_HIDDEN for a screen, the
- * words in any case. @p fn runs in the listener task, as a kode_listener_t,
+ * KODE_EVENT_SCREEN_SHOWN and KODE_EVENT_SCREEN_HIDDEN for a screen,
+ * KODE_EVENT_NODE_TOUCHED for a stage node of any kind, the words in any case.
+ *
+ * KODE_EVENT_NODE_TOUCHED, "touched", is a finger landing on the glass: the
+ * landing alone, not its travel and not its lift, from a thumb or injected
+ * alike. It goes to the front-most stage node of the screen on the glass
+ * whose box holds the point, after the point is brought back from glass
+ * pixels to stage pixels by the fit that puts a smaller stage on the glass;
+ * a point beside a smaller stage's picture touches nothing. A widget that
+ * takes a press (a button, a switch, a slider, a list) under the finger takes
+ * the touch first, and no node hears it; so does the compass's page, and a
+ * glass gone dark, which the finger only wakes. A node of opacity 0 is still
+ * touched; a hidden one, or one under a hidden parent, is passed through. A
+ * group is never touched itself, nor is a node with no area (scaled to 0, a
+ * line straight across or down); a line is found in the box its two ends
+ * span. A sprite or a label turned by an angle that is no quarter turn is
+ * found in its box at the nearest quarter turn, not in its turned picture. @p fn runs in the listener task, as a kode_listener_t,
  * after the event's own listeners, with the node in the event's node. A node
  * holds one listener per signal: connecting another takes its place. The
  * connection goes with the node, removed or its screen removed, and an event
  * still queued for it then reaches nobody. A connection takes no place of the
  * KODE_LISTENERS_MAX.
  *
- * @param n      A widget of a kept screen, or a kept screen.
+ * @param n      A widget of a kept screen, a kept screen, or a stage node.
  * @param signal The signal's event name.
  * @param fn     The listener.
  * @return true when connected; false with kode_error() saying why ("no such
- *         widget", "no such screen", "listener is NULL", "signal is NULL",
- *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
- *         or "a screen does not send '<signal>'").
+ *         widget", "no such screen", "no such stage node", "listener is
+ *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+ *         does not send '<signal>'", "a screen does not send '<signal>'" or
+ *         "a stage node does not send '<signal>'").
  */
 bool kode_node_connect(kode_node_t n, const char *signal, kode_listener_t fn);
 
 /**
  * @brief Stop calling the listener connected to @p signal of the node; a call already running finishes.
  *
- * @param n      A widget of a kept screen, or a kept screen.
+ * @param n      A widget of a kept screen, a kept screen, or a stage node.
  * @param signal The signal's event name, as connected.
  * @return true when it was connected; false with kode_error() saying why
  *         ("no listener is connected to '<signal>' of this node", or a
@@ -3736,7 +3753,8 @@ kode_widget_t kode_screen_add_image(const char *path);
  * stage node too; the calls below take only stage nodes. Each refuses at the
  * call what the stage cannot draw. A node's properties wait for the frame as
  * a widget's do (see kode_screen_wait_frame()); adding and removing never
- * wait. */
+ * wait. A finger landing on a node sends its KODE_EVENT_NODE_TOUCHED (see
+ * kode_node_connect()). */
 
 #define KODE_STAGE_NODES_MAX 256U /**< Stage nodes on one screen. */
 
@@ -3859,7 +3877,8 @@ bool kode_label_set_text(kode_label_t l, const char *fmt, ...) KODE_PRINTF_FORMA
  *
  * kode_draw_*() take its handle and never wait for a frame. What is drawn is
  * copied into the next frame once; a canvas left alone costs no copy. It is
- * no widget and takes no touch. It takes w * h * 2 bytes of PSRAM.
+ * no widget: a finger on it is its KODE_EVENT_NODE_TOUCHED, as any stage
+ * node's. It takes w * h * 2 bytes of PSRAM.
  *
  * @param w Width, 1 to KODE_CANVAS_WIDTH_MAX.
  * @param h Height, 1 to KODE_CANVAS_HEIGHT_MAX.

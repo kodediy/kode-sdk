@@ -3811,6 +3811,94 @@ static void stage_present(glass_t *g)
 }
 
 /**
+ * @brief Whether an object of the glass is one a widget of @p s answers a
+ *        press on: it carries an event callback whose user data is one of
+ *        the screen's press_t, as button_cb(), list_cb() and slider_cb() get.
+ * @param s The screen.
+ * @param o The object.
+ * @return true when a widget of the screen answers a press on it.
+ */
+static bool press_answered(screen_t *s, lv_obj_t *o)
+{
+    bool           found = false;
+    const uint32_t n     = lv_obj_get_event_count(o);
+
+    for ( uint32_t i = 0U; (!found) && (i < n); i++ )
+    {
+        const void *const data = lv_event_dsc_get_user_data(lv_obj_get_event_dsc(o, i));
+
+        for ( uint32_t w = 0U; (!found) && (w < s->count); w++ )
+        {
+            found = (data == (const void *)&s->press[w]);
+        }
+    }
+    return found;
+}
+
+/**
+ * @brief The widget layer of the shown screen at a finger's landing
+ *        (kode_stage_widget_at_t): the object LVGL presses there, searched as
+ *        its pointer searches (the system layer, the top layer, then the
+ *        screen), takes it when it lies on a layer over the screen or is, or
+ *        sits in, a widget that answers a press. The compass's page takes
+ *        every landing.
+ * @param x The point's column on the glass.
+ * @param y Its row.
+ * @return true when the widget layer takes it.
+ */
+static bool stage_widget_at(int32_t x, int32_t y)
+{
+    screen_t *const s     = screen_at(s_glass, s_glass->shown);
+    lv_point_t      p     = { x, y };
+    bool            taken = (NULL != s_glass->compass.root) || (NULL == s) || (NULL == s->scr);
+
+    if ( !taken )
+    {
+        taken = (NULL != lv_indev_search_obj(lv_layer_sys(), &p));
+    }
+    if ( !taken )
+    {
+        taken = (NULL != lv_indev_search_obj(lv_layer_top(), &p));
+    }
+    if ( !taken )
+    {
+        lv_obj_t *o = lv_indev_search_obj(s->scr, &p);
+
+        while ( (!taken) && (NULL != o) && (s->scr != o) )
+        {
+            taken = press_answered(s, o);
+            o     = lv_obj_get_parent(o);
+        }
+    }
+    return taken;
+}
+
+/**
+ * @brief A finger on the glass and the shown stage: a landing on one of its
+ *        nodes, with no widget taking it, sends the node's
+ *        KODE_EVENT_NODE_TOUCHED. Called before LVGL reads the sample, while
+ *        the renderer still holds the sample before it; a dark glass, which
+ *        the finger only wakes, touches nothing.
+ * @param g The glass.
+ * @param t The sample.
+ */
+static void stage_touch(glass_t *g, TouchEvt const *t)
+{
+    const kode_stage_screen_t *const h = stage_shown(g);
+
+    if ( g->open && (!g->screen.parked) && (NULL != h) )
+    {
+        const uint32_t node = kode_stage_screen_touched(h, t, g->screen.pressed, &stage_widget_at,
+                                                        (uint32_t)KBSP_LCD_H_RES, (uint32_t)KBSP_LCD_V_RES);
+
+        if ( 0U != node )
+        {
+            (void)kode_event_push_node(KODE_EVENT_NODE_TOUCHED, node, 0);
+        }
+    }
+}
+
+/**
  * @brief After every step: the glass taken for a shown stage or given back,
  *        the screen's background with it, and a stage's frame owed armed.
  * @param g The glass.
@@ -3981,6 +4069,7 @@ static bool screen_event(QEvt const *e)
                 break;
             }
             case TOUCH_EVT_SIG: {
+                stage_touch(g, Q_EVT_CAST(TouchEvt));
                 kscreen_touch(&g->screen, Q_EVT_CAST(TouchEvt));
                 break;
             }

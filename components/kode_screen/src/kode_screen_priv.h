@@ -786,6 +786,26 @@ bool kode_text_vformat(char *text, const char *fmt, va_list ap);
 void kode_stage_label_texts_forget(void);
 
 /**
+ * @brief Whether a handle names a live stage node; the caller holds the screen lock.
+ * @param n The handle.
+ * @return true when it does; false with kode_error() "no such stage node".
+ */
+bool kode_stage_node_named(kode_node_t n);
+
+/**
+ * @brief Drop the connections of the stage node at @p place of the kept
+ *        screen @p slot: the node is gone, and a node made in its place
+ *        starts with none.
+ *
+ * Called by the app's half of the stage with the screen lock held; takes the
+ * connections' lock. A slot with no kept screen does nothing.
+ *
+ * @param slot  The kept screen.
+ * @param place The node's place on its stage.
+ */
+void kode_widget_stage_dropped(uint32_t slot, uint32_t place);
+
+/**
  * @brief Whether a handle names a live stage canvas; the caller holds the screen lock.
  * @param n The handle.
  * @return true when it does; false with kode_error() "no such canvas".

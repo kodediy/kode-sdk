@@ -9,4 +9,6 @@ Pixel loops. `kstage_px.h` draws into an RGB565 picture through a clip rectangle
 
 The walk. `kstage_item.h` hands what a stage draws, back to front, one draw item at a time: the background's colour and texture, then every shown node with its box in whole pixels (its own size times its scale across and its scale down, then turned), cut to the stage, and the source pixels that show. It decides the order, what shows and the clipping for every consumer: the compositor (`kstage_compose.h`) draws the items with the pixel loops, and a frame of accelerator passes is built from the same items.
 
+The hit. `kstage_hit()` finds the front-most shown node whose box holds a stage point, in the same order; `kstage_to_stage()` brings a glass pixel back to that point through a smaller stage's fit. A finger landing on a node is found this way.
+
 Depends on: kdefs, khal
