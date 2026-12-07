@@ -17,7 +17,7 @@
 #define HOLD_ALIGN 8U /**< Alignment asked for a holder's block. */
 
 _Static_assert(KODE_STAGE_REFUSED_GLASS > (uint32_t)KODE_STAGE_WHY_MEMORY, "a refusal of the screen's is no frame's reason");
-_Static_assert(KODE_STAGE_REFUSED_LAYER <= KODE_STAGE_REFUSAL_WHY_MASK, "every reason fits its bits");
+_Static_assert(KODE_STAGE_REFUSED_TEXT <= KODE_STAGE_REFUSAL_WHY_MASK, "every reason fits its bits");
 
 /* ---- The refusal ---- */
 
@@ -26,7 +26,7 @@ _Static_assert(KODE_STAGE_REFUSED_LAYER <= KODE_STAGE_REFUSAL_WHY_MASK, "every r
 
 bool kode_stage_refusal_is_frame(uint32_t why)
 {
-    return KODE_STAGE_REFUSED_NODE != why;
+    return (KODE_STAGE_REFUSED_NODE != why) && (KODE_STAGE_REFUSED_TEXT != why);
 }
 
 bool kode_stage_refusal_note(kode_stage_refusal_t *r, uint32_t why)
@@ -141,6 +141,10 @@ const char *kode_stage_why_text(uint32_t why)
             t = "the widgets over the stage could not be drawn";
             break;
         }
+        case KODE_STAGE_REFUSED_TEXT: {
+            t = "a label's text is larger than the accelerator reads";
+            break;
+        }
         default: {
             /* the phrase above */
             break;
@@ -245,6 +249,14 @@ void kode_stage_screen_free(kode_stage_screen_t *s)
     if ( NULL != s )
     {
         kode_stage_free(s->stage);
+        for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+        {
+            if ( NULL != s->place[i].canvas )
+            {
+                /* The stage that read them is gone. */
+                kode_canvasbuf_drop(s->place[i].canvas);
+            }
+        }
         kstage_tex_unref(kode_stages_tex(s->e), s->bg_tex);
         khal_free(s);
     }
@@ -330,8 +342,13 @@ static void places_sweep(kode_stage_screen_t *s)
     {
         if ( (0U != s->place[i].gen) && (NULL == kstage_node_get(k, s->place[i].node)) )
         {
-            s->place[i].node = KSTAGE_NODE_NONE;
-            s->place[i].gen  = 0U;
+            if ( NULL != s->place[i].canvas )
+            {
+                kode_canvasbuf_drop(s->place[i].canvas);
+            }
+            s->place[i].node   = KSTAGE_NODE_NONE;
+            s->place[i].gen    = 0U;
+            s->place[i].canvas = NULL;
         }
     }
 }
@@ -489,6 +506,81 @@ kode_status_t kode_stage_screen_set(kode_stage_screen_t *s, uint32_t node, uint3
         st = prop_apply(s, n, prop, a, b);
     }
     return st;
+}
+
+kode_status_t kode_stage_screen_label(kode_stage_screen_t *s, uint32_t node, uint8_t *mask, uint32_t w,
+                                      uint32_t h)
+{
+    kode_status_t st   = KODE_ERROR;
+    uint32_t      n    = KSTAGE_NODE_NONE;
+    uint8_t      *owed = mask;
+
+    if ( (NULL != s) && (NULL != s->stage) )
+    {
+        n = node_of(s, node);
+    }
+    if ( KSTAGE_NODE_NONE != n )
+    {
+        const kstage_node_t *const k = kstage_node_get(kode_stage_read(s->stage), n);
+
+        st = KODE_DENIED;
+        if ( (NULL != k) && (KSTAGE_NODE_LABEL == k->kind) )
+        {
+            /* The old mask goes first: a label holds one texture of the table at a time. */
+            st = kode_stage_set_texture(s->stage, n, KSTAGE_TEX_NONE);
+        }
+        if ( (KODE_OK == st) && (NULL != owed) )
+        {
+            uint32_t id = KSTAGE_TEX_NONE;
+
+            /* The table takes the mask on every outcome. */
+            st   = kode_stage_screen_tex(s->e, "", owed, kode_stage_tex_word(w, h, KSTAGE_FMT_A8), &id);
+            owed = NULL;
+            if ( KODE_OK == st )
+            {
+                st = kode_stage_set_texture(s->stage, n, id);
+            }
+        }
+    }
+    khal_free(owed);
+    return st;
+}
+
+kode_status_t kode_stage_screen_canvas(kode_stage_screen_t *s, uint32_t place, struct kode_canvasbuf *b)
+{
+    kode_status_t st = KODE_DENIED;
+
+    if ( (NULL != s) && (NULL != s->stage) && (NULL != b) && (KSTAGE_NODES_MAX > place) && (0U != s->place[place].gen)
+         && (NULL == s->place[place].canvas) )
+    {
+        const kode_raster_t   r = kode_canvasbuf_view(b);
+        const kstage_canvas_t c = { r.px, r.w, r.h, r.w, &kode_canvasbuf_hold, b };
+
+        st = kode_stage_set_canvas(s->stage, s->place[place].node, &c);
+        if ( KODE_OK == st )
+        {
+            s->place[place].canvas = b;
+        }
+    }
+    if ( (KODE_OK != st) && (NULL != b) )
+    {
+        kode_canvasbuf_drop(b);
+    }
+    return st;
+}
+
+void kode_stage_screen_canvases(const kode_stage_screen_t *s)
+{
+    if ( (NULL != s) && (NULL != s->stage) )
+    {
+        for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+        {
+            if ( (NULL != s->place[i].canvas) && kode_canvasbuf_take_dirty(s->place[i].canvas) )
+            {
+                (void)kode_stage_redraw(s->stage, s->place[i].node);
+            }
+        }
+    }
 }
 
 kode_status_t kode_stage_screen_size(kode_stage_screen_t *s, uint32_t w, uint32_t h)

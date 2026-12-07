@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_stage_nodes.c
- * @brief The stage's public calls: sprites, shapes and groups added, the
+ * @brief The stage's public calls: sprites, shapes, labels, canvases and groups added, the
  *        stage's size, and the properties only a stage node has. Each checks
  *        what it is given and hands it to the app's half of the stage
  *        (kode_stage_app.c). A sprite's file is read and decoded here, in the
@@ -11,9 +11,12 @@
 
 #include <inttypes.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
 #include "khal_system.h"
 #include "kdrv_compose.h"
@@ -22,6 +25,7 @@
 #include "kstage_node.h"
 #include "kstage_px.h"
 #include "kstage_tex.h"
+#include "kui_tokens.h"
 
 #define SPRITE_WHO        "kode_screen_add_sprite" /**< The sprite call's name, for its errors. */
 #define SPRITE_RGBA_BYTES 4U                       /**< Bytes of a decoded pixel. */
@@ -33,6 +37,9 @@
 #define SPRITE_A          3U                       /**< Alpha's byte. */
 #define BYTE_BITS         8U                       /**< Bits in a byte. */
 #define SCALE_MAX         (KDRV_COMPOSE_SCALE_MAX / KDRV_COMPOSE_SCALE_ONE) /**< The largest scale, as a call takes it. */
+#define LABEL_WHO         "kode_screen_add_label"  /**< The label call's name, for its errors. */
+#define LABEL_SET_WHO     "kode_label_set_text"    /**< The label's text call's name. */
+#define LABEL_RGB         KUI_PALETTE_LIGHT_GREY   /**< A new label's colour: the kit's text on the page (KUI_COLOR_TEXT_ON_BG). */
 
 /**
  * @brief Whether a handle names a stage node; when not, say what it names.
@@ -167,6 +174,124 @@ kode_shape_t kode_screen_add_line(float dx, float dy, kode_color_t c)
 kode_group_t kode_screen_add_group(void)
 {
     return kode_stage_node_add("kode_screen_add_group", KSTAGE_NODE_GROUP, 0U, NULL);
+}
+
+/**
+ * @brief Say that a text is longer than a label takes.
+ */
+static void label_too_long(void)
+{
+    kode_err_set("text is too long (%" PRIu32 " bytes at most)", (uint32_t)KODE_WIDGET_TEXT_MAX - 1U);
+}
+
+kode_label_t kode_screen_add_label(const char *text)
+{
+    kode_label_t n  = 0U;
+    bool         ok = kode_screen_enter(LABEL_WHO);
+
+    if ( ok && (NULL == text) )
+    {
+        kode_err_set("text is NULL");
+        ok = false;
+    }
+    if ( ok && (KODE_WIDGET_TEXT_MAX <= strlen(text)) )
+    {
+        label_too_long();
+        ok = false;
+    }
+    if ( ok )
+    {
+        n = kode_stage_node_add(LABEL_WHO, KSTAGE_NODE_LABEL, 0U, NULL);
+    }
+    if ( 0U != n )
+    {
+        /* Its colour, then its text: a post refused removes it, as a shape's. */
+        bool posted = kode_stage_node_set(LABEL_WHO, n, KODE_NODE_PROP_COLOR, (int32_t)LABEL_RGB, 0);
+
+        if ( posted )
+        {
+            posted = kode_stage_label_set(LABEL_WHO, n, text);
+        }
+        if ( !posted )
+        {
+            (void)kode_stage_node_remove(LABEL_WHO, n);
+            n = 0U;
+        }
+    }
+    return n;
+}
+
+bool kode_label_set_text(kode_label_t l, const char *fmt, ...)
+{
+    uint32_t place = KODE_NODE_PLACE_ROOT;
+    bool     ok    = kode_screen_enter(LABEL_SET_WHO);
+    char     text[KODE_WIDGET_TEXT_MAX];
+
+    if ( ok && (NULL == fmt) )
+    {
+        kode_err_set("format is NULL");
+        ok = false;
+    }
+    if ( ok )
+    {
+        /* cppcheck-suppress misra-c2012-17.1 ; the list is handed straight to vsnprintf() */
+        va_list ap;
+        /* cppcheck-suppress misra-c2012-17.1 ; the same list */
+        va_start(ap, fmt);
+        const int32_t n = (int32_t)vsnprintf(text, sizeof(text), fmt, ap);
+        /* cppcheck-suppress misra-c2012-17.1 ; the same list */
+        va_end(ap);
+
+        if ( 0 > n )
+        {
+            kode_err_set("the format could not be printed");
+            ok = false;
+        }
+        else if ( (uint32_t)n >= KODE_WIDGET_TEXT_MAX )
+        {
+            label_too_long();
+            ok = false;
+        }
+        else
+        {
+            /* It fit whole. */
+        }
+    }
+    if ( !ok )
+    {
+        /* the error is set */
+    }
+    else if ( kode_stage_node_split(l, NULL, NULL, NULL) )
+    {
+        ok = kode_stage_label_set(LABEL_SET_WHO, l, text);
+    }
+    else if ( !kode_node_split(l, NULL, NULL, &place) )
+    {
+        kode_err_set("no such stage node");
+        ok = false;
+    }
+    else if ( KODE_NODE_PLACE_ROOT == place )
+    {
+        kode_err_set("a screen is no label");
+        ok = false;
+    }
+    else
+    {
+        kode_err_set("kode_widget_set_text() changes a widget's text");
+        ok = false;
+    }
+    return ok;
+}
+
+kode_canvas_t kode_screen_add_stage_canvas(uint32_t w, uint32_t h)
+{
+    kode_canvas_t n = 0U;
+
+    if ( kode_screen_enter("kode_screen_add_stage_canvas") )
+    {
+        n = kode_stage_canvas_add("kode_screen_add_stage_canvas", w, h);
+    }
+    return n;
 }
 
 /**

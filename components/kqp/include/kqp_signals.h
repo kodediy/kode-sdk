@@ -7781,12 +7781,15 @@ typedef struct {
                                    *   its texture's size and layout, 0 for none (kode_screen_priv.h,
                                    *   KODE_STAGE_TEX_*). @c text the texture's key, "" for an
                                    *   anonymous one; @c pixels the decoded texture, which the
-                                   *   screen takes, or NULL for a key the screen holds already. */
+                                   *   screen takes, or NULL for a key the screen holds already.
+                                   *   A canvas's pixels are found by the node's handle
+                                   *   (kode_canvasbuf_find()). */
 #define KODE_SCREEN_OP_STAGE_SET 25U /**< A property of a stage node: @c num[0] the KODE_NODE_PROP_*,
                                    *   @c num[1] and @c num[2] its values (a float's bits for a
                                    *   position, a size, a scale, a turn or a radius), @c num[3]
                                    *   the node's handle. KODE_NODE_PROP_REMOVE removes it and
-                                   *   every node under it.                             */
+                                   *   every node under it; KODE_NODE_PROP_TEXT gives a label
+                                   *   @c text.                                         */
 #define KODE_SCREEN_OP_STAGE_SIZE 26U /**< The size of the stage of the screen at @c slot: @c num[0]
                                    *   wide, @c num[1] high, pixels.                    */
 #define KODE_SCREEN_OP_STAGE_BG 27U /**< A texture over the background of the stage of the screen
@@ -7799,7 +7802,7 @@ typedef struct {
 #define KODE_NODE_PROP_REMOVE  3U /**< Take the node off its screen for good.          */
 #define KODE_NODE_PROP_POSITION 4U /**< Place the widget: @c num[1] is x, @c num[2] is y, glass pixels. */
 #define KODE_NODE_PROP_SIZE    5U /**< Size a placed widget: @c num[1] is width, @c num[2] height, glass pixels. */
-#define KODE_NODE_PROP_TEXT    6U /**< A frame's change only: the node says the change's text (KODE_SCREEN_OP_SET). */
+#define KODE_NODE_PROP_TEXT    6U /**< A frame's change, or a stage label's KODE_SCREEN_OP_STAGE_SET: the node says the text (KODE_SCREEN_OP_SET). */
 #define KODE_NODE_PROP_COLOR   7U /**< A frame's change only: the node is painted the change's first value (KODE_SCREEN_OP_COLOR). */
 #define KODE_NODE_PROP_VALUE   8U /**< A frame's change only: the node's value is the change's first value (KODE_SCREEN_OP_VALUE_SET). */
 #define KODE_NODE_PROP_PARENT  9U /**< A stage node's parent: the first value its handle, 0 for the stage. */

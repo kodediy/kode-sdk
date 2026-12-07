@@ -13,6 +13,7 @@
 
 #include "fakes.h"
 #include "khal_system.h"
+#include "kstage_item.h"
 #include "kstage_node.h"
 #include "kstage_px.h"
 
@@ -335,7 +336,7 @@ TEST_CASE("a node's kind decides which sizes and textures it takes", "[kstage_no
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_texture(s, &s_tex, label, texture(KSTAGE_FMT_BGRA8888)));
     TEST_ASSERT_EQUAL_UINT(freed + 1U, fake_psram_free_count());
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_texture(s, &s_tex, r, texture(KSTAGE_FMT_A8)));
-    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_texture(s, &s_tex, label, KSTAGE_TEX_NONE));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_texture(s, &s_tex, sprite, KSTAGE_TEX_NONE));
 
     /* A texture replaced gives its reference back. */
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sprite, texture(KSTAGE_FMT_A8)));
@@ -372,6 +373,37 @@ TEST_CASE("a node's kind decides which sizes and textures it takes", "[kstage_no
     box_is(s, circle, 40.0f, 30.0f, 20.0f, 20.0f);
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, circle, 0.5f, 0.5f));
     box_is(s, circle, 45.0f, 35.0f, 10.0f, 10.0f);
+    kstage_delete(s, &s_tex);
+}
+
+TEST_CASE("a label with no mask draws nothing, and the mask it had goes back", "[kstage_node]")
+{
+    kstage_t *const s     = stage_fresh();
+    const uint32_t  label = add(s, KSTAGE_NODE_LABEL, KSTAGE_NODE_NONE);
+    uint32_t        at    = KSTAGE_ITEM_START;
+    kstage_item_t   item;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, label, texture(KSTAGE_FMT_A8)));
+    box_is(s, label, 0.0f, 0.0f, (float)TEX_W, (float)TEX_H);
+    TEST_ASSERT_TRUE(kstage_item_next(s, &s_tex, &at, &item));   /* the background */
+    TEST_ASSERT_TRUE(kstage_item_next(s, &s_tex, &at, &item));   /* the label */
+    TEST_ASSERT_EQUAL_UINT32(label, item.node);
+    kstage_changed_clear(s);
+
+    const unsigned freed = fake_psram_free_count();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, label, KSTAGE_TEX_NONE));
+    TEST_ASSERT_EQUAL_UINT(freed + 1U, fake_psram_free_count());
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    box_is(s, label, 0.0f, 0.0f, 0.0f, 0.0f);
+    at = KSTAGE_ITEM_START;
+    TEST_ASSERT_TRUE(kstage_item_next(s, &s_tex, &at, &item));   /* the background alone */
+    TEST_ASSERT_FALSE(kstage_item_next(s, &s_tex, &at, &item));
+
+    /* None again changes nothing. */
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, label, KSTAGE_TEX_NONE));
+    TEST_ASSERT_FALSE(kstage_changed(s));
     kstage_delete(s, &s_tex);
 }
 

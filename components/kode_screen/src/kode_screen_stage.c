@@ -98,15 +98,17 @@ static kode_stage_screen_t *hold(kode_glass_stage_t *g, kode_stage_screen_t **he
 
 /**
  * @brief A KODE_SCREEN_OP_STAGE_ADD: its texture into the engine's table, then the node.
- * @param h The holder; may be NULL.
- * @param r The request.
+ * @param h    The holder; may be NULL.
+ * @param slot The kept screen's slot.
+ * @param r    The request.
  * @return KODE_OK when the node was added.
  */
-static kode_status_t node_add(kode_stage_screen_t *h, KodeScreenReqEvt const *r)
+static kode_status_t node_add(kode_stage_screen_t *h, uint32_t slot, KodeScreenReqEvt const *r)
 {
     const uint32_t what   = (uint32_t)r->num[0];
     const uint32_t kind   = what & KODE_STAGE_ADD_KIND_MASK;
     const bool     hidden = (0U != (what & KODE_STAGE_ADD_HIDDEN));
+    const uint32_t node   = kode_stage_node_make(slot, (uint32_t)r->num[1], r->widget);
     uint32_t       tex    = KSTAGE_TEX_NONE;
     kode_status_t  st     = KODE_DENIED;
 
@@ -136,11 +138,29 @@ static kode_status_t node_add(kode_stage_screen_t *h, KodeScreenReqEvt const *r)
     {
         /* the texture was refused */
     }
+    if ( (uint32_t)KSTAGE_NODE_CANVAS == kind )
+    {
+        /* The app opened the pixels under the node's handle; they are freed
+         * here when the node is not added, else with its place. */
+        kode_canvasbuf_t *const b = kode_canvasbuf_find(node);
+
+        if ( KODE_OK == st )
+        {
+            st = kode_stage_screen_canvas(h, r->widget, b);
+            if ( KODE_OK != st )
+            {
+                (void)kode_stage_screen_set(h, node, KODE_NODE_PROP_REMOVE, 0, 0);
+            }
+        }
+        else
+        {
+            kode_canvasbuf_drop(b);
+        }
+    }
     if ( (KODE_OK == st) && hidden )
     {
         /* In the same step as the add: no refresh shows it before its frame. */
-        st = kode_stage_screen_set(h, kode_stage_node_make(h->slot, (uint32_t)r->num[1], r->widget),
-                                   KODE_NODE_PROP_VISIBLE, 0, 0);
+        st = kode_stage_screen_set(h, node, KODE_NODE_PROP_VISIBLE, 0, 0);
     }
     return st;
 }
@@ -166,7 +186,7 @@ void kode_glass_stage_request(kode_glass_stage_t *g, kode_stage_screen_t **held,
         h = hold(g, held, slot);
         if ( KODE_SCREEN_OP_STAGE_ADD == r->op )
         {
-            st = node_add(h, r);
+            st = node_add(h, slot, r);
         }
         else if ( NULL == h )
         {
@@ -261,6 +281,7 @@ bool kode_glass_stage_owe(kode_glass_stage_t *g, kscreen_t *k, const kode_stage_
             kscreen_stage_take(k);
             kode_stage_redraw_all(kode_stage_screen_stage(h));
         }
+        kode_stage_screen_canvases(h);
         arm = kode_stage_screen_wants_frame(h, k->staging, k->layer_owed || g->redo, h == g->framed);
     }
     return arm;

@@ -50,6 +50,8 @@ _Static_assert((KODE_STAGE_TEX_FMT_SHIFT + 3U) < 32U, "a texture word stays a po
 #define KODE_STAGE_REFUSED_GLASS   16U /**< The accelerator's owner refused or failed the frame, or the glass shows no stage. */
 #define KODE_STAGE_REFUSED_NODE    17U /**< The screen could not take a stage node, its texture or the stage: no frame's reason. */
 #define KODE_STAGE_REFUSED_LAYER   18U /**< No PSRAM for the widget layer, or LVGL did not draw it. */
+#define KODE_STAGE_REFUSED_TEXT    19U /**< A label's text is larger than a texture the accelerator reads
+                                            (kode_stage_tex_ok()): the label keeps what it showed. */
 
 /** @brief Bits of a refusal word under its serial: the reason. */
 #define KODE_STAGE_REFUSAL_WHY_BITS 8U
@@ -60,8 +62,9 @@ _Static_assert((KODE_STAGE_TEX_FMT_SHIFT + 3U) < 32U, "a texture word stays a po
  * @brief The refusals of a glass, each said once.
  *
  * A frames' refusal lasts until a frame is shown: the same reason in a row
- * is the same refusal. A refused node (KODE_STAGE_REFUSED_NODE) is a refusal
- * of its own each time, and leaves the frames' refusal as it was. A waiter
+ * is the same refusal. A refused node or label text (KODE_STAGE_REFUSED_NODE,
+ * KODE_STAGE_REFUSED_TEXT) is a refusal of its own each time, and leaves the
+ * frames' refusal as it was. A waiter
  * hears the word of the last refusal noted before its answer: two noted
  * between two answers reach it as the second alone.
  */
@@ -75,7 +78,7 @@ typedef struct {
 /**
  * @brief Whether a reason is a frame's: its frame was not shown.
  * @param why The reason, as a refusal word's low byte holds it.
- * @return false for KODE_STAGE_REFUSED_NODE alone.
+ * @return false for KODE_STAGE_REFUSED_NODE and KODE_STAGE_REFUSED_TEXT.
  */
 bool kode_stage_refusal_is_frame(uint32_t why);
 
@@ -167,8 +170,9 @@ kode_status_t kode_stage_screen_tex(kode_stages_t *e, const char *key, void *pix
 
 /** @brief One place of a screen's stage. */
 typedef struct {
-    uint32_t node; /**< The stage node there; KSTAGE_NODE_NONE for a free place. */
-    uint32_t gen;  /**< The generation the app's side gave it; 0 for a free place. */
+    uint32_t               node;   /**< The stage node there; KSTAGE_NODE_NONE for a free place. */
+    uint32_t               gen;    /**< The generation the app's side gave it; 0 for a free place. */
+    struct kode_canvasbuf *canvas; /**< A stage canvas's pixels, freed with the place; NULL for none. */
 } kode_stage_place_t;
 
 /** @brief A kept screen's stage: from khal_alloc_psram(), the Active Object's alone. */
@@ -195,7 +199,7 @@ typedef struct {
 kode_stage_screen_t *kode_stage_screen_make(kode_stages_t *e, uint32_t slot, uint32_t w, uint32_t h);
 
 /**
- * @brief Free a holder: its stage, its nodes and its texture references.
+ * @brief Free a holder: its stage, its nodes, its canvases' pixels and its texture references.
  *
  * A texture another screen's node shows stays in the engine's table.
  *
@@ -262,6 +266,43 @@ kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint
  *         changed; KODE_DENIED for a property or a value the stage refuses.
  */
 kode_status_t kode_stage_screen_set(kode_stage_screen_t *s, uint32_t node, uint32_t prop, int32_t a, int32_t b);
+
+/**
+ * @brief Give a label the mask of its text: the mask it showed is let go
+ *        first, so a label holds one texture of the engine's table at most.
+ * @param s    The holder.
+ * @param node The label's handle, kode_stage_node_make().
+ * @param mask @p w by @p h bytes of coverage (KSTAGE_FMT_A8) from
+ *             khal_alloc_psram(), taken on every outcome; NULL for an empty
+ *             text, which draws nothing.
+ * @param w    Its width, 1 to KSTAGE_TEX_SIDE_MAX.
+ * @param h    Its height, likewise.
+ * @return KODE_OK; KODE_ERROR for a handle dropped as kode_stage_screen_set()
+ *         drops one; KODE_DENIED for a node that is no label or a mask the
+ *         table refuses, the label then showing nothing; KODE_NO_RESOURCES
+ *         when the table is full, likewise.
+ */
+kode_status_t kode_stage_screen_label(kode_stage_screen_t *s, uint32_t node, uint8_t *mask, uint32_t w,
+                                      uint32_t h);
+
+/**
+ * @brief Give a stage canvas node its pixels, read under the canvases' lock
+ *        (kode_canvasbuf_hold()); they are freed with the node's place.
+ * @param s     The holder.
+ * @param place The node's place, held by a canvas node with no pixels yet.
+ * @param b     The pixels, kode_canvasbuf_open() under the node's handle;
+ *              taken on every outcome, freed on a refusal.
+ * @return KODE_OK; KODE_DENIED for a NULL argument, a free place or a node
+ *         that refuses them.
+ */
+kode_status_t kode_stage_screen_canvas(kode_stage_screen_t *s, uint32_t place, struct kode_canvasbuf *b);
+
+/**
+ * @brief Mark for the next frame each stage canvas drawn on since the last
+ *        look (kode_canvasbuf_take_dirty()): only those are copied again.
+ * @param s The holder; may be NULL.
+ */
+void kode_stage_screen_canvases(const kode_stage_screen_t *s);
 
 /**
  * @brief Set the stage's size; kept for the stage when it is not made yet.

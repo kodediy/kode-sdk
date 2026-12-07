@@ -286,13 +286,60 @@ static void text_paint(const KodeScreenReqEvt *r)
     uint32_t gen   = 0U;
     uint32_t place = 0U;
 
-    (void)kode_node_split(r->widget, &slot, &gen, &place);
-    kode_canvasbuf_t *const b = kode_canvasbuf_get(slot, gen, place - 1U);
+    kode_canvasbuf_t *b = NULL;
+
+    if ( kode_stage_node_split(r->widget, NULL, NULL, NULL) )
+    {
+        b = kode_canvasbuf_find(r->widget);
+    }
+    else
+    {
+        (void)kode_node_split(r->widget, &slot, &gen, &place);
+        b = kode_canvasbuf_get(slot, gen, place - 1U);
+    }
 
     if ( NULL != b )
     {
         (void)kode_canvasbuf_blend_mask(b, r->num[0], r->num[1], &full, 1U, 1U, 1U,
                                         (kode_color_t)((uint32_t)r->num[2] & KODE_TEXT_RGB_MASK));
+    }
+}
+
+/** @brief Stage canvases the fake holds at once. */
+#define FAKE_STAGE_CANVASES 8U
+
+/** @brief The handles of the stage canvases the fake holds; 0 for none. */
+static uint32_t s_stage_cv[FAKE_STAGE_CANVASES];
+
+/**
+ * @brief What the real table does with a stage canvas: it holds the pixels
+ *        from the add and drops them with the node, or with its screen.
+ * @param handle The node's handle; 0 to drop every one of @p slot.
+ * @param slot   The screen, for @p handle 0.
+ * @param keep   true at the add.
+ */
+static void fake_stage_canvas(uint32_t handle, uint32_t slot, bool keep)
+{
+    uint32_t at = FAKE_STAGE_CANVASES;
+
+    for ( uint32_t i = 0U; i < FAKE_STAGE_CANVASES; i++ )
+    {
+        uint32_t of = KODE_SCREENS_MAX;
+
+        if ( keep && (0U == s_stage_cv[i]) && (FAKE_STAGE_CANVASES == at) )
+        {
+            at = i;
+        }
+        (void)kode_stage_node_split(s_stage_cv[i], &of, NULL, NULL);
+        if ( !keep && (0U != s_stage_cv[i]) && ((handle == s_stage_cv[i]) || ((0U == handle) && (of == slot))) )
+        {
+            kode_canvasbuf_drop(kode_canvasbuf_find(s_stage_cv[i]));
+            s_stage_cv[i] = 0U;
+        }
+    }
+    if ( FAKE_STAGE_CANVASES > at )
+    {
+        s_stage_cv[at] = handle;
     }
 }
 
@@ -338,6 +385,7 @@ static bool fake_event(QEvt const *e)
             s_bg_px[s_last.slot] = NULL;
             fake_glass_turn((uint32_t)s_last.slot, (uint32_t)s_last.num[0]);
             kode_canvasbuf_retire(s_last.slot, left);
+            fake_stage_canvas(0U, s_last.slot, false);
             atomic_store(&s_retired, true);
         }
         else if ( (uint8_t)KODE_SCREEN_OP_MAKE == s_last.op )
@@ -368,6 +416,17 @@ static bool fake_event(QEvt const *e)
                 s_stage_px0 = *(const uint16_t *)(const void *)s_last.pixels;
             }
             khal_free(s_last.pixels);
+            if ( ((uint8_t)KODE_SCREEN_OP_STAGE_ADD == s_last.op)
+                 && ((uint32_t)KSTAGE_NODE_CANVAS == ((uint32_t)s_last.num[0] & KODE_STAGE_ADD_KIND_MASK)) )
+            {
+                fake_stage_canvas(kode_stage_node_make(s_last.slot, (uint32_t)s_last.num[1], s_last.widget),
+                                  s_last.slot, true);
+            }
+        }
+        else if ( ((uint8_t)KODE_SCREEN_OP_STAGE_SET == s_last.op)
+                  && (KODE_NODE_PROP_REMOVE == (uint32_t)s_last.num[0]) )
+        {
+            fake_stage_canvas((uint32_t)s_last.num[3], s_last.slot, false);
         }
         else if ( (uint8_t)KODE_SCREEN_OP_SHOW == s_last.op )
         {
@@ -406,6 +465,7 @@ static bool fake_event(QEvt const *e)
             khal_free(s_bg_px[s_last.slot]);
             s_bg_px[s_last.slot] = NULL;
             kode_canvasbuf_retire(s_last.slot, s_slot_gen[s_last.slot]);
+            fake_stage_canvas(0U, s_last.slot, false);
             s_slot_gen[s_last.slot] = 0U;
             atomic_store(&s_retired, true);
         }
@@ -5458,15 +5518,15 @@ TEST_CASE("the screens hold 64 textures; a held one needs no pixels, the 65th is
     TEST_ASSERT_EQUAL_STRING("the screens hold 64 textures at most", kode_error());
     TEST_ASSERT_NULL(full.pixels);
 
-    /* A key held by none and no pixels; a label's texture that is no mask. */
+    /* A key held by none and no pixels; a texture handed to a label, which makes its own. */
     kode_stage_tex_in_t none = { "gone.png", NULL, STAGE_TEX_SIDE, STAGE_TEX_SIDE, KSTAGE_FMT_BGRA8888 };
 
     TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_node_add("kode_stage_add_sprite", KSTAGE_NODE_SPRITE, 0U, &none));
     TEST_ASSERT_EQUAL_STRING("no texture is held under 'gone.png'", kode_error());
-    kode_stage_tex_in_t lab = { "t1.png", NULL, STAGE_TEX_SIDE, STAGE_TEX_SIDE, KSTAGE_FMT_BGRA8888 };
+    kode_stage_tex_in_t lab = { "t1.png", NULL, STAGE_TEX_SIDE, STAGE_TEX_SIDE, KSTAGE_FMT_A8 };
 
     TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_node_add("kode_stage_add_label", KSTAGE_NODE_LABEL, 0U, &lab));
-    TEST_ASSERT_EQUAL_STRING("a label's texture is a mask (KSTAGE_FMT_A8)", kode_error());
+    TEST_ASSERT_EQUAL_STRING("only a sprite takes a texture", kode_error());
     frame_quiet(before);
 
     /* The screen gone, its textures are let go with it. */
@@ -5959,6 +6019,10 @@ TEST_CASE("256 stage nodes fit, the next is refused, and one fits again after a 
     }
     TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_rect(1.0f, 1.0f, KODE_RED));
     TEST_ASSERT_EQUAL_STRING("a stage holds 256 nodes at most", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_label("x"));
+    TEST_ASSERT_EQUAL_STRING("a stage holds 256 nodes at most", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_stage_canvas(1U, 1U));
+    TEST_ASSERT_EQUAL_STRING("a stage holds 256 nodes at most", kode_error());
     TEST_ASSERT_TRUE(kode_node_remove(last));
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_rect(1.0f, 1.0f, KODE_RED));
@@ -6079,6 +6143,280 @@ TEST_CASE("a shape whose colour cannot be posted is not handed back", "[kode_sta
     TEST_ASSERT_EQUAL_STRING("the screen is busy", kode_error());
     TEST_ASSERT_TRUE(gate_open(taken));
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_group());
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(s);
+}
+
+/* ---- Labels and stage canvases ------------------------------------------------ */
+
+#define LABEL_GREY  0xDED7CD  /**< A new label's colour: the kit's text on the page. */
+#define LABEL_LONG  127U      /**< The longest text a label takes. */
+#define CANVAS_W    8U        /**< A stage canvas's width in these cases. */
+#define CANVAS_H    5U        /**< Its height. */
+
+/** @brief The change the last frame carries for @p prop of @p n; asserts there is one. */
+static const kode_frame_change_t *frame_change_of(kode_node_t n, uint32_t prop)
+{
+    const kode_frame_change_t *found = NULL;
+
+    for ( uint32_t i = 0U; i < s_frame.count; i++ )
+    {
+        if ( (n == s_frame.change[i].node) && (prop == s_frame.change[i].prop) )
+        {
+            found = &s_frame.change[i];
+        }
+    }
+    TEST_ASSERT_NOT_NULL(found);
+    return found;
+}
+
+TEST_CASE("a label is added with the kit's text colour, then its text; the same text posts nothing", "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s     = kode_screen_make("Stage");
+    uint32_t            first = 0U;
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    first = atomic_load(&s_req_n);
+    const kode_label_t l = kode_screen_add_label("Hi");
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, l);
+    TEST_ASSERT_TRUE(kode_stage_node_split(l, NULL, NULL, NULL));
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_ADD, op_at(first));
+    TEST_ASSERT_EQUAL_INT32((int32_t)KSTAGE_NODE_LABEL, s_nums[first % OPS_LOG_MAX][0]);
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_SET, op_at(first + 1U));
+    TEST_ASSERT_EQUAL_INT32((int32_t)KODE_NODE_PROP_COLOR, s_nums[(first + 1U) % OPS_LOG_MAX][0]);
+    TEST_ASSERT_EQUAL_INT32(LABEL_GREY, s_nums[(first + 1U) % OPS_LOG_MAX][1]);
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_SET, s_last.op);
+    TEST_ASSERT_EQUAL_INT32((int32_t)KODE_NODE_PROP_TEXT, s_last.num[0]);
+    TEST_ASSERT_EQUAL_UINT32(l, (uint32_t)s_last.num[3]);
+    TEST_ASSERT_EQUAL_STRING("Hi", s_last.text);
+
+    /* The same text again: nothing to post. */
+    uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_TRUE(kode_label_set_text(l, "Hi"));
+    frame_quiet(before);
+
+    /* Formatted in the caller's task. */
+    TEST_ASSERT_TRUE(kode_label_set_text(l, "%d pts", 42));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_INT32((int32_t)KODE_NODE_PROP_TEXT, s_last.num[0]);
+    TEST_ASSERT_EQUAL_STRING("42 pts", s_last.text);
+
+    /* An empty label posts its add and its colour, no text. */
+    before = atomic_load(&s_req_n);
+    const kode_label_t e = kode_screen_add_label("");
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, e);
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    frame_quiet(before + 2U);
+
+    /* Once frames are waited for, the text goes through the frame's text storage. */
+    (void)frame_wait();
+    TEST_ASSERT_TRUE(kode_label_set_text(l, "Bye"));
+    (void)frame_wait();
+    const kode_frame_change_t *const c = frame_change_of(l, KODE_NODE_PROP_TEXT);
+
+    TEST_ASSERT_TRUE(KODE_FRAME_TEXTS_MAX > c->text);
+    TEST_ASSERT_EQUAL_STRING("Bye", s_frame.text[c->text]);
+    screen_drop(s);
+}
+
+TEST_CASE("a label's text is refused at its length, and on a node that is no label", "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+    const kode_widget_t w = kode_screen_add_text("w");
+    char                text[LABEL_LONG + 2U];
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    (void)memset(text, 'a', sizeof(text));
+    text[LABEL_LONG] = '\0';
+
+    const kode_label_t l = kode_screen_add_label(text);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, l);
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    TEST_ASSERT_EQUAL_UINT32(LABEL_LONG, (uint32_t)strlen(s_last.text));
+
+    const uint32_t before = atomic_load(&s_req_n);
+
+    text[LABEL_LONG]      = 'b';
+    text[LABEL_LONG + 1U] = '\0';
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_label(text));
+    TEST_ASSERT_EQUAL_STRING("text is too long (127 bytes at most)", kode_error());
+    TEST_ASSERT_FALSE(kode_label_set_text(l, "%s", text));
+    TEST_ASSERT_EQUAL_STRING("text is too long (127 bytes at most)", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_label(NULL));
+    TEST_ASSERT_EQUAL_STRING("text is NULL", kode_error());
+    TEST_ASSERT_FALSE(kode_label_set_text(l, NULL));
+    TEST_ASSERT_EQUAL_STRING("format is NULL", kode_error());
+    frame_quiet(before);
+
+    const kode_shape_t r = kode_screen_add_rect(1.0f, 1.0f, KODE_RED);
+
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    const uint32_t after = atomic_load(&s_req_n);
+
+    TEST_ASSERT_FALSE(kode_label_set_text(r, "x"));
+    TEST_ASSERT_EQUAL_STRING("this stage node is not a label", kode_error());
+    TEST_ASSERT_FALSE(kode_label_set_text(w, "x"));
+    TEST_ASSERT_EQUAL_STRING("kode_widget_set_text() changes a widget's text", kode_error());
+    TEST_ASSERT_FALSE(kode_label_set_text(s, "x"));
+    TEST_ASSERT_EQUAL_STRING("a screen is no label", kode_error());
+    TEST_ASSERT_FALSE(kode_label_set_text(0U, "x"));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+
+    /* A label has no size of its own: its text gives it one. */
+    TEST_ASSERT_FALSE(kode_node_set_size(l, 4.0f, 4.0f));
+    TEST_ASSERT_EQUAL_STRING("a label has no size of its own", kode_error());
+    frame_quiet(after);
+
+    /* Colour, scale, turn and opacity are a label's. */
+    TEST_ASSERT_TRUE(kode_node_set_color(l, KODE_RED));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    stage_set_is(l, KODE_NODE_PROP_COLOR, 0xFF0000, 0);
+    TEST_ASSERT_TRUE(kode_node_set_scale(l, 2.0f, 2.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    stage_set_is(l, KODE_NODE_PROP_SCALE, kode_f32_bits(2.0f), kode_f32_bits(2.0f));
+    TEST_ASSERT_TRUE(kode_node_set_turn(l, 30.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    stage_set_is(l, KODE_NODE_PROP_TURN, kode_f32_bits(30.0f), kode_f32_bits(0.0f));
+    TEST_ASSERT_TRUE(kode_node_set_opacity(l, 128U));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    stage_set_is(l, KODE_NODE_PROP_OPACITY, 128, 0);
+    TEST_ASSERT_TRUE(kode_node_set_mirror(l, true, false));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    stage_set_is(l, KODE_NODE_PROP_MIRROR, 1, 0);
+    screen_drop(s);
+}
+
+TEST_CASE("a label counts a texture from its add and gives it and its text back with its node", "[kode_stage]")
+{
+    screens_case();
+    const uint32_t      start = held();
+    const kode_screen_t s     = kode_screen_make("Stage");
+    kode_label_t        last  = 0U;
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    for ( uint32_t i = 0U; i < KSTAGE_TEX_MAX; i++ )
+    {
+        last = kode_screen_add_label("");
+        TEST_ASSERT_NOT_EQUAL_UINT32(0U, last);
+        TEST_ASSERT_TRUE(seen_wait(2U));
+    }
+    const uint32_t full   = held();
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_label("x"));
+    TEST_ASSERT_EQUAL_STRING("the screens hold 64 textures at most", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(full, held());
+    frame_quiet(before);
+
+    /* The text block goes with the node; the slot is free again. */
+    TEST_ASSERT_TRUE(kode_node_remove(last));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT32(full - 1U, held());
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_label("x"));
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    screen_drop(s);
+    TEST_ASSERT_TRUE(start <= held());
+    TEST_ASSERT_FALSE(kode_stage_tex_held(""));
+}
+
+TEST_CASE("a stage canvas takes the draw calls in its pixels and is freed with its node", "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const uint32_t      before = held();
+    const kode_canvas_t c      = kode_screen_add_stage_canvas(CANVAS_W, CANVAS_H);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, c);
+    TEST_ASSERT_TRUE(kode_stage_node_split(c, NULL, NULL, NULL));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_ADD, s_last.op);
+    TEST_ASSERT_EQUAL_INT32((int32_t)KSTAGE_NODE_CANVAS, s_last.num[0]);
+    TEST_ASSERT_EQUAL_INT32(0, s_last.num[3]);
+    TEST_ASSERT_NULL(s_last.pixels);
+
+    kode_canvasbuf_t *const b = kode_canvasbuf_find(c);
+
+    TEST_ASSERT_NOT_NULL(b);
+    const kode_raster_t r = kode_canvasbuf_view(b);
+
+    TEST_ASSERT_EQUAL_UINT32(CANVAS_W, r.w);
+    TEST_ASSERT_EQUAL_UINT32(CANVAS_H, r.h);
+    for ( uint32_t i = 0U; i < (CANVAS_W * CANVAS_H); i++ )
+    {
+        TEST_ASSERT_EQUAL_HEX16(0U, r.px[i]);
+    }
+
+    /* A draw lands in the pixels and marks the canvas once; none waits for a frame. */
+    TEST_ASSERT_FALSE(kode_canvasbuf_take_dirty(b));
+    TEST_ASSERT_TRUE(kode_draw_pixel(c, 2, 1, KODE_RED));
+    TEST_ASSERT_EQUAL_HEX16(0xF800U, r.px[(1U * CANVAS_W) + 2U]);
+    TEST_ASSERT_TRUE(kode_canvasbuf_take_dirty(b));
+    TEST_ASSERT_FALSE(kode_canvasbuf_take_dirty(b));
+    TEST_ASSERT_TRUE(kode_draw_text(c, 3, 2, "x", KODE_RED, KODE_ALIGN_LEFT));
+    TEST_ASSERT_EQUAL_HEX16(0xF800U, r.px[(2U * CANVAS_W) + 3U]);
+
+    /* It moves, turns and fades as any node. */
+    TEST_ASSERT_TRUE(kode_node_set_turn(c, 90.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    stage_set_is(c, KODE_NODE_PROP_TURN, kode_f32_bits(90.0f), kode_f32_bits(0.0f));
+
+    /* Removed: the draws are refused at once, the pixels freed with the node. */
+    TEST_ASSERT_TRUE(kode_node_remove(c));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_FALSE(kode_draw_pixel(c, 0, 0, KODE_RED));
+    TEST_ASSERT_EQUAL_STRING("no such canvas", kode_error());
+    TEST_ASSERT_FALSE(kode_draw_text(c, 0, 0, "x", KODE_RED, KODE_ALIGN_LEFT));
+    TEST_ASSERT_EQUAL_STRING("no such canvas", kode_error());
+    TEST_ASSERT_NULL(kode_canvasbuf_find(c));
+    TEST_ASSERT_EQUAL_UINT32(before, held());
+
+    /* A screen that goes takes its stage canvases with it. */
+    const kode_canvas_t d = kode_screen_add_stage_canvas(CANVAS_W, CANVAS_H);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, d);
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_NOT_NULL(kode_canvasbuf_find(d));
+    screen_drop(s);
+    TEST_ASSERT_NULL(kode_canvasbuf_find(d));
+    TEST_ASSERT_FALSE(kode_draw_pixel(d, 0, 0, KODE_RED));
+}
+
+TEST_CASE("a stage canvas's size is checked, and no memory for it names the bytes", "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_group());
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const uint32_t before = atomic_load(&s_req_n);
+    const uint32_t kept   = held();
+
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_stage_canvas(0U, CANVAS_H));
+    TEST_ASSERT_EQUAL_STRING("a stage canvas is 1 to 410 wide and 1 to 502 high", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_stage_canvas(KODE_CANVAS_WIDTH_MAX + 1U, CANVAS_H));
+    TEST_ASSERT_EQUAL_STRING("a stage canvas is 1 to 410 wide and 1 to 502 high", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_stage_canvas(CANVAS_W, KODE_CANVAS_HEIGHT_MAX + 1U));
+    TEST_ASSERT_EQUAL_STRING("a stage canvas is 1 to 410 wide and 1 to 502 high", kode_error());
+
+    fake_psram_refuse(1U);
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_stage_canvas(CANVAS_W, CANVAS_H));
+    TEST_ASSERT_EQUAL_STRING("out of memory (80 bytes)", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(kept, held());
+    frame_quiet(before);
+
+    /* The largest fits. */
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_stage_canvas(KODE_CANVAS_WIDTH_MAX, KODE_CANVAS_HEIGHT_MAX));
     TEST_ASSERT_TRUE(seen_wait(1U));
     screen_drop(s);
 }

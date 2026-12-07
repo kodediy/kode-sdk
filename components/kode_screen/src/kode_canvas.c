@@ -64,6 +64,7 @@ struct kode_canvasbuf {
     uint16_t         *px;      /**< A canvas: w * h pixels; fixed until freed. NULL for an image. */
     uint8_t          *argb;    /**< An image: w * h * 4 bytes; fixed until freed. NULL for a canvas. */
     atomic_bool       dirty;   /**< Drawn on since the screen last looked.            */
+    bool              closed;  /**< A stage canvas whose node is removed: no draw finds it; guarded by s_canvas_lock. */
 };
 
 /** @brief A block of pixels the app holds. */
@@ -587,7 +588,8 @@ kode_canvasbuf_t *kode_canvasbuf_open(kode_canvas_t handle, uint32_t w, uint32_t
 
     if ( NULL != b )
     {
-        b->argb = NULL;
+        b->argb   = NULL;
+        b->closed = false;
         /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is pixels */
         b->px = (uint16_t *)khal_alloc_psram(KODE_CANVAS_ALIGN,
                                              (size_t)w * (size_t)h * KODE_CANVAS_PIXEL_BYTES);
@@ -626,6 +628,7 @@ kode_canvasbuf_t *kode_canvasbuf_adopt(kode_canvas_t handle, uint8_t *argb, uint
     if ( NULL != b )
     {
         b->px     = NULL;
+        b->closed = false;
         b->argb   = argb;
         b->handle = handle;
         b->w      = w;
@@ -649,7 +652,7 @@ kode_canvasbuf_t *kode_canvasbuf_adopt(kode_canvas_t handle, uint8_t *argb, uint
 
 void kode_canvasbuf_drop(kode_canvasbuf_t *b)
 {
-    if ( reg_lock() )
+    if ( (NULL != b) && reg_lock() )
     {
         kode_canvasbuf_t **link = &s_head;
 
@@ -685,6 +688,46 @@ kode_canvasbuf_t *kode_canvasbuf_get(uint32_t slot, uint32_t gen, uint32_t place
         khal_mutex_unlock(s_canvas_lock);
     }
     return b;
+}
+
+kode_canvasbuf_t *kode_canvasbuf_find(kode_canvas_t handle)
+{
+    kode_canvasbuf_t *b = NULL;
+
+    if ( reg_lock() )
+    {
+        b = reg_find(handle);
+        khal_mutex_unlock(s_canvas_lock);
+    }
+    return b;
+}
+
+void kode_canvasbuf_close(kode_canvas_t handle)
+{
+    if ( reg_lock() )
+    {
+        kode_canvasbuf_t *const b = reg_find(handle);
+
+        if ( NULL != b )
+        {
+            b->closed = true;
+        }
+        khal_mutex_unlock(s_canvas_lock);
+    }
+}
+
+void kode_canvasbuf_hold(void *ctx, bool hold)
+{
+    (void)ctx;
+    if ( hold )
+    {
+        /* The mutex exists: the canvas was opened under it. */
+        (void)reg_lock();
+    }
+    else
+    {
+        khal_mutex_unlock(s_canvas_lock);
+    }
 }
 
 uint8_t *kode_canvasbuf_image_view(const kode_canvasbuf_t *b, uint32_t *w, uint32_t *h)
@@ -816,7 +859,7 @@ static kode_canvasbuf_t *canvas_find(kode_canvas_t c, canvas_why_t *why)
         *why = CANVAS_OLD;
         b    = NULL;
     }
-    else if ( (NULL == b) || (NULL == b->px) )
+    else if ( (NULL == b) || (NULL == b->px) || b->closed )
     {
         *why = CANVAS_NONE;
         b    = NULL;

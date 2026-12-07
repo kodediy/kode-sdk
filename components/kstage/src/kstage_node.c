@@ -724,7 +724,18 @@ kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint
         ok = (KSTAGE_NODE_SPRITE == n->kind) ||
              ((KSTAGE_NODE_LABEL == n->kind) && (KSTAGE_FMT_A8 == t->fmt));
     }
-    if ( ok )
+    if ( (NULL != n) && (NULL != tex) && (KSTAGE_TEX_NONE == id) && (KSTAGE_NODE_LABEL == n->kind) )
+    {
+        /* A label with no mask: an empty text. */
+        if ( tex_hold(&n->tex, tex, id) )
+        {
+            s->changed = true;
+        }
+        n->w = 0.0f;
+        n->h = 0.0f;
+        st   = KODE_OK;
+    }
+    else if ( ok )
     {
         float const w = (float)t->w;
         float const h = (float)t->h;

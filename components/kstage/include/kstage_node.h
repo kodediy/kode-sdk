@@ -371,14 +371,16 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r);
  * The node takes over one reference the caller holds, on every outcome: a
  * refused one is given back here, except with a NULL @p tex, which gives
  * nothing back. The reference to the texture it replaces is given back.
+ * KSTAGE_TEX_NONE takes a label's mask off: the label is 0 x 0 and draws
+ * nothing.
  *
  * @param s    The stage.
  * @param tex  The table the texture belongs to.
  * @param node A sprite, or a label.
- * @param id   The texture; a label's must be KSTAGE_FMT_A8.
+ * @param id   The texture; a label's must be KSTAGE_FMT_A8, or KSTAGE_TEX_NONE.
  * @return KODE_OK; KODE_DENIED for a NULL argument, a handle that names no
- *         sprite or label, an id that names no held texture or a label's
- *         texture that is not a mask.
+ *         sprite or label, an id that names no held texture, KSTAGE_TEX_NONE
+ *         for a sprite, or a label's texture that is not a mask.
  */
 kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint32_t node,
                                       uint32_t id);

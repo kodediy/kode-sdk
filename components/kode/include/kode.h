@@ -3717,7 +3717,8 @@ kode_widget_t kode_screen_add_image(const char *path);
 /* ---- Stage ---- */
 
 /* A screen's stage is a picture behind its widgets, drawn by the chip's pixel
- * accelerator: sprites, rectangles, circles, lines and groups, placed by
+ * accelerator: sprites, rectangles, circles, lines, labels, canvases and
+ * groups, placed by
  * hand in stage pixels, as floats, so a speed times kode_screen_wait_frame()'s
  * answer adds up. A node is added to the screen being built, as a widget is,
  * and a screen with one has a stage, under every widget, whose first layer is
@@ -3744,6 +3745,9 @@ typedef uint32_t kode_shape_t;
 
 /** @brief A group of a kept screen's stage, 0 for none; valid likewise. */
 typedef uint32_t kode_group_t;
+
+/** @brief A label of a kept screen's stage, 0 for none; valid likewise. */
+typedef uint32_t kode_label_t;
 
 /**
  * @brief Add a PNG file to the stage as a sprite, at its own size.
@@ -3799,6 +3803,56 @@ kode_shape_t kode_screen_add_line(float dx, float dy, kode_color_t c);
  * @return The group; 0 with kode_error() saying why, as kode_screen_add_rect().
  */
 kode_group_t kode_screen_add_group(void);
+
+/**
+ * @brief Add a label to the stage: a text in the kit's body face, in the
+ *        kit's text colour (KUI_COLOR_TEXT_ON_BG, 0xDED7CD).
+ *
+ * A new-line starts a line under the last; nothing wraps. The label is as
+ * wide as its widest line and as tall as its lines, and an empty text draws
+ * nothing. A label takes a colour (kode_node_set_color()), a scale, a turn by
+ * any angle, a mirror and an opacity. It counts one of the textures the
+ * screens hold.
+ *
+ * @param text The text, at most 127 bytes; "" for none yet.
+ * @return The label; 0 with kode_error() saying why ("text is NULL", "text
+ *         is too long (127 bytes at most)", "the screens hold 64 textures at
+ *         most", or as kode_screen_add_rect()).
+ */
+kode_label_t kode_screen_add_label(const char *text);
+
+/**
+ * @brief Give a label a new text, printf-style; the text it shows already changes nothing.
+ *
+ * Formatted in the caller's task; the new text waits for the frame as a
+ * widget's does. A text whose lines are wider or taller than 502 pixels
+ * (KDRV_COMPOSE_SIDE_MAX) is refused at the frame: the label keeps what it
+ * showed and the next kode_screen_wait_frame() says so.
+ *
+ * @param l   A label.
+ * @param fmt A printf format.
+ * @return true when the change is on its way; false with kode_error() saying
+ *         why ("format is NULL", "text is too long (127 bytes at most)", "no
+ *         such stage node", "this stage node is not a label", "a screen is no
+ *         label" or "kode_widget_set_text() changes a widget's text").
+ */
+bool kode_label_set_text(kode_label_t l, const char *fmt, ...) KODE_PRINTF_FORMAT(2, 3);
+
+/**
+ * @brief Add a canvas to the stage: pixels the draw calls take, as a widget
+ *        canvas's. It starts black.
+ *
+ * kode_draw_*() take its handle and never wait for a frame. What is drawn is
+ * copied into the next frame once; a canvas left alone costs no copy. It is
+ * no widget and takes no touch. It takes w * h * 2 bytes of PSRAM.
+ *
+ * @param w Width, 1 to KODE_CANVAS_WIDTH_MAX.
+ * @param h Height, 1 to KODE_CANVAS_HEIGHT_MAX.
+ * @return The canvas; 0 with kode_error() saying why ("a stage canvas is 1 to
+ *         410 wide and 1 to 502 high", "out of memory (<n> bytes)", or as
+ *         kode_screen_add_rect()).
+ */
+kode_canvas_t kode_screen_add_stage_canvas(uint32_t w, uint32_t h);
 
 /**
  * @brief Give the stage of the screen being built a size smaller than the glass.
@@ -3860,8 +3914,8 @@ bool kode_node_set_mirror(kode_node_t n, bool across, bool down);
 /**
  * @brief Turn a stage node about its centre, clockwise.
  *
- * A sprite turns by any angle. A rectangle, a circle or a line turns by the
- * nearest quarter turn. A group draws nothing, and its children do not turn
+ * A sprite or a label turns by any angle. A rectangle, a circle, a line or a
+ * stage canvas turns by the nearest quarter turn. A group draws nothing, and its children do not turn
  * with it.
  *
  * @param n       A stage node.
@@ -3882,8 +3936,8 @@ bool kode_node_set_turn(kode_node_t n, float degrees);
 bool kode_node_set_opacity(kode_node_t n, uint8_t opacity);
 
 /**
- * @brief Paint a rectangle, a circle or a line.
- * @param n A shape of a kept screen's stage.
+ * @brief Paint a rectangle, a circle, a line or a label.
+ * @param n A shape or a label of a kept screen's stage.
  * @param c The colour, such as KODE_BLUE or kode_rgb(r, g, b); the top byte is ignored.
  * @return true when the change is on its way; false with kode_error() saying
  *         why ("no such stage node", "a sprite has no colour", "a group has

@@ -1739,6 +1739,7 @@ static bool text_send(kode_canvas_t c, int32_t x, int32_t y, const char *text, k
     uint32_t       cslot = KODE_SLOT_NONE;
     uint32_t       cgen  = 0U;
     const bool     named = kode_node_split(c, &cslot, &cgen, &place);
+    const bool     staged = kode_stage_node_split(c, &cslot, NULL, NULL);
     const uint32_t shade = (color & KODE_TEXT_RGB_MASK) | ((uint32_t)align << KODE_TEXT_ALIGN_SHIFT);
     const kept_t  *k     = NULL;
     bool           ok    = false;
@@ -1748,7 +1749,12 @@ static bool text_send(kode_canvas_t c, int32_t x, int32_t y, const char *text, k
     {
         k = s_kept_screens[cslot];
     }
-    if ( named && ((NULL == k) || (cgen != k->gen)) )
+    if ( staged )
+    {
+        /* A stage canvas: the stage's table knows it. */
+        ok = kode_stage_canvas_named(c);
+    }
+    else if ( named && ((NULL == k) || (cgen != k->gen)) )
     {
         kode_err_set("this canvas belongs to an old screen");
     }
@@ -1758,6 +1764,10 @@ static bool text_send(kode_canvas_t c, int32_t x, int32_t y, const char *text, k
         kode_err_set("no such canvas");
     }
     else
+    {
+        ok = true;
+    }
+    if ( ok )
     {
         const uint32_t next = (s_wait_ticket + 1U) & WAIT_TICKET_MASK;
         const uint32_t wait = (next << WAIT_SLOT_BITS) | slot;

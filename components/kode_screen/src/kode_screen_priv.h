@@ -710,22 +710,54 @@ bool kode_stage_tex_held(const char *key);
  * @brief Add a node to the stage of the screen being built: the screen's
  *        stage is made with its first node.
  *
- * Posted to the Active Object; it does not wait for a frame. A sprite or a
- * label carries its texture; any other kind carries none.
+ * Posted to the Active Object; it does not wait for a frame. A sprite
+ * carries its texture; any other kind carries none. A label starts with no
+ * text and counts a texture for its mask.
  *
  * @param who    The public call, for its errors.
- * @param kind   What the node is; a canvas is refused.
+ * @param kind   What the node is; a canvas is refused (kode_stage_canvas_add()).
  * @param parent Its parent, a node of the same stage; 0 for the stage.
- * @param tex    A sprite's or a label's texture, its pixels taken on every
- *               outcome; NULL for any other kind.
+ * @param tex    A sprite's texture, its pixels taken on every outcome; NULL
+ *               for any other kind.
  * @return The node's handle; 0 with kode_error() saying why: no screen, a
  *         stage that holds KODE_STAGE_NODES_MAX nodes already, a parent that
  *         names no node of it, a texture missing, of a size past
- *         KSTAGE_TEX_SIDE_MAX, a label's that is no mask, one more than
- *         the KSTAGE_TEX_MAX textures the screens hold, or a busy screen.
+ *         KSTAGE_TEX_SIDE_MAX, one more than the KSTAGE_TEX_MAX textures the
+ *         screens hold, no memory, or a busy screen.
  */
 kode_node_t kode_stage_node_add(const char *who, kstage_kind_t kind, kode_node_t parent,
                                 kode_stage_tex_in_t *tex);
+
+/**
+ * @brief Add a canvas node to the stage of the screen being built: RGB565
+ *        pixels in PSRAM, opened under the node's handle, which the draw
+ *        calls take. Posted; it does not wait for a frame.
+ * @param who The public call, for its errors.
+ * @param w   Width, 1 to KODE_CANVAS_WIDTH_MAX.
+ * @param h   Height, 1 to KODE_CANVAS_HEIGHT_MAX.
+ * @return The node's handle; 0 with kode_error() saying why: a size out of
+ *         range, no memory (the bytes named), or a refusal of
+ *         kode_stage_node_add().
+ */
+kode_node_t kode_stage_canvas_add(const char *who, uint32_t w, uint32_t h);
+
+/**
+ * @brief Give a stage label a new text, posted or noted for the next frame
+ *        as kode_stage_node_set(); the text it has already posts nothing.
+ * @param who  The public call, for its errors.
+ * @param n    The label.
+ * @param text The text, shorter than KODE_WIDGET_TEXT_MAX bytes.
+ * @return true when posted, noted or the same; false with kode_error() saying
+ *         why: no such node, a node that is no label, or a busy screen.
+ */
+bool kode_stage_label_set(const char *who, kode_node_t n, const char *text);
+
+/**
+ * @brief Whether a handle names a live stage canvas; the caller holds the screen lock.
+ * @param n The handle.
+ * @return true when it does; false with kode_error() "no such canvas".
+ */
+bool kode_stage_canvas_named(kode_node_t n);
 
 /**
  * @brief Remove a stage node and every node under it. Posted; it does not wait for a frame.
@@ -886,10 +918,34 @@ kode_canvasbuf_t *kode_canvasbuf_open(kode_canvas_t handle, uint32_t w, uint32_t
 kode_canvasbuf_t *kode_canvasbuf_adopt(kode_canvas_t handle, uint8_t *argb, uint32_t w, uint32_t h);
 
 /**
- * @brief Free a canvas or image whose post was refused.
- * @param b The buffer from kode_canvasbuf_open() or kode_canvasbuf_adopt().
+ * @brief Free a canvas or image whose post was refused, or a stage canvas
+ *        whose node is gone.
+ * @param b The buffer from kode_canvasbuf_open() or kode_canvasbuf_adopt(); NULL does nothing.
  */
 void kode_canvasbuf_drop(kode_canvasbuf_t *b);
+
+/**
+ * @brief The canvas kept under a handle: a stage canvas's, which the Active
+ *        Object looks up by its node's handle.
+ * @param handle The handle it was opened under.
+ * @return The canvas, closed or not; NULL when none is kept under it.
+ */
+kode_canvasbuf_t *kode_canvasbuf_find(kode_canvas_t handle);
+
+/**
+ * @brief Close a stage canvas to the draw calls: its node is removed. The
+ *        Active Object frees it (kode_canvasbuf_drop()) once the node is gone there.
+ * @param handle The canvas's handle; one that names none does nothing.
+ */
+void kode_canvasbuf_close(kode_canvas_t handle);
+
+/**
+ * @brief The canvases' lock, as a stage canvas node takes it (kstage_lock_fn_t):
+ *        the lock every draw holds, held while a frame copies the pixels.
+ * @param ctx  The canvas; unused, the lock is every canvas's.
+ * @param hold true to take it, false to give it back.
+ */
+void kode_canvasbuf_hold(void *ctx, bool hold);
 
 /**
  * @brief Say which screen a slot holds now; a canvas of any other screen of the slot fails its draws.
