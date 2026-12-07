@@ -3131,7 +3131,8 @@ float kode_screen_wait_frame(void);
  * @param n       A widget or a stage node of a kept screen.
  * @param visible true to show it, false to hide it.
  * @return true when the screen has it on its way; false with kode_error()
- *         saying why ("no such widget", or "a screen has no visibility").
+ *         saying why ("no such widget", "no such stage node", or "a screen
+ *         has no visibility").
  */
 bool kode_node_set_visible(kode_node_t n, bool visible);
 
@@ -3147,7 +3148,8 @@ bool kode_node_set_visible(kode_node_t n, bool visible);
  * @param n     A widget or a stage node of a kept screen.
  * @param layer Its layer, any value.
  * @return true when the screen has it on its way; false with kode_error()
- *         saying why ("no such widget", or "a screen has no layer").
+ *         saying why ("no such widget", "no such stage node", or "a screen
+ *         has no layer").
  */
 bool kode_node_set_layer(kode_node_t n, int32_t layer);
 
@@ -3224,9 +3226,9 @@ bool kode_node_disconnect(kode_node_t n, const char *signal);
  * @param y Top edge, likewise.
  * @return true when the screen has it on its way; false with kode_error()
  *         saying why ("no such widget", "no such stage node", "a screen has
- *         no position", "a position is a number", "a position is a finite
- *         number" or "a position is within KODE_NODE_POSITION_MAX pixels of
- *         the corner").
+ *         no position", "a position is a number" or "a position is within
+ *         KODE_NODE_POSITION_MAX pixels of the corner", which a stage node
+ *         never is told).
  */
 bool kode_node_set_position(kode_node_t n, float x, float y);
 
@@ -3267,8 +3269,9 @@ float kode_node_get_y(kode_node_t n);
  * a circle and a group have no size to set.
  *
  * @param n A placed widget, a rectangle or a line.
- * @param w Width, 1 to KODE_NODE_POSITION_MAX.
- * @param h Height, likewise.
+ * @param w Width, 1 to KODE_NODE_POSITION_MAX; a rectangle's, stage pixels,
+ *          0 or more; a line's run across, any finite number.
+ * @param h Height, likewise; a rectangle's 0 or more; a line's run down, any finite number.
  * @return true when the screen has it on its way; false with kode_error()
  *         saying why ("this widget is laid out", "no such widget",
  *         "a screen has no size", "a size is a number from 1 to
@@ -3895,11 +3898,13 @@ bool kode_node_set_color(kode_node_t n, kode_color_t c);
  *
  * It is behind every widget and is no widget: the widgets keep their colours
  * and the layout does not count it. A picture the screen had is taken away.
- * Each screen keeps its own. It is also the first layer of the screen's stage.
+ * Each screen keeps its own. It is also the first layer of the screen's
+ * stage, made now or later; a screen with no stage makes none for it.
  *
  * @param color The colour, such as KODE_BLUE or kode_rgb(r, g, b); the top byte is ignored.
  * @return true when the change is on its way; false with kode_error() saying
- *         why ("no screen is being built" once it was removed).
+ *         why ("no screen is being built" once it was removed, or "the screen
+ *         is busy", when nothing changed and the call may be made again).
  */
 bool kode_screen_set_background(kode_color_t color);
 

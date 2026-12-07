@@ -64,6 +64,7 @@
 #define kode_widget_add_row            kode_widget_add_row_os
 #define kode_screen_add_icon           kode_screen_add_icon_os
 #define kode_screen_enter              kode_screen_enter_os
+#define kode_screen_frames_waited      kode_screen_frames_waited_os
 #define kode_screen_lock_enter         kode_screen_lock_enter_os
 #define kode_screen_lock_leave         kode_screen_lock_leave_os
 #define kode_screen_lock_quiet         kode_screen_lock_quiet_os

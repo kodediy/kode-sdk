@@ -23,8 +23,6 @@
 #include "kstage_px.h"
 #include "kstage_tex.h"
 
-_Static_assert(KODE_STAGE_NODES_MAX == KSTAGE_NODES_MAX, "the public limit is the engine's");
-
 #define SPRITE_WHO        "kode_screen_add_sprite" /**< The sprite call's name, for its errors. */
 #define SPRITE_RGBA_BYTES 4U                       /**< Bytes of a decoded pixel. */
 #define SPRITE_565_BYTES  2U                       /**< Bytes of an RGB565 pixel. */
@@ -78,13 +76,19 @@ static bool extent_ok(float v)
 
 /**
  * @brief Add a shape: the node, its colour, then its size, so it draws nothing until it has both.
+ *
+ * When the colour or the size cannot be posted the node is removed, the
+ * remove retried for up to KODE_SCREEN_BUSY_MS as every post is. A screen
+ * still busy after that keeps the node, of size 0 and so drawing nothing, its
+ * place counted, until its screen goes.
+ *
  * @param who  The public call, for its errors.
  * @param kind A rectangle, a circle or a line.
  * @param prop KODE_NODE_PROP_SIZE, or KODE_NODE_PROP_RADIUS for a circle.
  * @param a    Width, run across or radius.
  * @param b    Height or run down; 0 for a circle.
  * @param c    The colour.
- * @return The node; 0 with the error set, and no node left behind.
+ * @return The node; 0 with the error set.
  */
 static kode_shape_t shape_add(const char *who, kstage_kind_t kind, uint32_t prop, float a, float b,
                               kode_color_t c)
@@ -93,12 +97,15 @@ static kode_shape_t shape_add(const char *who, kstage_kind_t kind, uint32_t prop
 
     if ( 0U != n )
     {
-        const bool ok = kode_stage_node_set(who, n, KODE_NODE_PROP_COLOR, (int32_t)(c & KODE_TEXT_RGB_MASK), 0)
-                        && kode_stage_node_setf(who, n, prop, a, b);
+        bool ok = kode_stage_node_set(who, n, KODE_NODE_PROP_COLOR, (int32_t)(c & KODE_TEXT_RGB_MASK), 0);
 
+        if ( ok )
+        {
+            ok = kode_stage_node_setf(who, n, prop, a, b);
+        }
         if ( !ok )
         {
-            /* Its error is the one said; the node it leaves goes. */
+            /* The post's error is the one said, or the remove's when that is refused too. */
             (void)kode_stage_node_remove(who, n);
             n = 0U;
         }
@@ -190,7 +197,7 @@ static uint8_t *png_to_565(const char *path, kode_png_t *png)
     const size_t n     = (size_t)png->w * png->h;
     const size_t bytes = n * SPRITE_565_BYTES;
     /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is RGB565 pixels */
-    uint16_t *const px = (uint16_t *)khal_alloc_psram(KODE_CANVAS_ALIGN, bytes);
+    uint16_t *const px = (uint16_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, bytes);
 
     if ( NULL == px )
     {
@@ -245,50 +252,11 @@ kode_node_t kode_stage_sprite_add(const char *path, kode_png_t *png)
     return node;
 }
 
-/**
- * @brief Read a PNG file and decode it, naming the bytes when PSRAM has no room.
- * @param path "sd/..." or "flash/...".
- * @param png  Out: the picture.
- * @return true on success; false with the error set.
- */
-static bool sprite_load(const char *path, kode_png_t *png)
-{
-    uint8_t *file = NULL;
-    uint32_t len  = 0U;
-    bool     ok   = kode_file_read_owned(SPRITE_WHO, path, &file, &len);
-
-    png->w    = 0U;
-    png->h    = 0U;
-    png->rgba = NULL;
-    if ( ok )
-    {
-        const kode_png_result_t r = kode_png_decode(file, len, png);
-
-        ok = (KODE_PNG_OK == r);
-        if ( KODE_PNG_NO_MEMORY == r )
-        {
-            uint32_t w = 0U;
-            uint32_t h = 0U;
-
-            (void)kode_png_size(file, len, &w, &h);
-            kode_err_set("%s: out of memory (%" PRIu32 " bytes)", path, w * h * SPRITE_RGBA_BYTES);
-        }
-        else if ( !ok )
-        {
-            kode_png_say(path, r, png->w, png->h);
-        }
-        else
-        {
-            /* decoded */
-        }
-        khal_free(file);
-    }
-    return ok;
-}
-
 kode_sprite_t kode_screen_add_sprite(const char *path)
 {
     kode_sprite_t node = 0U;
+    bool          held = false;
+    bool          load = false;
     bool          ok   = kode_screen_enter(SPRITE_WHO);
 
     if ( ok && (NULL == path) )
@@ -296,26 +264,32 @@ kode_sprite_t kode_screen_add_sprite(const char *path)
         kode_err_set("path is NULL");
         ok = false;
     }
-    if ( ok && kode_stage_tex_held(path) )
+    if ( ok )
+    {
+        held = kode_stage_tex_held(path);
+        load = !held;
+    }
+    if ( held )
     {
         /* One file, one texture: the sprite shows the one held. */
         kode_stage_tex_in_t tex = { path, NULL, 0U, 0U, KSTAGE_FMT_BGRA8888 };
 
         node = kode_stage_node_add(SPRITE_WHO, KSTAGE_NODE_SPRITE, 0U, &tex);
+        if ( 0U == node )
+        {
+            /* The texture may have gone between the question and the add: read the file after all. */
+            load = !kode_stage_tex_held(path);
+        }
     }
-    else if ( ok )
+    if ( load )
     {
         kode_png_t png = { 0U, 0U, NULL };
 
         /* The file is read and decoded before the screen's lock is taken. */
-        if ( sprite_load(path, &png) )
+        if ( kode_png_load(SPRITE_WHO, path, &png) )
         {
             node = kode_stage_sprite_add(path, &png);
         }
-    }
-    else
-    {
-        /* the error is set */
     }
     return node;
 }
@@ -346,8 +320,12 @@ bool kode_screen_set_stage_size(uint32_t w, uint32_t h)
 
 bool kode_node_set_parent(kode_node_t n, kode_node_t parent)
 {
-    bool ok = kode_screen_enter("kode_node_set_parent") && stage_handle(n, "parent");
+    bool ok = kode_screen_enter("kode_node_set_parent");
 
+    if ( ok )
+    {
+        ok = stage_handle(n, "parent");
+    }
     if ( ok )
     {
         ok = kode_stage_node_set("kode_node_set_parent", n, KODE_NODE_PROP_PARENT, (int32_t)parent, 0);
@@ -357,8 +335,12 @@ bool kode_node_set_parent(kode_node_t n, kode_node_t parent)
 
 bool kode_node_set_scale(kode_node_t n, float sx, float sy)
 {
-    bool ok = kode_screen_enter("kode_node_set_scale") && stage_handle(n, "scale");
+    bool ok = kode_screen_enter("kode_node_set_scale");
 
+    if ( ok )
+    {
+        ok = stage_handle(n, "scale");
+    }
     if ( ok && !kode_stage_scale_ok(sx, sy) )
     {
         kode_err_set("a scale is a finite number from 0 to %" PRIu32, (uint32_t)SCALE_MAX);
@@ -373,8 +355,12 @@ bool kode_node_set_scale(kode_node_t n, float sx, float sy)
 
 bool kode_node_set_mirror(kode_node_t n, bool across, bool down)
 {
-    bool ok = kode_screen_enter("kode_node_set_mirror") && stage_handle(n, "mirror");
+    bool ok = kode_screen_enter("kode_node_set_mirror");
 
+    if ( ok )
+    {
+        ok = stage_handle(n, "mirror");
+    }
     if ( ok )
     {
         int32_t a = 0;
@@ -395,8 +381,12 @@ bool kode_node_set_mirror(kode_node_t n, bool across, bool down)
 
 bool kode_node_set_turn(kode_node_t n, float degrees)
 {
-    bool ok = kode_screen_enter("kode_node_set_turn") && stage_handle(n, "turn");
+    bool ok = kode_screen_enter("kode_node_set_turn");
 
+    if ( ok )
+    {
+        ok = stage_handle(n, "turn");
+    }
     if ( ok && (0 == isfinite(degrees)) )
     {
         kode_err_set("a turn is a finite number of degrees");
@@ -411,8 +401,12 @@ bool kode_node_set_turn(kode_node_t n, float degrees)
 
 bool kode_node_set_opacity(kode_node_t n, uint8_t opacity)
 {
-    bool ok = kode_screen_enter("kode_node_set_opacity") && stage_handle(n, "opacity");
+    bool ok = kode_screen_enter("kode_node_set_opacity");
 
+    if ( ok )
+    {
+        ok = stage_handle(n, "opacity");
+    }
     if ( ok )
     {
         ok = kode_stage_node_set("kode_node_set_opacity", n, KODE_NODE_PROP_OPACITY, (int32_t)opacity, 0);
@@ -425,12 +419,18 @@ bool kode_node_set_color(kode_node_t n, kode_color_t c)
     uint32_t place = KODE_NODE_PLACE_ROOT;
     bool     ok    = kode_screen_enter("kode_node_set_color");
 
-    if ( ok && kode_node_split(n, NULL, NULL, &place) && (KODE_NODE_PLACE_ROOT != place) )
+    if ( ok )
     {
-        kode_err_set("kode_widget_set_color() paints a widget");
-        ok = false;
+        if ( kode_node_split(n, NULL, NULL, &place) && (KODE_NODE_PLACE_ROOT != place) )
+        {
+            kode_err_set("kode_widget_set_color() paints a widget");
+            ok = false;
+        }
     }
-    ok = ok && stage_handle(n, "colour");
+    if ( ok )
+    {
+        ok = stage_handle(n, "colour");
+    }
     if ( ok )
     {
         ok = kode_stage_node_set("kode_node_set_color", n, KODE_NODE_PROP_COLOR, (int32_t)(c & KODE_TEXT_RGB_MASK), 0);

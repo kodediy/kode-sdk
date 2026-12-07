@@ -3828,6 +3828,13 @@ TEST_CASE("a PNG file that is missing, not a PNG, too big or cut says so with it
     TEST_ASSERT_FALSE(kode_draw_png(s_png_canvas, 0, 0, "flash/cut.png"));
     TEST_ASSERT_EQUAL_STRING("flash/cut.png: damaged PNG", kode_error());
 
+    /* The file read, the decode's first block refused: the words name the picture's bytes, 2 x 2 x 4. */
+    fake_media_put_fs_path("a.png", TEST_PNG, sizeof(TEST_PNG));
+    fake_psram_refuse_after(1U, 1U);
+    TEST_ASSERT_FALSE(kode_draw_png(s_png_canvas, 0, 0, "flash/a.png"));
+    TEST_ASSERT_EQUAL_STRING("flash/a.png: out of memory (16 bytes)", kode_error());
+    fake_psram_refuse(0U);
+
     TEST_ASSERT_FALSE(kode_canvasbuf_take_dirty(s_png_buf));
     TEST_ASSERT_EQUAL_UINT32(live, psram_live());
     png_case_end();

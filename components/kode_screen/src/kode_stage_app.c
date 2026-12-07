@@ -399,6 +399,47 @@ static bool kind_ok(kstage_kind_t kind, kode_stage_tex_in_t *tex)
     return ok;
 }
 
+static bool change_post(uint32_t slot, kode_node_t n, uint32_t prop, int32_t a, int32_t b);
+
+/**
+ * @brief Note a node added hidden to be shown with the next frame, or take it back.
+ *
+ * While the app waits for frames a node is added hidden, so it first shows
+ * with the frame that carries its first properties; a kode_node_set_visible()
+ * of the app before that frame takes this change's place.
+ *
+ * @param t     The slot's table.
+ * @param slot  The node's slot.
+ * @param place Its place.
+ * @param node  Its handle.
+ * @return @p node; 0 with the error set when the change cannot be noted, the node removed.
+ */
+static kode_node_t shown_with_frame(app_stage_t *t, uint32_t slot, uint32_t place, kode_node_t node)
+{
+    kode_node_t n = node;
+
+    if ( !change_post(slot, node, KODE_NODE_PROP_VISIBLE, 1, 0) )
+    {
+        kode_send_t s;
+
+        /* The note's error is the one said, or the remove's when that is
+         * refused too: the node then stays hidden, its place counted, until
+         * its screen goes. */
+        (void)memset(&s, 0, sizeof(s));
+        s.op     = KODE_SCREEN_OP_STAGE_SET;
+        s.slot   = slot;
+        s.num[0] = (int32_t)KODE_NODE_PROP_REMOVE;
+        s.num[3] = (int32_t)node;
+        s.text   = "";
+        if ( kode_screen_send(&s) )
+        {
+            places_remove(t, place);
+        }
+        n = 0U;
+    }
+    return n;
+}
+
 kode_node_t kode_stage_node_add(const char *who, kstage_kind_t kind, kode_node_t parent,
                                 kode_stage_tex_in_t *tex)
 {
@@ -421,8 +462,12 @@ kode_node_t kode_stage_node_add(const char *who, kstage_kind_t kind, kode_node_t
         uint32_t     t_index  = TEX_NONE;
         uint32_t     word     = 0U;
         app_stage_t *t        = NULL;
-        bool         ok       = kind_ok(kind, tex) && kode_built_slot(&slot, &gen);
+        bool         ok       = kind_ok(kind, tex);
 
+        if ( ok )
+        {
+            ok = kode_built_slot(&slot, &gen);
+        }
         if ( ok )
         {
             t  = stage_take(slot);
@@ -430,7 +475,7 @@ kode_node_t kode_stage_node_add(const char *who, kstage_kind_t kind, kode_node_t
         }
         if ( ok && (KSTAGE_NODES_MAX <= t->count) )
         {
-            kode_err_set("a stage holds %" PRIu32 " nodes at most", (uint32_t)KODE_STAGE_NODES);
+            kode_err_set("a stage holds %" PRIu32 " nodes at most", (uint32_t)KODE_STAGE_NODES_MAX);
             ok = false;
         }
         if ( ok && (0U != parent) )
@@ -466,19 +511,25 @@ kode_node_t kode_stage_node_add(const char *who, kstage_kind_t kind, kode_node_t
         }
         if ( ok )
         {
-            const uint32_t ngen = node_gen_next();
-            const char    *key  = "";
+            const uint32_t ngen   = node_gen_next();
+            const bool     hidden = kode_screen_frames_waited();
+            const char    *key    = "";
+            uint32_t       what   = (uint32_t)kind;
             kode_send_t    s;
 
             if ( NULL != tex )
             {
                 key = s_tex[t_index].key;
             }
+            if ( hidden )
+            {
+                what |= KODE_STAGE_ADD_HIDDEN;
+            }
             (void)memset(&s, 0, sizeof(s));
             s.op     = KODE_SCREEN_OP_STAGE_ADD;
             s.slot   = slot;
             s.widget = place;
-            s.num[0] = (int32_t)kind;
+            s.num[0] = (int32_t)what;
             s.num[1] = (int32_t)ngen;
             s.num[2] = (int32_t)parent;
             s.num[3] = (int32_t)word;
@@ -496,6 +547,10 @@ kode_node_t kode_stage_node_add(const char *who, kstage_kind_t kind, kode_node_t
                 t->kind[place]   = (uint8_t)kind;
                 t->count++;
                 node = kode_stage_node_make(slot, ngen, place);
+                if ( hidden )
+                {
+                    node = shown_with_frame(t, slot, place, node);
+                }
             }
             else
             {
@@ -808,7 +863,7 @@ bool kode_stage_node_move(const char *who, kode_node_t n, float dx, float dy)
             ok = (0 != isfinite(x)) && (0 != isfinite(y));
             if ( !ok )
             {
-                kode_err_set("a position is a finite number");
+                kode_err_set("a position is a number");
             }
         }
         if ( ok )
@@ -885,25 +940,6 @@ bool kode_stage_size_set(const char *who, uint32_t w, uint32_t h)
             s.text   = "";
             ok       = built_post(&s);
         }
-        kode_screen_lock_leave();
-    }
-    return ok;
-}
-
-bool kode_stage_bg_set(const char *who, kode_color_t rgb)
-{
-    bool ok = kode_screen_lock_enter(who);
-
-    if ( ok )
-    {
-        kode_send_t    s;
-        const uint32_t bg = (uint32_t)rgb & KODE_TEXT_RGB_MASK;
-
-        (void)memset(&s, 0, sizeof(s));
-        s.op     = KODE_SCREEN_OP_STAGE_BG;
-        s.num[0] = (int32_t)bg;
-        s.text   = "";
-        ok       = built_post(&s);
         kode_screen_lock_leave();
     }
     return ok;

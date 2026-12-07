@@ -46,6 +46,14 @@
 /** @brief The stage flag in a node handle: set for a stage node, clear for a screen or a widget. */
 #define KODE_NODE_STAGE_FLAG ((uint32_t)1U << KODE_NODE_STAGE_SHIFT)
 
+/** @brief KODE_SCREEN_OP_STAGE_ADD's num[0]: the node's kind in the low byte. */
+#define KODE_STAGE_ADD_KIND_MASK 0xFFU
+
+/** @brief KODE_SCREEN_OP_STAGE_ADD's num[0]: the node is added hidden, its showing noted for the frame. */
+#define KODE_STAGE_ADD_HIDDEN ((uint32_t)1U << 8U)
+
+_Static_assert((uint32_t)KSTAGE_NODE_KIND_COUNT <= KODE_STAGE_ADD_KIND_MASK, "a kind fits the add's low byte");
+
 /** @brief Where the slot sits in a node handle: the top bits. */
 #define KODE_NODE_SLOT_SHIFT (KODE_NODE_STAGE_SHIFT + KODE_NODE_STAGE_BITS)
 
@@ -491,8 +499,8 @@ kode_png_result_t kode_png_size(const uint8_t *data, uint32_t len, uint32_t *w, 
  *
  * @param data The file.
  * @param len  Its size.
- * @param out  Out: the picture on KODE_PNG_OK; on KODE_PNG_TOO_BIG only the
- *             size; zeroed at entry, so empty otherwise.
+ * @param out  Out: the picture on KODE_PNG_OK; on KODE_PNG_TOO_BIG and
+ *             KODE_PNG_NO_MEMORY only the size; zeroed at entry, so empty otherwise.
  * @return The result.
  */
 kode_png_result_t kode_png_decode(const uint8_t *data, uint32_t len, kode_png_t *out);
@@ -501,7 +509,8 @@ kode_png_result_t kode_png_decode(const uint8_t *data, uint32_t len, kode_png_t 
  * @brief Set the task's error for a PNG that did not decode.
  * @param path The file's path, as the caller typed it.
  * @param r    The result, not KODE_PNG_OK.
- * @param w    The PNG's width, for KODE_PNG_TOO_BIG.
+ * @param w    The PNG's width, for KODE_PNG_TOO_BIG and KODE_PNG_NO_MEMORY,
+ *             whose words name the bytes of its pixels.
  * @param h    Its height.
  */
 void kode_png_say(const char *path, kode_png_result_t r, uint32_t w, uint32_t h);
@@ -611,6 +620,12 @@ typedef struct {
 } kode_send_t;
 
 /**
+ * @brief Whether the app waits for frames: a property change is then noted for the frame.
+ * @return true from the app's first kode_screen_wait_frame() until the screen starts over.
+ */
+bool kode_screen_frames_waited(void);
+
+/**
  * @brief The prologue of a public screen call: kode_enter(), then the screen attached.
  * @param name The public name of the call, for its errors.
  * @return true when the call may go on; false with the error set.
@@ -704,7 +719,7 @@ bool kode_stage_tex_held(const char *key);
  * @param tex    A sprite's or a label's texture, its pixels taken on every
  *               outcome; NULL for any other kind.
  * @return The node's handle; 0 with kode_error() saying why: no screen, a
- *         stage that holds KODE_STAGE_NODES nodes already, a parent that
+ *         stage that holds KODE_STAGE_NODES_MAX nodes already, a parent that
  *         names no node of it, a texture missing, of a size past
  *         KSTAGE_TEX_SIDE_MAX, a label's that is no mask, one more than
  *         the KSTAGE_TEX_MAX textures the screens hold, or a busy screen.
@@ -797,13 +812,6 @@ kode_node_t kode_stage_sprite_add(const char *path, kode_png_t *png);
  */
 bool kode_stage_size_set(const char *who, uint32_t w, uint32_t h);
 
-/**
- * @brief Set the background colour of the stage of the screen being built. Posted.
- * @param who The public call, for its errors.
- * @param rgb 0xRRGGBB.
- * @return true when posted; false with kode_error() saying why.
- */
-bool kode_stage_bg_set(const char *who, kode_color_t rgb);
 
 /**
  * @brief Set a texture over the background of the stage of the screen being built. Posted.

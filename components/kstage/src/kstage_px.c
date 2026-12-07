@@ -788,8 +788,8 @@ static uint64_t isqrt64(uint64_t n)
  *
  * Each row is one span about the centre: half its width is
  * rx * sqrt(ry^2 - dy^2) / ry, rounded to the nearest 16.16 step, so equal
- * radii paint a circle, the same pixels as sqrt(r^2 - dy^2). Every product stays in 64 bits: both factors are under
- * 2^31.
+ * radii paint a circle, the same pixels as sqrt(r^2 - dy^2). Every product
+ * stays in 64 bits: both factors are under 2^31.
  *
  * @param k  The sink.
  * @param cx Centre's column, 16.16.

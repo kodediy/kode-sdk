@@ -43,6 +43,7 @@
 #include <stdint.h>
 
 #include "kdrv_compose_frame.h"
+#include "kode.h"
 #include "kode_defs.h"
 #include "kstage_node.h"
 #include "kstage_tex.h"
@@ -50,9 +51,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/** Stage nodes one screen holds: the value of the public limit kode.h is to name. */
-#define KODE_STAGE_NODES 256U
 
 /** The background's passes at most: its colour and its texture. */
 #define KODE_STAGE_BG_PASSES 2U
@@ -78,7 +76,7 @@ extern "C" {
  * four parts eight; a smaller stage adds up to five for its present.
  */
 #define KODE_STAGE_PASSES_MOST \
-    (KODE_STAGE_BG_PASSES + (KODE_STAGE_NODE_PASSES * KODE_STAGE_NODES) + KODE_STAGE_PRESENT_PASSES)
+    (KODE_STAGE_BG_PASSES + (KODE_STAGE_NODE_PASSES * KODE_STAGE_NODES_MAX) + KODE_STAGE_PRESENT_PASSES)
 
 /** @brief Why no frame was made. */
 typedef enum {

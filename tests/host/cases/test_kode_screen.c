@@ -90,6 +90,8 @@ static kode_frame_t      s_frame;         /**< A copy of the last frame's change
 static uint32_t          s_frame_due;     /**< When the fake's last frame was due, us. */
 static bool              s_frame_once;    /**< The fake has answered a waiter: s_frame_due holds a time. */
 static _Atomic uint8_t   s_ops[OPS_LOG_MAX]; /**< Each request's op, by its number s_req_n, in a ring. */
+static int32_t           s_nums[OPS_LOG_MAX][2]; /**< Each request's num[0] and num[1], likewise. */
+static uint16_t          s_stage_px0;     /**< The first RGB565 pixel of the last stage texture handed, as it came. */
 static uint8_t           s_wop[KODE_SCREENS_MAX][KODE_WIDGETS_MAX];  /**< The op that added each widget, as the fake was handed it. */
 static int32_t           s_wval[KODE_SCREENS_MAX][KODE_WIDGETS_MAX]; /**< Each widget's value, as the fake keeps it.            */
 static uint8_t          *s_bg_px[KODE_SCREENS_MAX];    /**< Each screen's background pixels as the fake keeps them, which it frees as the real table does; NULL for none. */
@@ -361,6 +363,10 @@ static bool fake_event(QEvt const *e)
         else if ( ((uint8_t)KODE_SCREEN_OP_STAGE_ADD == s_last.op) || ((uint8_t)KODE_SCREEN_OP_STAGE_BG == s_last.op) )
         {
             /* What the real table does with a texture's pixels: they are the screen's. */
+            if ( NULL != s_last.pixels )
+            {
+                s_stage_px0 = *(const uint16_t *)(const void *)s_last.pixels;
+            }
             khal_free(s_last.pixels);
         }
         else if ( (uint8_t)KODE_SCREEN_OP_SHOW == s_last.op )
@@ -431,6 +437,8 @@ static bool fake_event(QEvt const *e)
             /* nothing more for the fake to do */
         }
         atomic_store(&s_ops[atomic_load(&s_req_n) % OPS_LOG_MAX], s_last.op);
+        s_nums[atomic_load(&s_req_n) % OPS_LOG_MAX][0] = s_last.num[0];
+        s_nums[atomic_load(&s_req_n) % OPS_LOG_MAX][1] = s_last.num[1];
         (void)atomic_fetch_add(&s_req_n, 1U);
         (void)xSemaphoreGive(s_seen);
         if ( (uint8_t)KODE_SCREEN_OP_DRAW_TEXT == s_last.op )
@@ -5177,30 +5185,29 @@ TEST_CASE("a background colour goes to the screen being built and is kept per sc
     const kode_screen_t b = kode_screen_make("B");
 
     TEST_ASSERT_TRUE(seen_wait(2U));
-    const uint32_t first = atomic_load(&s_req_n);
-
-    /* Two requests: the page's colour, then the same colour for the stage. */
+    /* One request: the screen's half also makes it the stage's first layer. */
     TEST_ASSERT_TRUE(kode_screen_set_background(KODE_RED));
-    TEST_ASSERT_TRUE(seen_wait(2U));
-    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_BACKGROUND, op_at(first));
-    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_BG, s_last.op);
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_BACKGROUND, s_last.op);
     TEST_ASSERT_EQUAL_UINT32(slot_of(b), s_last.slot);
-    TEST_ASSERT_EQUAL_INT32(0xFF0000, s_last.num[0]);
-    TEST_ASSERT_EQUAL_INT32(0, s_last.num[3]);
+    TEST_ASSERT_EQUAL_INT32(0xFF0000, s_last.num[1]);
+    TEST_ASSERT_EQUAL_INT32(0, s_last.num[2]);
 
     TEST_ASSERT_TRUE(kode_screen_edit(a));
     TEST_ASSERT_TRUE(kode_screen_set_background(0xAB00FF00U));
-    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_BACKGROUND, s_last.op);
     TEST_ASSERT_EQUAL_UINT32(slot_of(a), s_last.slot);
-    TEST_ASSERT_EQUAL_INT32(0x00FF00, s_last.num[0]);
+    TEST_ASSERT_EQUAL_INT32(0x00FF00, s_last.num[1]);
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_text("x"));
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_TEXT, s_last.op);
     TEST_ASSERT_EQUAL_UINT32(0U, s_last.widget);
     screen_drop(b);
     TEST_ASSERT_TRUE(kode_screen_set_background(KODE_BLUE));
-    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_EQUAL_UINT32(slot_of(a), s_last.slot);
+    TEST_ASSERT_EQUAL_INT32(0x028AC2, s_last.num[1]);
     screen_drop(a);
     TEST_ASSERT_FALSE(kode_screen_set_background(KODE_RED));
     TEST_ASSERT_EQUAL_STRING("no screen is being built", kode_error());
@@ -5326,7 +5333,7 @@ TEST_CASE("backgrounds posted before the screen handles any are each freed once 
     TEST_ASSERT_TRUE(kode_screen_background_image_add("flash/4.png", &p4));
     TEST_ASSERT_TRUE(kode_screen_set_background(KODE_BLUE));
     TEST_ASSERT_TRUE(kode_screen_background_image_add("flash/5.png", &p5));
-    TEST_ASSERT_TRUE(gate_open(4U));            /* the colour is two requests: the page's and the stage's */
+    TEST_ASSERT_TRUE(gate_open(3U));
     TEST_ASSERT_EQUAL_INT32(6, s_last.num[1]);
     TEST_ASSERT_EQUAL_PTR(s_last.pixels, s_bg_px[slot]);
     TEST_ASSERT_EQUAL_UINT32(base + 1U, held());
@@ -5578,7 +5585,10 @@ TEST_CASE("a shape is added with its colour first, then its size", "[kode_stage]
     TEST_ASSERT_EQUAL_STRING("", kode_error());
     TEST_ASSERT_TRUE(seen_wait(3U));
     TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_ADD, op_at(first));
+    TEST_ASSERT_EQUAL_INT32((int32_t)KSTAGE_NODE_RECT, s_nums[first % OPS_LOG_MAX][0]);
     TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_SET, op_at(first + 1U));
+    TEST_ASSERT_EQUAL_INT32((int32_t)KODE_NODE_PROP_COLOR, s_nums[(first + 1U) % OPS_LOG_MAX][0]);
+    TEST_ASSERT_EQUAL_INT32(0x112233, s_nums[(first + 1U) % OPS_LOG_MAX][1]);
     stage_set_is(r, KODE_NODE_PROP_SIZE, kode_f32_bits(20.5f), kode_f32_bits(10.0f));
 
     first = atomic_load(&s_req_n);
@@ -5587,6 +5597,8 @@ TEST_CASE("a shape is added with its colour first, then its size", "[kode_stage]
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, c);
     TEST_ASSERT_TRUE(seen_wait(3U));
     TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_ADD, op_at(first));
+    TEST_ASSERT_EQUAL_INT32((int32_t)KSTAGE_NODE_CIRCLE, s_nums[first % OPS_LOG_MAX][0]);
+    TEST_ASSERT_EQUAL_INT32(0xFF0000, s_nums[(first + 1U) % OPS_LOG_MAX][1]);
     stage_set_is(c, KODE_NODE_PROP_RADIUS, kode_f32_bits(7.0f), kode_f32_bits(0.0f));
 
     const kode_shape_t l = kode_screen_add_line(-3.0f, 4.0f, KODE_BLUE);
@@ -5660,6 +5672,7 @@ TEST_CASE("a sprite with no transparency is kept as RGB565, in half the bytes", 
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_EQUAL_UINT32(kode_stage_tex_word(STAGE_TEX_SIDE, STAGE_TEX_SIDE, KSTAGE_FMT_RGB565),
                              (uint32_t)s_last.num[3]);
+    TEST_ASSERT_EQUAL_HEX16(0xF800U, s_stage_px0);  /* red */
     screen_drop(s);
 }
 
@@ -5881,7 +5894,7 @@ TEST_CASE("the node calls of the widgets reach a stage node", "[kode_stage]")
     TEST_ASSERT_EQUAL_FLOAT(5001.25f, kode_node_get_x(r));
     TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_node_get_y(r));
     TEST_ASSERT_FALSE(kode_node_set_position(r, NAN, 0.0f));
-    TEST_ASSERT_EQUAL_STRING("a position is a finite number", kode_error());
+    TEST_ASSERT_EQUAL_STRING("a position is a number", kode_error());
     TEST_ASSERT_TRUE(kode_node_set_size(r, 8.0f, 0.0f));
     TEST_ASSERT_TRUE(seen_wait(1U));
     stage_set_is(r, KODE_NODE_PROP_SIZE, kode_f32_bits(8.0f), kode_f32_bits(0.0f));
@@ -5950,5 +5963,122 @@ TEST_CASE("256 stage nodes fit, the next is refused, and one fits again after a 
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_rect(1.0f, 1.0f, KODE_RED));
     TEST_ASSERT_TRUE(seen_wait(3U));
+    screen_drop(s);
+}
+
+/** @brief The value the last frame gives @p prop of @p n; asserts it gives one. */
+static int32_t frame_value(kode_node_t n, uint32_t prop)
+{
+    int32_t  a     = 0;
+    uint32_t found = 0U;
+
+    for ( uint32_t i = 0U; i < s_frame.count; i++ )
+    {
+        if ( (n == s_frame.change[i].node) && (prop == s_frame.change[i].prop) )
+        {
+            a = s_frame.change[i].a;
+            found++;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(1U, found);
+    return a;
+}
+
+TEST_CASE("a node added while frames are waited for shows with the frame that carries its properties", "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    (void)frame_wait();
+    const uint32_t before = atomic_load(&s_req_n);
+    const kode_shape_t r  = kode_screen_add_rect(4.0f, 4.0f, KODE_RED);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, r);
+    TEST_ASSERT_TRUE(kode_node_set_position(r, 30.0f, 40.0f));
+    /* Only the add goes at once, and hidden: nothing of it shows before the hand-over. */
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_ADD, s_last.op);
+    TEST_ASSERT_EQUAL_INT32((int32_t)((uint32_t)KSTAGE_NODE_RECT | KODE_STAGE_ADD_HIDDEN), s_last.num[0]);
+    frame_quiet(before + 1U);
+
+    (void)frame_wait();
+    TEST_ASSERT_EQUAL_INT32(1, frame_value(r, KODE_NODE_PROP_VISIBLE));
+    TEST_ASSERT_EQUAL_INT32(kode_f32_bits(30.0f), frame_value(r, KODE_NODE_PROP_POSITION));
+    TEST_ASSERT_EQUAL_INT32(KODE_RED, frame_value(r, KODE_NODE_PROP_COLOR));
+
+    /* The app's own hiding before the frame wins. */
+    const kode_group_t g = kode_screen_add_group();
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, g);
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_node_set_visible(g, false));
+    (void)frame_wait();
+    TEST_ASSERT_EQUAL_INT32(0, frame_value(g, KODE_NODE_PROP_VISIBLE));
+    screen_drop(s);
+}
+
+TEST_CASE("a node whose showing cannot be posted stays hidden and is not handed back", "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+    const kode_widget_t p = kode_screen_add_text("0");
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    (void)frame_wait();
+    /* No memory for a frame, so each change goes by itself; then a full queue. */
+    fake_psram_refuse(FILL_CALLS + 4U);
+    atomic_store(&s_gated, true);
+    fake_time_reset();
+    uint32_t taken = 0U;
+
+    while ( (FILL_CALLS > taken) && kode_widget_set_text(p, "%" PRIu32, taken) )
+    {
+        taken++;
+    }
+    TEST_ASSERT_TRUE(FILL_CALLS > taken);
+    /* One place: the add takes it, its showing and the remove find none. */
+    (void)xSemaphoreGive(s_credit);
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_group());
+    TEST_ASSERT_EQUAL_STRING("the screen is busy", kode_error());
+    fake_psram_refuse(0U);
+    TEST_ASSERT_TRUE(gate_open(taken));
+
+    /* The node stays hidden and keeps its place: 255 more fit, not 256. */
+    for ( uint32_t i = 1U; i < KODE_STAGE_NODES_MAX; i++ )
+    {
+        TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_group());
+        TEST_ASSERT_TRUE(seen_wait(1U));
+    }
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_group());
+    TEST_ASSERT_EQUAL_STRING("a stage holds 256 nodes at most", kode_error());
+    screen_drop(s);
+}
+
+TEST_CASE("a shape whose colour cannot be posted is not handed back", "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+    const kode_widget_t p = kode_screen_add_text("0");
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    atomic_store(&s_gated, true);
+    fake_time_reset();
+    uint32_t taken = 0U;
+
+    while ( (FILL_CALLS > taken) && kode_widget_set_text(p, "%" PRIu32, taken) )
+    {
+        taken++;
+    }
+    TEST_ASSERT_TRUE(FILL_CALLS > taken);
+    /* One place in the queue: the add takes it, the colour finds none. */
+    (void)xSemaphoreGive(s_credit);
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_rect(2.0f, 2.0f, KODE_RED));
+    TEST_ASSERT_EQUAL_STRING("the screen is busy", kode_error());
+    TEST_ASSERT_TRUE(gate_open(taken));
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_group());
+    TEST_ASSERT_TRUE(seen_wait(1U));
     screen_drop(s);
 }

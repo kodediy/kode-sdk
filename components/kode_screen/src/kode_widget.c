@@ -335,6 +335,11 @@ static bool screen_send(send_t *s)
     return posted;
 }
 
+bool kode_screen_frames_waited(void)
+{
+    return atomic_load(&s_wait_frames);
+}
+
 bool kode_screen_enter(const char *name)
 {
     return screen_enter(name);
@@ -1545,13 +1550,11 @@ bool kode_screen_set_background(kode_color_t color)
         if ( ok )
         {
             const uint32_t rgb = color & KODE_TEXT_RGB_MASK;
+            /* The screen's half also makes it the first layer of the screen's stage, now or once it is made. */
             send_t         s   = { KODE_SCREEN_OP_BACKGROUND, slot, 0U,
                                    { (int32_t)k->gen, (int32_t)rgb, 0, 0 }, "", NULL, NULL, NULL, NULL };
-            /* The same colour is the first layer of the screen's stage, made now or later. */
-            send_t         st  = { KODE_SCREEN_OP_STAGE_BG, slot, 0U, { (int32_t)rgb, 0, 0, 0 }, "", NULL, NULL,
-                                   NULL, NULL };
 
-            ok = screen_send(&s) && screen_send(&st);
+            ok = screen_send(&s);
         }
         khal_mutex_unlock(s_screen_lock);
     }
@@ -2724,7 +2727,7 @@ static bool stage_place(const char *who, kode_node_t n, uint32_t prop, float a, 
     }
     else
     {
-        kode_err_set("a position is a finite number");
+        kode_err_set("a position is a number");
     }
     return ok;
 }
@@ -2747,7 +2750,7 @@ static bool stage_move(const char *who, kode_node_t n, float dx, float dy)
     }
     else
     {
-        kode_err_set("a position is a finite number");
+        kode_err_set("a position is a number");
     }
     return ok;
 }

@@ -104,8 +104,11 @@ static kode_stage_screen_t *hold(kode_glass_stage_t *g, kode_stage_screen_t **he
  */
 static kode_status_t node_add(kode_stage_screen_t *h, KodeScreenReqEvt const *r)
 {
-    uint32_t      tex = KSTAGE_TEX_NONE;
-    kode_status_t st  = KODE_DENIED;
+    const uint32_t what   = (uint32_t)r->num[0];
+    const uint32_t kind   = what & KODE_STAGE_ADD_KIND_MASK;
+    const bool     hidden = (0U != (what & KODE_STAGE_ADD_HIDDEN));
+    uint32_t       tex    = KSTAGE_TEX_NONE;
+    kode_status_t  st     = KODE_DENIED;
 
     if ( NULL == h )
     {
@@ -120,19 +123,24 @@ static kode_status_t node_add(kode_stage_screen_t *h, KodeScreenReqEvt const *r)
         khal_free(r->pixels);
         st = KODE_OK;
     }
-    if ( (KODE_OK == st) && ((0 > r->num[0]) || ((int32_t)KSTAGE_NODE_KIND_COUNT <= r->num[0])) )
+    if ( (KODE_OK == st) && ((uint32_t)KSTAGE_NODE_KIND_COUNT <= kind) )
     {
         kstage_tex_unref(kode_stages_tex(h->e), tex);
         st = KODE_DENIED;
     }
     else if ( KODE_OK == st )
     {
-        st = kode_stage_screen_add(h, r->widget, (uint32_t)r->num[1], (kstage_kind_t)r->num[0],
-                                   (uint32_t)r->num[2], tex);
+        st = kode_stage_screen_add(h, r->widget, (uint32_t)r->num[1], (kstage_kind_t)kind, (uint32_t)r->num[2], tex);
     }
     else
     {
         /* the texture was refused */
+    }
+    if ( (KODE_OK == st) && hidden )
+    {
+        /* In the same step as the add: no refresh shows it before its frame. */
+        st = kode_stage_screen_set(h, kode_stage_node_make(h->slot, (uint32_t)r->num[1], r->widget),
+                                   KODE_NODE_PROP_VISIBLE, 0, 0);
     }
     return st;
 }
@@ -167,10 +175,6 @@ void kode_glass_stage_request(kode_glass_stage_t *g, kode_stage_screen_t **held,
         else if ( KODE_SCREEN_OP_STAGE_SIZE == r->op )
         {
             st = kode_stage_screen_size(h, (uint32_t)r->num[0], (uint32_t)r->num[1]);
-        }
-        else if ( 0 == r->num[3] )
-        {
-            st = kode_stage_screen_bg_rgb(h, (uint32_t)r->num[0]);
         }
         else
         {

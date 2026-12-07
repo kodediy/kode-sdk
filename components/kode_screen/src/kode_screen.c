@@ -2743,6 +2743,11 @@ static void background_request(screen_t *s, KodeScreenReqEvt const *r)
         {
             background_show(s);
         }
+        if ( NULL != s->stage )
+        {
+            /* The stage's first layer; a screen with none makes nothing for it. */
+            (void)kode_stage_screen_bg_rgb(s->stage, s->bg_color);
+        }
     }
     else if ( (NULL == r->pixels) || (KODE_CANVAS_WIDTH_MAX < w) || (KODE_CANVAS_HEIGHT_MAX < h) )
     {
@@ -3294,7 +3299,19 @@ static void stage_request(glass_t *g, KodeScreenReqEvt const *r)
     {
         held = &s->stage;
     }
-    kode_glass_stage_request(&g->st, held, (uint32_t)r->slot, r);
+    if ( (NULL != s) && (NULL == s->stage) )
+    {
+        kode_glass_stage_request(&g->st, held, (uint32_t)r->slot, r);
+        if ( (NULL != s->stage) && s->bg_color_set )
+        {
+            /* A stage made now takes the screen's colour as its first layer. */
+            (void)kode_stage_screen_bg_rgb(s->stage, s->bg_color);
+        }
+    }
+    else
+    {
+        kode_glass_stage_request(&g->st, held, (uint32_t)r->slot, r);
+    }
 }
 
 /**

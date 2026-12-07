@@ -7775,7 +7775,8 @@ typedef struct {
                                    *   @c pixels; they replace the picture it had, which is let go,
                                    *   and the colour stays under it.                    */
 #define KODE_SCREEN_OP_STAGE_ADD 24U /**< A stage node on the screen at @c slot, at place @c widget
-                                   *   (0 to 255): @c num[0] its kstage kind, @c num[1] its
+                                   *   (0 to 255): @c num[0] its kstage kind, with
+                                   *   KODE_STAGE_ADD_HIDDEN to add it hidden, @c num[1] its
                                    *   generation, @c num[2] its parent's handle or 0, @c num[3]
                                    *   its texture's size and layout, 0 for none (kode_screen_priv.h,
                                    *   KODE_STAGE_TEX_*). @c text the texture's key, "" for an
@@ -7788,9 +7789,9 @@ typedef struct {
                                    *   every node under it.                             */
 #define KODE_SCREEN_OP_STAGE_SIZE 26U /**< The size of the stage of the screen at @c slot: @c num[0]
                                    *   wide, @c num[1] high, pixels.                    */
-#define KODE_SCREEN_OP_STAGE_BG 27U /**< The background of the stage of the screen at @c slot:
-                                   *   @c num[0] its colour, 0xRRGGBB, with @c num[3] 0; or a
-                                   *   texture over it, as KODE_SCREEN_OP_STAGE_ADD's.   */
+#define KODE_SCREEN_OP_STAGE_BG 27U /**< A texture over the background of the stage of the screen
+                                   *   at @c slot, as KODE_SCREEN_OP_STAGE_ADD's; the colour under
+                                   *   it is the screen's (KODE_SCREEN_OP_BACKGROUND). */
 
 /** @brief Which property a KODE_SCREEN_OP_NODE changes. */
 #define KODE_NODE_PROP_VISIBLE 1U /**< @c num[1] is 1 to show the node, 0 to hide it.  */
