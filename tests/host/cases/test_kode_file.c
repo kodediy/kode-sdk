@@ -3747,7 +3747,7 @@ static void png_case(uint32_t w, uint32_t h)
     fake_tinfl_set_payload(TEST_PNG_RAW, sizeof(TEST_PNG_RAW));
     kode_canvasbuf_screen_changed(0U, 1U);
     s_png_canvas = kode_node_make(0U, 1U, 1U);
-    s_png_buf    = kode_canvasbuf_open(s_png_canvas, w, h);
+    s_png_buf    = kode_canvasbuf_open(s_png_canvas, w, h, NULL);
     TEST_ASSERT_NOT_NULL(s_png_buf);
 }
 
@@ -3793,6 +3793,24 @@ TEST_CASE("a PNG file is drawn on a canvas at its offset, blended and clipped", 
     TEST_ASSERT_EQUAL_STRING("", kode_error());
     /* The decoded picture and the work buffers are all given back; the canvas is the case's. */
     TEST_ASSERT_EQUAL_UINT32(live, psram_live());
+    png_case_end();
+}
+
+TEST_CASE("a PNG file lands on a stage canvas as on a widget canvas", "[kode_file]")
+{
+    png_case(4U, 4U);
+    kode_canvasbuf_retire(0U, 1U);
+    kode_canvasbuf_screen_changed(0U, 1U);
+    s_png_canvas = kode_stage_node_make(0U, 1U, 0U);
+    s_png_buf    = kode_canvasbuf_open(s_png_canvas, 4U, 4U, NULL);
+    TEST_ASSERT_NOT_NULL(s_png_buf);
+    fake_media_put_fs_path("a.png", TEST_PNG, sizeof(TEST_PNG));
+
+    TEST_ASSERT_TRUE(kode_draw_png(s_png_canvas, 1, 1, "flash/a.png"));
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    TEST_ASSERT_EQUAL_HEX16(0xF800U, png_px(1U, 1U));
+    TEST_ASSERT_EQUAL_HEX16(0x001FU, png_px(2U, 2U));
+    TEST_ASSERT_TRUE(kode_canvasbuf_take_dirty(s_png_buf));
     png_case_end();
 }
 

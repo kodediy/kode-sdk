@@ -366,7 +366,7 @@ TEST_CASE("a refused node is a refusal each time and leaves the frames' refusal 
     TEST_ASSERT_FALSE(kode_stage_refusal_is_frame(KODE_STAGE_REFUSED_TEXT));
     TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, KODE_STAGE_REFUSED_TEXT));
     TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, KODE_STAGE_REFUSED_TEXT));
-    TEST_ASSERT_EQUAL_STRING("a label's text is larger than the accelerator reads",
+    TEST_ASSERT_EQUAL_STRING("a label's text needs a mask larger than the accelerator reads, or no memory was free for it",
                              kode_stage_why_text(KODE_STAGE_REFUSED_TEXT));
 }
 
@@ -405,7 +405,7 @@ TEST_CASE("a label's new mask takes the old one's place, which is freed; an empt
 
     /* No text yet: no mask, nothing drawn. */
     TEST_ASSERT_EQUAL_UINT32(KSTAGE_TEX_NONE, node_at(h, PLACE_0)->tex);
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_label(h, label, mask_of(MASK_W, MASK_H, COVER), MASK_W, MASK_H));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_label(h, label, mask_of(MASK_W, MASK_H, COVER), MASK_W, MASK_H, 0, 0));
     const uint32_t first = node_at(h, PLACE_0)->tex;
 
     TEST_ASSERT_NOT_EQUAL_UINT32(KSTAGE_TEX_NONE, first);
@@ -415,28 +415,69 @@ TEST_CASE("a label's new mask takes the old one's place, which is freed; an empt
     /* A new text: the old mask is freed, the new one in its place. */
     unsigned freed = fake_psram_free_count();
 
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_label(h, label, mask_of(MASK_W2, MASK_H, COVER), MASK_W2, MASK_H));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_label(h, label, mask_of(MASK_W2, MASK_H, COVER), MASK_W2, MASK_H, 0, 0));
     TEST_ASSERT_EQUAL_UINT(freed + 1U, fake_psram_free_count());
     TEST_ASSERT_NULL(kstage_tex_get(kode_stages_tex(e), first));
     TEST_ASSERT_EQUAL_FLOAT((float)MASK_W2, node_at(h, PLACE_0)->w);
 
     /* An empty text: no mask, the old one freed. */
     freed = fake_psram_free_count();
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_label(h, label, NULL, 0U, 0U));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_label(h, label, NULL, 0U, 0U, 0, 0));
     TEST_ASSERT_EQUAL_UINT(freed + 1U, fake_psram_free_count());
     TEST_ASSERT_EQUAL_UINT32(KSTAGE_TEX_NONE, node_at(h, PLACE_0)->tex);
 
     /* A mask for a node that is no label, or for one removed, is freed. */
     freed = fake_psram_free_count();
-    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_screen_label(h, box, mask_of(MASK_W, MASK_H, COVER), MASK_W, MASK_H));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_screen_label(h, box, mask_of(MASK_W, MASK_H, COVER), MASK_W, MASK_H, 0, 0));
     TEST_ASSERT_EQUAL_UINT(freed + 1U, fake_psram_free_count());
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_label(h, label, mask_of(MASK_W, MASK_H, COVER), MASK_W, MASK_H));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_label(h, label, mask_of(MASK_W, MASK_H, COVER), MASK_W, MASK_H, 0, 0));
     freed = fake_psram_free_count();
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, label, KODE_NODE_PROP_REMOVE, 0, 0));
     TEST_ASSERT_EQUAL_UINT(freed + 1U, fake_psram_free_count());          /* the label's mask went with it */
     freed = fake_psram_free_count();
-    TEST_ASSERT_EQUAL(KODE_ERROR, kode_stage_screen_label(h, label, mask_of(MASK_W, MASK_H, COVER), MASK_W, MASK_H));
+    TEST_ASSERT_EQUAL(KODE_ERROR, kode_stage_screen_label(h, label, mask_of(MASK_W, MASK_H, COVER), MASK_W, MASK_H, 0, 0));
     TEST_ASSERT_EQUAL_UINT(freed + 1U, fake_psram_free_count());
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+    TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}
+
+#define INK_LEFT  (-2)  /**< A mask that starts left of its text's origin. */
+#define INK_UP    (-3)  /**< And above it. */
+
+TEST_CASE("a label's mask that starts left of or above its text keeps the text where the app put it", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e = engine();
+    kode_stage_screen_t *const h = holder(e, SLOT_A);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(h, PLACE_0, GEN_A, KSTAGE_NODE_LABEL, 0U, KSTAGE_TEX_NONE));
+    const uint32_t label = kode_stage_node_make(SLOT_A, GEN_A, PLACE_0);
+    const uint32_t box   = rect(h, PLACE_1, GEN_B, 0U);
+
+    TEST_ASSERT_TRUE(kode_stage_screen_is_label(h, label));
+    TEST_ASSERT_FALSE(kode_stage_screen_is_label(h, box));
+    TEST_ASSERT_FALSE(kode_stage_screen_is_label(NULL, label));
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, label, KODE_NODE_PROP_POSITION, kode_f32_bits(10.0f),
+                                                     kode_f32_bits(20.0f)));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_label(h, label, mask_of(MASK_W, MASK_H, COVER), MASK_W, MASK_H,
+                                                       INK_LEFT, INK_UP));
+    TEST_ASSERT_EQUAL_FLOAT(8.0f, node_at(h, PLACE_0)->x);
+    TEST_ASSERT_EQUAL_FLOAT(17.0f, node_at(h, PLACE_0)->y);
+
+    /* A move keeps the offset; a mask with none puts the node back on the position. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, label, KODE_NODE_PROP_POSITION, kode_f32_bits(5.0f),
+                                                     kode_f32_bits(5.0f)));
+    TEST_ASSERT_EQUAL_FLOAT(3.0f, node_at(h, PLACE_0)->x);
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, node_at(h, PLACE_0)->y);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_label(h, label, mask_of(MASK_W, MASK_H, COVER), MASK_W, MASK_H, 0, 0));
+    TEST_ASSERT_EQUAL_FLOAT(5.0f, node_at(h, PLACE_0)->x);
+    TEST_ASSERT_EQUAL_FLOAT(5.0f, node_at(h, PLACE_0)->y);
+
+    /* Any other node goes where it is put. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, box, KODE_NODE_PROP_POSITION, kode_f32_bits(1.0f),
+                                                     kode_f32_bits(2.0f)));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, node_at(h, PLACE_1)->x);
     kode_stage_screen_free(h);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
     TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
@@ -452,7 +493,7 @@ TEST_CASE("a stage canvas is copied into the frame after a draw, once, and freed
     kode_stages_t *const       e      = engine();
     kode_stage_screen_t *const h      = holder(e, SLOT_A);
     const uint32_t             handle = kode_stage_node_make(SLOT_A, GEN_A, PLACE_0);
-    kode_canvasbuf_t *const    b      = kode_canvasbuf_open(handle, CANVAS_W, CANVAS_H);
+    kode_canvasbuf_t *const    b      = kode_canvasbuf_open(handle, CANVAS_W, CANVAS_H, NULL);
     kode_stage_why_t           why    = KODE_STAGE_WHY_ARGS;
     static const uint8_t       full   = 255U;
 
@@ -483,7 +524,7 @@ TEST_CASE("a stage canvas is copied into the frame after a draw, once, and freed
     TEST_ASSERT_FALSE(kode_stage_screen_owed(h));
 
     /* A place holds one canvas; a second is refused and freed. */
-    kode_canvasbuf_t *const other = kode_canvasbuf_open(kode_stage_node_make(SLOT_A, GEN_B, PLACE_1), CANVAS_W, CANVAS_H);
+    kode_canvasbuf_t *const other = kode_canvasbuf_open(kode_stage_node_make(SLOT_A, GEN_B, PLACE_1), CANVAS_W, CANVAS_H, NULL);
 
     TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_screen_canvas(h, PLACE_0, other));
     TEST_ASSERT_NULL(kode_canvasbuf_find(kode_stage_node_make(SLOT_A, GEN_B, PLACE_1)));
@@ -496,7 +537,7 @@ TEST_CASE("a stage canvas is copied into the frame after a draw, once, and freed
     const uint32_t again = kode_stage_node_make(SLOT_A, GEN_C, PLACE_0);
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(h, PLACE_0, GEN_C, KSTAGE_NODE_CANVAS, 0U, KSTAGE_TEX_NONE));
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_canvas(h, PLACE_0, kode_canvasbuf_open(again, CANVAS_W, CANVAS_H)));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_canvas(h, PLACE_0, kode_canvasbuf_open(again, CANVAS_W, CANVAS_H, NULL)));
     kode_stage_screen_free(h);
     TEST_ASSERT_NULL(kode_canvasbuf_find(again));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));

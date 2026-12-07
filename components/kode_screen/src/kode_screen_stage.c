@@ -66,6 +66,16 @@ void kode_glass_stage_refuse(kode_glass_stage_t *g, uint32_t why)
     }
 }
 
+void kode_glass_stage_refuse_text(kode_glass_stage_t *g, uint32_t w, uint32_t h)
+{
+    const uint32_t bytes = w * h;
+
+    (void)kode_stage_refusal_note(&g->refusal, KODE_STAGE_REFUSED_TEXT);
+    g->refusal.bytes = bytes;
+    KLOG_W(TAG, "stage: a label's text needs a mask of %" PRIu32 " x %" PRIu32 " pixels (%" PRIu32
+           " bytes): larger than the accelerator reads, or no memory; refused", w, h, bytes);
+}
+
 /**
  * @brief A kept screen's holder, made at its first stage request.
  * @param g    The part.
@@ -460,8 +470,9 @@ void kode_glass_stage_present(kode_glass_stage_t *g, kscreen_t *k, kode_stage_sc
     }
 }
 
-uint32_t kode_glass_stage_answer(kode_glass_stage_t *g)
+uint32_t kode_glass_stage_answer(kode_glass_stage_t *g, uint32_t *bytes)
 {
+    *bytes = g->refusal.bytes;
     return kode_stage_refusal_answer(&g->refusal);
 }
 

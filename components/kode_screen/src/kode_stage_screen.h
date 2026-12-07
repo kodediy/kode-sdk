@@ -50,8 +50,10 @@ _Static_assert((KODE_STAGE_TEX_FMT_SHIFT + 3U) < 32U, "a texture word stays a po
 #define KODE_STAGE_REFUSED_GLASS   16U /**< The accelerator's owner refused or failed the frame, or the glass shows no stage. */
 #define KODE_STAGE_REFUSED_NODE    17U /**< The screen could not take a stage node, its texture or the stage: no frame's reason. */
 #define KODE_STAGE_REFUSED_LAYER   18U /**< No PSRAM for the widget layer, or LVGL did not draw it. */
-#define KODE_STAGE_REFUSED_TEXT    19U /**< A label's text is larger than a texture the accelerator reads
-                                            (kode_stage_tex_ok()): the label keeps what it showed. */
+#define KODE_STAGE_REFUSED_TEXT    19U /**< A label's text needs a mask larger than the accelerator reads
+                                            (kode_stage_tex_ok()), the label keeping what it showed, or
+                                            one no PSRAM was free for, the label showing nothing; the
+                                            answer carries the mask's bytes. */
 
 /** @brief Bits of a refusal word under its serial: the reason. */
 #define KODE_STAGE_REFUSAL_WHY_BITS 8U
@@ -73,6 +75,7 @@ typedef struct {
     uint32_t why;    /**< The reason of the frames' refusal. */
     bool     on;     /**< The frames' refusal lasts: no frame was shown since. */
     uint32_t told;   /**< The word the next answer carries; 0 for none. */
+    uint32_t bytes;  /**< The mask the last refused label text asked for, bytes (KODE_STAGE_REFUSED_TEXT). */
 } kode_stage_refusal_t;
 
 /**
@@ -173,6 +176,10 @@ typedef struct {
     uint32_t               node;   /**< The stage node there; KSTAGE_NODE_NONE for a free place. */
     uint32_t               gen;    /**< The generation the app's side gave it; 0 for a free place. */
     struct kode_canvasbuf *canvas; /**< A stage canvas's pixels, freed with the place; NULL for none. */
+    float                  x;      /**< The position the app set, across; stage pixels. */
+    float                  y;      /**< Down, likewise. */
+    int32_t                ox;     /**< A label's mask's left edge from its text's origin: 0 or less. */
+    int32_t                oy;     /**< Its top edge, likewise. */
 } kode_stage_place_t;
 
 /** @brief A kept screen's stage: from khal_alloc_psram(), the Active Object's alone. */
@@ -270,6 +277,14 @@ kode_status_t kode_stage_screen_set(kode_stage_screen_t *s, uint32_t node, uint3
 /**
  * @brief Give a label the mask of its text: the mask it showed is let go
  *        first, so a label holds one texture of the engine's table at most.
+ *
+ * The old mask goes before the new one is added: a new one the table
+ * refuses leaves the label showing no text, never the old one.
+ *
+ * The mask's corner sits at (@p ox, @p oy) from the text's origin, which is
+ * where the app's position puts it: ink that reaches left of or above the
+ * origin moves the node by as much, and the text stays where it was set.
+ *
  * @param s    The holder.
  * @param node The label's handle, kode_stage_node_make().
  * @param mask @p w by @p h bytes of coverage (KSTAGE_FMT_A8) from
@@ -277,13 +292,23 @@ kode_status_t kode_stage_screen_set(kode_stage_screen_t *s, uint32_t node, uint3
  *             text, which draws nothing.
  * @param w    Its width, 1 to KSTAGE_TEX_SIDE_MAX.
  * @param h    Its height, likewise.
+ * @param ox   The mask's left edge from the text's origin, 0 or less.
+ * @param oy   Its top edge, likewise.
  * @return KODE_OK; KODE_ERROR for a handle dropped as kode_stage_screen_set()
  *         drops one; KODE_DENIED for a node that is no label or a mask the
  *         table refuses, the label then showing nothing; KODE_NO_RESOURCES
  *         when the table is full, likewise.
  */
 kode_status_t kode_stage_screen_label(kode_stage_screen_t *s, uint32_t node, uint8_t *mask, uint32_t w,
-                                      uint32_t h);
+                                      uint32_t h, int32_t ox, int32_t oy);
+
+/**
+ * @brief Whether a handle names a label of the holder's stage.
+ * @param s    The holder; may be NULL.
+ * @param node The handle.
+ * @return true when it does.
+ */
+bool kode_stage_screen_is_label(const kode_stage_screen_t *s, uint32_t node);
 
 /**
  * @brief Give a stage canvas node its pixels, read under the canvases' lock

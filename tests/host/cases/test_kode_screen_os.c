@@ -70,6 +70,8 @@
 #define kode_screen_lock_quiet         kode_screen_lock_quiet_os
 #define kode_screen_send               kode_screen_send_os
 #define kode_screen_change_send        kode_screen_change_send_os
+#define kode_text_too_long             kode_text_too_long_os
+#define kode_text_vformat              kode_text_vformat_os
 #include "kode_standard_ao.c"
 #include "kode_widget.c"
 

@@ -15,7 +15,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <string.h>
 
 #include "khal_system.h"
@@ -176,14 +175,6 @@ kode_group_t kode_screen_add_group(void)
     return kode_stage_node_add("kode_screen_add_group", KSTAGE_NODE_GROUP, 0U, NULL);
 }
 
-/**
- * @brief Say that a text is longer than a label takes.
- */
-static void label_too_long(void)
-{
-    kode_err_set("text is too long (%" PRIu32 " bytes at most)", (uint32_t)KODE_WIDGET_TEXT_MAX - 1U);
-}
-
 kode_label_t kode_screen_add_label(const char *text)
 {
     kode_label_t n  = 0U;
@@ -196,7 +187,7 @@ kode_label_t kode_screen_add_label(const char *text)
     }
     if ( ok && (KODE_WIDGET_TEXT_MAX <= strlen(text)) )
     {
-        label_too_long();
+        kode_text_too_long("text", KODE_WIDGET_TEXT_MAX);
         ok = false;
     }
     if ( ok )
@@ -234,28 +225,13 @@ bool kode_label_set_text(kode_label_t l, const char *fmt, ...)
     }
     if ( ok )
     {
-        /* cppcheck-suppress misra-c2012-17.1 ; the list is handed straight to vsnprintf() */
+        /* cppcheck-suppress misra-c2012-17.1 ; the list is handed straight to kode_text_vformat() */
         va_list ap;
         /* cppcheck-suppress misra-c2012-17.1 ; the same list */
         va_start(ap, fmt);
-        const int32_t n = (int32_t)vsnprintf(text, sizeof(text), fmt, ap);
+        ok = kode_text_vformat(text, fmt, ap);
         /* cppcheck-suppress misra-c2012-17.1 ; the same list */
         va_end(ap);
-
-        if ( 0 > n )
-        {
-            kode_err_set("the format could not be printed");
-            ok = false;
-        }
-        else if ( (uint32_t)n >= KODE_WIDGET_TEXT_MAX )
-        {
-            label_too_long();
-            ok = false;
-        }
-        else
-        {
-            /* It fit whole. */
-        }
     }
     if ( !ok )
     {

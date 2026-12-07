@@ -6,6 +6,8 @@
 #ifndef KODE_SCREEN_PRIV_H_
 #define KODE_SCREEN_PRIV_H_
 
+/* cppcheck-suppress misra-c2012-17.1 ; the printf-style calls hand their list to kode_text_vformat() */
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -566,8 +568,10 @@ void kode_widget_text_done(uint32_t wait, bool drawn);
  * @param at_us   The frame's time: khal_time_us() when it was answered, cut to 32 bits.
  * @param refused The refusal that kept a stage's frame off the glass since the
  *                last answer, kode_stage_refusal_answer(); 0 for none.
+ * @param bytes   With KODE_STAGE_REFUSED_TEXT, the mask the refused label text
+ *                asked for, bytes (kode_glass_stage_answer()); else unused.
  */
-void kode_widget_frame_done(uint32_t wait, uint32_t at_us, uint32_t refused);
+void kode_widget_frame_done(uint32_t wait, uint32_t at_us, uint32_t refused, uint32_t bytes);
 
 /**
  * @brief Forget the frames: the app's changes post one at a time again, as before its first wait.
@@ -579,8 +583,10 @@ void kode_widget_frame_forget(void);
 
 /* ---- A frame's changes, handed to the Active Object whole ---- */
 
-/** @brief Texts one frame holds: a whole screen's; a text past them sends the frame's changes ahead. */
-#define KODE_FRAME_TEXTS_MAX KODE_WIDGETS_MAX
+/** @brief Texts one frame holds: a whole screen's widgets and every node of its
+ *         stage, so no text set between two waits sends the frame's changes
+ *         ahead; the block is PSRAM (khal_alloc_psram()). */
+#define KODE_FRAME_TEXTS_MAX (KODE_WIDGETS_MAX + KODE_STAGE_NODES_MAX)
 
 /** @brief One property change of a frame. */
 typedef struct {
@@ -603,6 +609,8 @@ struct kode_frame {
 typedef struct kode_frame kode_frame_t;
 
 _Static_assert(KODE_FRAME_TEXTS_MAX <= KODE_FRAME_CHANGES_MAX, "every text a frame holds is a change's");
+_Static_assert(KODE_FRAME_TEXTS_MAX >= (KODE_WIDGETS_MAX + KODE_STAGE_NODES_MAX),
+               "a frame holds a text for every widget and every label of a screen");
 
 /* ---- Posting to the Active Object, for the app's halves ---- */
 
@@ -753,6 +761,32 @@ kode_node_t kode_stage_canvas_add(const char *who, uint32_t w, uint32_t h);
 bool kode_stage_label_set(const char *who, kode_node_t n, const char *text);
 
 /**
+ * @brief Say that a text is longer than its call takes:
+ *        "<what> is too long (<max - 1> bytes at most)".
+ * @param what "text", "title", "number", "unit" or "label".
+ * @param max  The bytes it may take, NUL included.
+ */
+void kode_text_too_long(const char *what, uint32_t max);
+
+/**
+ * @brief Print a printf-style call's text, whole or not at all.
+ * @param text Out: KODE_WIDGET_TEXT_MAX bytes.
+ * @param fmt  The format, not NULL.
+ * @param ap   Its arguments.
+ * @return true when it fit; false with kode_error() set ("the format could
+ *         not be printed", or "text is too long (127 bytes at most)").
+ */
+/* cppcheck-suppress misra-c2012-17.1 ; the list a printf-style call was given */
+bool kode_text_vformat(char *text, const char *fmt, va_list ap);
+
+/**
+ * @brief Forget which text each label shows: a label's text was refused at a
+ *        frame, which one is not said, so each label posts its next text even
+ *        when it is the same. The caller holds the screen lock.
+ */
+void kode_stage_label_texts_forget(void);
+
+/**
  * @brief Whether a handle names a live stage canvas; the caller holds the screen lock.
  * @param n The handle.
  * @return true when it does; false with kode_error() "no such canvas".
@@ -898,9 +932,11 @@ typedef struct kode_canvasbuf kode_canvasbuf_t;
  * @param handle The canvas's number: kode_node_make() of its screen and place.
  * @param w      Width, 1 to KODE_CANVAS_WIDTH_MAX.
  * @param h      Height, 1 to KODE_CANVAS_HEIGHT_MAX.
+ * @param refused Out: on NULL, the bytes of the block PSRAM refused, the
+ *               canvas's record or its pixels; may be NULL.
  * @return The canvas; NULL when PSRAM has no room.
  */
-kode_canvasbuf_t *kode_canvasbuf_open(kode_canvas_t handle, uint32_t w, uint32_t h);
+kode_canvasbuf_t *kode_canvasbuf_open(kode_canvas_t handle, uint32_t w, uint32_t h, uint32_t *refused);
 
 /**
  * @brief Keep a picture's pixels under @p handle: an image the screen shows.

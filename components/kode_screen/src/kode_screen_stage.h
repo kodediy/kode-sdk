@@ -139,10 +139,21 @@ void kode_glass_stage_leave(kode_glass_stage_t *g, kscreen_t *k);
 
 /**
  * @brief The refusal word a frame's answer carries (kode_stage_refusal_answer()).
- * @param g The part.
+ * @param g     The part.
+ * @param bytes Out: the mask the last refused label text asked for, bytes; 0 for none.
  * @return The word; 0 for none.
  */
-uint32_t kode_glass_stage_answer(kode_glass_stage_t *g);
+uint32_t kode_glass_stage_answer(kode_glass_stage_t *g, uint32_t *bytes);
+
+/**
+ * @brief Refuse a label's text: its mask, @p w by @p h, is larger than the
+ *        accelerator reads, or no PSRAM was free for it. Logged with the size,
+ *        and heard at the next wait with the bytes (KODE_STAGE_REFUSED_TEXT).
+ * @param g The part.
+ * @param w The mask's width.
+ * @param h Its height.
+ */
+void kode_glass_stage_refuse_text(kode_glass_stage_t *g, uint32_t w, uint32_t h);
 
 /**
  * @brief The frames' period at the stage's pace.

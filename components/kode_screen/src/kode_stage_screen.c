@@ -142,7 +142,7 @@ const char *kode_stage_why_text(uint32_t why)
             break;
         }
         case KODE_STAGE_REFUSED_TEXT: {
-            t = "a label's text is larger than the accelerator reads";
+            t = "a label's text needs a mask larger than the accelerator reads, or no memory was free for it";
             break;
         }
         default: {
@@ -330,6 +330,20 @@ static uint32_t node_of(const kode_stage_screen_t *s, uint32_t node)
 }
 
 /**
+ * @brief The place a handle names, which node_of() has found live.
+ * @param s    The holder.
+ * @param node The handle.
+ * @return The place.
+ */
+static kode_stage_place_t *place_of(kode_stage_screen_t *s, uint32_t node)
+{
+    uint32_t place = 0U;
+
+    (void)kode_stage_node_split(node, NULL, NULL, &place);
+    return &s->place[place];
+}
+
+/**
  * @brief Free every place whose node the stage no longer holds: what a
  *        removal took with it.
  * @param s The holder, with a stage.
@@ -346,9 +360,8 @@ static void places_sweep(kode_stage_screen_t *s)
             {
                 kode_canvasbuf_drop(s->place[i].canvas);
             }
-            s->place[i].node   = KSTAGE_NODE_NONE;
-            s->place[i].gen    = 0U;
-            s->place[i].canvas = NULL;
+            (void)memset(&s->place[i], 0, sizeof(s->place[i]));
+            s->place[i].node = KSTAGE_NODE_NONE;
         }
     }
 }
@@ -394,6 +407,7 @@ kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint
     }
     if ( ok )
     {
+        (void)memset(&s->place[place], 0, sizeof(s->place[place]));
         s->place[place].node = node;
         s->place[place].gen  = gen;
     }
@@ -501,15 +515,46 @@ kode_status_t kode_stage_screen_set(kode_stage_screen_t *s, uint32_t node, uint3
     {
         n = node_of(s, node);
     }
-    if ( KSTAGE_NODE_NONE != n )
+    if ( (KSTAGE_NODE_NONE != n) && (KODE_NODE_PROP_POSITION == prop) )
+    {
+        kode_stage_place_t *const p = place_of(s, node);
+
+        p->x = kode_bits_f32(a);
+        p->y = kode_bits_f32(b);
+        /* A label's mask starts where its ink does: the text's origin stays at the position. */
+        st = kode_stage_set_pos(s->stage, n, p->x + (float)p->ox, p->y + (float)p->oy);
+    }
+    else if ( KSTAGE_NODE_NONE != n )
     {
         st = prop_apply(s, n, prop, a, b);
+    }
+    else
+    {
+        /* dropped */
     }
     return st;
 }
 
+bool kode_stage_screen_is_label(const kode_stage_screen_t *s, uint32_t node)
+{
+    uint32_t n     = KSTAGE_NODE_NONE;
+    bool     label = false;
+
+    if ( (NULL != s) && (NULL != s->stage) )
+    {
+        n = node_of(s, node);
+    }
+    if ( KSTAGE_NODE_NONE != n )
+    {
+        const kstage_node_t *const k = kstage_node_get(kode_stage_read(s->stage), n);
+
+        label = (NULL != k) && (KSTAGE_NODE_LABEL == k->kind);
+    }
+    return label;
+}
+
 kode_status_t kode_stage_screen_label(kode_stage_screen_t *s, uint32_t node, uint8_t *mask, uint32_t w,
-                                      uint32_t h)
+                                      uint32_t h, int32_t ox, int32_t oy)
 {
     kode_status_t st   = KODE_ERROR;
     uint32_t      n    = KSTAGE_NODE_NONE;
@@ -539,6 +584,14 @@ kode_status_t kode_stage_screen_label(kode_stage_screen_t *s, uint32_t node, uin
             if ( KODE_OK == st )
             {
                 st = kode_stage_set_texture(s->stage, n, id);
+            }
+            if ( KODE_OK == st )
+            {
+                kode_stage_place_t *const p = place_of(s, node);
+
+                p->ox = ox;
+                p->oy = oy;
+                st    = kode_stage_set_pos(s->stage, n, p->x + (float)ox, p->y + (float)oy);
             }
         }
     }
@@ -575,9 +628,12 @@ void kode_stage_screen_canvases(const kode_stage_screen_t *s)
     {
         for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
         {
-            if ( (NULL != s->place[i].canvas) && kode_canvasbuf_take_dirty(s->place[i].canvas) )
+            if ( NULL != s->place[i].canvas )
             {
-                (void)kode_stage_redraw(s->stage, s->place[i].node);
+                if ( kode_canvasbuf_take_dirty(s->place[i].canvas) )
+                {
+                    (void)kode_stage_redraw(s->stage, s->place[i].node);
+                }
             }
         }
     }

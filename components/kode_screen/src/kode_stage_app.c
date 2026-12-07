@@ -45,6 +45,7 @@ typedef struct {
     uint8_t  bg_tex;                    /**< The texture over the background; TEX_NONE for none. */
     uint32_t slot;                      /**< The kept screen the table is for. */
     char    *text[KSTAGE_NODES_MAX];    /**< A label's text, KODE_WIDGET_TEXT_MAX bytes of PSRAM; NULL for others. */
+    bool     known[KSTAGE_NODES_MAX];   /**< A label's text is the one last handed to the screen, not refused since. */
 } app_stage_t;
 
 /** @brief One texture as the Active Object's table holds it. */
@@ -151,6 +152,28 @@ static void tex_unref(uint32_t i)
 }
 
 /**
+ * @brief A free slot of the texture table, which tex_table() has made.
+ * @return Its index; TEX_NONE with the error set when every slot is held.
+ */
+static uint32_t tex_slot_free(void)
+{
+    uint32_t i = TEX_NONE;
+
+    for ( uint32_t n = 0U; (n < KSTAGE_TEX_MAX) && (TEX_NONE == i); n++ )
+    {
+        if ( 0U == s_tex[n].refs )
+        {
+            i = n;
+        }
+    }
+    if ( TEX_NONE == i )
+    {
+        kode_err_set("the screens hold %" PRIu32 " textures at most", (uint32_t)KSTAGE_TEX_MAX);
+    }
+    return i;
+}
+
+/**
  * @brief Check a texture handed with a call, and take a reference to it.
  *
  * A texture held under its key needs no pixels: any given are freed here and
@@ -197,17 +220,10 @@ static uint32_t tex_take(kode_stage_tex_in_t *tex, kstage_kind_t kind, uint32_t 
             kode_err_set("a texture is 1 to %" PRIu32 " pixels a side", (uint32_t)KSTAGE_TEX_SIDE_MAX);
             ok = false;
         }
-        for ( uint32_t n = 0U; ok && (n < KSTAGE_TEX_MAX) && (TEX_NONE == i); n++ )
+        if ( ok )
         {
-            if ( 0U == s_tex[n].refs )
-            {
-                i = n;
-            }
-        }
-        if ( ok && (TEX_NONE == i) )
-        {
-            kode_err_set("the screens hold %" PRIu32 " textures at most", (uint32_t)KSTAGE_TEX_MAX);
-            ok = false;
+            i  = tex_slot_free();
+            ok = (TEX_NONE != i);
         }
         if ( ok )
         {
@@ -257,18 +273,8 @@ static uint32_t mask_take(void)
 
     if ( NULL != tex_table() )
     {
-        for ( uint32_t n = 0U; (n < KSTAGE_TEX_MAX) && (TEX_NONE == i); n++ )
-        {
-            if ( 0U == s_tex[n].refs )
-            {
-                i = n;
-            }
-        }
-        if ( TEX_NONE == i )
-        {
-            kode_err_set("the screens hold %" PRIu32 " textures at most", (uint32_t)KSTAGE_TEX_MAX);
-        }
-        else
+        i = tex_slot_free();
+        if ( TEX_NONE != i )
         {
             (void)memset(&s_tex[i], 0, sizeof(s_tex[i]));
             s_tex[i].fmt  = KSTAGE_FMT_A8;
@@ -582,18 +588,14 @@ static kode_node_t node_add(kstage_kind_t kind, kode_node_t parent, kode_stage_t
         }
         if ( KSTAGE_NODE_CANVAS == kind )
         {
-            b = kode_canvasbuf_open(kode_stage_node_make(slot, ngen, place), cw, ch);
+            uint32_t refused = 0U;
+
+            /* Black from the allocator. */
+            b = kode_canvasbuf_open(kode_stage_node_make(slot, ngen, place), cw, ch, &refused);
             if ( NULL == b )
             {
-                kode_err_set("out of memory (%" PRIu32 " bytes)", cw * ch * KODE_CANVAS_PIXEL_BYTES);
+                kode_err_set("out of memory (%" PRIu32 " bytes)", refused);
                 ok = false;
-            }
-            else
-            {
-                const kode_raster_t r = kode_canvasbuf_view(b);
-
-                /* No draw holds it yet: it starts black. */
-                (void)memset(r.px, 0, (size_t)cw * ch * KODE_CANVAS_PIXEL_BYTES);
             }
         }
         (void)memset(&s, 0, sizeof(s));
@@ -620,6 +622,7 @@ static kode_node_t node_add(kstage_kind_t kind, kode_node_t parent, kode_stage_t
             t->tex[place]    = (uint8_t)t_index;
             t->kind[place]   = (uint8_t)kind;
             t->text[place]   = text;
+            t->known[place]  = true;
             text             = NULL;
             t->count++;
             node = kode_stage_node_make(slot, ngen, place);
@@ -706,7 +709,7 @@ bool kode_stage_label_set(const char *who, kode_node_t n, const char *text)
             kode_err_set("this stage node is not a label");
             ok = false;
         }
-        if ( ok && (0 != strcmp(t->text[place], text)) )
+        if ( ok && ((!t->known[place]) || (0 != strcmp(t->text[place], text))) )
         {
             kode_send_t s;
 
@@ -719,12 +722,27 @@ bool kode_stage_label_set(const char *who, kode_node_t n, const char *text)
             ok       = kode_screen_change_send(&s);
             if ( ok )
             {
+                /* Kept once it is posted or in the frame: the same text again posts nothing. */
                 (void)memcpy(t->text[place], text, strlen(text) + 1U);
+                t->known[place] = true;
             }
         }
         kode_screen_lock_leave();
     }
     return ok;
+}
+
+void kode_stage_label_texts_forget(void)
+{
+    for ( uint32_t slot = 0U; slot < KODE_SCREENS_MAX; slot++ )
+    {
+        app_stage_t *const t = s_stages[slot];
+
+        for ( uint32_t i = 0U; (NULL != t) && (i < KSTAGE_NODES_MAX); i++ )
+        {
+            t->known[i] = false;
+        }
+    }
 }
 
 bool kode_stage_canvas_named(kode_node_t n)

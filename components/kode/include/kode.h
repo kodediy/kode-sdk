@@ -3806,18 +3806,20 @@ kode_group_t kode_screen_add_group(void);
 
 /**
  * @brief Add a label to the stage: a text in the kit's body face, in the
- *        kit's text colour (KUI_COLOR_TEXT_ON_BG, 0xDED7CD).
+ *        light grey the interface writes its words in, 0xDED7CD.
  *
- * A new-line starts a line under the last; nothing wraps. The label is as
- * wide as its widest line and as tall as its lines, and an empty text draws
- * nothing. A label takes a colour (kode_node_set_color()), a scale, a turn by
- * any angle, a mirror and an opacity. It counts one of the textures the
- * screens hold.
+ * A new-line starts a line under the last; nothing wraps. The label's
+ * position is where its first line starts, at the line's top; a glyph that
+ * reaches left of it or above it still draws. An empty text draws nothing. A
+ * label takes a colour (kode_node_set_color()), a scale, a turn by any angle,
+ * a mirror and an opacity. It counts one of the 64 textures the screens hold.
+ * A text wider or taller than 502 pixels is refused at the frame, as
+ * kode_label_set_text() says.
  *
  * @param text The text, at most 127 bytes; "" for none yet.
  * @return The label; 0 with kode_error() saying why ("text is NULL", "text
  *         is too long (127 bytes at most)", "the screens hold 64 textures at
- *         most", or as kode_screen_add_rect()).
+ *         most", "out of memory (128 bytes)", or as kode_screen_add_rect()).
  */
 kode_label_t kode_screen_add_label(const char *text);
 
@@ -3825,9 +3827,12 @@ kode_label_t kode_screen_add_label(const char *text);
  * @brief Give a label a new text, printf-style; the text it shows already changes nothing.
  *
  * Formatted in the caller's task; the new text waits for the frame as a
- * widget's does. A text whose lines are wider or taller than 502 pixels
- * (KDRV_COMPOSE_SIDE_MAX) is refused at the frame: the label keeps what it
- * showed and the next kode_screen_wait_frame() says so.
+ * widget's does. A text whose lines are wider or taller than 502 pixels is
+ * refused at the frame, and the label keeps what it showed; one with no
+ * memory free for it is refused there too, and the label shows nothing. The
+ * next kode_screen_wait_frame() says either ("a label's text was not drawn:
+ * its mask of <n> bytes is wider or taller than 502 pixels, or no memory was
+ * free for it"), and the next text set is posted even when it is the same.
  *
  * @param l   A label.
  * @param fmt A printf format.
@@ -3941,7 +3946,8 @@ bool kode_node_set_opacity(kode_node_t n, uint8_t opacity);
  * @param c The colour, such as KODE_BLUE or kode_rgb(r, g, b); the top byte is ignored.
  * @return true when the change is on its way; false with kode_error() saying
  *         why ("no such stage node", "a sprite has no colour", "a group has
- *         no colour", or "kode_widget_set_color() paints a widget").
+ *         no colour", "a canvas has no colour", or "kode_widget_set_color()
+ *         paints a widget").
  */
 bool kode_node_set_color(kode_node_t n, kode_color_t c);
 

@@ -18,6 +18,7 @@
 #include "khal_system.h"
 #include "khal_time.h"
 #include "kbsp_board.h"
+#include "kdrv_compose.h"
 #include "kode_look.h"
 #include "kode_screen_priv.h"
 #include "kode_stage_screen.h"
@@ -157,6 +158,9 @@ static atomic_uint_least32_t s_wait_at[KODE_WAIT_SLOTS];
 /** @brief The refusal the screen last answered the slot's frame with (kode_stage_refusal_answer()); written before the answer. */
 static atomic_uint_least32_t s_wait_why[KODE_WAIT_SLOTS];
 
+/** @brief The bytes a refused label text's mask asked for, with s_wait_why; written before the answer. */
+static atomic_uint_least32_t s_wait_bytes[KODE_WAIT_SLOTS];
+
 /** @brief The last refusal a wait said, so each is said once; guarded by s_screen_lock. */
 static uint32_t s_refusal_said;
 
@@ -256,12 +260,7 @@ static bool screen_enter(const char *name)
     return ok;
 }
 
-/**
- * @brief Say that a text is longer than a widget takes.
- * @param what "text", "title", "number", "unit" or "label".
- * @param max  The bytes it may take, NUL included.
- */
-static void too_long(const char *what, uint32_t max)
+void kode_text_too_long(const char *what, uint32_t max)
 {
     const uint32_t most = max - 1U;
 
@@ -623,7 +622,7 @@ static bool title_take(const char *title, const char **t)
     }
     if ( strlen(*t) >= KODE_WIDGET_TEXT_MAX )
     {
-        too_long("title", KODE_WIDGET_TEXT_MAX);
+        kode_text_too_long("title", KODE_WIDGET_TEXT_MAX);
         ok = false;
     }
     return ok;
@@ -1124,7 +1123,7 @@ kode_widget_t kode_screen_add_text(const char *text)
     }
     if ( ok && (strlen(text) >= KODE_WIDGET_TEXT_MAX) )
     {
-        too_long("text", KODE_WIDGET_TEXT_MAX);
+        kode_text_too_long("text", KODE_WIDGET_TEXT_MAX);
         ok = false;
     }
     if ( ok )
@@ -1151,12 +1150,12 @@ kode_widget_t kode_screen_add_value(const char *number, const char *unit)
     }
     if ( ok && (strlen(number) >= KODE_VALUE_NUMBER_MAX) )
     {
-        too_long("number", KODE_VALUE_NUMBER_MAX);
+        kode_text_too_long("number", KODE_VALUE_NUMBER_MAX);
         ok = false;
     }
     if ( ok && (strlen(u) >= KODE_VALUE_UNIT_MAX) )
     {
-        too_long("unit", KODE_VALUE_UNIT_MAX);
+        kode_text_too_long("unit", KODE_VALUE_UNIT_MAX);
         ok = false;
     }
     if ( ok )
@@ -1178,7 +1177,7 @@ kode_widget_t kode_screen_add_switch(const char *label, bool on)
     }
     if ( ok && (strlen(label) >= KODE_WIDGET_TEXT_MAX) )
     {
-        too_long("label", KODE_WIDGET_TEXT_MAX);
+        kode_text_too_long("label", KODE_WIDGET_TEXT_MAX);
         ok = false;
     }
     if ( ok )
@@ -1216,7 +1215,7 @@ static bool ranged_label(const char *label, bool ok, const char **out)
     }
     if ( good && (strlen(*out) >= KODE_WIDGET_TEXT_MAX) )
     {
-        too_long("label", KODE_WIDGET_TEXT_MAX);
+        kode_text_too_long("label", KODE_WIDGET_TEXT_MAX);
         good = false;
     }
     return good;
@@ -1323,7 +1322,7 @@ kode_widget_t kode_screen_add_button(const char *label)
     }
     if ( ok && (strlen(label) >= KODE_BUTTON_LABEL_MAX) )
     {
-        too_long("label", KODE_BUTTON_LABEL_MAX);
+        kode_text_too_long("label", KODE_BUTTON_LABEL_MAX);
         ok = false;
     }
     if ( ok )
@@ -1421,7 +1420,7 @@ static kode_canvas_t screen_canvas_add(uint32_t w, uint32_t h)
              && screen_has_kind_room(k, (uint8_t)KIND_CANVAS, KODE_CANVAS_MAX, "canvases") )
     {
         const uint32_t          place = k->count;
-        kode_canvasbuf_t *const buf   = kode_canvasbuf_open(kode_node_make(slot, k->gen, place + 1U), w, h);
+        kode_canvasbuf_t *const buf   = kode_canvasbuf_open(kode_node_make(slot, k->gen, place + 1U), w, h, NULL);
 
         if ( NULL == buf )
         {
@@ -1622,8 +1621,9 @@ bool kode_screen_set_background_image(const char *path)
  * @param done  true for a text drawn or a frame; false for a text dropped.
  * @param at_us A frame's time; 0 for a text.
  * @param refused A frame's refusal word, 0 for none; 0 for a text.
+ * @param bytes A refused label text's mask, bytes; 0 for none.
  */
-static void answer_give(uint32_t wait, bool done, uint32_t at_us, uint32_t refused)
+static void answer_give(uint32_t wait, bool done, uint32_t at_us, uint32_t refused, uint32_t bytes)
 {
     const uint32_t slot = wait & KODE_WAIT_SLOT_MASK;
 
@@ -1637,6 +1637,7 @@ static void answer_give(uint32_t wait, bool done, uint32_t at_us, uint32_t refus
         }
         atomic_store(&s_wait_at[slot], at_us);
         atomic_store(&s_wait_why[slot], refused);
+        atomic_store(&s_wait_bytes[slot], bytes);
         atomic_store(&s_wait_done[slot], answer);
         khal_sem_signal(s_wait_sem[slot]);
     }
@@ -1644,12 +1645,12 @@ static void answer_give(uint32_t wait, bool done, uint32_t at_us, uint32_t refus
 
 void kode_widget_text_done(uint32_t wait, bool drawn)
 {
-    answer_give(wait, drawn, 0U, 0U);
+    answer_give(wait, drawn, 0U, 0U, 0U);
 }
 
-void kode_widget_frame_done(uint32_t wait, uint32_t at_us, uint32_t refused)
+void kode_widget_frame_done(uint32_t wait, uint32_t at_us, uint32_t refused, uint32_t bytes)
 {
-    answer_give(wait, true, at_us, refused);
+    answer_give(wait, true, at_us, refused, bytes);
 }
 
 /**
@@ -1797,7 +1798,7 @@ bool kode_draw_text(kode_canvas_t c, int32_t x, int32_t y, const char *text, kod
     }
     if ( ok && (strlen(text) >= KODE_WIDGET_TEXT_MAX) )
     {
-        too_long("text", KODE_WIDGET_TEXT_MAX);
+        kode_text_too_long("text", KODE_WIDGET_TEXT_MAX);
         ok = false;
     }
     ok = ok && kode_draw_coords_ok(x, y);
@@ -1900,6 +1901,7 @@ float kode_screen_wait_frame(void)
         uint32_t ticket  = 0U;
         uint32_t at_us   = 0U;
         uint32_t refused = 0U;
+        uint32_t bytes   = 0U;
         bool     came    = false;
 
         khal_mutex_lock(s_screen_lock);
@@ -1918,6 +1920,11 @@ float kode_screen_wait_frame(void)
         {
             ok = answer_wait(slot, ticket, &came, &at_us, &refused);
         }
+        if ( ok )
+        {
+            /* Written before the answer, read while the slot is still this caller's. */
+            bytes = atomic_load(&s_wait_bytes[slot]);
+        }
         if ( !ok )
         {
             kode_err_set("the screen is busy");
@@ -1933,7 +1940,15 @@ float kode_screen_wait_frame(void)
                 const uint32_t why = refused & KODE_STAGE_REFUSAL_WHY_MASK;
 
                 s_refusal_said = refused;
-                if ( kode_stage_refusal_is_frame(why) )
+                if ( KODE_STAGE_REFUSED_TEXT == why )
+                {
+                    /* Which label is not said: each posts its next text, the same or not. */
+                    kode_stage_label_texts_forget();
+                    kode_err_set("a label's text was not drawn: its mask of %" PRIu32 " bytes is wider or "
+                                 "taller than %" PRIu32 " pixels, or no memory was free for it", bytes,
+                                 (uint32_t)KDRV_COMPOSE_SIDE_MAX);
+                }
+                else if ( kode_stage_refusal_is_frame(why) )
                 {
                     kode_err_set("the frame was not shown: %s", kode_stage_why_text(why));
                 }
@@ -2065,7 +2080,7 @@ static bool widget_set(kode_widget_t p, const char *text)
     else if ( ((uint8_t)KIND_VALUE == k->kind[place - 1U])
              && (strlen(text) >= KODE_VALUE_NUMBER_MAX) )
     {
-        too_long("number", KODE_VALUE_NUMBER_MAX);
+        kode_text_too_long("number", KODE_VALUE_NUMBER_MAX);
         ok = false;
     }
     else
@@ -2089,7 +2104,7 @@ bool kode_widget_add_row(kode_widget_t list, const char *text)
     }
     if ( ok && (strlen(text) >= KODE_WIDGET_TEXT_MAX) )
     {
-        too_long("text", KODE_WIDGET_TEXT_MAX);
+        kode_text_too_long("text", KODE_WIDGET_TEXT_MAX);
         ok = false;
     }
     if ( ok )
@@ -2144,32 +2159,40 @@ bool kode_widget_set_text(kode_widget_t p, const char *fmt, ...)
     }
     if ( ok )
     {
-        /* cppcheck-suppress misra-c2012-17.1 ; the list is handed straight to vsnprintf() */
+        /* cppcheck-suppress misra-c2012-17.1 ; the list is handed straight to kode_text_vformat() */
         va_list ap;
         /* cppcheck-suppress misra-c2012-17.1 ; the same list */
         va_start(ap, fmt);
-        const int32_t n = (int32_t)vsnprintf(text, sizeof(text), fmt, ap);
+        ok = kode_text_vformat(text, fmt, ap);
         /* cppcheck-suppress misra-c2012-17.1 ; the same list */
         va_end(ap);
-
-        if ( 0 > n )
-        {
-            kode_err_set("the format could not be printed");
-            ok = false;
-        }
-        else if ( (uint32_t)n >= KODE_WIDGET_TEXT_MAX )
-        {
-            too_long("text", KODE_WIDGET_TEXT_MAX);
-            ok = false;
-        }
-        else
-        {
-            /* It fit whole. */
-        }
     }
     if ( ok )
     {
         ok = widget_set(p, text);
+    }
+    return ok;
+}
+
+/* cppcheck-suppress misra-c2012-17.1 ; the list a printf-style call was given, bounded by vsnprintf() */
+bool kode_text_vformat(char *text, const char *fmt, va_list ap)
+{
+    /* cppcheck-suppress misra-c2012-17.1 ; the same list */
+    const int32_t n  = (int32_t)vsnprintf(text, KODE_WIDGET_TEXT_MAX, fmt, ap);
+    bool          ok = false;
+
+    if ( 0 > n )
+    {
+        kode_err_set("the format could not be printed");
+    }
+    else if ( (uint32_t)n >= KODE_WIDGET_TEXT_MAX )
+    {
+        kode_text_too_long("text", KODE_WIDGET_TEXT_MAX);
+    }
+    else
+    {
+        /* It fit whole. */
+        ok = true;
     }
     return ok;
 }
