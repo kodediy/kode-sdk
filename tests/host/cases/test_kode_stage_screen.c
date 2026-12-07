@@ -351,23 +351,71 @@ TEST_CASE("a refused node is a refusal each time and leaves the frames' refusal 
     TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, KODE_STAGE_REFUSED_NODE));
     TEST_ASSERT_NOT_EQUAL_UINT32(node, kode_stage_refusal_answer(&r));
 
-    /* A frames' refusal lasting, then a node's: the frames' is not said again after it. */
+    /* A frames' refusal, then a node's, between two answers: the node's first, once,
+     * then the frames' at every answer while it lasts; neither hides the other. */
     TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, WHY_A));
     TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, KODE_STAGE_REFUSED_NODE));
     TEST_ASSERT_FALSE(kode_stage_refusal_note(&r, WHY_A));
-    /* Two between two answers: the answer carries the last. */
     TEST_ASSERT_EQUAL_UINT32(KODE_STAGE_REFUSED_NODE, kode_stage_refusal_answer(&r) & KODE_STAGE_REFUSAL_WHY_MASK);
+    const uint32_t lasting = kode_stage_refusal_answer(&r);
+
+    TEST_ASSERT_EQUAL_UINT32(WHY_A, lasting & KODE_STAGE_REFUSAL_WHY_MASK);
+    TEST_ASSERT_EQUAL_UINT32(lasting, kode_stage_refusal_answer(&r));
+
+    /* A node's while the frames' lasts: given once, and the frames' word comes back after it. */
+    TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, KODE_STAGE_REFUSED_NODE));
+    TEST_ASSERT_EQUAL_UINT32(KODE_STAGE_REFUSED_NODE, kode_stage_refusal_answer(&r) & KODE_STAGE_REFUSAL_WHY_MASK);
+    TEST_ASSERT_EQUAL_UINT32(lasting, kode_stage_refusal_answer(&r));
+    TEST_ASSERT_EQUAL_UINT32(lasting, kode_stage_refusal_answer(&r));
+
+    /* A node's, then a new frames' reason: both heard, the node's first. */
+    kode_stage_refusal_clear(&r);
+    TEST_ASSERT_EQUAL_UINT32(lasting, kode_stage_refusal_answer(&r));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_refusal_answer(&r));
+    TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, KODE_STAGE_REFUSED_NODE));
+    TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, WHY_B));
+    TEST_ASSERT_EQUAL_UINT32(KODE_STAGE_REFUSED_NODE, kode_stage_refusal_answer(&r) & KODE_STAGE_REFUSAL_WHY_MASK);
+    TEST_ASSERT_EQUAL_UINT32(WHY_B, kode_stage_refusal_answer(&r) & KODE_STAGE_REFUSAL_WHY_MASK);
 
     /* Every reason has words, a node's its own. */
     TEST_ASSERT_NOT_EQUAL(kode_stage_why_text(KODE_STAGE_REFUSED_GLASS), kode_stage_why_text(KODE_STAGE_REFUSED_LAYER));
     TEST_ASSERT_NOT_EQUAL(kode_stage_why_text(KODE_STAGE_REFUSED_GLASS), kode_stage_why_text(KODE_STAGE_REFUSED_NODE));
+}
 
-    /* A label's text too large is no frame's either, and names its cause. */
-    TEST_ASSERT_FALSE(kode_stage_refusal_is_frame(KODE_STAGE_REFUSED_TEXT));
-    TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, KODE_STAGE_REFUSED_TEXT));
-    TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, KODE_STAGE_REFUSED_TEXT));
-    TEST_ASSERT_EQUAL_STRING("a label's text needs a mask larger than the accelerator reads, or no memory was free for it",
-                             kode_stage_why_text(KODE_STAGE_REFUSED_TEXT));
+#define TEXT_W 600U /**< A refused label text's mask: wider than the accelerator reads. */
+#define TEXT_H 20U  /**< Its height. */
+
+TEST_CASE("a label's refused text is kept apart from the refusal words, in any order", "[kode_stage_screen]")
+{
+    kode_stage_refusal_t r;
+    const uint32_t       bytes = TEXT_W * TEXT_H;
+
+    /* The frames' refusal, then the text, in one window. */
+    (void)memset(&r, 0, sizeof(r));
+    TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, KODE_STAGE_REFUSED_GLASS));
+    TEST_ASSERT_EQUAL_UINT32(bytes, kode_stage_refusal_text(&r, TEXT_W, TEXT_H, false));
+    TEST_ASSERT_FALSE(kode_stage_refusal_note(&r, KODE_STAGE_REFUSED_GLASS));
+    TEST_ASSERT_EQUAL_UINT32(bytes, kode_stage_refusal_text_take(&r));
+    const uint32_t glass = kode_stage_refusal_answer(&r);
+
+    TEST_ASSERT_EQUAL_UINT32(KODE_STAGE_REFUSED_GLASS, glass & KODE_STAGE_REFUSAL_WHY_MASK);
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_refusal_text_take(&r));
+    TEST_ASSERT_EQUAL_UINT32(glass, kode_stage_refusal_answer(&r));
+
+    /* The text, then the frames' refusal. */
+    (void)memset(&r, 0, sizeof(r));
+    (void)kode_stage_refusal_text(&r, TEXT_W, TEXT_H, true);
+    TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, KODE_STAGE_REFUSED_GLASS));
+    TEST_ASSERT_EQUAL_UINT32(bytes | KODE_STAGE_TEXT_NO_MEMORY, kode_stage_refusal_text_take(&r));
+    TEST_ASSERT_EQUAL_UINT32(KODE_STAGE_REFUSED_GLASS, kode_stage_refusal_answer(&r) & KODE_STAGE_REFUSAL_WHY_MASK);
+
+    /* A node with the text. */
+    (void)memset(&r, 0, sizeof(r));
+    TEST_ASSERT_TRUE(kode_stage_refusal_note(&r, KODE_STAGE_REFUSED_NODE));
+    (void)kode_stage_refusal_text(&r, TEXT_W, TEXT_H, false);
+    TEST_ASSERT_EQUAL_UINT32(bytes, kode_stage_refusal_text_take(&r));
+    TEST_ASSERT_EQUAL_UINT32(KODE_STAGE_REFUSED_NODE, kode_stage_refusal_answer(&r) & KODE_STAGE_REFUSAL_WHY_MASK);
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_refusal_answer(&r));
 }
 
 /** @brief A mask of @p w by @p h from the fake PSRAM, every byte @p cover. */

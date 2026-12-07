@@ -50,15 +50,17 @@ _Static_assert((KODE_STAGE_TEX_FMT_SHIFT + 3U) < 32U, "a texture word stays a po
 #define KODE_STAGE_REFUSED_GLASS   16U /**< The accelerator's owner refused or failed the frame, or the glass shows no stage. */
 #define KODE_STAGE_REFUSED_NODE    17U /**< The screen could not take a stage node, its texture or the stage: no frame's reason. */
 #define KODE_STAGE_REFUSED_LAYER   18U /**< No PSRAM for the widget layer, or LVGL did not draw it. */
-#define KODE_STAGE_REFUSED_TEXT    19U /**< A label's text needs a mask larger than the accelerator reads
-                                            (kode_stage_tex_ok()), or one no PSRAM was free for: refused
-                                            before the old mask goes, the label keeps what it showed. The
-                                            answer carries the mask's bytes (kode_stage_refusal_t). */
 
-/** @brief In a refused text's bytes: no PSRAM was free for the mask; clear, it was too large. */
-#define KODE_STAGE_TEXT_NO_MEMORY  0x80000000UL
+/**
+ * @brief A label's refused text travels apart from the refusal words, as the
+ *        bytes its mask asked for (kode_stage_refusal_t.bytes): one larger
+ *        than the accelerator reads (kode_stage_tex_ok()), or one no PSRAM
+ *        was free for. Both are refused before the old mask goes, so the
+ *        label keeps what it showed. This bit set: no PSRAM; clear: too large.
+ */
+#define KODE_STAGE_TEXT_NO_MEMORY  0x80000000U
 /** @brief The mask's bytes under KODE_STAGE_TEXT_NO_MEMORY. */
-#define KODE_STAGE_TEXT_BYTES_MASK 0x7FFFFFFFUL
+#define KODE_STAGE_TEXT_BYTES_MASK 0x7FFFFFFFU
 
 /** @brief Bits of a refusal word under its serial: the reason. */
 #define KODE_STAGE_REFUSAL_WHY_BITS 8U
@@ -69,17 +71,20 @@ _Static_assert((KODE_STAGE_TEX_FMT_SHIFT + 3U) < 32U, "a texture word stays a po
  * @brief The refusals of a glass, each said once.
  *
  * A frames' refusal lasts until a frame is shown: the same reason in a row
- * is the same refusal. A refused node or label text (KODE_STAGE_REFUSED_NODE,
- * KODE_STAGE_REFUSED_TEXT) is a refusal of its own each time, and leaves the
- * frames' refusal as it was. A waiter
- * hears the word of the last refusal noted before its answer: two noted
- * between two answers reach it as the second alone.
+ * is the same refusal, and a new reason replaces it. A refused node
+ * (KODE_STAGE_REFUSED_NODE) is a refusal of its own each time, kept apart
+ * and leaving the frames' refusal as it was. An answer carries one word: a
+ * refused node's first, given once, then the frames' refusal's at the next
+ * answer, so neither hides the other. A label's refused text is no word: it
+ * travels in @c bytes.
  */
 typedef struct {
     uint32_t serial; /**< The number of the last refusal noted. */
     uint32_t why;    /**< The reason of the frames' refusal. */
     bool     on;     /**< The frames' refusal lasts: no frame was shown since. */
-    uint32_t told;   /**< The word the next answer carries; 0 for none. */
+    uint32_t told;   /**< The frames' refusal's word: given at every answer while it lasts,
+                          once more after; 0 for none. */
+    uint32_t once;   /**< The last refused node's word, given by the next answer alone; 0 for none. */
     uint32_t bytes;  /**< The mask the last refused label text asked for, bytes, with
                           KODE_STAGE_TEXT_NO_MEMORY for its cause; kept apart from @c told
                           until an answer takes it, so a later refusal cannot hide it; 0 for none. */
@@ -88,7 +93,7 @@ typedef struct {
 /**
  * @brief Whether a reason is a frame's: its frame was not shown.
  * @param why The reason, as a refusal word's low byte holds it.
- * @return false for KODE_STAGE_REFUSED_NODE and KODE_STAGE_REFUSED_TEXT.
+ * @return false for KODE_STAGE_REFUSED_NODE.
  */
 bool kode_stage_refusal_is_frame(uint32_t why);
 
@@ -116,6 +121,26 @@ void kode_stage_refusal_clear(kode_stage_refusal_t *r);
  * @return The word; 0 for none.
  */
 uint32_t kode_stage_refusal_answer(kode_stage_refusal_t *r);
+
+/**
+ * @brief Keep a label's refused text for the next answer, apart from the
+ *        refusal words: the frames' refusal and a refused node are heard as
+ *        they would be without it. A later one replaces it.
+ * @param r         The refusals.
+ * @param w         The mask's width, 1 or more.
+ * @param h         Its height, 1 or more; w * h is cut to KODE_STAGE_TEXT_BYTES_MASK.
+ * @param no_memory true when no PSRAM was free for it; false when it is too large.
+ * @return The mask's bytes.
+ */
+uint32_t kode_stage_refusal_text(kode_stage_refusal_t *r, uint32_t w, uint32_t h, bool no_memory);
+
+/**
+ * @brief Take the refused text kept for this answer.
+ * @param r The refusals.
+ * @return Its mask's bytes with KODE_STAGE_TEXT_NO_MEMORY for its cause; 0
+ *         for none. The next take gives 0 until another is kept.
+ */
+uint32_t kode_stage_refusal_text_take(kode_stage_refusal_t *r);
 
 /**
  * @brief Words for a refusal's reason.

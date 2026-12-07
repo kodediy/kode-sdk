@@ -568,8 +568,9 @@ void kode_widget_text_done(uint32_t wait, bool drawn);
  * @param at_us   The frame's time: khal_time_us() when it was answered, cut to 32 bits.
  * @param refused The refusal that kept a stage's frame off the glass since the
  *                last answer, kode_stage_refusal_answer(); 0 for none.
- * @param bytes   With KODE_STAGE_REFUSED_TEXT, the mask the refused label text
- *                asked for, bytes (kode_glass_stage_answer()); else unused.
+ * @param bytes   The mask a label text refused since the last answer asked
+ *                for, bytes, with KODE_STAGE_TEXT_NO_MEMORY for its cause
+ *                (kode_glass_stage_answer()); 0 for none.
  */
 void kode_widget_frame_done(uint32_t wait, uint32_t at_us, uint32_t refused, uint32_t bytes);
 

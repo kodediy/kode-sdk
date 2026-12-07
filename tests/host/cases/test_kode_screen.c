@@ -261,7 +261,7 @@ static _Atomic uint32_t  s_park_seq;            /**< The number the last park ca
 static _Atomic uint32_t  s_crit_n;              /**< POWER_CRITICAL_SIG the fake was handed. */
 static atomic_bool       s_crit;                /**< What the last one said.             */
 static _Atomic uint32_t  s_refused;             /**< The refusal word the fake answers a frame with. */
-static _Atomic uint32_t  s_refused_bytes;       /**< The mask's bytes it answers with KODE_STAGE_REFUSED_TEXT. */
+static _Atomic uint32_t  s_refused_bytes;       /**< A refused label text's bytes it answers with, and KODE_STAGE_TEXT_NO_MEMORY. */
 
 /** @brief The fake's prepare: the screen's memory, or none. */
 static bool fake_prepare(void)
@@ -6156,6 +6156,8 @@ TEST_CASE("a shape whose colour cannot be posted is not handed back", "[kode_sta
 #define CANVAS_H    5U        /**< Its height. */
 #define FORTY_LABELS 40U      /**< Labels set in one frame: more than a screen's widgets. */
 #define REFUSED_MASK_BYTES 262656U /**< A refused mask's bytes, 513 x 512. */
+#define SHORT_MASK_BYTES   12U     /**< A refused mask's bytes, short in words. */
+#define SHORT_WHY          30U     /**< A frames' reason with no words of its own: the short default. */
 #define STAGE_CANVAS_PX(r, x, y) ((r).px[((uint32_t)(y) * (r).w) + (uint32_t)(x)]) /**< A stage canvas's pixel. */
 
 /** @brief The change the last frame carries for @p prop of @p n; asserts there is one. */
@@ -6448,21 +6450,21 @@ TEST_CASE("a label's text refused at the frame is said with its bytes and cause,
     TEST_ASSERT_TRUE(seen_wait(3U));
     (void)frame_wait();
 
-    /* Too large. Which label is not said: the same text posts again. */
-    wait_refused(REFUSAL_WORD(7U, KODE_STAGE_REFUSED_TEXT), REFUSED_MASK_BYTES);
+    /* Too large: no word, the bytes alone. Which label is not said: the same text posts again. */
+    wait_refused(0U, REFUSED_MASK_BYTES);
     TEST_ASSERT_EQUAL_STRING("a label's text was not drawn: its mask of 262656 bytes is wider or taller than "
                              "502 pixels", kode_error());
     text_posts_again(l, "big");
 
     /* No memory for it. */
-    wait_refused(REFUSAL_WORD(8U, KODE_STAGE_REFUSED_TEXT), REFUSED_MASK_BYTES | KODE_STAGE_TEXT_NO_MEMORY);
+    wait_refused(0U, REFUSED_MASK_BYTES | KODE_STAGE_TEXT_NO_MEMORY);
     TEST_ASSERT_EQUAL_STRING("a label's text was not drawn: no memory was free for its mask of 262656 bytes",
                              kode_error());
     text_posts_again(l, "big");
     screen_drop(s);
 }
 
-TEST_CASE("a label's text refused before another refusal is still said, first, and still posts again", "[kode_stage]")
+TEST_CASE("a label's text refused with another refusal: both said, together when they fit, else the word next", "[kode_stage]")
 {
     screens_case();
     const kode_screen_t s = kode_screen_make("Stage");
@@ -6472,20 +6474,35 @@ TEST_CASE("a label's text refused before another refusal is still said, first, a
     TEST_ASSERT_TRUE(seen_wait(3U));
     (void)frame_wait();
 
-    /* The text refused, then a node: the word is the node's, the bytes the text's. */
+    /* A node with the text: too long together, the text first, the node at the next wait. */
     wait_refused(REFUSAL_WORD(9U, KODE_STAGE_REFUSED_NODE), REFUSED_MASK_BYTES | KODE_STAGE_TEXT_NO_MEMORY);
     TEST_ASSERT_EQUAL_STRING("a label's text was not drawn: no memory was free for its mask of 262656 bytes",
                              kode_error());
+    wait_refused(0U, 0U);
+    TEST_ASSERT_EQUAL_STRING("the screen refused a stage node: no memory for it, its texture or its stage",
+                             kode_error());
     text_posts_again(l, "big");
 
-    /* A frames' refusal lasting with the text's: the text first, the frame's at the next answer. */
+    /* The frames' refusal with the text, its word carried at every answer: said once, after the text. */
     wait_refused(REFUSAL_WORD(10U, KODE_STAGE_REFUSED_GLASS), REFUSED_MASK_BYTES);
     TEST_ASSERT_EQUAL_STRING("a label's text was not drawn: its mask of 262656 bytes is wider or taller than "
                              "502 pixels", kode_error());
     wait_refused(REFUSAL_WORD(10U, KODE_STAGE_REFUSED_GLASS), 0U);
     TEST_ASSERT_EQUAL_STRING("the frame was not shown: the display did not take the frame, or shows no stage",
                              kode_error());
+    atomic_store(&s_refused, REFUSAL_WORD(10U, KODE_STAGE_REFUSED_GLASS));
+    (void)kode_screen_wait_frame();
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    atomic_store(&s_refused, 0U);
     text_posts_again(l, "big");
+
+    /* Short enough together: one error. */
+    wait_refused(REFUSAL_WORD(11U, SHORT_WHY), SHORT_MASK_BYTES | KODE_STAGE_TEXT_NO_MEMORY);
+    TEST_ASSERT_EQUAL_STRING("a label's text was not drawn: no memory was free for its mask of 12 bytes; "
+                             "the frame was not shown: the frame was not shown", kode_error());
+    wait_refused(REFUSAL_WORD(11U, SHORT_WHY), 0U);
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
     screen_drop(s);
 }
 

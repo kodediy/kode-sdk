@@ -11,9 +11,6 @@
 
 #include "kode_internal.h"   /* kode_enter(), kode_err_set(), kode_retry(), kode_name_is() */
 
-/** @brief Bytes of a task's error text, the terminating NUL included. */
-#define KODE_ERROR_MAX 128U
-
 /** @brief How long kode_retry() sleeps between two tries, in ms. */
 #define KODE_RETRY_STEP_MS 10U
 

@@ -373,8 +373,10 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r);
  * The texture is drawn with its top-left corner at the position plus
  * (@p ox, @p oy): a label's ink may reach left of and above where its text
  * starts. The position, and so every child's, stays where it was set; the
- * box, the walk and kstage_hit() follow the texture, and scales and turns
- * keep the texture's centre still. KSTAGE_TEX_NONE puts the offset back to 0.
+ * box, the walk and kstage_hit() follow the texture, and scales, turns and
+ * mirrors keep the texture's centre still. So a scaled, turned or mirrored
+ * node's origin moves on the glass when a new texture of another size or
+ * offset changes that centre. KSTAGE_TEX_NONE puts the offset back to 0.
  *
  * The node takes over one reference the caller holds, on every outcome: a
  * refused one is given back here, except with a NULL @p tex, which gives

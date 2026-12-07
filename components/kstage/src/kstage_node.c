@@ -1067,11 +1067,14 @@ uint32_t kstage_hit(const kstage_t *s, float x, float y)
             uint32_t const id = handle_of(s, at);
             kstage_box_t   b;
 
-            if ( (KSTAGE_NODE_GROUP != s->node[at].kind) && kstage_node_shown(s, id) &&
-                 (KODE_OK == kstage_node_box(s, id, &b)) && (x >= b.x) && (x < (b.x + b.w)) &&
-                 (y >= b.y) && (y < (b.y + b.h)) )
+            if ( (KSTAGE_NODE_GROUP != s->node[at].kind) && kstage_node_shown(s, id) )
             {
-                found = id;
+                const kode_status_t st = kstage_node_box(s, id, &b);
+
+                if ( (KODE_OK == st) && (x >= b.x) && (x < (b.x + b.w)) && (y >= b.y) && (y < (b.y + b.h)) )
+                {
+                    found = id;
+                }
             }
             i--;
         }

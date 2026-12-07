@@ -17,7 +17,7 @@
 #define HOLD_ALIGN 8U /**< Alignment asked for a holder's block. */
 
 _Static_assert(KODE_STAGE_REFUSED_GLASS > (uint32_t)KODE_STAGE_WHY_MEMORY, "a refusal of the screen's is no frame's reason");
-_Static_assert(KODE_STAGE_REFUSED_TEXT <= KODE_STAGE_REFUSAL_WHY_MASK, "every reason fits its bits");
+_Static_assert(KODE_STAGE_REFUSED_LAYER <= KODE_STAGE_REFUSAL_WHY_MASK, "every reason fits its bits");
 
 /* ---- The refusal ---- */
 
@@ -26,7 +26,7 @@ _Static_assert(KODE_STAGE_REFUSED_TEXT <= KODE_STAGE_REFUSAL_WHY_MASK, "every re
 
 bool kode_stage_refusal_is_frame(uint32_t why)
 {
-    return (KODE_STAGE_REFUSED_NODE != why) && (KODE_STAGE_REFUSED_TEXT != why);
+    return KODE_STAGE_REFUSED_NODE != why;
 }
 
 bool kode_stage_refusal_note(kode_stage_refusal_t *r, uint32_t why)
@@ -43,12 +43,20 @@ bool kode_stage_refusal_note(kode_stage_refusal_t *r, uint32_t why)
             /* A word of 0 is no refusal. */
             r->serial = 1U;
         }
-        r->told = (r->serial << KODE_STAGE_REFUSAL_WHY_BITS) | w;
     }
     if ( fresh && frame )
     {
-        r->why = w;
-        r->on  = true;
+        r->told = (r->serial << KODE_STAGE_REFUSAL_WHY_BITS) | w;
+        r->why  = w;
+        r->on   = true;
+    }
+    else if ( fresh )
+    {
+        r->once = (r->serial << KODE_STAGE_REFUSAL_WHY_BITS) | w;
+    }
+    else
+    {
+        /* the frames' refusal that lasts, said already */
     }
     return fresh;
 }
@@ -60,13 +68,42 @@ void kode_stage_refusal_clear(kode_stage_refusal_t *r)
 
 uint32_t kode_stage_refusal_answer(kode_stage_refusal_t *r)
 {
-    uint32_t const word = r->told;
+    uint32_t word = r->once;
 
-    if ( !r->on )
+    if ( 0U != word )
     {
-        r->told = 0U;
+        /* A refused node first, once: the frames' refusal waits for the next answer. */
+        r->once = 0U;
+    }
+    else
+    {
+        word = r->told;
+        if ( !r->on )
+        {
+            r->told = 0U;
+        }
     }
     return word;
+}
+
+uint32_t kode_stage_refusal_text(kode_stage_refusal_t *r, uint32_t w, uint32_t h, bool no_memory)
+{
+    uint32_t const bytes = (w * h) & KODE_STAGE_TEXT_BYTES_MASK;
+
+    r->bytes = bytes;
+    if ( no_memory )
+    {
+        r->bytes |= KODE_STAGE_TEXT_NO_MEMORY;
+    }
+    return bytes;
+}
+
+uint32_t kode_stage_refusal_text_take(kode_stage_refusal_t *r)
+{
+    uint32_t const bytes = r->bytes;
+
+    r->bytes = 0U;
+    return bytes;
 }
 
 bool kode_stage_screen_wants_frame(const kode_stage_screen_t *s, bool staging, bool layer, bool framed)
@@ -139,10 +176,6 @@ const char *kode_stage_why_text(uint32_t why)
         }
         case KODE_STAGE_REFUSED_LAYER: {
             t = "the widgets over the stage could not be drawn";
-            break;
-        }
-        case KODE_STAGE_REFUSED_TEXT: {
-            t = "a label's text needs a mask larger than the accelerator reads, or no memory was free for it";
             break;
         }
         default: {

@@ -3815,8 +3815,9 @@ kode_group_t kode_screen_add_group(void);
  * position is where its first line starts, at the line's top; a glyph that
  * reaches left of it or above it still draws. An empty text draws nothing. A
  * label takes a colour (kode_node_set_color()), a scale, a turn by any angle,
- * a mirror and an opacity. Scaled or turned, it keeps the centre of the box
- * its ink covers still. It counts one of the 64 textures the screens hold.
+ * a mirror and an opacity. Scaled, turned or mirrored, it keeps the centre
+ * of the box its ink covers still, so a new text that changes that box moves
+ * where its text starts. It counts one of the 64 textures the screens hold.
  * A text wider or taller than 502 pixels is refused at the frame, as
  * kode_label_set_text() says.
  *
@@ -3836,7 +3837,8 @@ kode_label_t kode_screen_add_label(const char *text);
  * what it showed. The next kode_screen_wait_frame() says which ("a label's
  * text was not drawn: its mask of <n> bytes is wider or taller than 502
  * pixels", or "a label's text was not drawn: no memory was free for its mask
- * of <n> bytes"; a frame not shown with it is said at a later wait), and
+ * of <n> bytes", then "; " and any other refusal the same wait hears when
+ * both fit kode_error(), else that one at the next wait), and
  * the next text set on any label is posted even when it is the same. A text
  * the screens cannot take as a texture leaves the label showing nothing, and
  * the wait says "the screen refused a stage node: no memory for it, its

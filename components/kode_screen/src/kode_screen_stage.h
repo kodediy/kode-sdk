@@ -149,9 +149,10 @@ uint32_t kode_glass_stage_answer(kode_glass_stage_t *g, uint32_t *bytes);
 
 /**
  * @brief Refuse a label's text: its mask, @p w by @p h, is larger than the
- *        accelerator reads, or no PSRAM was free for it. Logged with the size,
- *        and heard at the next wait with the bytes (KODE_STAGE_REFUSED_TEXT),
- *        whatever refusal comes after it.
+ *        accelerator reads, or no PSRAM was free for it. Logged with the size
+ *        and kept as the bytes the next answer takes (KODE_STAGE_TEXT_NO_MEMORY
+ *        for the cause); no refusal word is noted, so the frames' refusal and
+ *        a refused node are heard as they would be without it.
  * @param g         The part.
  * @param w         The mask's width, 1 or more; w * h under KODE_STAGE_TEXT_NO_MEMORY.
  * @param h         Its height, 1 or more.
