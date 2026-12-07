@@ -284,9 +284,11 @@ kode_status_t kode_stage_set_radius(kode_stage_t *s, uint32_t node, float r);
  * @param s    The stage.
  * @param node A sprite or a label.
  * @param id   A texture of the engine's table; its reference is taken over.
+ * @param ox   Columns from the position to the texture's left edge.
+ * @param oy   Rows from the position to the texture's top edge.
  * @return As kstage_node_set_texture(); KODE_DENIED for a NULL stage.
  */
-kode_status_t kode_stage_set_texture(kode_stage_t *s, uint32_t node, uint32_t id);
+kode_status_t kode_stage_set_texture(kode_stage_t *s, uint32_t node, uint32_t id, int32_t ox, int32_t oy);
 
 /** @brief As kstage_node_set_canvas(). @param s The stage. @param node A canvas. @param c Its owner's pixels. @return As it. */
 kode_status_t kode_stage_set_canvas(kode_stage_t *s, uint32_t node, const kstage_canvas_t *c);

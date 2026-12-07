@@ -2820,7 +2820,7 @@ static void label_text(glass_t *g, kode_stage_screen_t *h, uint32_t node, const 
         }
         else if ( !kode_stage_tex_ok(w, tall) )
         {
-            kode_glass_stage_refuse_text(&g->st, w, tall);
+            kode_glass_stage_refuse_text(&g->st, w, tall, false);
         }
         else
         {
@@ -2829,14 +2829,13 @@ static void label_text(glass_t *g, kode_stage_screen_t *h, uint32_t node, const 
 
             if ( NULL == mask )
             {
-                kode_glass_stage_refuse_text(&g->st, w, tall);
+                kode_glass_stage_refuse_text(&g->st, w, tall, true);
             }
             else
             {
                 ink_t k = { NULL, 0U, mask, w, tall, 0, 0, 0, 0 };
 
-                (void)memset(mask, 0, (size_t)w * tall);
-                /* The pen starts where the ink left of the origin fits. */
+                /* Blank from the allocator. The pen starts where the ink left of the origin fits. */
                 text_write(&k, text, -box.x0, -box.y0, KODE_ALIGN_LEFT);
                 st = kode_stage_screen_label(h, node, mask, w, tall, box.x0, box.y0);
             }

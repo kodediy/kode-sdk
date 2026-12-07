@@ -3013,7 +3013,10 @@ bool kode_touch_read(int16_t *x, int16_t *y);
 #define KODE_LIST_ROWS_MAX    32U    /**< Rows of one list.                                   */
 
 #define KODE_SCREENS_MAX      16U    /**< Screens kept at once.                               */
-#define KODE_FRAME_CHANGES_MAX 512U  /**< Property changes one frame carries; one more sends them ahead. */
+#define KODE_FRAME_CHANGES_MAX 512U  /**< Property changes one frame carries; one more sends them ahead.
+                                          Of them, 288 texts across every kept screen: one screen's
+                                          KODE_WIDGETS_MAX widgets and KODE_STAGE_NODES_MAX stage nodes;
+                                          one more text sends them ahead too. */
 #define KODE_FRAME_HOLD_MS    100U   /**< How long after a wait the waiter's changes still wait for the next frame. */
 
 /** @brief A node of a kept screen: the screen itself or one of its widgets, 0 for none. */
@@ -3093,8 +3096,8 @@ bool kode_screen_remove(kode_screen_t s);
  * makes KODE_FRAME_HOLD_MS or more after its last wait, goes at once with
  * the ones waiting. Making, adding, showing and removing a screen or a
  * widget, and drawing on a canvas, never wait, and the changes waiting go
- * ahead of them. The change past KODE_FRAME_CHANGES_MAX in one frame sends
- * the ones before it ahead. A loop that makes a change within
+ * ahead of them. The change past KODE_FRAME_CHANGES_MAX in one frame, or
+ * the text past 288, sends the ones before it ahead. A loop that makes a change within
  * KODE_FRAME_HOLD_MS of its wait and never waits again has stopped: that
  * change waits for the next request that goes at once.
  *
@@ -3812,7 +3815,8 @@ kode_group_t kode_screen_add_group(void);
  * position is where its first line starts, at the line's top; a glyph that
  * reaches left of it or above it still draws. An empty text draws nothing. A
  * label takes a colour (kode_node_set_color()), a scale, a turn by any angle,
- * a mirror and an opacity. It counts one of the 64 textures the screens hold.
+ * a mirror and an opacity. Scaled or turned, it keeps the centre of the box
+ * its ink covers still. It counts one of the 64 textures the screens hold.
  * A text wider or taller than 502 pixels is refused at the frame, as
  * kode_label_set_text() says.
  *
@@ -3827,12 +3831,16 @@ kode_label_t kode_screen_add_label(const char *text);
  * @brief Give a label a new text, printf-style; the text it shows already changes nothing.
  *
  * Formatted in the caller's task; the new text waits for the frame as a
- * widget's does. A text whose lines are wider or taller than 502 pixels is
- * refused at the frame, and the label keeps what it showed; one with no
- * memory free for it is refused there too, and the label shows nothing. The
- * next kode_screen_wait_frame() says either ("a label's text was not drawn:
- * its mask of <n> bytes is wider or taller than 502 pixels, or no memory was
- * free for it"), and the next text set is posted even when it is the same.
+ * widget's does. A text whose lines are wider or taller than 502 pixels, or
+ * one no memory is free for, is refused at the frame, and the label keeps
+ * what it showed. The next kode_screen_wait_frame() says which ("a label's
+ * text was not drawn: its mask of <n> bytes is wider or taller than 502
+ * pixels", or "a label's text was not drawn: no memory was free for its mask
+ * of <n> bytes"; a frame not shown with it is said at a later wait), and
+ * the next text set on any label is posted even when it is the same. A text
+ * the screens cannot take as a texture leaves the label showing nothing, and
+ * the wait says "the screen refused a stage node: no memory for it, its
+ * texture or its stage".
  *
  * @param l   A label.
  * @param fmt A printf format.

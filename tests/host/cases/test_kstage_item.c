@@ -64,7 +64,7 @@ static uint32_t sprite(kstage_t *s, uint32_t w, uint32_t h, float x, float y)
 {
     uint32_t const n = node(s, KSTAGE_NODE_SPRITE, x, y);
 
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, n, texture(w, h)));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, n, texture(w, h), 0, 0));
     return n;
 }
 

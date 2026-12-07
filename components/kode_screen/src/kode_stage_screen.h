@@ -51,9 +51,14 @@ _Static_assert((KODE_STAGE_TEX_FMT_SHIFT + 3U) < 32U, "a texture word stays a po
 #define KODE_STAGE_REFUSED_NODE    17U /**< The screen could not take a stage node, its texture or the stage: no frame's reason. */
 #define KODE_STAGE_REFUSED_LAYER   18U /**< No PSRAM for the widget layer, or LVGL did not draw it. */
 #define KODE_STAGE_REFUSED_TEXT    19U /**< A label's text needs a mask larger than the accelerator reads
-                                            (kode_stage_tex_ok()), the label keeping what it showed, or
-                                            one no PSRAM was free for, the label showing nothing; the
-                                            answer carries the mask's bytes. */
+                                            (kode_stage_tex_ok()), or one no PSRAM was free for: refused
+                                            before the old mask goes, the label keeps what it showed. The
+                                            answer carries the mask's bytes (kode_stage_refusal_t). */
+
+/** @brief In a refused text's bytes: no PSRAM was free for the mask; clear, it was too large. */
+#define KODE_STAGE_TEXT_NO_MEMORY  0x80000000UL
+/** @brief The mask's bytes under KODE_STAGE_TEXT_NO_MEMORY. */
+#define KODE_STAGE_TEXT_BYTES_MASK 0x7FFFFFFFUL
 
 /** @brief Bits of a refusal word under its serial: the reason. */
 #define KODE_STAGE_REFUSAL_WHY_BITS 8U
@@ -75,7 +80,9 @@ typedef struct {
     uint32_t why;    /**< The reason of the frames' refusal. */
     bool     on;     /**< The frames' refusal lasts: no frame was shown since. */
     uint32_t told;   /**< The word the next answer carries; 0 for none. */
-    uint32_t bytes;  /**< The mask the last refused label text asked for, bytes (KODE_STAGE_REFUSED_TEXT). */
+    uint32_t bytes;  /**< The mask the last refused label text asked for, bytes, with
+                          KODE_STAGE_TEXT_NO_MEMORY for its cause; kept apart from @c told
+                          until an answer takes it, so a later refusal cannot hide it; 0 for none. */
 } kode_stage_refusal_t;
 
 /**
@@ -176,10 +183,6 @@ typedef struct {
     uint32_t               node;   /**< The stage node there; KSTAGE_NODE_NONE for a free place. */
     uint32_t               gen;    /**< The generation the app's side gave it; 0 for a free place. */
     struct kode_canvasbuf *canvas; /**< A stage canvas's pixels, freed with the place; NULL for none. */
-    float                  x;      /**< The position the app set, across; stage pixels. */
-    float                  y;      /**< Down, likewise. */
-    int32_t                ox;     /**< A label's mask's left edge from its text's origin: 0 or less. */
-    int32_t                oy;     /**< Its top edge, likewise. */
 } kode_stage_place_t;
 
 /** @brief A kept screen's stage: from khal_alloc_psram(), the Active Object's alone. */
@@ -279,11 +282,12 @@ kode_status_t kode_stage_screen_set(kode_stage_screen_t *s, uint32_t node, uint3
  *        first, so a label holds one texture of the engine's table at most.
  *
  * The old mask goes before the new one is added: a new one the table
- * refuses leaves the label showing no text, never the old one.
+ * refuses leaves the label showing no text, never the old one, with no
+ * offset.
  *
- * The mask's corner sits at (@p ox, @p oy) from the text's origin, which is
- * where the app's position puts it: ink that reaches left of or above the
- * origin moves the node by as much, and the text stays where it was set.
+ * The mask is drawn with its corner at (@p ox, @p oy) from the label's
+ * position, which is the text's origin (kstage_node_set_texture()): the
+ * node, and so its children, stay where the app put them.
  *
  * @param s    The holder.
  * @param node The label's handle, kode_stage_node_make().

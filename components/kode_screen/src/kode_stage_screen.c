@@ -330,20 +330,6 @@ static uint32_t node_of(const kode_stage_screen_t *s, uint32_t node)
 }
 
 /**
- * @brief The place a handle names, which node_of() has found live.
- * @param s    The holder.
- * @param node The handle.
- * @return The place.
- */
-static kode_stage_place_t *place_of(kode_stage_screen_t *s, uint32_t node)
-{
-    uint32_t place = 0U;
-
-    (void)kode_stage_node_split(node, NULL, NULL, &place);
-    return &s->place[place];
-}
-
-/**
  * @brief Free every place whose node the stage no longer holds: what a
  *        removal took with it.
  * @param s The holder, with a stage.
@@ -360,8 +346,9 @@ static void places_sweep(kode_stage_screen_t *s)
             {
                 kode_canvasbuf_drop(s->place[i].canvas);
             }
-            (void)memset(&s->place[i], 0, sizeof(s->place[i]));
-            s->place[i].node = KSTAGE_NODE_NONE;
+            s->place[i].node   = KSTAGE_NODE_NONE;
+            s->place[i].gen    = 0U;
+            s->place[i].canvas = NULL;
         }
     }
 }
@@ -397,7 +384,7 @@ kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint
     }
     if ( ok && (KSTAGE_TEX_NONE != tex) )
     {
-        st  = kode_stage_set_texture(s->stage, node, tex);
+        st  = kode_stage_set_texture(s->stage, node, tex, 0, 0);
         owed = KSTAGE_TEX_NONE;
         if ( KODE_OK != st )
         {
@@ -407,7 +394,6 @@ kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint
     }
     if ( ok )
     {
-        (void)memset(&s->place[place], 0, sizeof(s->place[place]));
         s->place[place].node = node;
         s->place[place].gen  = gen;
     }
@@ -515,22 +501,9 @@ kode_status_t kode_stage_screen_set(kode_stage_screen_t *s, uint32_t node, uint3
     {
         n = node_of(s, node);
     }
-    if ( (KSTAGE_NODE_NONE != n) && (KODE_NODE_PROP_POSITION == prop) )
-    {
-        kode_stage_place_t *const p = place_of(s, node);
-
-        p->x = kode_bits_f32(a);
-        p->y = kode_bits_f32(b);
-        /* A label's mask starts where its ink does: the text's origin stays at the position. */
-        st = kode_stage_set_pos(s->stage, n, p->x + (float)p->ox, p->y + (float)p->oy);
-    }
-    else if ( KSTAGE_NODE_NONE != n )
+    if ( KSTAGE_NODE_NONE != n )
     {
         st = prop_apply(s, n, prop, a, b);
-    }
-    else
-    {
-        /* dropped */
     }
     return st;
 }
@@ -572,7 +545,7 @@ kode_status_t kode_stage_screen_label(kode_stage_screen_t *s, uint32_t node, uin
         if ( (NULL != k) && (KSTAGE_NODE_LABEL == k->kind) )
         {
             /* The old mask goes first: a label holds one texture of the table at a time. */
-            st = kode_stage_set_texture(s->stage, n, KSTAGE_TEX_NONE);
+            st = kode_stage_set_texture(s->stage, n, KSTAGE_TEX_NONE, 0, 0);
         }
         if ( (KODE_OK == st) && (NULL != owed) )
         {
@@ -583,15 +556,7 @@ kode_status_t kode_stage_screen_label(kode_stage_screen_t *s, uint32_t node, uin
             owed = NULL;
             if ( KODE_OK == st )
             {
-                st = kode_stage_set_texture(s->stage, n, id);
-            }
-            if ( KODE_OK == st )
-            {
-                kode_stage_place_t *const p = place_of(s, node);
-
-                p->ox = ox;
-                p->oy = oy;
-                st    = kode_stage_set_pos(s->stage, n, p->x + (float)ox, p->y + (float)oy);
+                st = kode_stage_set_texture(s->stage, n, id, ox, oy);
             }
         }
     }

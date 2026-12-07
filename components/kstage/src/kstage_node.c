@@ -712,7 +712,7 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r)
 }
 
 kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint32_t node,
-                                      uint32_t id)
+                                      uint32_t id, int32_t ox, int32_t oy)
 {
     kode_status_t             st = KODE_DENIED;
     kstage_node_t *const      n  = live(s, node);
@@ -731,22 +731,26 @@ kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint
         {
             s->changed = true;
         }
-        n->w = 0.0f;
-        n->h = 0.0f;
-        st   = KODE_OK;
+        n->w  = 0.0f;
+        n->h  = 0.0f;
+        n->ox = 0;
+        n->oy = 0;
+        st    = KODE_OK;
     }
     else if ( ok )
     {
         float const w = (float)t->w;
         float const h = (float)t->h;
 
-        if ( tex_hold(&n->tex, tex, id) || (n->w != w) || (n->h != h) )
+        if ( tex_hold(&n->tex, tex, id) || (n->w != w) || (n->h != h) || (n->ox != ox) || (n->oy != oy) )
         {
             s->changed = true;
         }
-        n->w = w;
-        n->h = h;
-        st   = KODE_OK;
+        n->w  = w;
+        n->h  = h;
+        n->ox = ox;
+        n->oy = oy;
+        st    = KODE_OK;
     }
     else
     {
@@ -994,8 +998,9 @@ static void box_of(const kstage_t *s, const kstage_node_t *n, kstage_box_t *box)
     }
     else
     {
-        cx = wx + (w * HALF);
-        cy = wy + (h * HALF);
+        /* A texture's offset moves its picture alone; the children count from the position. */
+        cx = wx + (float)n->ox + (w * HALF);
+        cy = wy + (float)n->oy + (h * HALF);
     }
     /* Scaled in its own axes, then turned: an odd quarter turn swaps the sides. */
     if ( scaled(n) )

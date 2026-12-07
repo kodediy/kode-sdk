@@ -430,13 +430,13 @@ kode_status_t kode_stage_set_radius(kode_stage_t *s, uint32_t node, float r)
     return kstage_node_set_radius(stage_of(s), node, r);
 }
 
-kode_status_t kode_stage_set_texture(kode_stage_t *s, uint32_t node, uint32_t id)
+kode_status_t kode_stage_set_texture(kode_stage_t *s, uint32_t node, uint32_t id, int32_t ox, int32_t oy)
 {
     kode_status_t st = KODE_DENIED;
 
     if ( NULL != s )
     {
-        st = kstage_node_set_texture(s->stage, &s->e->tex, node, id);
+        st = kstage_node_set_texture(s->stage, &s->e->tex, node, id, ox, oy);
     }
     return st;
 }

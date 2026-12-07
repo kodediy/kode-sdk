@@ -123,6 +123,8 @@ typedef struct {
     float           turn;    /**< Degrees clockwise; its box takes the nearest quarter turn. */
     uint32_t        rgb;     /**< 0xRRGGBB of a shape or a label. */
     uint32_t        tex;     /**< A sprite's or a label's texture, one reference held. */
+    int32_t         ox;      /**< Where the texture's left edge lies from the position, in pixels. */
+    int32_t         oy;      /**< Where the texture's top edge lies from the position, in pixels. */
     kstage_canvas_t canvas;  /**< A canvas node's pixels. */
 } kstage_node_t;
 
@@ -368,6 +370,12 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r);
 /**
  * @brief Give a sprite or a label its texture; its size becomes the texture's.
  *
+ * The texture is drawn with its top-left corner at the position plus
+ * (@p ox, @p oy): a label's ink may reach left of and above where its text
+ * starts. The position, and so every child's, stays where it was set; the
+ * box, the walk and kstage_hit() follow the texture, and scales and turns
+ * keep the texture's centre still. KSTAGE_TEX_NONE puts the offset back to 0.
+ *
  * The node takes over one reference the caller holds, on every outcome: a
  * refused one is given back here, except with a NULL @p tex, which gives
  * nothing back. The reference to the texture it replaces is given back.
@@ -378,12 +386,14 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r);
  * @param tex  The table the texture belongs to.
  * @param node A sprite, or a label.
  * @param id   The texture; a label's must be KSTAGE_FMT_A8, or KSTAGE_TEX_NONE.
+ * @param ox   Columns from the position to the texture's left edge.
+ * @param oy   Rows from the position to the texture's top edge.
  * @return KODE_OK; KODE_DENIED for a NULL argument, a handle that names no
  *         sprite or label, an id that names no held texture, KSTAGE_TEX_NONE
  *         for a sprite, or a label's texture that is not a mask.
  */
 kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint32_t node,
-                                      uint32_t id);
+                                      uint32_t id, int32_t ox, int32_t oy);
 
 /**
  * @brief Give a canvas node its owner's pixels; its size becomes theirs.

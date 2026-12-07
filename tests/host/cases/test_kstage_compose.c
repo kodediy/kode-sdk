@@ -176,7 +176,7 @@ static uint32_t red_green(kstage_t *s, float x, float y)
 
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, n,
                                                        texture(rg, 2U, 1U, KSTAGE_FMT_RGB565,
-                                                               sizeof(rg))));
+                                                               sizeof(rg)), 0, 0));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, n, x, y));
     return n;
 }
@@ -195,12 +195,12 @@ TEST_CASE("a rectangle, a sprite and a label compose over the background", "[kst
     const uint32_t sp = add(s, KSTAGE_NODE_SPRITE);
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sp,
                                                        texture(bgra, 2U, 2U, KSTAGE_FMT_BGRA8888,
-                                                               sizeof(bgra))));
+                                                               sizeof(bgra)), 0, 0));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, sp, 5.0f, 5.0f));
     const uint32_t lb = add(s, KSTAGE_NODE_LABEL);
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, lb,
                                                        texture(mask, 2U, 1U, KSTAGE_FMT_A8,
-                                                               sizeof(mask))));
+                                                               sizeof(mask)), 0, 0));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, lb, 0.0f, 7.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_rgb(s, lb, YELLOW));
 
@@ -224,6 +224,26 @@ TEST_CASE("a rectangle, a sprite and a label compose over the background", "[kst
     TEST_ASSERT_FALSE(kstage_changed(s));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, lb, 1.0f, 7.0f));
     TEST_ASSERT_TRUE(kstage_changed(s));
+    kstage_delete(s, &s_tex);
+    TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}
+
+TEST_CASE("a label's mask lands at its offset from the position", "[kstage_compose]")
+{
+    static const uint8_t mask[2] = { 0xFFU, 0xFFU };
+    kstage_t *const      s       = stage_fresh();
+    const uint32_t       lb      = add(s, KSTAGE_NODE_LABEL);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, lb, 4.0f, 4.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_rgb(s, lb, YELLOW));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, lb,
+                                                       texture(mask, 2U, 1U, KSTAGE_FMT_A8, sizeof(mask)), -3, -2));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_compose(s, &s_tex, &s_dst));
+    TEST_ASSERT_TRUE(guards_hold());
+    TEST_ASSERT_EQUAL_HEX16(YELLOW_565, at(1U, 2U));
+    TEST_ASSERT_EQUAL_HEX16(YELLOW_565, at(2U, 2U));
+    TEST_ASSERT_EQUAL_HEX16(BLUE_565, at(4U, 4U));
+    TEST_ASSERT_EQUAL_UINT32(2U, count_of(YELLOW_565));
     kstage_delete(s, &s_tex);
     TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
 }

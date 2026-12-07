@@ -609,8 +609,6 @@ struct kode_frame {
 typedef struct kode_frame kode_frame_t;
 
 _Static_assert(KODE_FRAME_TEXTS_MAX <= KODE_FRAME_CHANGES_MAX, "every text a frame holds is a change's");
-_Static_assert(KODE_FRAME_TEXTS_MAX >= (KODE_WIDGETS_MAX + KODE_STAGE_NODES_MAX),
-               "a frame holds a text for every widget and every label of a screen");
 
 /* ---- Posting to the Active Object, for the app's halves ---- */
 

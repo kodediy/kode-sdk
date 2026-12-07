@@ -1885,6 +1885,57 @@ static float frame_dt(uint32_t at_us)
     return (float)us / FRAME_US_PER_S;
 }
 
+/**
+ * @brief Say what a frame's answer refused, once each. A refused label text
+ *        is said whatever word came with it, and first: a word of another
+ *        reason with it waits, unsaid, for an answer that carries it again (a
+ *        frames' refusal that lasts does; a refused node is in the log). A
+ *        refused text makes every label post its next text, the same or not,
+ *        since which label it was is not said.
+ * @param refused The answer's refusal word; 0 for none.
+ * @param bytes   The refused text's mask, bytes and KODE_STAGE_TEXT_NO_MEMORY; 0 for none.
+ */
+static void refusal_say(uint32_t refused, uint32_t bytes)
+{
+    const uint32_t why  = refused & KODE_STAGE_REFUSAL_WHY_MASK;
+    const uint32_t size = bytes & KODE_STAGE_TEXT_BYTES_MASK;
+
+    if ( 0U != bytes )
+    {
+        kode_stage_label_texts_forget();
+        if ( KODE_STAGE_REFUSED_TEXT == why )
+        {
+            s_refusal_said = refused;
+        }
+        if ( 0U != (bytes & KODE_STAGE_TEXT_NO_MEMORY) )
+        {
+            kode_err_set("a label's text was not drawn: no memory was free for its mask of %" PRIu32 " bytes", size);
+        }
+        else
+        {
+            kode_err_set("a label's text was not drawn: its mask of %" PRIu32 " bytes is wider or taller than %" PRIu32
+                         " pixels", size, (uint32_t)KDRV_COMPOSE_SIDE_MAX);
+        }
+    }
+    else if ( (0U != refused) && (refused != s_refusal_said) && (KODE_STAGE_REFUSED_TEXT != why) )
+    {
+        /* Said once a refusal: the frames after it that the same one keeps off the glass say nothing. */
+        s_refusal_said = refused;
+        if ( kode_stage_refusal_is_frame(why) )
+        {
+            kode_err_set("the frame was not shown: %s", kode_stage_why_text(why));
+        }
+        else
+        {
+            kode_err_set("%s", kode_stage_why_text(why));
+        }
+    }
+    else
+    {
+        /* nothing new to say */
+    }
+}
+
 float kode_screen_wait_frame(void)
 {
     float    dt   = 0.0f;
@@ -1934,29 +1985,7 @@ float kode_screen_wait_frame(void)
         {
             khal_mutex_lock(s_screen_lock);
             dt = frame_dt(at_us);
-            if ( (0U != refused) && (refused != s_refusal_said) )
-            {
-                /* Said once a refusal: the frames after it that the same one keeps off the glass say nothing. */
-                const uint32_t why = refused & KODE_STAGE_REFUSAL_WHY_MASK;
-
-                s_refusal_said = refused;
-                if ( KODE_STAGE_REFUSED_TEXT == why )
-                {
-                    /* Which label is not said: each posts its next text, the same or not. */
-                    kode_stage_label_texts_forget();
-                    kode_err_set("a label's text was not drawn: its mask of %" PRIu32 " bytes is wider or "
-                                 "taller than %" PRIu32 " pixels, or no memory was free for it", bytes,
-                                 (uint32_t)KDRV_COMPOSE_SIDE_MAX);
-                }
-                else if ( kode_stage_refusal_is_frame(why) )
-                {
-                    kode_err_set("the frame was not shown: %s", kode_stage_why_text(why));
-                }
-                else
-                {
-                    kode_err_set("%s", kode_stage_why_text(why));
-                }
-            }
+            refusal_say(refused, bytes);
             khal_mutex_unlock(s_screen_lock);
         }
     }

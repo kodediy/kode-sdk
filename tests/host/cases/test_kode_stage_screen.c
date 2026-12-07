@@ -442,42 +442,71 @@ TEST_CASE("a label's new mask takes the old one's place, which is freed; an empt
     TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
 }
 
-#define INK_LEFT  (-2)  /**< A mask that starts left of its text's origin. */
+#define INK_LEFT  (-2)  /**< A mask that starts left of its text's origin: "jog"'s hook. */
 #define INK_UP    (-3)  /**< And above it. */
+#define MASK_H2   5U    /**< "jog"'s mask's height: its descender. */
 
-TEST_CASE("a label's mask that starts left of or above its text keeps the text where the app put it", "[kode_stage_screen]")
+/** @brief Assert a node's box on the holder's stage. */
+static void stage_box_is(const kode_stage_screen_t *h, uint32_t place, float x, float y, float w, float bh)
+{
+    kstage_box_t b;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_box(kode_stage_read(kode_stage_screen_stage(h)), h->place[place].node, &b));
+    TEST_ASSERT_EQUAL_FLOAT(x, b.x);
+    TEST_ASSERT_EQUAL_FLOAT(y, b.y);
+    TEST_ASSERT_EQUAL_FLOAT(w, b.w);
+    TEST_ASSERT_EQUAL_FLOAT(bh, b.h);
+}
+
+TEST_CASE("a label's mask lands at its ink, and the label and its children stay where the app put them", "[kode_stage_screen]")
 {
     kode_stages_t *const       e = engine();
     kode_stage_screen_t *const h = holder(e, SLOT_A);
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(h, PLACE_0, GEN_A, KSTAGE_NODE_LABEL, 0U, KSTAGE_TEX_NONE));
     const uint32_t label = kode_stage_node_make(SLOT_A, GEN_A, PLACE_0);
-    const uint32_t box   = rect(h, PLACE_1, GEN_B, 0U);
+    const uint32_t box   = rect(h, PLACE_1, GEN_B, label);
 
     TEST_ASSERT_TRUE(kode_stage_screen_is_label(h, label));
     TEST_ASSERT_FALSE(kode_stage_screen_is_label(h, box));
     TEST_ASSERT_FALSE(kode_stage_screen_is_label(NULL, label));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, label, KODE_NODE_PROP_POSITION, bits(10.0f), bits(20.0f)));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, box, KODE_NODE_PROP_POSITION, bits(1.0f), bits(2.0f)));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, box, KODE_NODE_PROP_SIZE, bits(3.0f), bits(3.0f)));
 
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, label, KODE_NODE_PROP_POSITION, kode_f32_bits(10.0f),
-                                                     kode_f32_bits(20.0f)));
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_label(h, label, mask_of(MASK_W, MASK_H, COVER), MASK_W, MASK_H,
-                                                       INK_LEFT, INK_UP));
-    TEST_ASSERT_EQUAL_FLOAT(8.0f, node_at(h, PLACE_0)->x);
-    TEST_ASSERT_EQUAL_FLOAT(17.0f, node_at(h, PLACE_0)->y);
-
-    /* A move keeps the offset; a mask with none puts the node back on the position. */
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, label, KODE_NODE_PROP_POSITION, kode_f32_bits(5.0f),
-                                                     kode_f32_bits(5.0f)));
-    TEST_ASSERT_EQUAL_FLOAT(3.0f, node_at(h, PLACE_0)->x);
-    TEST_ASSERT_EQUAL_FLOAT(2.0f, node_at(h, PLACE_0)->y);
+    /* "dog": no ink left of or above the origin. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_label(h, label, mask_of(MASK_W, MASK_H, COVER), MASK_W, MASK_H, 0, 0));
-    TEST_ASSERT_EQUAL_FLOAT(5.0f, node_at(h, PLACE_0)->x);
-    TEST_ASSERT_EQUAL_FLOAT(5.0f, node_at(h, PLACE_0)->y);
+    stage_box_is(h, PLACE_0, 10.0f, 20.0f, (float)MASK_W, (float)MASK_H);
+    stage_box_is(h, PLACE_1, 11.0f, 22.0f, 3.0f, 3.0f);
 
-    /* Any other node goes where it is put. */
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, box, KODE_NODE_PROP_POSITION, kode_f32_bits(1.0f),
-                                                     kode_f32_bits(2.0f)));
-    TEST_ASSERT_EQUAL_FLOAT(1.0f, node_at(h, PLACE_1)->x);
+    /* "jog": the mask reaches left and up; the node and its child do not move. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_label(h, label, mask_of(MASK_W, MASK_H2, COVER), MASK_W, MASK_H2,
+                                                       INK_LEFT, INK_UP));
+    TEST_ASSERT_EQUAL_FLOAT(10.0f, node_at(h, PLACE_0)->x);
+    TEST_ASSERT_EQUAL_FLOAT(20.0f, node_at(h, PLACE_0)->y);
+    stage_box_is(h, PLACE_0, 8.0f, 17.0f, (float)MASK_W, (float)MASK_H2);
+    stage_box_is(h, PLACE_1, 11.0f, 22.0f, 3.0f, 3.0f);
+    TEST_ASSERT_EQUAL_UINT32(h->place[PLACE_0].node, kstage_hit(kode_stage_read(kode_stage_screen_stage(h)), 8.0f, 17.0f));
+
+    /* A move keeps the offset. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, label, KODE_NODE_PROP_POSITION, bits(5.0f), bits(5.0f)));
+    stage_box_is(h, PLACE_0, 3.0f, 2.0f, (float)MASK_W, (float)MASK_H2);
+    stage_box_is(h, PLACE_1, 6.0f, 7.0f, 3.0f, 3.0f);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, label, KODE_NODE_PROP_POSITION, bits(10.0f), bits(20.0f)));
+
+    /* "dog" again: the mask back on the origin, the child where it was. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_label(h, label, mask_of(MASK_W, MASK_H, COVER), MASK_W, MASK_H, 0, 0));
+    stage_box_is(h, PLACE_0, 10.0f, 20.0f, (float)MASK_W, (float)MASK_H);
+    stage_box_is(h, PLACE_1, 11.0f, 22.0f, 3.0f, 3.0f);
+
+    /* "jog" then "": no mask, and no offset left behind. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_label(h, label, mask_of(MASK_W, MASK_H2, COVER), MASK_W, MASK_H2,
+                                                       INK_LEFT, INK_UP));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_label(h, label, NULL, 0U, 0U, 0, 0));
+    TEST_ASSERT_EQUAL_INT32(0, node_at(h, PLACE_0)->ox);
+    TEST_ASSERT_EQUAL_INT32(0, node_at(h, PLACE_0)->oy);
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_TEX_NONE, node_at(h, PLACE_0)->tex);
+    stage_box_is(h, PLACE_1, 11.0f, 22.0f, 3.0f, 3.0f);
     kode_stage_screen_free(h);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
     TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());

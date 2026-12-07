@@ -200,7 +200,7 @@ static uint32_t sprite(kode_stage_t *s, uint32_t id, float x, float y)
 {
     uint32_t const n = node(s, KSTAGE_NODE_SPRITE, x, y);
 
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, n, id));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, n, id, 0, 0));
     return n;
 }
 
@@ -689,7 +689,7 @@ TEST_CASE("a label and a see-through rectangle blend masks in their colours; a c
     TEST_ASSERT_NOT_NULL(px);
     TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(kode_stages_tex(e), NULL, px, SIDE, SIDE,
                                               KSTAGE_FMT_A8, &id));
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, label, id));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, label, id, 0, 0));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_rgb(s, label, GREY));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, box, 8.0f, 6.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_opacity(s, box, (uint8_t)HALF_OPA));
@@ -727,7 +727,7 @@ TEST_CASE("a label and a see-through rectangle blend masks in their colours; a c
     const uint8_t *const block  = (const uint8_t *)kode_stage_block(s, label);
 
     TEST_ASSERT_EQUAL_UINT8(0U, block[0]);
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, label, texture_of(e, SIDE, KSTAGE_FMT_A8)));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, label, texture_of(e, SIDE, KSTAGE_FMT_A8), 0, 0));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT(allocs + 1U, fake_psram_alloc_count());
     /* The old texture went with its last reference. */
@@ -955,7 +955,7 @@ TEST_CASE("a node larger than the accelerator reads is drawn from its part on th
     uint32_t const t = node(s, KSTAGE_NODE_LABEL, ((float)GLASS_W / 2.0f) - ((float)SIDE / 2.0f),
                             ((float)GLASS_H / 2.0f) - ((float)SIDE / 2.0f));
 
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, t, texture_of(e, SIDE, KSTAGE_FMT_A8)));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, t, texture_of(e, SIDE, KSTAGE_FMT_A8), 0, 0));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, t, 40.0f, 40.0f));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(4U, s_frame.count);
@@ -1103,7 +1103,7 @@ TEST_CASE("a texture wider than the accelerator reads is drawn from its part on 
     kode_stage_dst_t const d  = dst_glass();
 
     /* A 600-pixel line of text at its own size. */
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, label, line));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, label, line, 0, 0));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
     TEST_ASSERT_NOT_NULL(kode_stage_block(s, label));

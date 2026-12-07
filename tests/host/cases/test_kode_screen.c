@@ -6413,7 +6413,32 @@ TEST_CASE("a label whose colour or text cannot be posted is not handed back", "[
     screen_drop(s);
 }
 
-TEST_CASE("a label's text refused at the frame is said with its bytes, and posts again when set again", "[kode_stage]")
+/** @brief A refusal word of a serial and a reason, as the glass answers it. */
+#define REFUSAL_WORD(serial, why) (((uint32_t)(serial) << KODE_STAGE_REFUSAL_WHY_BITS) | (uint32_t)(why))
+
+/** @brief Wait with the fake answering a refusal word and a refused text's bytes, then answering none. */
+static void wait_refused(uint32_t word, uint32_t bytes)
+{
+    atomic_store(&s_refused, word);
+    atomic_store(&s_refused_bytes, bytes);
+    (void)kode_screen_wait_frame();
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    atomic_store(&s_refused, 0U);
+    atomic_store(&s_refused_bytes, 0U);
+}
+
+/** @brief The same text set again on @p l reaches the next frame, once. */
+static void text_posts_again(kode_label_t l, const char *text)
+{
+    TEST_ASSERT_TRUE(kode_label_set_text(l, "%s", text));
+    (void)frame_wait();
+    TEST_ASSERT_EQUAL_STRING(text, s_frame.text[frame_change_of(l, KODE_NODE_PROP_TEXT)->text]);
+    TEST_ASSERT_TRUE(kode_label_set_text(l, "%s", text));
+    (void)frame_wait();
+    TEST_ASSERT_EQUAL_UINT32(0U, s_frame.count);
+}
+
+TEST_CASE("a label's text refused at the frame is said with its bytes and cause, and posts again when set again", "[kode_stage]")
 {
     screens_case();
     const kode_screen_t s = kode_screen_make("Stage");
@@ -6423,22 +6448,44 @@ TEST_CASE("a label's text refused at the frame is said with its bytes, and posts
     TEST_ASSERT_TRUE(seen_wait(3U));
     (void)frame_wait();
 
-    atomic_store(&s_refused, ((uint32_t)1U << KODE_STAGE_REFUSAL_WHY_BITS) | KODE_STAGE_REFUSED_TEXT);
-    atomic_store(&s_refused_bytes, REFUSED_MASK_BYTES);
-    (void)kode_screen_wait_frame();
-    TEST_ASSERT_TRUE(seen_wait(1U));
+    /* Too large. Which label is not said: the same text posts again. */
+    wait_refused(REFUSAL_WORD(7U, KODE_STAGE_REFUSED_TEXT), REFUSED_MASK_BYTES);
     TEST_ASSERT_EQUAL_STRING("a label's text was not drawn: its mask of 262656 bytes is wider or taller than "
-                             "502 pixels, or no memory was free for it", kode_error());
-    atomic_store(&s_refused, 0U);
-    atomic_store(&s_refused_bytes, 0U);
+                             "502 pixels", kode_error());
+    text_posts_again(l, "big");
 
-    /* Which label is not said: the same text posts again, once. */
-    TEST_ASSERT_TRUE(kode_label_set_text(l, "big"));
+    /* No memory for it. */
+    wait_refused(REFUSAL_WORD(8U, KODE_STAGE_REFUSED_TEXT), REFUSED_MASK_BYTES | KODE_STAGE_TEXT_NO_MEMORY);
+    TEST_ASSERT_EQUAL_STRING("a label's text was not drawn: no memory was free for its mask of 262656 bytes",
+                             kode_error());
+    text_posts_again(l, "big");
+    screen_drop(s);
+}
+
+TEST_CASE("a label's text refused before another refusal is still said, first, and still posts again", "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+    const kode_label_t  l = kode_screen_add_label("big");
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, l);
+    TEST_ASSERT_TRUE(seen_wait(3U));
     (void)frame_wait();
-    TEST_ASSERT_EQUAL_STRING("big", s_frame.text[frame_change_of(l, KODE_NODE_PROP_TEXT)->text]);
-    TEST_ASSERT_TRUE(kode_label_set_text(l, "big"));
-    (void)frame_wait();
-    TEST_ASSERT_EQUAL_UINT32(0U, s_frame.count);
+
+    /* The text refused, then a node: the word is the node's, the bytes the text's. */
+    wait_refused(REFUSAL_WORD(9U, KODE_STAGE_REFUSED_NODE), REFUSED_MASK_BYTES | KODE_STAGE_TEXT_NO_MEMORY);
+    TEST_ASSERT_EQUAL_STRING("a label's text was not drawn: no memory was free for its mask of 262656 bytes",
+                             kode_error());
+    text_posts_again(l, "big");
+
+    /* A frames' refusal lasting with the text's: the text first, the frame's at the next answer. */
+    wait_refused(REFUSAL_WORD(10U, KODE_STAGE_REFUSED_GLASS), REFUSED_MASK_BYTES);
+    TEST_ASSERT_EQUAL_STRING("a label's text was not drawn: its mask of 262656 bytes is wider or taller than "
+                             "502 pixels", kode_error());
+    wait_refused(REFUSAL_WORD(10U, KODE_STAGE_REFUSED_GLASS), 0U);
+    TEST_ASSERT_EQUAL_STRING("the frame was not shown: the display did not take the frame, or shows no stage",
+                             kode_error());
+    text_posts_again(l, "big");
     screen_drop(s);
 }
 
