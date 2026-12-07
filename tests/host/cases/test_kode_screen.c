@@ -6156,8 +6156,6 @@ TEST_CASE("a shape whose colour cannot be posted is not handed back", "[kode_sta
 #define CANVAS_H    5U        /**< Its height. */
 #define FORTY_LABELS 40U      /**< Labels set in one frame: more than a screen's widgets. */
 #define REFUSED_MASK_BYTES 262656U /**< A refused mask's bytes, 513 x 512. */
-#define SHORT_MASK_BYTES   12U     /**< A refused mask's bytes, short in words. */
-#define SHORT_WHY          30U     /**< A frames' reason with no words of its own: the short default. */
 #define STAGE_CANVAS_PX(r, x, y) ((r).px[((uint32_t)(y) * (r).w) + (uint32_t)(x)]) /**< A stage canvas's pixel. */
 
 /** @brief The change the last frame carries for @p prop of @p n; asserts there is one. */
@@ -6464,7 +6462,7 @@ TEST_CASE("a label's text refused at the frame is said with its bytes and cause,
     screen_drop(s);
 }
 
-TEST_CASE("a label's text refused with another refusal: both said, together when they fit, else the word next", "[kode_stage]")
+TEST_CASE("a label's text refused with another refusal: the text said first, the word at the next wait", "[kode_stage]")
 {
     screens_case();
     const kode_screen_t s = kode_screen_make("Stage");
@@ -6496,12 +6494,23 @@ TEST_CASE("a label's text refused with another refusal: both said, together when
     TEST_ASSERT_TRUE(seen_wait(1U));
     atomic_store(&s_refused, 0U);
     text_posts_again(l, "big");
+    screen_drop(s);
+}
 
-    /* Short enough together: one error. */
-    wait_refused(REFUSAL_WORD(11U, SHORT_WHY), SHORT_MASK_BYTES | KODE_STAGE_TEXT_NO_MEMORY);
-    TEST_ASSERT_EQUAL_STRING("a label's text was not drawn: no memory was free for its mask of 12 bytes; "
-                             "the frame was not shown: the frame was not shown", kode_error());
-    wait_refused(REFUSAL_WORD(11U, SHORT_WHY), 0U);
+TEST_CASE("a frames' refusal said once stays said across a refused node", "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    wait_refused(REFUSAL_WORD(12U, KODE_STAGE_REFUSED_GLASS), 0U);
+    TEST_ASSERT_EQUAL_STRING("the frame was not shown: the display did not take the frame, or shows no stage",
+                             kode_error());
+    wait_refused(REFUSAL_WORD(13U, KODE_STAGE_REFUSED_NODE), 0U);
+    TEST_ASSERT_EQUAL_STRING("the screen refused a stage node: no memory for it, its texture or its stage",
+                             kode_error());
+    /* The same frames' refusal, still lasting: nothing new. */
+    wait_refused(REFUSAL_WORD(12U, KODE_STAGE_REFUSED_GLASS), 0U);
     TEST_ASSERT_EQUAL_STRING("", kode_error());
     screen_drop(s);
 }

@@ -113,10 +113,11 @@ bool kode_stage_refusal_note(kode_stage_refusal_t *r, uint32_t why);
 void kode_stage_refusal_clear(kode_stage_refusal_t *r);
 
 /**
- * @brief The word a frame's answer carries: the serial of the last refusal
- *        over its reason. Once given, it is given again only while a
- *        frames' refusal lasts, which a waiter tells from a new one by the
- *        same word.
+ * @brief The word a frame's answer carries: a refusal's serial over its
+ *        reason. A refused node's word comes first and once; else the
+ *        frames' refusal's word, given at every answer while it lasts (a
+ *        waiter tells it from a new one by the same word) and once more
+ *        after a frame was shown.
  * @param r The refusals.
  * @return The word; 0 for none.
  */

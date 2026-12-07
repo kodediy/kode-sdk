@@ -390,7 +390,6 @@ bool kode_screen_change_send(kode_send_t *s)
 
 /** @brief Microseconds in a second: what turns a frame's time into the seconds a wait answers. */
 #define FRAME_US_PER_S 1000000.0f
-#define REFUSAL_JOIN "; " /**< Between a label's refused text and a refusal heard with it, in one error. */
 
 /**
  * @brief Hand the changes noted to the screen as one frame; the caller holds s_screen_lock.
@@ -1890,75 +1889,55 @@ static float frame_dt(uint32_t at_us)
 }
 
 /**
- * @brief Say what a frame's answer refused, each once: a label's refused
- *        text, from its bytes, and a refusal word not said before (or one
- *        owed from the last wait). Both in one error when they fit it; else
- *        the label's text, and the word owed to the next wait. A refused text
- *        makes every label post its next text, the same or not, since which
- *        label it was is not said.
+ * @brief Say what a frame's answer refused, each once. A label's refused
+ *        text, from its bytes, is said first; a refusal word heard with it is
+ *        owed to the next wait, one word at a time, and said there unless that
+ *        answer brings a new word of its own. A frames' refusal that lasts is
+ *        said once. A refused text makes every label post its next text, the
+ *        same or not, since which label it was is not said.
  * @param refused The answer's refusal word; 0 for none.
  * @param bytes   The refused text's mask, bytes and KODE_STAGE_TEXT_NO_MEMORY; 0 for none.
  */
 static void refusal_say(uint32_t refused, uint32_t bytes)
 {
     const uint32_t size = bytes & KODE_STAGE_TEXT_BYTES_MASK;
-    uint32_t       said = s_refusal_owed;
-    char           label[KODE_ERROR_MAX];
-    char           word[KODE_ERROR_MAX];
+    uint32_t       word = s_refusal_owed;
 
     /* A word new to this wait, else the one the last wait owes. */
     if ( (0U != refused) && (refused != s_refusal_said) )
     {
-        said = refused;
+        word = refused;
     }
     s_refusal_owed = 0U;
 
-    const uint32_t why = said & KODE_STAGE_REFUSAL_WHY_MASK;
+    const uint32_t why = word & KODE_STAGE_REFUSAL_WHY_MASK;
 
-    label[0] = '\0';
-    word[0]  = '\0';
     if ( 0U != bytes )
     {
         kode_stage_label_texts_forget();
+        s_refusal_owed = word;
         if ( 0U != (bytes & KODE_STAGE_TEXT_NO_MEMORY) )
         {
-            (void)snprintf(label, sizeof(label), "a label's text was not drawn: no memory was free for its mask of %"
-                           PRIu32 " bytes", size);
+            kode_err_set("a label's text was not drawn: no memory was free for its mask of %" PRIu32 " bytes", size);
         }
         else
         {
-            (void)snprintf(label, sizeof(label), "a label's text was not drawn: its mask of %" PRIu32
-                           " bytes is wider or taller than %" PRIu32 " pixels", size, (uint32_t)KDRV_COMPOSE_SIDE_MAX);
+            kode_err_set("a label's text was not drawn: its mask of %" PRIu32 " bytes is wider or taller than %" PRIu32
+                         " pixels", size, (uint32_t)KDRV_COMPOSE_SIDE_MAX);
         }
     }
-    if ( (0U != said) && kode_stage_refusal_is_frame(why) )
+    else if ( 0U != word )
     {
-        (void)snprintf(word, sizeof(word), "the frame was not shown: %s", kode_stage_why_text(why));
-    }
-    else if ( 0U != said )
-    {
-        (void)snprintf(word, sizeof(word), "%s", kode_stage_why_text(why));
-    }
-    else
-    {
-        /* no word, or one said already */
-    }
-    if ( ('\0' != label[0]) && ('\0' != word[0]) &&
-         ((strlen(label) + strlen(REFUSAL_JOIN) + strlen(word)) < KODE_ERROR_MAX) )
-    {
-        s_refusal_said = said;
-        kode_err_set("%s%s%s", label, REFUSAL_JOIN, word);
-    }
-    else if ( '\0' != label[0] )
-    {
-        s_refusal_owed = said;
-        kode_err_set("%s", label);
-    }
-    else if ( '\0' != word[0] )
-    {
-        /* Said once a refusal: the frames after it that the same one keeps off the glass say nothing. */
-        s_refusal_said = said;
-        kode_err_set("%s", word);
+        if ( kode_stage_refusal_is_frame(why) )
+        {
+            /* Said once: the frames after it that the same refusal keeps off the glass say nothing. */
+            s_refusal_said = word;
+            kode_err_set("the frame was not shown: %s", kode_stage_why_text(why));
+        }
+        else
+        {
+            kode_err_set("%s", kode_stage_why_text(why));
+        }
     }
     else
     {

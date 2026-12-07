@@ -3837,8 +3837,8 @@ kode_label_t kode_screen_add_label(const char *text);
  * what it showed. The next kode_screen_wait_frame() says which ("a label's
  * text was not drawn: its mask of <n> bytes is wider or taller than 502
  * pixels", or "a label's text was not drawn: no memory was free for its mask
- * of <n> bytes", then "; " and any other refusal the same wait hears when
- * both fit kode_error(), else that one at the next wait), and
+ * of <n> bytes"; another refusal heard with it is said at the next wait,
+ * one at a time), and
  * the next text set on any label is posted even when it is the same. A text
  * the screens cannot take as a texture leaves the label showing nothing, and
  * the wait says "the screen refused a stage node: no memory for it, its

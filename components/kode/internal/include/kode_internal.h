@@ -55,9 +55,6 @@ bool kode_standard_ao_screen_post(QEvt const *e);
  */
 bool kode_enter(const char *name);
 
-/** @brief Bytes of a task's error text, the terminating NUL included. */
-#define KODE_ERROR_MAX 128U
-
 /**
  * @brief Keep @p fmt, formatted, as the calling task's last error, at most
  *        KODE_ERROR_MAX bytes; a longer text is cut and ends in an ellipsis.
