@@ -716,6 +716,12 @@ TEST_CASE("the frames' pace steps up at once and back down after frames that fit
 #define BOX_IN    5.0f    /**< How far inside a box's corner a point lies. */
 #define GROUP_Y   50.0f   /**< The moved group's row. */
 #define CHILD_AT  10.0f   /**< Its child's place in it, both axes. */
+#define HALF_SCALE 2.0f   /**< Glass pixels a half-size stage's pixel covers. */
+#define HALF_FIRST (HALF_SCALE * BOX_AT) /**< The first glass pixel of a box at BOX_AT on the half-size stage. */
+#define LAYER_UP  1       /**< A layer over the first one. */
+#define LAYER_TOP 9       /**< A layer over every other. */
+
+_Static_assert((HALF_W * (uint32_t)HALF_SCALE) == GLASS_W, "the half-size stage covers the glass's width at HALF_SCALE");
 
 /** @brief What the fake widget layer answers. */
 static bool s_widget_here;
@@ -844,7 +850,7 @@ TEST_CASE("a landing finds the front-most shown node: the higher layer, then the
     TEST_ASSERT_EQUAL_UINT32(b, landing(h, b_last, y));
     TEST_ASSERT_EQUAL_UINT32(0U, landing(h, b_past, y));
 
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, a, KODE_NODE_PROP_LAYER, 1, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, a, KODE_NODE_PROP_LAYER, LAYER_UP, 0));
     TEST_ASSERT_EQUAL_UINT32(a, landing(h, on_both, y));
 
     /* Opacity 0 still takes it; hidden passes it through. */
@@ -855,7 +861,7 @@ TEST_CASE("a landing finds the front-most shown node: the higher layer, then the
 
     /* A group is never found itself; a removed node is passed through. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(h, PLACE_2, GEN_C, KSTAGE_NODE_GROUP, 0U, KSTAGE_TEX_NONE));
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, g, KODE_NODE_PROP_LAYER, 9, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, g, KODE_NODE_PROP_LAYER, LAYER_TOP, 0));
     TEST_ASSERT_EQUAL_UINT32(b, landing(h, on_both, y));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, b, KODE_NODE_PROP_REMOVE, 0, 0));
     TEST_ASSERT_EQUAL_UINT32(0U, landing(h, on_both, y));
@@ -875,6 +881,9 @@ TEST_CASE("a smaller stage takes a landing at its stage pixel, and a bar beside 
     const uint32_t n     = box_at(h, PLACE_0, GEN_A, 0U, BOX_AT, BOX_AT);
     const int16_t  first = fitted(&f, f.x, BOX_AT);
     const int16_t  past  = fitted(&f, f.x, BOX_AT + BOX_SIDE);
+
+    /* One anchor that does not come from kstage_fit(). */
+    TEST_ASSERT_EQUAL_INT16((int16_t)HALF_FIRST, first);
 
     /* The box's stage coordinates on the glass are beside it; its fitted pixels hold it, edge to edge. */
     TEST_ASSERT_EQUAL_UINT32(0U, landing(h, px(BOX_AT + BOX_IN), px(BOX_AT + BOX_IN)));

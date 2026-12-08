@@ -1927,6 +1927,8 @@ static void body_center(lv_obj_t *body)
 static lv_obj_t *page_create(lv_obj_t *parent, const char *title, kode_look_mode_t mode, lv_obj_t **body)
 {
     const look_t *const l    = look();
+    /* The root and the column are the page frame page_frame() lets a touch through; a new full-glass
+     * clickable container joins that list. */
     lv_obj_t *const     root = lv_obj_create(parent);
     int32_t             top  = KUI_SCREEN_TOP;
     int32_t             tall = (int32_t)KODE_CANVAS_BODY_H_BARE;
@@ -3839,6 +3841,7 @@ static bool page_frame(const screen_t *s, const lv_obj_t *o)
  */
 static bool stage_widget_at(const void *ctx, int32_t x, int32_t y)
 {
+    /* cppcheck-suppress misra-c2012-11.5 ; the context is the glass stage_touch() passed */
     const glass_t *const  g     = (const glass_t *)ctx;
     const screen_t *const s     = screen_at(g, g->shown);
     lv_point_t            p     = { x, y };

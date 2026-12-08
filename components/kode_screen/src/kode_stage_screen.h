@@ -438,7 +438,7 @@ typedef struct {
  *        the widget layer reads it.
  * @param s The shown screen's holder; NULL for none.
  * @param t The sample.
- * @param g The glass: nothing is sent while it is not open or parked.
+ * @param g The glass: nothing is sent while it is closed or parked.
  * @return true when the event was queued.
  */
 bool kode_stage_screen_touch(const kode_stage_screen_t *s, TouchEvt const *t, const kode_stage_glass_t *g);

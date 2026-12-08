@@ -6661,13 +6661,16 @@ static bool no_widget_at(const void *ctx, int32_t x, int32_t y)
     return false;
 }
 
+/** @brief Which listener sig_gate() records as. */
+#define SIG_GATE 7
+
 /** @brief Lets sig_gate() go on. */
 static SemaphoreHandle_t s_gate;
 
 /** @brief A listener that records its call, then holds the listener task until s_gate is given. */
 static void sig_gate(const kode_event_t *e)
 {
-    sig_record(7, e);
+    sig_record(SIG_GATE, e);
     (void)xSemaphoreTake(s_gate, pdMS_TO_TICKS(TEST_WAIT_MS));
 }
 
@@ -6976,6 +6979,6 @@ TEST_CASE("an event queued for a stage node reaches nobody once a new screen tak
     (void)xSemaphoreGive(s_gate);
     sig_settle();
     TEST_ASSERT_EQUAL_UINT32(1U, atomic_load(&s_sig_n));
-    TEST_ASSERT_EQUAL_INT(7, s_sig[0].who);
+    TEST_ASSERT_EQUAL_INT(SIG_GATE, s_sig[0].who);
     screen_drop(s2);
 }

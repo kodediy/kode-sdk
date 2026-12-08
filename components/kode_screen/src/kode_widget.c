@@ -123,21 +123,21 @@ _Static_assert(KODE_WIDGETS_MAX <= 32U, "one bit of kept_t.placed for each place
  */
 static uint32_t conn_cell(uint32_t row, uint32_t sig)
 {
-    uint32_t cell = CONN_CELLS;
+    uint32_t pos = CONN_CELLS;
 
     if ( (NODE_PLACES > row) && (SIGNAL_STAGE > sig) )
     {
-        cell = (row * SIGNAL_STAGE) + sig;
+        pos = (row * SIGNAL_STAGE) + sig;
     }
     else if ( (NODE_PLACES <= row) && (CONN_ROWS > row) && (SIGNAL_STAGE <= sig) && (SIGNALS > sig) )
     {
-        cell = (NODE_PLACES * SIGNAL_STAGE) + ((row - NODE_PLACES) * STAGE_SIGNALS) + (sig - SIGNAL_STAGE);
+        pos = (NODE_PLACES * SIGNAL_STAGE) + ((row - NODE_PLACES) * STAGE_SIGNALS) + (sig - SIGNAL_STAGE);
     }
     else
     {
         /* no column */
     }
-    return cell;
+    return pos;
 }
 
 /**
@@ -149,11 +149,11 @@ static void conn_row_clear(kept_t *k, uint32_t row)
 {
     for ( uint32_t i = 0U; i < SIGNALS; i++ )
     {
-        const uint32_t cell = conn_cell(row, i);
+        const uint32_t pos = conn_cell(row, i);
 
-        if ( CONN_CELLS > cell )
+        if ( CONN_CELLS > pos )
         {
-            k->conn[cell] = NULL;
+            k->conn[pos] = NULL;
         }
     }
 }
@@ -3272,9 +3272,9 @@ kode_listener_t kode_node_connection(uint32_t node, const char *name)
     {
         /* names nothing */
     }
-    const uint32_t  cell  = conn_cell(row, sig);
+    const uint32_t pos = conn_cell(row, sig);
 
-    if ( (NULL != s_conn_lock) && (CONN_CELLS > cell) && (KODE_SCREENS_MAX > slot) )
+    if ( (NULL != s_conn_lock) && (CONN_CELLS > pos) && (KODE_SCREENS_MAX > slot) )
     {
         khal_mutex_lock(s_conn_lock);
         const kept_t *const k = s_kept_screens[slot];
@@ -3285,12 +3285,12 @@ kode_listener_t kode_node_connection(uint32_t node, const char *name)
         {
             if ( gen == k->stage_gen[row - NODE_PLACES] )
             {
-                fn = k->conn[cell];
+                fn = k->conn[pos];
             }
         }
         else if ( (NULL != k) && (gen == k->gen) )
         {
-            fn = k->conn[cell];
+            fn = k->conn[pos];
         }
         else
         {

@@ -3189,13 +3189,12 @@ bool kode_node_remove(kode_node_t n);
  * glass whose box holds the point, after the point is brought back from
  * glass pixels to stage pixels by the fit that puts a smaller stage on the
  * glass; a point beside a smaller stage's picture touches nothing. A widget
- * of the screen under the finger takes the touch first and no node hears it:
- * any object LVGL's pointer finds there but the page itself, which LVGL finds
- * only where something takes a press, so a button, a switch, a slider, a
- * list, a value, a progress bar, an icon and a named text take it, while a
- * line of text, the title, a picture and a canvas widget pass it to the
- * stage. LVGL's top and system layers take it too, and so do the compass's
- * page and a glass gone dark, which the finger only wakes. A node of opacity
+ * that answers a finger takes the touch first and no node hears it: a
+ * button, a switch, a slider, a list, a value, a progress bar and a text
+ * shown as a number, named or not. A text shown as words, the title, an
+ * icon, a picture and a canvas widget pass it to the stage. The system's
+ * notices over the screen take it too, and so do the compass's page and a
+ * glass gone dark, which the finger only wakes. A node of opacity
  * 0 is still touched; a hidden one, or one under a hidden parent, is passed
  * through. A group is never touched itself: connect its children. A node
  * with no area (scaled to 0, a line straight across or down) is never
