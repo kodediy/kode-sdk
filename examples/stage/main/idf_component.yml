@@ -1,0 +1,16 @@
+## One pin, and everything below the facade arrives at the same version
+## without being named: kode_sys, kaos, kqp, khal, kdrv, klog, kbsp, kdefs and
+## the vendored QP/C. Each component's own manifest names the ones it needs.
+##
+## The second line is kode_screen, at the same version: the screen calls of
+## kode.h. It brings the display, the UI kit, kui, and LVGL with it. No SDK
+## component drags it in unasked, so an app that never draws downloads no LVGL.
+dependencies:
+  kodediy/kode:
+    git: https://github.com/kodediy/kode-sdk.git
+    path: components/kode
+    version: v0.1.6
+  kodediy/kode_screen:
+    git: https://github.com/kodediy/kode-sdk.git
+    path: components/kode_screen
+    version: v0.1.6
