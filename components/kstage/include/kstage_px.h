@@ -22,8 +22,7 @@
 extern "C" {
 #endif
 
-#define KSTAGE_FX_SHIFT  16U                    /**< Fraction bits of a 16.16 position. */
-#define KSTAGE_FX_ONE    ((int32_t)0x10000)      /**< One pixel in 16.16: 1 << KSTAGE_FX_SHIFT. */
+#define KSTAGE_FX_ONE    ((int32_t)0x10000)      /**< One pixel in 16.16: 16 fraction bits. */
 #define KSTAGE_OPAQUE    255U                   /**< Opacity, alpha or coverage of a whole pixel. */
 #define KSTAGE_TURNS     4U                     /**< Quarter turns in a whole one: a turn of 0 to 3 is drawn. */
 #define KSTAGE_TURN_0    0U                     /**< No turn. */

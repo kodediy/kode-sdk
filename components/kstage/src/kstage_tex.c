@@ -16,8 +16,10 @@
 #include "khal_system.h"
 
 #define TEX_ID_SHIFT  8U                                 /**< Bits of an id that hold the slot's place plus one. */
-#define TEX_ID_SLOT   ((1U << TEX_ID_SHIFT) - 1U)        /**< Mask of those bits. */
+#define TEX_ID_SLOT   0xFFU                              /**< Mask of those bits: the low TEX_ID_SHIFT. */
 #define TEX_GEN_MAX   (UINT32_MAX >> TEX_ID_SHIFT)       /**< The last generation; the next is 0. */
+
+_Static_assert((TEX_ID_SLOT | (TEX_GEN_MAX << TEX_ID_SHIFT)) == UINT32_MAX, "the place and the generation fill an id");
 
 _Static_assert(KSTAGE_TEX_MAX < TEX_ID_SLOT, "every slot's place plus one fits below the generation");
 _Static_assert(KSTAGE_TEX_SIDE_MAX <= (uint32_t)INT16_MAX, "a side in 16.16 stays inside an int32_t");

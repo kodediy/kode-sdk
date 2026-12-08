@@ -75,7 +75,7 @@ static bool stage_handle(kode_node_t n, const char *what)
  * @param v The value.
  * @return true when it is.
  */
-static bool extent_ok(float v)
+static bool node_extent_ok(float v)
 {
     return (0 != isfinite(v)) && (0.0f <= v);
 }
@@ -103,7 +103,8 @@ static kode_shape_t shape_add(const char *who, kstage_kind_t kind, uint32_t prop
 
     if ( 0U != n )
     {
-        bool ok = kode_stage_node_set(who, n, KODE_NODE_PROP_COLOR, (int32_t)(c & KODE_TEXT_RGB_MASK), 0);
+        const uint32_t rgb = c & KODE_TEXT_RGB_MASK;
+        bool           ok  = kode_stage_node_set(who, n, KODE_NODE_PROP_COLOR, (int32_t)rgb, 0);
 
         if ( ok )
         {
@@ -124,7 +125,7 @@ kode_shape_t kode_screen_add_rect(float w, float h, kode_color_t c)
     kode_shape_t n  = 0U;
     bool         ok = kode_screen_enter("kode_screen_add_rect");
 
-    if ( ok && (!extent_ok(w) || !extent_ok(h)) )
+    if ( ok && (!node_extent_ok(w) || !node_extent_ok(h)) )
     {
         kode_err_set("a size is a finite number, 0 or more");
         ok = false;
@@ -141,7 +142,7 @@ kode_shape_t kode_screen_add_circle(float r, kode_color_t c)
     kode_shape_t n  = 0U;
     bool         ok = kode_screen_enter("kode_screen_add_circle");
 
-    if ( ok && !extent_ok(r) )
+    if ( ok && !node_extent_ok(r) )
     {
         kode_err_set("a radius is a finite number, 0 or more");
         ok = false;
@@ -444,7 +445,9 @@ bool kode_node_set_scale(kode_node_t n, float sx, float sy)
     }
     if ( ok && !kode_stage_scale_ok(sx, sy) )
     {
-        kode_err_set("a scale is a finite number from 0 to %" PRIu32, (uint32_t)SCALE_MAX);
+        const uint32_t most = SCALE_MAX;
+
+        kode_err_set("a scale is a finite number from 0 to %" PRIu32, most);
         ok = false;
     }
     if ( ok )
@@ -534,7 +537,9 @@ bool kode_node_set_color(kode_node_t n, kode_color_t c)
     }
     if ( ok )
     {
-        ok = kode_stage_node_set("kode_node_set_color", n, KODE_NODE_PROP_COLOR, (int32_t)(c & KODE_TEXT_RGB_MASK), 0);
+        const uint32_t rgb = c & KODE_TEXT_RGB_MASK;
+
+        ok = kode_stage_node_set("kode_node_set_color", n, KODE_NODE_PROP_COLOR, (int32_t)rgb, 0);
     }
     return ok;
 }

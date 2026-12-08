@@ -58,6 +58,7 @@ bool kode_stage_pic_hold(kode_stage_pic_t *p, uint32_t need)
     if ( !ok )
     {
         khal_free(p->px);
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a picture's bytes */
         p->px    = (uint8_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, (size_t)bytes);
         p->bytes = 0U;
         if ( NULL != p->px )
@@ -177,6 +178,7 @@ static void block_stale(kode_stage_t *s, uint32_t node)
 
 kode_stages_t *kode_stages_create(void)
 {
+    /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is the engine */
     kode_stages_t *const e = (kode_stages_t *)khal_alloc_psram(STAGE_ALIGN, sizeof(kode_stages_t));
 
     if ( NULL != e )
@@ -187,6 +189,7 @@ kode_stages_t *kode_stages_create(void)
     return e;
 }
 
+/* cppcheck-suppress misra-c2012-8.7 ; the host cases free their engines; the firmware keeps its one for the boot */
 kode_status_t kode_stages_delete(kode_stages_t *e)
 {
     kode_status_t st = KODE_OK;
@@ -232,6 +235,7 @@ kode_stage_t *kode_stage_make(kode_stages_t *e, uint32_t w, uint32_t h)
 
     if ( NULL != e )
     {
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a stage */
         s = (kode_stage_t *)khal_alloc_psram(STAGE_ALIGN, sizeof(kode_stage_t));
     }
     if ( NULL != s )
@@ -281,6 +285,7 @@ const kstage_t *kode_stage_read(const kode_stage_t *s)
     return k;
 }
 
+/* cppcheck-suppress misra-c2012-8.7 ; the host cases read a node's block through it; the frames read the block directly */
 const void *kode_stage_block(const kode_stage_t *s, uint32_t node)
 {
     const void *px = NULL;

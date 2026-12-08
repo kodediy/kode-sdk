@@ -36,6 +36,15 @@
 #define LEND_BITS      8U          /**< Passes noted in one byte of a frame's lend marks. */
 #define LEND_BYTES     (((KDRV_COMPOSE_FRAME_MAX + LEND_BITS) - 1U) / LEND_BITS) /**< Bytes of the lend marks. */
 
+#define COPY_AND_BLEND 2U          /**< Passes of a part drawn through the scratch picture: a copy, then a blend. */
+
+_Static_assert(KODE_STAGE_NODE_PASSES == (SCRATCH_SPLIT * SCRATCH_SPLIT * COPY_AND_BLEND),
+               "a node's most: four parts, each a copy and a blend");
+_Static_assert(KODE_STAGE_PRESENT_PASSES == (ROOM_SIDES + 1U), "a present: the room on four sides, then the copy");
+_Static_assert((KODE_STAGE_BG_PASSES + (COPY_AND_BLEND * KODE_STAGE_NODES_MAX)) <= KDRV_COMPOSE_FRAME_MAX,
+               "two passes a node fit a frame on the glass");
+_Static_assert(KODE_STAGE_PASSES_MOST <= UINT16_MAX, "the most passes a stage asks for fit a frame's count");
+
 /** @brief A frame being built. */
 typedef struct {
     kode_stage_t         *s;                /**< The stage. */
@@ -107,7 +116,7 @@ static kdrv_compose_pic_t pic_of(const void *px, uint32_t w, uint32_t h, uint8_t
 {
     kdrv_compose_pic_t p;
 
-    /* cppcheck-suppress misra-c2012-11.8 ; a source is only read: the picture type serves both */
+    /* cppcheck-suppress [misra-c2012-11.5, misra-c2012-11.8] ; a source is only read, and its pixels are untyped: the picture type serves both */
     p.px    = (uint8_t *)px;
     p.w     = (uint16_t)w;
     p.h     = (uint16_t)h;
@@ -196,7 +205,7 @@ static kdrv_compose_rect_t rect_of(const kstage_px_rect_t *r)
  * @param p The pass.
  * @return Its index; KDRV_COMPOSE_NO_PASS when it did not fit.
  */
-static uint32_t push(build_t *b, const kdrv_compose_pass_t *p)
+static uint32_t pass_push(build_t *b, const kdrv_compose_pass_t *p)
 {
     uint32_t at = KDRV_COMPOSE_NO_PASS;
 
@@ -230,7 +239,7 @@ static void fill(build_t *b, uint8_t into, const kstage_px_rect_t *at, uint32_t 
     p.y      = (int16_t)at->y;
     p.clip   = rect_of(at);
     p.colour = colour;
-    (void)push(b, &p);
+    (void)pass_push(b, &p);
 }
 
 /**
@@ -253,7 +262,7 @@ static void blend(build_t *b, const kdrv_compose_pic_t *src, const kstage_px_rec
     p.clip   = rect_of(at);
     p.opa    = item->opacity;
     p.colour = item->rgb & RGB_MASK;
-    (void)push(b, &p);
+    (void)pass_push(b, &p);
 }
 
 /**
@@ -437,7 +446,7 @@ static void scratch_part(build_t *b, const scratch_copy_t *c, const kstage_item_
         {
             b->sc_h = (uint32_t)view->h;
         }
-        (void)push(b, &p);
+        (void)pass_push(b, &p);
         m.src.fmt = (uint8_t)KDRV_COMPOSE_FMT_BGRA8888;
         m.from    = rect_of(&read);
         m.x       = (int16_t)at.x;
@@ -445,7 +454,7 @@ static void scratch_part(build_t *b, const scratch_copy_t *c, const kstage_item_
         m.clip    = rect_of(&at);
         m.opa     = item->opacity;
 
-        uint32_t const i = push(b, &m);
+        uint32_t const i = pass_push(b, &m);
 
         if ( KDRV_COMPOSE_NO_PASS != i )
         {
@@ -587,6 +596,10 @@ static void through_scratch(build_t *b, const kdrv_compose_pic_t *src, const kst
             }
         }
     }
+    else
+    {
+        /* Scaled to no pixel along a side: nothing lands. */
+    }
 }
 
 /**
@@ -725,6 +738,7 @@ static void draw_line(build_t *b, const kstage_item_t *item)
             /* Through the centres of the two end pixels; ends in one pixel mark it. */
             if ( (0 == key.a) && (0 == key.b) )
             {
+                /* cppcheck-suppress misra-c2012-11.5 ; a block's pixels are untyped, and an A8 mask's are bytes */
                 ((uint8_t *)nb->px)[0] = (uint8_t)KSTAGE_OPAQUE;
             }
             kstage_px_line_mask(&mask, (x0 * KSTAGE_FX_ONE) + half, (y0 * KSTAGE_FX_ONE) + half,
@@ -843,6 +857,7 @@ static uint32_t tex_px_bytes(kstage_fmt_t fmt)
 static bool draw_plain_big(build_t *b, const kstage_item_t *item, const kstage_tex_t *t)
 {
     uint32_t const       bytes = tex_px_bytes(t->fmt);
+    /* cppcheck-suppress misra-c2012-11.5 ; a texture's pixels are untyped, and its format says how its bytes lie */
     const uint8_t *const px    = (const uint8_t *)t->pixels;
     bool                 block = false;
 
@@ -869,6 +884,7 @@ static bool draw_plain_big(build_t *b, const kstage_item_t *item, const kstage_t
         {
             if ( fresh )
             {
+                /* cppcheck-suppress misra-c2012-11.5 ; a block's pixels are untyped, and its format says how its bytes lie */
                 uint8_t *const out = (uint8_t *)nb->px;
                 size_t const   run = (size_t)key.w * bytes;
 
@@ -951,6 +967,7 @@ static void draw_canvas(build_t *b, const kstage_item_t *item)
             if ( fresh || nb->stale )
             {
                 const kstage_canvas_t *const c   = &n->canvas;
+                /* cppcheck-suppress misra-c2012-11.5 ; a block's pixels are untyped, and a canvas's are RGB565 */
                 uint16_t *const              row = (uint16_t *)nb->px;
 
                 if ( NULL != c->lock )
@@ -1085,7 +1102,7 @@ static void present(build_t *b, const kstage_fit_t *fit, uint32_t gw, uint32_t g
     p.sy        = (uint16_t)fit->scale;
     if ( kdrv_compose_pass_whole(&p) )
     {
-        (void)push(b, &p);
+        (void)pass_push(b, &p);
     }
     else
     {
@@ -1121,7 +1138,7 @@ static void scratch_lend(build_t *b)
  * @param fit Receives the stage's fit on the glass, for a stage of another size.
  * @return true when the stage is drawn into its own picture.
  */
-static bool frame_begin(build_t *b, const kode_stage_dst_t *dst, kstage_fit_t *fit)
+static bool build_begin(build_t *b, const kode_stage_dst_t *dst, kstage_fit_t *fit)
 {
     kdrv_compose_frame_t *const f     = b->f;
     const kstage_t *const       k     = b->s->stage;
@@ -1261,7 +1278,7 @@ kode_status_t kode_stage_frame(kode_stage_t *s, const kode_stage_dst_t *dst,
         (void)memset(&fit, 0, sizeof(fit));
         b.limit = KDRV_COMPOSE_FRAME_MAX - (uint32_t)dst->spare;
 
-        bool const small = frame_begin(&b, dst, &fit);
+        bool const small = build_begin(&b, dst, &fit);
 
         while ( (KODE_STAGE_WHY_NONE == b.why) && kstage_item_next(s->stage, &s->e->tex, &at, &item) )
         {

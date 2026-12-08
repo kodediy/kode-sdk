@@ -101,14 +101,14 @@ typedef struct {
     bool    steep;    /**< The longer axis is the rows.                        */
 } canvas_walk_t;
 
-/** @brief Guards s_head, s_live and every draw; made by the first call that needs it. */
+/** @brief Guards s_head, s_canvas_live and every draw; made by the first call that needs it. */
 static khal_mutex_t s_canvas_lock;
 
 /** @brief The canvases kept, newest first; guarded by s_canvas_lock. */
 static kode_canvasbuf_t *s_head;
 
 /** @brief Each slot's screen, the one its canvases' draws are checked against; 0 for none; guarded by s_canvas_lock. */
-static uint32_t s_live[KODE_SCREENS_MAX];
+static uint32_t s_canvas_live[KODE_SCREENS_MAX];
 
 /* ---- The rasterizer --------------------------------------------------------------- */
 
@@ -688,7 +688,7 @@ void kode_canvasbuf_screen_changed(uint32_t slot, uint32_t gen)
 {
     if ( (KODE_SCREENS_MAX > slot) && reg_lock() )
     {
-        s_live[slot] = gen & KODE_WIDGET_GEN_MASK;
+        s_canvas_live[slot] = gen & KODE_WIDGET_GEN_MASK;
         khal_mutex_unlock(s_canvas_lock);
     }
 }
@@ -880,7 +880,7 @@ static kode_canvasbuf_t *canvas_find(kode_canvas_t c, canvas_why_t *why)
     *why = CANVAS_OK;
 
     if ( kode_node_split(c, &cslot, &cgen, NULL)
-         && ((KODE_SCREENS_MAX <= cslot) || (cgen != s_live[cslot])) )
+         && ((KODE_SCREENS_MAX <= cslot) || (cgen != s_canvas_live[cslot])) )
     {
         *why = CANVAS_OLD;
         b    = NULL;

@@ -222,7 +222,7 @@ static atomic_uint_least32_t s_wait_why[KODE_WAIT_SLOTS];
 static atomic_uint_least32_t s_wait_bytes[KODE_WAIT_SLOTS];
 
 /** @brief The last refusal a wait said, so each is said once; guarded by s_screen_lock. */
-static uint32_t s_refusal_said;
+static uint32_t s_stage_refusal_said;
 
 /** @brief A refusal word a late answer brought to a wait that had given up, said at the next wait. */
 static atomic_uint_least32_t s_late_why;
@@ -239,11 +239,11 @@ static bool s_said_known;
 /** @brief A refusal word a label's refused text kept from being said, said at the next wait; guarded by s_screen_lock. */
 static uint32_t s_refusal_owed;
 
-/** @brief The app has waited for a frame: its property changes are noted in s_frame. Set under s_screen_lock. */
+/** @brief The app has waited for a frame: its property changes are noted in s_widget_frame. Set under s_screen_lock. */
 static atomic_bool s_wait_frames;
 
 /** @brief The changes noted since the last hand-over, from khal_alloc_psram(); NULL for none. Guarded by s_screen_lock. */
-static kode_frame_t *s_frame;
+static kode_frame_t *s_widget_frame;
 
 /** @brief The task whose wait returned last, khal_task_self(); NULL before the first. Guarded by s_screen_lock. */
 static void *s_frame_waiter;
@@ -394,7 +394,7 @@ static bool screen_send(send_t *s)
 {
     bool posted = true;
 
-    if ( NULL != s_frame )
+    if ( NULL != s_widget_frame )
     {
         posted = frame_hand(KODE_WAIT_NONE);
     }
@@ -474,12 +474,12 @@ bool kode_screen_change_send(kode_send_t *s)
  */
 static bool frame_hand(uint32_t wait)
 {
-    send_t     s      = { KODE_SCREEN_OP_FRAME, 0U, 0U, { 0, 0, 0, (int32_t)wait }, "", NULL, s_frame, NULL, NULL };
+    send_t     s      = { KODE_SCREEN_OP_FRAME, 0U, 0U, { 0, 0, 0, (int32_t)wait }, "", NULL, s_widget_frame, NULL, NULL };
     const bool posted = kode_retry(&screen_send_attempt, &s, KODE_SCREEN_BUSY_MS);
 
     if ( posted )
     {
-        s_frame = NULL;
+        s_widget_frame = NULL;
     }
     return posted;
 }
@@ -576,13 +576,13 @@ static bool frame_note(send_t *s, uint32_t gen)
     uint32_t            i    = KODE_FRAME_CHANGES_MAX;
     bool                ok   = true;
 
-    if ( NULL != s_frame )
+    if ( NULL != s_widget_frame )
     {
         if ( KODE_NODE_PROP_PARENT != c.prop )
         {
-            i = frame_find(s_frame, c.node, c.prop);
+            i = frame_find(s_widget_frame, c.node, c.prop);
         }
-        if ( (KODE_FRAME_CHANGES_MAX == i) && !frame_room(s_frame, text) )
+        if ( (KODE_FRAME_CHANGES_MAX == i) && !frame_room(s_widget_frame, text) )
         {
             ok = frame_hand(KODE_WAIT_NONE);
             if ( !ok )
@@ -591,16 +591,16 @@ static bool frame_note(send_t *s, uint32_t gen)
             }
         }
     }
-    if ( ok && (NULL == s_frame) )
+    if ( ok && (NULL == s_widget_frame) )
     {
         /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a frame */
-        s_frame = (kode_frame_t *)khal_alloc_psram(sizeof(void *), sizeof(kode_frame_t));
+        s_widget_frame = (kode_frame_t *)khal_alloc_psram(sizeof(void *), sizeof(kode_frame_t));
     }
     if ( !ok )
     {
         /* the error is set */
     }
-    else if ( NULL == s_frame )
+    else if ( NULL == s_widget_frame )
     {
         /* No memory for a frame: this change goes by itself. */
         ok = screen_send(s);
@@ -609,25 +609,25 @@ static bool frame_note(send_t *s, uint32_t gen)
     {
         if ( KODE_FRAME_CHANGES_MAX == i )
         {
-            i = s_frame->count;
-            s_frame->count++;
+            i = s_widget_frame->count;
+            s_widget_frame->count++;
             if ( text )
             {
-                c.text = s_frame->texts;
-                s_frame->texts++;
+                c.text = s_widget_frame->texts;
+                s_widget_frame->texts++;
             }
         }
         else
         {
-            c.text = s_frame->change[i].text;
+            c.text = s_widget_frame->change[i].text;
         }
-        s_frame->change[i] = c;
+        s_widget_frame->change[i] = c;
         if ( text )
         {
             const size_t n = strlen(s->text);
 
-            (void)memcpy(s_frame->text[c.text], s->text, n);
-            s_frame->text[c.text][n] = '\0';
+            (void)memcpy(s_widget_frame->text[c.text], s->text, n);
+            s_widget_frame->text[c.text][n] = '\0';
         }
     }
     return ok;
@@ -667,7 +667,7 @@ static bool change_send(send_t *s, uint32_t gen)
     if ( atomic_load(&s_wait_frames) )
     {
         ok = frame_note(s, gen);
-        if ( ok && (NULL != s_frame) && !frame_holds() )
+        if ( ok && (NULL != s_widget_frame) && !frame_holds() )
         {
             /* Refused, the change stays noted and goes with the next hand-over: it is still on its way. */
             (void)frame_hand(KODE_WAIT_NONE);
@@ -1999,7 +1999,7 @@ static void refusal_say(uint32_t refused_in, uint32_t bytes_in, uint32_t at_us)
     uint32_t       word = s_refusal_owed;
 
     /* A word new to this wait, else the one the last wait owes. */
-    if ( (0U != refused) && (refused != s_refusal_said) )
+    if ( (0U != refused) && (refused != s_stage_refusal_said) )
     {
         word = refused;
     }
@@ -2026,7 +2026,7 @@ static void refusal_say(uint32_t refused_in, uint32_t bytes_in, uint32_t at_us)
         if ( kode_stage_refusal_is_frame(why) )
         {
             /* Said once: the frames after it that the same refusal keeps off the glass say nothing. */
-            s_refusal_said = word;
+            s_stage_refusal_said = word;
             kode_err_set("the frame was not shown: %s", kode_stage_why_text(why));
         }
         else
@@ -2104,6 +2104,7 @@ float kode_screen_wait_frame(void)
     return dt;
 }
 
+/* cppcheck-suppress misra-c2012-8.7 ; the host cases' setup calls it from their own file; the firmware never forgets */
 void kode_widget_frame_forget(void)
 {
     if ( NULL != s_screen_lock )
@@ -2111,17 +2112,18 @@ void kode_widget_frame_forget(void)
         khal_mutex_lock(s_screen_lock);
     }
     atomic_store(&s_wait_frames, false);
-    if ( NULL != s_frame )
+    if ( NULL != s_widget_frame )
     {
-        khal_free(s_frame);
-        s_frame = NULL;
+        khal_free(s_widget_frame);
+        s_widget_frame = NULL;
     }
-    s_frame_known  = false;
-    s_frame_two    = false;
-    s_frame_waiter = NULL;
-    s_refusal_said = 0U;
-    s_refusal_owed = 0U;
-    s_said_known   = false;
+    s_frame_known        = false;
+    s_frame_two          = false;
+    s_frame_waiter       = NULL;
+    s_stage_refusal_said = 0U;
+    s_refusal_owed       = 0U;
+    s_said_at            = 0U;
+    s_said_known         = false;
     atomic_store(&s_late_why, 0U);
     atomic_store(&s_late_bytes, 0U);
     if ( NULL != s_screen_lock )
@@ -2779,7 +2781,7 @@ static bool position_ok(float v)
  * @param v The width or the height.
  * @return true when it is; false with the error set.
  */
-static bool extent_ok(float v)
+static bool widget_extent_ok(float v)
 {
     const bool ok = (!isnan(v)) && (v >= KODE_NODE_SIZE_MIN) && (v <= (float)KODE_NODE_POSITION_MAX);
 
@@ -2803,7 +2805,7 @@ static bool values_ok(uint32_t prop, float a, float b)
 
     if ( KODE_NODE_PROP_SIZE == prop )
     {
-        ok = extent_ok(a) && extent_ok(b);
+        ok = widget_extent_ok(a) && widget_extent_ok(b);
     }
     else
     {

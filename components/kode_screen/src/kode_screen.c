@@ -2810,8 +2810,10 @@ static void label_text(glass_t *g, kode_stage_screen_t *h, uint32_t node, const 
     else
     {
         text_write(&box, text, 0, 0, KODE_ALIGN_LEFT);
-        const uint32_t w    = (uint32_t)(box.x1 - box.x0);
-        const uint32_t tall = (uint32_t)(box.y1 - box.y0);
+        const int32_t  wide = box.x1 - box.x0;
+        const int32_t  high = box.y1 - box.y0;
+        const uint32_t w    = (uint32_t)wide;
+        const uint32_t tall = (uint32_t)high;
         kode_status_t  st   = KODE_OK;
 
         if ( (0U == w) || (0U == tall) )
@@ -2993,7 +2995,7 @@ static screen_t *screen_take(glass_t *g, uint32_t slot)
  *        background back.
  * @param s The kept screen.
  */
-static void stage_free(screen_t *s)
+static void screen_stage_free(screen_t *s)
 {
     /* The picture's object draws the stage's background texture: it goes first. */
     background_hide(s);
@@ -3018,7 +3020,7 @@ static void stage_free(screen_t *s)
 static void screen_start(screen_t *s, KodeScreenReqEvt const *r)
 {
     rows_free(s);
-    stage_free(s);
+    screen_stage_free(s);
     background_reset(s);
     (void)memcpy(s->title, r->text, sizeof(s->title));
     s->title[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
@@ -3194,7 +3196,7 @@ static void screen_remove(glass_t *g, uint32_t slot)
         /* Its lv_canvas objects are deleted: its pixels go. */
         kode_canvasbuf_retire(slot, s->gen);
         rows_free(s);
-        stage_free(s);
+        screen_stage_free(s);
         g->kept[slot] = NULL;
         khal_free(s);
     }

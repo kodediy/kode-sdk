@@ -119,7 +119,7 @@ static kode_stage_screen_t *hold(kode_glass_stage_t *g, kode_stage_screen_t **he
  * @param r    The request.
  * @return KODE_OK when the node was added.
  */
-static kode_status_t node_add(kode_stage_screen_t *h, uint32_t slot, KodeScreenReqEvt const *r)
+static kode_status_t glass_node_add(kode_stage_screen_t *h, uint32_t slot, KodeScreenReqEvt const *r)
 {
     const uint32_t what   = (uint32_t)r->num[0];
     const uint32_t kind   = what & KODE_STAGE_ADD_KIND_MASK;
@@ -202,7 +202,7 @@ void kode_glass_stage_request(kode_glass_stage_t *g, kode_stage_screen_t **held,
         h = hold(g, held, slot);
         if ( KODE_SCREEN_OP_STAGE_ADD == r->op )
         {
-            st = node_add(h, slot, r);
+            st = glass_node_add(h, slot, r);
         }
         else if ( NULL == h )
         {

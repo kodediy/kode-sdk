@@ -26,6 +26,7 @@
 #define PX_6_DROP    2U     /**< Bits an 8-bit channel loses to become six. */
 #define PX_5_REFILL  2U     /**< A five-bit channel's top bits refill its low three: 5 - 3. */
 #define PX_6_REFILL  4U     /**< A six-bit channel's top bits refill its low two: 6 - 2. */
+#define PX_BYTE_BITS 8U     /**< Bits of a byte: an RGB565 pixel's high byte's place. */
 
 #define RGB_R_SHIFT  16U    /**< Red's place in 0xRRGGBB. */
 #define RGB_G_SHIFT  8U     /**< Green's place in 0xRRGGBB. */
@@ -579,13 +580,12 @@ static void turn_put(const turn_px_t *p, size_t at, size_t in)
         }
         else
         {
-            uint16_t c = 0U;
-
-            (void)memcpy(&c, &p->in[in * KSTAGE_RGB565_BYTES], KSTAGE_RGB565_BYTES);
-
-            uint32_t const r5 = ((uint32_t)c >> PX_R_SHIFT) & PX_5_MASK;
-            uint32_t const g6 = ((uint32_t)c >> PX_G_SHIFT) & PX_6_MASK;
-            uint32_t const b5 = (uint32_t)c & PX_5_MASK;
+            /* An RGB565 pixel lies low byte first. */
+            uint8_t const *const two = &p->in[in * KSTAGE_RGB565_BYTES];
+            uint32_t const       c   = (uint32_t)two[0] | ((uint32_t)two[1] << PX_BYTE_BITS);
+            uint32_t const       r5  = (c >> PX_R_SHIFT) & PX_5_MASK;
+            uint32_t const       g6  = (c >> PX_G_SHIFT) & PX_6_MASK;
+            uint32_t const       b5  = c & PX_5_MASK;
 
             o[KSTAGE_BGRA_R] = (uint8_t)((r5 << PX_5_DROP) | (r5 >> PX_5_REFILL));
             o[KSTAGE_BGRA_G] = (uint8_t)((g6 << PX_6_DROP) | (g6 >> PX_6_REFILL));

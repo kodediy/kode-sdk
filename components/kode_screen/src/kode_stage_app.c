@@ -499,7 +499,7 @@ static kode_node_t shown_with_frame(app_stage_t *t, uint32_t slot, uint32_t plac
  * @param ch     A canvas's height; 0 for the other kinds.
  * @return The node; 0 with the error set.
  */
-static kode_node_t node_add(kstage_kind_t kind, kode_node_t parent, kode_stage_tex_in_t *tex, uint32_t cw,
+static kode_node_t app_node_add(kstage_kind_t kind, kode_node_t parent, kode_stage_tex_in_t *tex, uint32_t cw,
                             uint32_t ch)
 {
     kode_node_t  node    = 0U;
@@ -667,7 +667,7 @@ kode_node_t kode_stage_node_add(const char *who, kstage_kind_t kind, kode_node_t
     {
         if ( kind_ok(kind, tex) )
         {
-            node = node_add(kind, parent, tex, 0U, 0U);
+            node = app_node_add(kind, parent, tex, 0U, 0U);
         }
         kode_screen_lock_leave();
     }
@@ -687,7 +687,7 @@ kode_node_t kode_stage_canvas_add(const char *who, uint32_t w, uint32_t h)
         }
         else
         {
-            node = node_add(KSTAGE_NODE_CANVAS, 0U, NULL, w, h);
+            node = app_node_add(KSTAGE_NODE_CANVAS, 0U, NULL, w, h);
         }
         kode_screen_lock_leave();
     }
@@ -912,7 +912,7 @@ static bool colour_ok(kstage_kind_t kind)
  * @param b    Its second value, finite.
  * @return true when it fits; false with the error set.
  */
-static bool extent_ok(kstage_kind_t kind, uint32_t prop, float a, float b)
+static bool prop_extent_ok(kstage_kind_t kind, uint32_t prop, float a, float b)
 {
     bool ok = true;
 
@@ -1030,7 +1030,7 @@ bool kode_stage_node_setf(const char *who, kode_node_t n, uint32_t prop, float a
         }
         if ( ok )
         {
-            ok = extent_ok((kstage_kind_t)t->kind[place], prop, a, b);
+            ok = prop_extent_ok((kstage_kind_t)t->kind[place], prop, a, b);
         }
         if ( ok )
         {

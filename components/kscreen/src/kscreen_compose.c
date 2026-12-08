@@ -55,38 +55,38 @@ _Static_assert((KSCREEN_GEOM_STRIPS + 1U) <= KDRV_COMPOSE_FRAME_MAX,
  * that never ended is left to AO_Display, which may still read it: a new
  * block is taken for the next.
  */
-static kdrv_compose_frame_t *s_frame;
+static kdrv_compose_frame_t *s_compose_frame;
 
 /**
  * @brief The frame block, cleared, written into @p dst.
  * @param dst The picture the frame writes; NULL for the panel's back framebuffer.
  * @return The frame, or NULL, logged, when PSRAM could not give it.
  */
-static kdrv_compose_frame_t *frame_begin(kdrv_compose_pic_t const *dst)
+static kdrv_compose_frame_t *compose_frame_begin(kdrv_compose_pic_t const *dst)
 {
-    if ( NULL == s_frame )
+    if ( NULL == s_compose_frame )
     {
         /* cppcheck-suppress misra-c2012-11.5 ; khal hands memory back as void * */
-        s_frame = (kdrv_compose_frame_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, sizeof(*s_frame));
-        if ( NULL == s_frame )
+        s_compose_frame = (kdrv_compose_frame_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, sizeof(*s_compose_frame));
+        if ( NULL == s_compose_frame )
         {
-            KLOG_E(TAG, "no PSRAM for a compose frame (%u bytes)", (unsigned)sizeof(*s_frame));
+            KLOG_E(TAG, "no PSRAM for a compose frame (%u bytes)", (unsigned)sizeof(*s_compose_frame));
         }
     }
-    if ( NULL != s_frame )
+    if ( NULL != s_compose_frame )
     {
-        (void)memset(&s_frame->dst, 0, sizeof(s_frame->dst));
-        s_frame->scratches = 0U;
-        s_frame->count     = 0U;
-        s_frame->flip      = false;
-        s_frame->to        = (uint8_t)KDRV_COMPOSE_TO_BACK;
+        (void)memset(&s_compose_frame->dst, 0, sizeof(s_compose_frame->dst));
+        s_compose_frame->scratches = 0U;
+        s_compose_frame->count     = 0U;
+        s_compose_frame->flip      = false;
+        s_compose_frame->to        = (uint8_t)KDRV_COMPOSE_TO_BACK;
         if ( NULL != dst )
         {
-            s_frame->dst = *dst;
-            s_frame->to  = (uint8_t)KDRV_COMPOSE_TO_PIC;
+            s_compose_frame->dst = *dst;
+            s_compose_frame->to  = (uint8_t)KDRV_COMPOSE_TO_PIC;
         }
     }
-    return s_frame;
+    return s_compose_frame;
 }
 
 /**
@@ -140,7 +140,7 @@ static kode_status_t frame_run(kdrv_compose_frame_t *f)
     {
         /* Lost for good, and on purpose: a block AO_Display may still read
          * is not written again. */
-        s_frame = NULL;
+        s_compose_frame = NULL;
     }
     return rc;
 }
@@ -272,7 +272,7 @@ static bool block_onto(block_onto_t *out, const kscreen_pic_t *dst, int32_t x, i
  */
 static kode_status_t onto_run(block_onto_t const *on, uint8_t kind, uint16_t sx, uint8_t opa)
 {
-    kdrv_compose_frame_t * const f  = frame_begin(&on->dst);
+    kdrv_compose_frame_t * const f  = compose_frame_begin(&on->dst);
     kode_status_t                rc = KODE_NO_RESOURCES;
 
     if ( NULL != f )
@@ -354,7 +354,7 @@ kode_status_t kscreen_pic_fill(kscreen_pic_t *dst, const lv_area_t *area, lv_col
 
     if ( pic_view(dst, &view) && area_block(&view, area, &blk) )
     {
-        kdrv_compose_frame_t * const f = frame_begin(&view);
+        kdrv_compose_frame_t * const f = compose_frame_begin(&view);
 
         rc = KODE_NO_RESOURCES;
         if ( NULL != f )
@@ -415,7 +415,7 @@ kode_status_t kscreen_pic_dim(kscreen_pic_t *dst, const kscreen_pic_t *src, lv_o
     if ( block_onto(&on, dst, 0, 0, src, NULL)
         && kscreen_geom_pair(on.dst.px, on.src.px, on.dst.w, on.dst.h, on.src.w, on.src.h) )
     {
-        kdrv_compose_frame_t * const f = frame_begin(&on.dst);
+        kdrv_compose_frame_t * const f = compose_frame_begin(&on.dst);
 
         rc = KODE_NO_RESOURCES;
         if ( NULL != f )
@@ -451,7 +451,7 @@ kode_status_t kscreen_pic_grab(const kscreen_t *s, kscreen_pic_t *dst)
         {
             kscreen_geom_block_t const whole = { 0U, 0U, (uint16_t)KBSP_LCD_H_RES,
                                                  (uint16_t)KBSP_LCD_V_RES };
-            kdrv_compose_frame_t * const f = frame_begin(&view);
+            kdrv_compose_frame_t * const f = compose_frame_begin(&view);
 
             rc = KODE_NO_RESOURCES;
             if ( NULL != f )
@@ -546,7 +546,7 @@ static void present_take(kscreen_t *s)
 static kode_status_t present_frame(kscreen_t *s, kdrv_compose_pic_t const *src, uint16_t sx,
                                    kscreen_geom_present_t const *place, uint32_t colour)
 {
-    kdrv_compose_frame_t * const f  = frame_begin(NULL);
+    kdrv_compose_frame_t * const f  = compose_frame_begin(NULL);
     kode_status_t                rc = KODE_NO_RESOURCES;
     bool                         strips = false;
 
@@ -1152,7 +1152,7 @@ static void frame_draw_cb(lv_event_t *e)
             dst.w     = (uint16_t)layer->draw_buf->header.w;
             dst.h     = (uint16_t)layer->draw_buf->header.h;
             dst.fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB565;
-            fr = frame_begin(&dst);
+            fr = compose_frame_begin(&dst);
             rc = KODE_NO_RESOURCES;
             if ( NULL != fr )
             {
