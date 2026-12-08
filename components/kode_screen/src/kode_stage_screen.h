@@ -214,6 +214,9 @@ kode_status_t kode_stage_screen_tex(kode_stages_t *e, const char *key, void *pix
  * later node of the same file shows. It is freed by the handle's removal, by
  * its parent's (the handle it was added under or set to), by an add at the
  * same place, which the app makes only after freeing it, and with its screen.
+ * A held node set under a reserved handle is refused with it: its node and
+ * every node under it leave the stage and their places are reserved, and
+ * they stay reserved wherever they are set afterwards.
  */
 typedef struct {
     uint32_t               node;   /**< The stage node there; KSTAGE_NODE_NONE for a free or a reserved place. */
