@@ -3037,7 +3037,10 @@ typedef uint32_t kode_widget_t;
  *
  * @param title The header's title, at most KODE_WIDGET_TEXT_MAX - 1 bytes;
  *              NULL or "" for a screen with no header.
- * @return true when the screen is on its way; false with kode_error() saying why.
+ * @return true when the screen is on its way; false with kode_error() saying
+ *         why, also "no memory for the screen's stage" when PSRAM has no room
+ *         for its stage's holder, which every screen takes, with or without
+ *         stage nodes.
  */
 bool kode_screen_new(const char *title);
 
@@ -3046,7 +3049,9 @@ bool kode_screen_new(const char *title);
  * @param title The header's title, at most KODE_WIDGET_TEXT_MAX - 1 bytes;
  *              NULL or "" for a screen with no header.
  * @return The screen; 0 with kode_error() saying why, also when the app keeps
- *         KODE_SCREENS_MAX already or there is no memory for one.
+ *         KODE_SCREENS_MAX already or there is no memory for one: "no memory
+ *         for the screen's stage" when PSRAM has no room for its stage's
+ *         holder, which every screen takes, with or without stage nodes.
  */
 kode_screen_t kode_screen_make(const char *title);
 

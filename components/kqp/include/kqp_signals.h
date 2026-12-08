@@ -7815,6 +7815,9 @@ typedef struct {
 /** @brief A frame's changes: a block of PSRAM the screen's two halves agree on (kode_screen_priv.h). */
 struct kode_frame;
 
+/** @brief A kept screen's stage holder: a block of PSRAM the screen's two halves agree on (kode_stage_screen.h). */
+struct kode_stage_screen;
+
 /**
  * @brief One change to the standard layer's screen (KODE_SCREEN_REQ_SIG).
  *
@@ -7839,6 +7842,9 @@ typedef struct {
     uint8_t *pixels;                            /**< KODE_SCREEN_OP_STAGE_ADD's and _STAGE_BG's texture, from
                                                  *   khal_alloc_psram(), which the screen takes, also when it drops
                                                  *   the request; NULL for a texture held already and every other op. */
+    struct kode_stage_screen *stage;            /**< KODE_SCREEN_OP_NEW's and _MAKE's stage holder, made by the
+                                                 *   caller, which the screen takes, also when it drops the
+                                                 *   request; NULL for every other op. */
 } KodeScreenReqEvt;
 
 /** @brief One line of console input (CONSOLE_LINE_SIG): published by AO_Log

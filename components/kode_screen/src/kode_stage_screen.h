@@ -223,8 +223,11 @@ typedef struct {
     uint32_t               parent; /**< A reserved place's parent's handle as the app gave it; 0 for the stage. */
 } kode_stage_place_t;
 
-/** @brief A kept screen's stage: from khal_alloc_psram(), the Active Object's alone. */
-typedef struct {
+/**
+ * @brief A kept screen's stage: from khal_alloc_psram(), made by the app's
+ *        side with the screen and the Active Object's alone once posted.
+ */
+typedef struct kode_stage_screen {
     kode_stages_t     *e;                        /**< The engine. */
     uint32_t           slot;                     /**< The kept screen it is of. */
     kode_stage_t      *stage;                    /**< The stage; NULL until the first node. */

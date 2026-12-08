@@ -626,6 +626,8 @@ typedef struct {
     kode_frame_t *frame;                      /**< KODE_SCREEN_OP_FRAME's changes, or NULL; the screen's once posted. */
     const void   *glyphs;                     /**< KODE_SCREEN_OP_ICON: the kit's row of the glyph's images, or NULL. */
     uint8_t      *pixels;                     /**< A picture or a texture, or NULL; the screen's once posted. */
+    struct kode_stage_screen *stage;          /**< KODE_SCREEN_OP_NEW's and _MAKE's stage holder, or NULL; the
+                                                   screen's once posted. */
 } kode_send_t;
 
 /**

@@ -218,7 +218,7 @@ typedef struct {
     lv_obj_t *name;                                          /**< The name over a text read as a number; NULL for none. */
     lv_obj_t *widget[KODE_WIDGETS_MAX];                        /**< The label a change sets: a line, or a number; a button's pill; a canvas's lv_canvas. */
     lv_obj_t *unit_obj[KODE_WIDGETS_MAX];                      /**< The unit beside a number; NULL for a widget with none. */
-    kode_stage_screen_t *stage;                              /**< Its stage nodes; NULL until its first stage request. */
+    kode_stage_screen_t *stage;                              /**< Its stage holder, made by the app's side with the screen. */
 } screen_t;
 
 /** @brief The glass: kscreen, the kept screens and what the screen on it shares with the sheet over it. */
@@ -2950,12 +2950,9 @@ static void background_request(screen_t *s, KodeScreenReqEvt const *r)
         background_hide(s);
         s->bg_color     = (uint32_t)r->num[1] & KODE_TEXT_RGB_MASK;
         s->bg_color_set = true;
-        if ( NULL != s->stage )
-        {
-            /* The stage's first layer; a screen with none makes nothing for it. */
-            (void)kode_stage_screen_bg_rgb(s->stage, s->bg_color);
-            (void)kode_stage_screen_bg_tex(s->stage, KSTAGE_TEX_NONE);
-        }
+        /* The stage's first layer, and no picture over it. */
+        (void)kode_stage_screen_bg_rgb(s->stage, s->bg_color);
+        (void)kode_stage_screen_bg_tex(s->stage, KSTAGE_TEX_NONE);
         if ( NULL != s->scr )
         {
             background_show(s);
@@ -3013,14 +3010,15 @@ static void screen_stage_free(screen_t *s)
 
 /**
  * @brief Start a kept screen over as the request describes it: its title and
- *        generation, and no widget.
+ *        generation, no widget, and the stage holder it carries.
  * @param s The screen.
- * @param r The request: the title in text, the generation in num[0].
+ * @param r The request: the title in text, the generation in num[0], the holder in stage.
  */
 static void screen_start(screen_t *s, KodeScreenReqEvt const *r)
 {
     rows_free(s);
     screen_stage_free(s);
+    s->stage = r->stage;
     background_reset(s);
     (void)memcpy(s->title, r->text, sizeof(s->title));
     s->title[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
@@ -3101,7 +3099,11 @@ static void screen_new(glass_t *g, KodeScreenReqEvt const *r)
 {
     screen_t *const s = screen_take(g, r->slot);
 
-    if ( NULL != s )
+    if ( NULL == s )
+    {
+        kode_stage_screen_free(r->stage);
+    }
+    else
     {
         const uint32_t left      = s->gen;
         const uint32_t left_slot = g->shown;
@@ -3131,18 +3133,23 @@ static void screen_new(glass_t *g, KodeScreenReqEvt const *r)
  */
 static void screen_make(glass_t *g, KodeScreenReqEvt const *r)
 {
+    screen_t *s = NULL;
+
     if ( NULL != screen_at(g, r->slot) )
     {
         KLOG_W(TAG, "screen %" PRIu32 " is kept already; dropped", (uint32_t)r->slot);
     }
     else
     {
-        screen_t *const s = screen_take(g, r->slot);
-
-        if ( NULL != s )
-        {
-            screen_start(s, r);
-        }
+        s = screen_take(g, r->slot);
+    }
+    if ( NULL == s )
+    {
+        kode_stage_screen_free(r->stage);
+    }
+    else
+    {
+        screen_start(s, r);
     }
 }
 
@@ -3489,12 +3496,12 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
  */
 static void stage_request(glass_t *g, KodeScreenReqEvt const *r)
 {
-    screen_t *const       s    = screen_at(g, r->slot);
-    kode_stage_screen_t **held = NULL;
+    screen_t *const      s = screen_at(g, r->slot);
+    kode_stage_screen_t *h = NULL;
 
     if ( NULL != s )
     {
-        held = &s->stage;
+        h = s->stage;
         if ( KODE_SCREEN_OP_STAGE_BG == r->op )
         {
             /* The page's picture draws the texture this replaces: it goes first. */
@@ -3503,26 +3510,11 @@ static void stage_request(glass_t *g, KodeScreenReqEvt const *r)
     }
     if ( (KODE_SCREEN_OP_STAGE_SET == r->op) && ((int32_t)KODE_NODE_PROP_TEXT == r->num[0]) )
     {
-        kode_stage_screen_t *h = NULL;
-
-        if ( NULL != s )
-        {
-            h = s->stage;
-        }
         label_text(g, h, (uint32_t)r->num[3], r->text);
-    }
-    else if ( (NULL != s) && (NULL == s->stage) )
-    {
-        kode_glass_stage_request(&g->st, held, (uint32_t)r->slot, r);
-        if ( (NULL != s->stage) && s->bg_color_set )
-        {
-            /* A stage made now takes the screen's colour as its first layer. */
-            (void)kode_stage_screen_bg_rgb(s->stage, s->bg_color);
-        }
     }
     else
     {
-        kode_glass_stage_request(&g->st, held, (uint32_t)r->slot, r);
+        kode_glass_stage_request(&g->st, h, (uint32_t)r->slot, r);
     }
     if ( (KODE_SCREEN_OP_STAGE_BG == r->op) && (NULL != s) && (NULL != s->scr) )
     {

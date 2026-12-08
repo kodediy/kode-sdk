@@ -83,36 +83,6 @@ void kode_glass_stage_refuse_text(kode_glass_stage_t *g, uint32_t w, uint32_t h,
 }
 
 /**
- * @brief A kept screen's holder, made at its first stage request.
- * @param g    The part.
- * @param held Where the screen keeps it; NULL for no screen.
- * @param slot The screen's slot.
- * @return The holder; NULL for no screen or no PSRAM.
- */
-static kode_stage_screen_t *hold(kode_glass_stage_t *g, kode_stage_screen_t **held, uint32_t slot)
-{
-    kode_stage_screen_t *h = NULL;
-
-    if ( NULL != held )
-    {
-        if ( NULL == g->stages )
-        {
-            g->stages = kode_stages_create();
-        }
-        if ( (NULL == *held) && (NULL != g->stages) )
-        {
-            *held = kode_stage_screen_make(g->stages, slot, (uint32_t)KBSP_LCD_H_RES, (uint32_t)KBSP_LCD_V_RES);
-        }
-        h = *held;
-    }
-    if ( NULL == h )
-    {
-        KLOG_D(TAG, "a stage request finds no screen, or no memory for its stage");
-    }
-    return h;
-}
-
-/**
  * @brief A KODE_SCREEN_OP_STAGE_ADD: its texture into the engine's table, then the node.
  * @param h    The holder; may be NULL.
  * @param slot The kept screen's slot.
@@ -181,25 +151,19 @@ static kode_status_t glass_node_add(kode_stage_screen_t *h, uint32_t slot, KodeS
     return st;
 }
 
-void kode_glass_stage_request(kode_glass_stage_t *g, kode_stage_screen_t **held, uint32_t slot,
+void kode_glass_stage_request(kode_glass_stage_t *g, kode_stage_screen_t *h, uint32_t slot,
                               KodeScreenReqEvt const *r)
 {
-    kode_stage_screen_t *h   = NULL;
-    uint32_t             tex = KSTAGE_TEX_NONE;
+    uint32_t tex = KSTAGE_TEX_NONE;
 
     if ( KODE_SCREEN_OP_STAGE_SET == r->op )
     {
-        if ( NULL != held )
-        {
-            h = *held;
-        }
         kode_glass_stage_change(h, (uint32_t)r->num[3], (uint32_t)r->num[0], r->num[1], r->num[2]);
     }
     else
     {
         kode_status_t st = KODE_NO_RESOURCES;
 
-        h = hold(g, held, slot);
         if ( KODE_SCREEN_OP_STAGE_ADD == r->op )
         {
             st = glass_node_add(h, slot, r);

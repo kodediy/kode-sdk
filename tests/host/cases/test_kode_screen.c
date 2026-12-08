@@ -80,6 +80,7 @@ static KodeScreenReqEvt  s_last;          /**< A copy of the last request.      
 static _Atomic uint32_t  s_gen;           /**< The generation of the last screen made, new or kept. */
 static _Atomic uint32_t  s_slot;          /**< Its slot.                                   */
 static uint32_t          s_slot_gen[KODE_SCREENS_MAX]; /**< Each slot's screen, 0 for none.  */
+static kode_stage_screen_t *s_fake_hold[KODE_SCREENS_MAX]; /**< Each slot's stage holder, as the real table keeps it. */
 static _Atomic uint32_t  s_shown_slot;    /**< The slot on the glass.                      */
 static _Atomic uint32_t  s_shown_gen;     /**< The generation of the screen on it.         */
 static kode_canvasbuf_t *s_canvas;        /**< The pixels of the last canvas request. */
@@ -372,6 +373,12 @@ static bool fake_event(QEvt const *e)
             }
             atomic_store(&s_sheet_n, n + 1U);
         }
+        if ( ((uint8_t)KODE_SCREEN_OP_NEW == s_last.op) || ((uint8_t)KODE_SCREEN_OP_MAKE == s_last.op) )
+        {
+            /* As the real table: the screen takes the holder the request carries. */
+            kode_stage_screen_free(s_fake_hold[s_last.slot]);
+            s_fake_hold[s_last.slot] = s_last.stage;
+        }
         if ( (uint8_t)KODE_SCREEN_OP_NEW == s_last.op )
         {
             const uint32_t left = s_slot_gen[s_last.slot];
@@ -401,7 +408,21 @@ static bool fake_event(QEvt const *e)
             {
                 s_stage_px0 = *(const uint16_t *)(const void *)s_last.pixels;
             }
-            khal_free(s_last.pixels);
+            if ( ((uint8_t)KODE_SCREEN_OP_STAGE_BG == s_last.op) && (NULL != s_fake_hold[s_last.slot]) )
+            {
+                /* A background into the screen's holder, as the real table puts it. */
+                kode_stage_screen_t *const h   = s_fake_hold[s_last.slot];
+                uint32_t                   tex = KSTAGE_TEX_NONE;
+
+                if ( KODE_OK == kode_stage_screen_tex(h->e, s_last.text, s_last.pixels, (uint32_t)s_last.num[3], &tex) )
+                {
+                    (void)kode_stage_screen_bg_tex(h, tex);
+                }
+            }
+            else
+            {
+                khal_free(s_last.pixels);
+            }
             if ( ((uint8_t)KODE_SCREEN_OP_STAGE_ADD == s_last.op)
                  && ((uint32_t)KSTAGE_NODE_CANVAS == ((uint32_t)s_last.num[0] & KODE_STAGE_ADD_KIND_MASK)) )
             {
@@ -447,6 +468,8 @@ static bool fake_event(QEvt const *e)
         }
         else if ( (uint8_t)KODE_SCREEN_OP_REMOVE == s_last.op )
         {
+            kode_stage_screen_free(s_fake_hold[s_last.slot]);
+            s_fake_hold[s_last.slot] = NULL;
             atomic_store(&s_buttons[s_last.slot], 0U);
             kode_canvasbuf_retire(s_last.slot, s_slot_gen[s_last.slot]);
             fake_stage_canvas(0U, s_last.slot, false);
@@ -5348,6 +5371,67 @@ TEST_CASE("a background picture is the stage's background texture, held by its p
     TEST_ASSERT_TRUE(kode_stage_tex_held("flash/c.png"));
     screen_drop(s);
     TEST_ASSERT_FALSE(kode_stage_tex_held("flash/c.png"));
+}
+
+TEST_CASE("a screen PSRAM has no room for the stage holder of is refused whole, and the next is made", "[kode_screen]")
+{
+    screens_case();
+    const uint32_t allocs = (uint32_t)fake_psram_alloc_count();
+    const uint32_t frees  = (uint32_t)fake_psram_free_count();
+    const uint32_t before = atomic_load(&s_req_n);
+
+    /* The screen's memory is given, its holder refused: both go back, nothing is posted. */
+    fake_psram_refuse_after(1U, 1U);
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_make("Short"));
+    TEST_ASSERT_EQUAL_STRING("no memory for the screen's stage", kode_error());
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)fake_psram_alloc_count() - allocs, (uint32_t)fake_psram_free_count() - frees);
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+    /* The screen kode_screen_new() made is started over: only its holder is new, and refused. */
+    fake_psram_refuse(1U);
+    TEST_ASSERT_FALSE(kode_screen_new("Short"));
+    TEST_ASSERT_EQUAL_STRING("no memory for the screen's stage", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+
+    /* Made again with room: its first sprite carries its pixels, none counted held before. */
+    const kode_screen_t s = kode_screen_make("Room");
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, s);
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_NOT_NULL(s_fake_hold[slot_of(s)]);
+    TEST_ASSERT_FALSE(kode_stage_tex_held("flash/r.png"));
+
+    kode_png_t          png = picture(10U, 8U);
+    const kode_sprite_t a   = kode_stage_sprite_add("flash/r.png", &png);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, a);
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_ADD, s_last.op);
+    TEST_ASSERT_NOT_NULL(s_last.pixels);
+    TEST_ASSERT_TRUE(kode_node_remove(a));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    screen_drop(s);
+}
+
+TEST_CASE("a plain screen's background picture is its holder's, with no stage node", "[kode_screen]")
+{
+    screens_case();
+    const kode_screen_t s    = kode_screen_make("Plain");
+    const uint32_t      slot = slot_of(s);
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    kode_png_t png = picture(10U, 8U);
+
+    TEST_ASSERT_TRUE(kode_screen_background_image_add("flash/p.png", &png));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_NULL(kode_stage_screen_stage(s_fake_hold[slot]));
+
+    const kstage_tex_t *const pic = kode_stage_screen_bg_pic(s_fake_hold[slot]);
+
+    TEST_ASSERT_NOT_NULL(pic);
+    TEST_ASSERT_EQUAL_UINT32(10U, pic->w);
+    TEST_ASSERT_EQUAL_UINT32(8U, pic->h);
+    screen_drop(s);
+    TEST_ASSERT_FALSE(kode_stage_tex_held("flash/p.png"));
 }
 
 TEST_CASE("a background picture and a sprite of one file share its texture", "[kode_screen]")

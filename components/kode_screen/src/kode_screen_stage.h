@@ -34,7 +34,6 @@ extern "C" {
 
 /** @brief The glass's part in the stages: in the glass's own PSRAM block, zeroed, then kode_glass_stage_init(). */
 typedef struct {
-    kode_stages_t             *stages;  /**< The stages' engine; NULL until the first stage request. */
     kdrv_compose_frame_t      *fr;      /**< The frame block, PSRAM; NULL until the first frame, and
                                          *   after one the accelerator never answered. */
     kscreen_layer_t           *layer;   /**< The widgets over a stage; NULL while none is drawn. */
@@ -61,18 +60,17 @@ void kode_glass_stage_refuse(kode_glass_stage_t *g, uint32_t why);
 
 /**
  * @brief Apply a stage request to a kept screen's stage: a node, a
- *        property, its size or its background. Made at the screen's first
- *        stage request, the engine at the first of all.
+ *        property, its size or its background.
  *
  * The request's pixels are the screen's on every outcome. A refusal is said
  * as a refused node (KODE_STAGE_REFUSED_NODE).
  *
  * @param g    The part.
- * @param held The kept screen's holder; NULL for no screen at the request's slot.
+ * @param h    The kept screen's holder; NULL for no screen at the request's slot.
  * @param slot The kept screen's slot.
  * @param r    The request: KODE_SCREEN_OP_STAGE_*.
  */
-void kode_glass_stage_request(kode_glass_stage_t *g, kode_stage_screen_t **held, uint32_t slot,
+void kode_glass_stage_request(kode_glass_stage_t *g, kode_stage_screen_t *h, uint32_t slot,
                               KodeScreenReqEvt const *r);
 
 /**
