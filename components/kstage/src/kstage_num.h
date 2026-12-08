@@ -1,13 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kstage_num.h
- * @brief The stage's own float check, shared by its nodes and its compositor;
- *        private to the component.
+ * @brief The stage's own float check and its half, shared by every file of
+ *        the component; private to it.
  */
 #ifndef KSTAGE_NUM_H_
 #define KSTAGE_NUM_H_
 
 #include <stdbool.h>
+
+#define KSTAGE_HALF 0.5f /**< Half a pixel: a pixel's centre, half a side, and what rounds to nearest. */
 
 /**
  * @brief Whether a float is a number that is not infinite.

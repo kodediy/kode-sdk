@@ -197,12 +197,12 @@ kode_status_t kstage_set_bg_tex(kstage_t *s, kstage_tex_table_t *tex, uint32_t i
 /**
  * @brief Whether anything drawn changed since the flag was cleared.
  * @param s The stage.
- * @return true when the stage must be composed again; false for a NULL stage.
+ * @return true when the stage must be drawn again; false for a NULL stage.
  */
 bool kstage_changed(const kstage_t *s);
 
 /**
- * @brief Lower the changed flag; kstage_compose() does it once it has drawn.
+ * @brief Lower the changed flag, once the stage is drawn.
  * @param s The stage, or NULL for nothing.
  */
 void kstage_changed_clear(kstage_t *s);

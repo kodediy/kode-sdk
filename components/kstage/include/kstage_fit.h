@@ -1,25 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
- * @file kstage_compose.h
- * @brief The compositor: a stage drawn back to front into an RGB565 picture,
- *        and the fit of that picture on the glass.
- *
- * A compose draws the stage's walk (kstage_item.h) - the background's
- * colour, its texture, then every shown node in draw order - with the pixel
- * loops of kstage_px.h, every write clipped to the picture. A turn that is no
- * quarter turn is drawn here as the nearest quarter turn.
+ * @file kstage_fit.h
+ * @brief Where a stage's picture sits on the glass, and the stage point under
+ *        a glass pixel.
  */
-#ifndef KSTAGE_COMPOSE_H_
-#define KSTAGE_COMPOSE_H_
+#ifndef KSTAGE_FIT_H_
+#define KSTAGE_FIT_H_
 
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "kode_defs.h"
-#include "kstage_item.h"
-#include "kstage_node.h"
-#include "kstage_px.h"
-#include "kstage_tex.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -35,21 +26,6 @@ typedef struct {
     uint32_t w;     /**< The picture's width on the glass. */
     uint32_t h;     /**< The picture's height on the glass. */
 } kstage_fit_t;
-
-/**
- * @brief Draw a stage into a picture of its size and lower its changed flag.
- *
- * A canvas node's pixels are read between its lock's hold and its let go;
- * the lock is not called for a canvas that is not drawn.
- *
- * @param s   The stage.
- * @param tex The table its textures belong to.
- * @param dst The picture: its pixels, of the stage's width and height, with a
- *            stride of at least the width; its clip is not read.
- * @return KODE_OK; KODE_DENIED for a NULL argument or a picture that is not
- *         the stage's size, with nothing drawn and the flag left as it was.
- */
-kode_status_t kstage_compose(kstage_t *s, const kstage_tex_table_t *tex, const kstage_px_dst_t *dst);
 
 /**
  * @brief The largest scale in sixteenths at which a stage fits the glass, and
@@ -82,4 +58,4 @@ bool kstage_to_stage(const kstage_fit_t *fit, int32_t glass_x, int32_t glass_y, 
 }
 #endif
 
-#endif /* KSTAGE_COMPOSE_H_ */
+#endif /* KSTAGE_FIT_H_ */

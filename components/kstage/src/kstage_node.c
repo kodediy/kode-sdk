@@ -31,18 +31,12 @@
 #define NODE_GEN_MAX   (UINT32_MAX >> NODE_ID_SHIFT)       /**< The last generation; the next is 0. */
 #define NODE_SCALE_ONE 1.0f                               /**< A new node's scale: its own size. */
 #define STAGE_ALIGN    8U                                 /**< Alignment asked for the stage's block. */
-#define HALF           0.5f                               /**< Half: a box's centre is its edge plus half its side. */
 #define TWICE          2.0f                               /**< A circle's box is twice its radius across. */
 
 _Static_assert(NODE_ID_PLACE == (((uint32_t)1U << NODE_ID_SHIFT) - 1U), "the mask covers the place's bits");
 _Static_assert(KSTAGE_NODES_MAX <= NODE_ID_PLACE, "every place plus one fits below the generation");
 _Static_assert(KSTAGE_NODES_MAX <= ((uint32_t)UINT16_MAX + 1U), "the draw order holds a place in a uint16_t");
 _Static_assert(KSTAGE_SIDE_MAX <= KSTAGE_TEX_SIDE_MAX, "a stage is never wider than a texture may be");
-
-bool kstage_is_number(float v)
-{
-    return 0 != isfinite(v);
-}
 
 /**
  * @brief The place a handle names while its node is held.
@@ -866,7 +860,7 @@ uint8_t kstage_quarters(float deg)
         }
         /* d is 0 to 360: the nearest quarter is 0 to 4, and 4 is 0. Read by
          * comparison, so no float is converted to an integer. */
-        float const k = floorf((d / KSTAGE_QUARTER_DEG) + HALF);
+        float const k = floorf((d / KSTAGE_QUARTER_DEG) + KSTAGE_HALF);
 
         if ( (k >= (float)KSTAGE_TURN_90) && (k < (float)KSTAGE_TURN_180) )
         {
@@ -908,8 +902,8 @@ static void ends_of(const kstage_t *s, const kstage_node_t *n, kstage_ends_t *e)
 {
     float   wx = 0.0f;
     float   wy = 0.0f;
-    float   vx = n->w * HALF;
-    float   vy = n->h * HALF;
+    float   vx = n->w * KSTAGE_HALF;
+    float   vy = n->h * KSTAGE_HALF;
     uint8_t q  = kstage_quarters(n->turn);
 
     world(s, n, &wx, &wy);
@@ -999,8 +993,8 @@ static void box_of(const kstage_t *s, const kstage_node_t *n, kstage_box_t *box)
     else
     {
         /* A texture's offset moves its picture alone; the children count from the position. */
-        cx = wx + (float)n->ox + (w * HALF);
-        cy = wy + (float)n->oy + (h * HALF);
+        cx = wx + (float)n->ox + (w * KSTAGE_HALF);
+        cy = wy + (float)n->oy + (h * KSTAGE_HALF);
     }
     /* Scaled in its own axes, then turned: an odd quarter turn swaps the sides. */
     if ( scaled(n) )
@@ -1020,8 +1014,8 @@ static void box_of(const kstage_t *s, const kstage_node_t *n, kstage_box_t *box)
         w = h;
         h = t;
     }
-    box->x = cx - (w * HALF);
-    box->y = cy - (h * HALF);
+    box->x = cx - (w * KSTAGE_HALF);
+    box->y = cy - (h * KSTAGE_HALF);
     box->w = w;
     box->h = h;
 }

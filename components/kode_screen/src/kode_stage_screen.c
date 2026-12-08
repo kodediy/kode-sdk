@@ -12,7 +12,7 @@
 #include "khal_system.h"
 #include "kode_screen_priv.h"
 #include "kode_stage_int.h"
-#include "kstage_compose.h"
+#include "kstage_fit.h"
 #include "kstage_px.h"
 
 #define HOLD_ALIGN 8U /**< Alignment asked for a holder's block. */

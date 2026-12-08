@@ -21,7 +21,9 @@
 #include "kode_screen_priv.h"
 #include "kode_stage.h"
 #include "kode_stage_screen.h"
-#include "kstage_compose.h"
+#include "kstage_fit.h"
+#include "kstage_item.h"
+#include "kstage_px.h"
 #include "kstage_node.h"
 #include "kstage_tex.h"
 

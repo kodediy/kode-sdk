@@ -20,13 +20,14 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kdrv/compose/src/kdrv_compose_check.c"
     # kscreen's arithmetic for a composed picture: no LVGL in it.
     "${SDK_DIR}/components/kscreen/src/kscreen_geom.c"
-    # The stage: textures, pixel loops, nodes and the compositor, pure C
+    # The stage: textures, pixel loops, nodes, the walk and the fit, pure C
     # over blocks of PSRAM.
+    "${SDK_DIR}/components/kstage/src/kstage_num.c"
     "${SDK_DIR}/components/kstage/src/kstage_tex.c"
     "${SDK_DIR}/components/kstage/src/kstage_px.c"
     "${SDK_DIR}/components/kstage/src/kstage_node.c"
     "${SDK_DIR}/components/kstage/src/kstage_item.c"
-    "${SDK_DIR}/components/kstage/src/kstage_compose.c"
+    "${SDK_DIR}/components/kstage/src/kstage_fit.c"
     "${SDK_DIR}/components/kdrv/jpeg/src/kdrv_jpeg_head.c"
     "${SDK_DIR}/components/kdrv/led/src/kdrv_led.c"
     "${SDK_DIR}/components/kdrv/power/src/kdrv_bq25896.c"

@@ -18,7 +18,6 @@
 #define WALK_BG_FILL   0U   /**< The cursor's step for the background's colour. */
 #define WALK_BG_TEX    1U   /**< Its step for the background's texture. */
 #define WALK_NODES     2U   /**< Its step for the back-most node. */
-#define HALF           0.5f /**< Half a pixel: a pixel's centre, and half a side. */
 #define ITEM_SCALE_ONE 1.0f /**< The background's scales: its own size. */
 
 /**
@@ -49,7 +48,7 @@ static bool box_drawable(const kstage_box_t *b)
  */
 static int32_t first_px(float v)
 {
-    return (int32_t)ceilf(v - HALF);
+    return (int32_t)ceilf(v - KSTAGE_HALF);
 }
 
 /**
@@ -63,7 +62,7 @@ static int32_t side_px(float v)
 
     if ( v > 0.0f )
     {
-        n = (int32_t)floorf(v + HALF);
+        n = (int32_t)floorf(v + KSTAGE_HALF);
     }
     return n;
 }
@@ -171,12 +170,12 @@ static bool land_free(kstage_item_t *item, const kstage_node_t *n)
 
     if ( ok )
     {
-        float const  cx = item->box.x + (item->box.w * HALF);
-        float const  cy = item->box.y + (item->box.h * HALF);
+        float const  cx = item->box.x + (item->box.w * KSTAGE_HALF);
+        float const  cy = item->box.y + (item->box.h * KSTAGE_HALF);
         kstage_box_t b;
 
-        b.x = cx - ((float)bw * HALF);
-        b.y = cy - ((float)bh * HALF);
+        b.x = cx - ((float)bw * KSTAGE_HALF);
+        b.y = cy - ((float)bh * KSTAGE_HALF);
         b.w = (float)bw;
         b.h = (float)bh;
         ok  = box_drawable(&b);
@@ -284,12 +283,12 @@ static bool circle_item(kstage_item_t *item)
 
     if ( ok )
     {
-        float const   rx = item->box.w * HALF;
-        float const   ry = item->box.h * HALF;
+        float const   rx = item->box.w * KSTAGE_HALF;
+        float const   ry = item->box.h * KSTAGE_HALF;
         int32_t const nx = (int32_t)ceilf(rx);
         int32_t const ny = (int32_t)ceilf(ry);
-        int32_t const cx = (int32_t)floorf((item->box.x + rx) + HALF);
-        int32_t const cy = (int32_t)floorf((item->box.y + ry) + HALF);
+        int32_t const cx = (int32_t)floorf((item->box.x + rx) + KSTAGE_HALF);
+        int32_t const cy = (int32_t)floorf((item->box.y + ry) + KSTAGE_HALF);
 
         item->kind = KSTAGE_ITEM_CIRCLE;
         item->to.x = cx - nx;

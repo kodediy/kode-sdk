@@ -208,42 +208,52 @@ TEST_CASE("nothing to draw is no item", "[kstage_item]")
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_visible(s, parent, false));
 
     TEST_ASSERT_EQUAL_UINT(1U, walk(s, it, 2U));
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_FILL, it[0].kind);
+    TEST_ASSERT_EQUAL_UINT(KSTAGE_NODE_NONE, it[0].node);
+    TEST_ASSERT_EQUAL_UINT(KSTAGE_ITEM_BG_PLACE, it[0].place);
     TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
 }
 
-TEST_CASE("a mask holds the pixels the ellipse and the line paint", "[kstage_item]")
+/** @brief The circle, the line and the ellipse the mask case marks: '#' marked, '.' not. */
+static const char *const MASK_WANT[MASK_SIDE] = {
+    "............",
+    "...#########",
+    "..##########",
+    ".###########",
+    ".###########",
+    ".##########.",
+    ".##########.",
+    ".##########.",
+    ".##########.",
+    "..########..",
+    ".#.######...",
+    "#...........",
+};
+
+TEST_CASE("a mask holds the pixels of its circle, its line and its ellipse", "[kstage_item]")
 {
-    static uint16_t px[MASK_SIDE * MASK_SIDE];
-    static uint8_t  mask[MASK_SIDE * MASK_SIDE];
-    kstage_px_dst_t const dst = { px, MASK_SIDE, MASK_SIDE, MASK_SIDE, { 0, 0, MASK_SIDE, MASK_SIDE } };
+    static uint8_t mask[MASK_SIDE * MASK_SIDE];
     kstage_px_pic_t const pic = { mask, MASK_SIDE, MASK_SIDE, KSTAGE_FMT_A8 };
 
-    (void)memset(px, 0, sizeof(px));
     (void)memset(mask, 0, sizeof(mask));
-    kstage_px_ellipse(&dst, FX(6), FX(6), FX(5) + (KSTAGE_FX_ONE / 2), FX(5) + (KSTAGE_FX_ONE / 2),
-                      0xFFFFFFU, KSTAGE_OPAQUE);
-    kstage_px_line(&dst, FX(0), FX(11), FX(11), FX(2), 0xFFFFFFU, KSTAGE_OPAQUE);
     kstage_px_ellipse_mask(&pic, FX(6), FX(6), FX(5) + (KSTAGE_FX_ONE / 2), FX(5) + (KSTAGE_FX_ONE / 2));
     kstage_px_line_mask(&pic, FX(0), FX(11), FX(11), FX(2));
     /* An ellipse whose radii differ, partly off the picture. */
-    kstage_px_ellipse(&dst, FX(9), FX(3), FX(4) + (KSTAGE_FX_ONE / 4), FX(2), 0xFFFFFFU, KSTAGE_OPAQUE);
     kstage_px_ellipse_mask(&pic, FX(9), FX(3), FX(4) + (KSTAGE_FX_ONE / 4), FX(2));
 
-    uint32_t marked = 0U;
-
-    for ( uint32_t i = 0U; i < (MASK_SIDE * MASK_SIDE); i++ )
+    for ( uint32_t y = 0U; y < MASK_SIDE; y++ )
     {
-        uint8_t want = 0U;
-
-        if ( 0U != px[i] )
+        for ( uint32_t x = 0U; x < MASK_SIDE; x++ )
         {
-            want = (uint8_t)KSTAGE_OPAQUE;
-            marked++;
+            uint8_t want = 0U;
+
+            if ( '#' == MASK_WANT[y][x] )
+            {
+                want = (uint8_t)KSTAGE_OPAQUE;
+            }
+            TEST_ASSERT_EQUAL_UINT8(want, mask[(y * MASK_SIDE) + x]);
         }
-        TEST_ASSERT_EQUAL_UINT8(want, mask[i]);
     }
-    TEST_ASSERT_TRUE(marked > 0U);
-    TEST_ASSERT_TRUE(marked < (MASK_SIDE * MASK_SIDE));
 
     /* A picture that is no mask is never written. */
     kstage_px_pic_t const wrong = { mask, MASK_SIDE, MASK_SIDE, KSTAGE_FMT_BGRA8888 };
@@ -251,6 +261,57 @@ TEST_CASE("a mask holds the pixels the ellipse and the line paint", "[kstage_ite
     (void)memset(mask, 0, sizeof(mask));
     kstage_px_ellipse_mask(&wrong, FX(6), FX(6), FX(5), FX(5));
     TEST_ASSERT_EQUAL_UINT8(0U, mask[(6U * MASK_SIDE) + 6U]);
+}
+
+TEST_CASE("absurd nodes are cut or left out, never walked whole", "[kstage_item]")
+{
+    kstage_t *const s    = stage_fresh();
+    uint32_t const  huge = node(s, KSTAGE_NODE_RECT, -1.0e6f, -1.0e6f);
+    kstage_item_t   it[4];
+
+    /* A rectangle is cut to the window first: it still covers the stage. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, huge, 2.0e6f, 2.0e6f));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 4U));
+    TEST_ASSERT_EQUAL_UINT(huge, it[1].node);
+    TEST_ASSERT_EQUAL_INT(0, it[1].clip.x);
+    TEST_ASSERT_EQUAL_INT(STAGE_W, it[1].clip.w);
+    TEST_ASSERT_EQUAL_INT(STAGE_H, it[1].clip.h);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_visible(s, huge, false));
+
+    /* A line, a circle and a sprite reaching past the window are left out. */
+    uint32_t const ln  = node(s, KSTAGE_NODE_LINE, -1.0e6f, 4.0f);
+    uint32_t const dot = node(s, KSTAGE_NODE_CIRCLE, 4.0f, 4.0f);
+    uint32_t const sp  = sprite(s, 2U, 1U, 3.0f, 3.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, ln, 2.0e6f, 0.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_radius(s, dot, KSTAGE_DRAW_LIMIT));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, sp, 1.0e30f, 1.0e30f));
+    TEST_ASSERT_EQUAL_UINT(1U, walk(s, it, 4U));
+
+    /* Inside the window they are walked. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, ln, 0.0f, 4.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, ln, 7.0f, 0.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_radius(s, dot, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, sp, 1.0f, 1.0f));
+    TEST_ASSERT_EQUAL_UINT(4U, walk(s, it, 4U));
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_LINE, it[1].kind);
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_CIRCLE, it[2].kind);
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_TEX, it[3].kind);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a rectangle whose box overflows to no number is no item", "[kstage_item]")
+{
+    kstage_t *const s = stage_fresh();
+    uint32_t const  r = node(s, KSTAGE_NODE_RECT, 3.0e38f, 0.0f);
+    kstage_item_t   it[2];
+
+    /* The centre and the side are infinite: the edge is infinity less infinity. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, r, 3.0e38f, 4.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, r, 2.0f, 2.0f));
+    TEST_ASSERT_EQUAL_UINT(1U, walk(s, it, 2U));
+    TEST_ASSERT_EQUAL_UINT(KSTAGE_NODE_NONE, it[0].node);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
 }
 
 TEST_CASE("a picture stretched by two scales turns as a stretched picture, never a skewed one",

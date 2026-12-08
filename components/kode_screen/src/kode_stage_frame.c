@@ -22,7 +22,7 @@
 
 #include "kdrv_compose.h"
 #include "kode_stage_int.h"
-#include "kstage_compose.h"
+#include "kstage_fit.h"
 #include "kstage_item.h"
 #include "kstage_px.h"
 

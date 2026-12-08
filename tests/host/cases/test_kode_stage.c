@@ -18,7 +18,9 @@
 #include "kdrv_compose_frame.h"
 #include "khal_system.h"
 #include "kode_stage.h"
-#include "kstage_compose.h"
+#include "kstage_fit.h"
+#include "kstage_item.h"
+#include "kstage_px.h"
 
 #define GLASS_W   410U       /**< The glass's width. */
 #define GLASS_H   502U       /**< The glass's height. */
