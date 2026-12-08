@@ -3177,6 +3177,12 @@ static kept_t *connection_find(kode_node_t n, const char *signal, uint32_t *row,
             kode_err_set("a group is not touched: connect its children");
             k = NULL;
         }
+        else if ( (uint32_t)KSTAGE_NODE_LINE == kind )
+        {
+            /* kstage_hit() never finds a line. */
+            kode_err_set("a line is not touched");
+            k = NULL;
+        }
         else
         {
             *row = at;

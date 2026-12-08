@@ -765,7 +765,7 @@ kode_status_t kode_stage_screen_frame(kode_stage_screen_t *s, const kdrv_compose
  */
 static uint32_t hit_at(const kode_stage_screen_t *s, float x, float y)
 {
-    const uint32_t hit   = kstage_hit(kode_stage_read(s->stage), x, y);
+    const uint32_t hit   = kstage_hit(kode_stage_read(s->stage), &s->stage->e->tex, x, y);
     uint32_t       found = 0U;
 
     for ( uint32_t i = 0U; (KSTAGE_NODE_NONE != hit) && (0U == found) && (i < KSTAGE_NODES_MAX); i++ )

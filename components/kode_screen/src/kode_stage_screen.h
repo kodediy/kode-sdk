@@ -403,7 +403,7 @@ typedef bool (*kode_stage_widget_at_t)(const void *ctx, int32_t x, int32_t y);
  * the widget layer is asked first; when it takes the point nothing more is
  * done. Else the point goes from glass pixels to stage pixels by the fit a
  * frame puts the stage on the glass with (kstage_fit(), kstage_to_stage()),
- * and kstage_hit() finds the node there.
+ * and kstage_hit() finds the node drawn in the pixel there.
  *
  * @param s           The shown screen's holder; NULL for none.
  * @param t           The sample.

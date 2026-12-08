@@ -477,3 +477,42 @@ bool kstage_item_next(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t
     }
     return found;
 }
+
+/**
+ * @brief Whether a stage point lies in a rectangle of whole pixels.
+ * @param r The rectangle.
+ * @param x Column on the stage.
+ * @param y Row on the stage.
+ * @return true when the pixel that holds the point is one of the rectangle's.
+ */
+static bool rect_holds(const kstage_px_rect_t *r, float x, float y)
+{
+    int32_t const right  = r->x + r->w;
+    int32_t const bottom = r->y + r->h;
+
+    return (x >= (float)r->x) && (x < (float)right) && (y >= (float)r->y) && (y < (float)bottom);
+}
+
+uint32_t kstage_hit(const kstage_t *s, const kstage_tex_table_t *tex, float x, float y)
+{
+    uint32_t found = KSTAGE_NODE_NONE;
+
+    /* A comparison with a NaN is false: such a point is off the stage. */
+    if ( (NULL != s) && (NULL != tex) && (0.0f <= x) && (x < (float)s->w) && (0.0f <= y) &&
+         (y < (float)s->h) )
+    {
+        uint32_t      at = KSTAGE_ITEM_START;
+        kstage_item_t item;
+
+        /* Back to front: the last item that holds the point is the front-most. */
+        while ( kstage_item_next(s, tex, &at, &item) )
+        {
+            if ( (KSTAGE_NODE_NONE != item.node) && (KSTAGE_ITEM_LINE != item.kind) &&
+                 rect_holds(&item.clip, x, y) )
+            {
+                found = item.node;
+            }
+        }
+    }
+    return found;
+}

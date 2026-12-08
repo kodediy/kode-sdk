@@ -373,7 +373,7 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r);
  * The texture is drawn with its top-left corner at the position plus
  * (@p ox, @p oy): a label's ink may reach left of and above where its text
  * starts. The position, and so every child's, stays where it was set; the
- * box, the walk and kstage_hit() follow the texture, and scales, turns and
+ * box, the walk and kstage_hit() (kstage_item.h) follow the texture, and scales, turns and
  * mirrors keep the texture's centre still. So a scaled, turned or mirrored
  * node's origin moves on the glass when a new texture of another size or
  * offset changes that centre. KSTAGE_TEX_NONE puts the offset back to 0.
@@ -458,22 +458,6 @@ kode_status_t kstage_node_box(const kstage_t *s, uint32_t node, kstage_box_t *bo
  * @return KODE_OK; KODE_DENIED for a NULL argument or a handle that names no line.
  */
 kode_status_t kstage_node_ends(const kstage_t *s, uint32_t node, kstage_ends_t *ends);
-
-/**
- * @brief The front-most shown node whose box holds a point of the stage.
- *
- * A box holds the points from its left edge up to, not on, its right edge,
- * and likewise down. Groups and nodes with no area are never found. A sprite
- * or a label turned by an angle that is no quarter turn is found in its box
- * at the nearest quarter turn, kstage_node_box()'s, not in its turned picture.
- *
- * @param s The stage.
- * @param x Column on the stage.
- * @param y Row on the stage.
- * @return The node's handle; KSTAGE_NODE_NONE for none, or for a point off
- *         the stage.
- */
-uint32_t kstage_hit(const kstage_t *s, float x, float y);
 
 #ifdef __cplusplus
 }

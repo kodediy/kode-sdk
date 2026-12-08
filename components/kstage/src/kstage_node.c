@@ -1045,33 +1045,3 @@ kode_status_t kstage_node_box(const kstage_t *s, uint32_t node, kstage_box_t *bo
     }
     return st;
 }
-
-uint32_t kstage_hit(const kstage_t *s, float x, float y)
-{
-    uint32_t found = KSTAGE_NODE_NONE;
-
-    /* A comparison with a NaN is false: such a point is off the stage. */
-    if ( (NULL != s) && (0.0f <= x) && (x < (float)s->w) && (0.0f <= y) && (y < (float)s->h) )
-    {
-        uint32_t i = s->count;
-
-        while ( (KSTAGE_NODE_NONE == found) && (0U < i) )
-        {
-            uint32_t const at = s->order[i - 1U];
-            uint32_t const id = handle_of(s, at);
-            kstage_box_t   b;
-
-            if ( (KSTAGE_NODE_GROUP != s->node[at].kind) && kstage_node_shown(s, id) )
-            {
-                const kode_status_t st = kstage_node_box(s, id, &b);
-
-                if ( (KODE_OK == st) && (x >= b.x) && (x < (b.x + b.w)) && (y >= b.y) && (y < (b.y + b.h)) )
-                {
-                    found = id;
-                }
-            }
-            i--;
-        }
-    }
-    return found;
-}

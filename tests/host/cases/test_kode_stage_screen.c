@@ -20,6 +20,7 @@
 #include "kode_look.h"
 #include "kode_screen_priv.h"
 #include "kode_stage.h"
+#include "kode_stage_int.h"
 #include "kode_stage_screen.h"
 #include "kstage_fit.h"
 #include "kstage_item.h"
@@ -537,7 +538,7 @@ TEST_CASE("a label's mask lands at its ink, and the label and its children stay 
     TEST_ASSERT_EQUAL_FLOAT(20.0f, node_at(h, PLACE_0)->y);
     stage_box_is(h, PLACE_0, 8.0f, 17.0f, (float)MASK_W, (float)MASK_H2);
     stage_box_is(h, PLACE_1, 11.0f, 22.0f, 3.0f, 3.0f);
-    TEST_ASSERT_EQUAL_UINT32(h->place[PLACE_0].node, kstage_hit(kode_stage_read(kode_stage_screen_stage(h)), 8.0f, 17.0f));
+    TEST_ASSERT_EQUAL_UINT32(h->place[PLACE_0].node, kstage_hit(kode_stage_read(kode_stage_screen_stage(h)), &kode_stage_screen_stage(h)->e->tex, 8.0f, 17.0f));
 
     /* A move keeps the offset. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, label, KODE_NODE_PROP_POSITION, bits(5.0f), bits(5.0f)));
@@ -855,8 +856,10 @@ TEST_CASE("a landing finds the front-most shown node: the higher layer, then the
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, a, KODE_NODE_PROP_LAYER, LAYER_UP, 0));
     TEST_ASSERT_EQUAL_UINT32(a, landing(h, on_both, y));
 
-    /* Opacity 0 still takes it; hidden passes it through. */
+    /* Opacity 0 and hidden, neither drawn, both pass it through. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, a, KODE_NODE_PROP_OPACITY, 0, 0));
+    TEST_ASSERT_EQUAL_UINT32(b, landing(h, on_both, y));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, a, KODE_NODE_PROP_OPACITY, KSTAGE_OPAQUE, 0));
     TEST_ASSERT_EQUAL_UINT32(a, landing(h, on_both, y));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, a, KODE_NODE_PROP_VISIBLE, 0, 0));
     TEST_ASSERT_EQUAL_UINT32(b, landing(h, on_both, y));

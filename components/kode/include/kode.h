@@ -3125,7 +3125,7 @@ bool kode_screen_remove(kode_screen_t s);
 float kode_screen_wait_frame(void);
 
 /**
- * @brief Show or hide a widget.
+ * @brief Show or hide a widget or a stage node.
  *
  * A hidden widget takes no room and is not drawn; the screen is laid out
  * again with the widgets that are seen. It keeps what it says and its
@@ -3180,28 +3180,27 @@ bool kode_node_remove(kode_node_t n);
  * A signal is one of the node's events: KODE_EVENT_NODE_PRESSED,
  * KODE_EVENT_NODE_CHANGED and KODE_EVENT_NODE_SELECTED for a widget,
  * KODE_EVENT_SCREEN_SHOWN and KODE_EVENT_SCREEN_HIDDEN for a screen,
- * KODE_EVENT_NODE_TOUCHED for a stage node of any kind but a group, the
- * words in any case.
+ * KODE_EVENT_NODE_TOUCHED for a stage node of any kind but a group or a
+ * line, the words in any case.
  *
  * KODE_EVENT_NODE_TOUCHED, "node_touched", is a finger landing on the glass:
  * the landing alone, not its travel and not its lift, from a thumb or
  * injected alike. It goes to the front-most stage node of the screen on the
- * glass whose box holds the point, after the point is brought back from
- * glass pixels to stage pixels by the fit that puts a smaller stage on the
- * glass; a point beside a smaller stage's picture touches nothing. A widget
- * that answers a finger takes the touch first and no node hears it: a
+ * glass drawn in the pixel under the point, after the point is brought
+ * back from glass pixels to stage pixels by the fit that puts a smaller
+ * stage on the glass; a point beside a smaller stage's picture touches
+ * nothing. These widgets take the touch first, and then no node hears it: a
  * button, a switch, a slider, a list, a value, a progress bar and a text
  * shown as a number, named or not. A text shown as words, the title, an
  * icon, a picture and a canvas widget pass it to the stage. The system's
  * notices over the screen take it too, and so do the compass's page and a
- * glass gone dark, which the finger only wakes. A node of opacity
- * 0 is still touched; a hidden one, or one under a hidden parent, is passed
- * through. A group is never touched itself: connect its children. A node
- * with no area (scaled to 0, a line straight across or down) is never
- * touched; a line is found in the box its two ends span, a circle in the
- * whole square box around it. A sprite or a label turned by an angle that is
- * no quarter turn is found in its box at the nearest quarter turn, not in its
- * turned picture.
+ * glass gone dark, which the finger only wakes. A node that is not drawn
+ * is passed through: hidden, under a hidden parent, at opacity 0, with no
+ * area (scaled to 0) or off the stage. A group is never touched itself:
+ * connect its children. A line is never touched: a touch finds what lies
+ * under it. A circle is found in the whole square box around it. A sprite or
+ * a label turned by an angle that is no quarter turn is found in the box
+ * around its turned picture.
  *
  * @p fn runs in the listener task, as a kode_listener_t, after the event's
  * own listeners, with the node in the event's node. A node holds one
@@ -3217,8 +3216,8 @@ bool kode_node_remove(kode_node_t n);
  *         widget", "no such screen", "no such stage node", "listener is
  *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
  *         does not send '<signal>'", "a screen does not send '<signal>'",
- *         "a stage node does not send '<signal>'" or "a group is not
- *         touched: connect its children").
+ *         "a stage node does not send '<signal>'", "a group is not
+ *         touched: connect its children" or "a line is not touched").
  */
 bool kode_node_connect(kode_node_t n, const char *signal, kode_listener_t fn);
 
@@ -3972,7 +3971,7 @@ bool kode_node_set_turn(kode_node_t n, float degrees);
 /**
  * @brief Make a stage node see-through.
  * @param n       A stage node.
- * @param opacity 0, which draws nothing while the node is still there, to 255, whole.
+ * @param opacity 0, which draws nothing and leaves a touch to what lies under it while the node is still there, to 255, whole.
  * @return true when the change is on its way; false with kode_error() saying
  *         why ("no such stage node", or "a widget has no opacity").
  */

@@ -99,6 +99,26 @@ typedef struct {
 bool kstage_item_next(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t *at,
                       kstage_item_t *item);
 
+/**
+ * @brief The front-most node the walk draws whose whole pixels hold a point
+ *        of the stage.
+ *
+ * A node is found where the walk lands it: in its item's whole pixels cut to
+ * the stage, the pixel that holds the point. So a node the walk leaves out
+ * (hidden, at opacity 0, with nothing to draw, outside the drawing window) is
+ * never found, and a sprite or a label turned by an angle that is no quarter
+ * turn is found in its turned picture's bounding box. A line is never found,
+ * as a group never is: a line's pixels are a thin trail across its box.
+ *
+ * @param s   The stage.
+ * @param tex The table its textures belong to.
+ * @param x   Column on the stage.
+ * @param y   Row on the stage.
+ * @return The node's handle; KSTAGE_NODE_NONE for none, for a point off the
+ *         stage, or for a NULL argument.
+ */
+uint32_t kstage_hit(const kstage_t *s, const kstage_tex_table_t *tex, float x, float y);
+
 #ifdef __cplusplus
 }
 #endif

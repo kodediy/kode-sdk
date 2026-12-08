@@ -12,6 +12,7 @@
 
 #include "fakes.h"
 #include "kstage_fit.h"
+#include "kstage_item.h"
 #include "kstage_node.h"
 
 #define EPS        0.001f   /**< How near two floats must be. */
@@ -107,7 +108,7 @@ TEST_CASE("a glass point maps to the stage only inside the picture", "[kstage_fi
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, n, -10.0f, -10.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, n, 20.0f, 20.0f));
     TEST_ASSERT_TRUE(kstage_to_stage(&f, 2, 48, &x, &y));
-    TEST_ASSERT_EQUAL_UINT32(n, kstage_hit(s, x, y));
+    TEST_ASSERT_EQUAL_UINT32(n, kstage_hit(s, &s_tex, x, y));
     TEST_ASSERT_FALSE(kstage_to_stage(&f, 1, 47, &x, &y));
     kstage_delete(s, &s_tex);
 }

@@ -430,9 +430,9 @@ TEST_CASE("a texture's offset moves its picture alone: box, walk and hit follow 
     TEST_ASSERT_EQUAL_FLOAT(30.0f, kstage_node_get(s, label)->y);
     box_is(s, label, 18.0f, 29.0f, (float)TEX_W, (float)TEX_H);
     box_is(s, child, 21.0f, 31.0f, 2.0f, 2.0f);
-    TEST_ASSERT_EQUAL_UINT32(label, kstage_hit(s, 18.0f, 29.0f));
-    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, 17.9f, 29.0f));
-    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, 18.0f, 28.9f));
+    TEST_ASSERT_EQUAL_UINT32(label, kstage_hit(s, &s_tex, 18.0f, 29.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 17.9f, 29.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 18.0f, 28.9f));
     TEST_ASSERT_TRUE(kstage_item_next(s, &s_tex, &at, &item));   /* the background */
     TEST_ASSERT_TRUE(kstage_item_next(s, &s_tex, &at, &item));   /* the label */
     TEST_ASSERT_EQUAL_UINT32(label, item.node);
@@ -597,15 +597,15 @@ TEST_CASE("the hit test finds a sprite twice as wide as it is scaled down", "[ks
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sp, texture(KSTAGE_FMT_BGRA8888), 0, 0));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, sp, 20.0f, 20.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, sp, 2.0f, 1.0f));
-    TEST_ASSERT_EQUAL_UINT32(sp, kstage_hit(s, 18.0f, 21.0f));
-    TEST_ASSERT_EQUAL_UINT32(sp, kstage_hit(s, 25.9f, 22.9f));
-    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, 17.9f, 21.0f));
-    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, 26.0f, 21.0f));
-    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, 22.0f, 23.0f));
+    TEST_ASSERT_EQUAL_UINT32(sp, kstage_hit(s, &s_tex, 18.0f, 21.0f));
+    TEST_ASSERT_EQUAL_UINT32(sp, kstage_hit(s, &s_tex, 25.9f, 22.9f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 17.9f, 21.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 26.0f, 21.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 22.0f, 23.0f));
     /* The same sprite turned a quarter: 3 across, 8 down about (22, 21.5). */
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_turn(s, sp, 90.0f));
-    TEST_ASSERT_EQUAL_UINT32(sp, kstage_hit(s, 22.0f, 25.0f));
-    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, 19.0f, 21.5f));
+    TEST_ASSERT_EQUAL_UINT32(sp, kstage_hit(s, &s_tex, 22.0f, 24.5f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 19.0f, 21.5f));
     kstage_delete(s, &s_tex);
 }
 
@@ -618,29 +618,68 @@ TEST_CASE("the hit test finds the front-most shown node under a point on the sta
     const uint32_t  edge  = rect(s, 90.0f, 70.0f, 20.0f, 20.0f);
 
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, group, 20.0f, 20.0f));
-    TEST_ASSERT_EQUAL_UINT32(front, kstage_hit(s, 20.0f, 20.0f));
-    TEST_ASSERT_EQUAL_UINT32(back, kstage_hit(s, 12.0f, 12.0f));
-    TEST_ASSERT_EQUAL_UINT32(back, kstage_hit(s, 10.0f, 10.0f));
-    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, 30.0f, 30.0f));
-    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, 5.0f, 5.0f));
+    TEST_ASSERT_EQUAL_UINT32(front, kstage_hit(s, &s_tex, 20.0f, 20.0f));
+    TEST_ASSERT_EQUAL_UINT32(back, kstage_hit(s, &s_tex, 12.0f, 12.0f));
+    TEST_ASSERT_EQUAL_UINT32(back, kstage_hit(s, &s_tex, 10.0f, 10.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 30.0f, 30.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 5.0f, 5.0f));
 
     /* Layer beats making; hidden is never found. */
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_layer(s, back, 1));
-    TEST_ASSERT_EQUAL_UINT32(back, kstage_hit(s, 20.0f, 20.0f));
+    TEST_ASSERT_EQUAL_UINT32(back, kstage_hit(s, &s_tex, 20.0f, 20.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_visible(s, back, false));
-    TEST_ASSERT_EQUAL_UINT32(front, kstage_hit(s, 20.0f, 20.0f));
+    TEST_ASSERT_EQUAL_UINT32(front, kstage_hit(s, &s_tex, 20.0f, 20.0f));
 
     /* A node partly off the stage is found on it, never off it. */
-    TEST_ASSERT_EQUAL_UINT32(edge, kstage_hit(s, 95.0f, 75.0f));
-    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, 100.0f, 75.0f));
-    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, 95.0f, 80.0f));
-    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, -1.0f, 12.0f));
-    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, NAN, 12.0f));
+    TEST_ASSERT_EQUAL_UINT32(edge, kstage_hit(s, &s_tex, 95.0f, 75.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 100.0f, 75.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 95.0f, 80.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, -1.0f, 12.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, NAN, 12.0f));
 
     /* Scaled to nothing, nothing is found. */
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, front, 0.0f, 0.0f));
-    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, 20.0f, 20.0f));
-    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(NULL, 20.0f, 20.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 20.0f, 20.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(NULL, &s_tex, 20.0f, 20.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, NULL, 12.0f, 12.0f));
+    kstage_delete(s, &s_tex);
+}
+
+TEST_CASE("the hit test never finds a line, and finds what lies under it", "[kstage_node]")
+{
+    kstage_t *const s    = stage_fresh();
+    const uint32_t  back = rect(s, 0.0f, 0.0f, 40.0f, 40.0f);
+    const uint32_t  ln   = add(s, KSTAGE_NODE_LINE, KSTAGE_NODE_NONE);
+
+    /* Across from (5, 10.5) to (35, 10.5): drawn, yet never found. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, ln, 5.0f, 10.5f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, ln, 30.0f, 0.0f));
+    TEST_ASSERT_EQUAL_UINT32(back, kstage_hit(s, &s_tex, 20.0f, 10.5f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_visible(s, back, false));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 20.0f, 10.5f));
+    kstage_delete(s, &s_tex);
+}
+
+TEST_CASE("the hit test finds a node in the whole pixels the walk draws it in", "[kstage_node]")
+{
+    kstage_t *const s  = stage_fresh();
+    const uint32_t  r  = rect(s, 0.3f, 0.0f, 2.4f, 4.0f);
+    uint32_t        at = KSTAGE_ITEM_START;
+    kstage_item_t   item;
+
+    /* Columns 0 and 1 are drawn; column 2 holds 0.7 of a pixel's width and is not. */
+    TEST_ASSERT_TRUE(kstage_item_next(s, &s_tex, &at, &item));   /* the background */
+    TEST_ASSERT_TRUE(kstage_item_next(s, &s_tex, &at, &item));
+    TEST_ASSERT_EQUAL_UINT32(r, item.node);
+    TEST_ASSERT_EQUAL_INT32(0, item.to.x);
+    TEST_ASSERT_EQUAL_INT32(2, item.to.w);
+    TEST_ASSERT_EQUAL_UINT32(r, kstage_hit(s, &s_tex, 0.1f, 1.0f));
+    TEST_ASSERT_EQUAL_UINT32(r, kstage_hit(s, &s_tex, 1.9f, 1.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 2.5f, 1.0f));
+
+    /* At opacity 0 the walk leaves it out, and so does the hit. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_opacity(s, r, 0U));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 1.0f, 1.0f));
     kstage_delete(s, &s_tex);
 }
 
@@ -665,7 +704,7 @@ TEST_CASE("the changed flag rises with what is drawn and nothing else", "[kstage
     TEST_ASSERT_EQUAL(KODE_OK, kstage_set_size(s, STAGE_W, STAGE_H));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_set_bg_rgb(s, KSTAGE_RGB_BLACK));
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_size(s, r, -1.0f, 4.0f));
-    (void)kstage_hit(s, 2.0f, 3.0f);
+    (void)kstage_hit(s, &s_tex, 2.0f, 3.0f);
     TEST_ASSERT_FALSE(kstage_changed(s));
 
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, r, 1.5f, 2.0f));

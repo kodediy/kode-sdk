@@ -6707,7 +6707,7 @@ static kode_stage_screen_t *touch_holder(kode_stages_t *e, kode_node_t n)
     return h;
 }
 
-TEST_CASE("node_touched connects on every kind of stage node but a group, and on nothing else", "[kode_stage]")
+TEST_CASE("node_touched connects on every kind of stage node but a group or a line, and on nothing else", "[kode_stage]")
 {
     signals_case();
     const kode_screen_t s = kode_screen_make("Stage");
@@ -6719,11 +6719,11 @@ TEST_CASE("node_touched connects on every kind of stage node but a group, and on
         kode_stage_sprite_add("flash/t.png", &png),
         kode_screen_add_rect(TOUCH_BOX, TOUCH_BOX, KODE_RED),
         kode_screen_add_circle(TOUCH_BOX, KODE_RED),
-        kode_screen_add_line(TOUCH_BOX, TOUCH_BOX, KODE_RED),
         kode_screen_add_label("L"),
         kode_screen_add_stage_canvas(CANVAS_W, CANVAS_H),
     };
-    const kode_node_t   g = kode_screen_add_group();
+    const kode_node_t   g  = kode_screen_add_group();
+    const kode_node_t   ln = kode_screen_add_line(TOUCH_BOX, TOUCH_BOX, KODE_RED);
 
     TEST_ASSERT_TRUE(seen_wait(15U));
     for ( uint32_t i = 0U; i < (sizeof(nodes) / sizeof(nodes[0])); i++ )
@@ -6739,6 +6739,11 @@ TEST_CASE("node_touched connects on every kind of stage node but a group, and on
     TEST_ASSERT_EQUAL_STRING("a group is not touched: connect its children", kode_error());
     TEST_ASSERT_FALSE(kode_node_disconnect(g, KODE_EVENT_NODE_TOUCHED));
     TEST_ASSERT_EQUAL_STRING("a group is not touched: connect its children", kode_error());
+
+    /* Nor is a line: a touch finds what lies under it. */
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, ln);
+    TEST_ASSERT_FALSE(kode_node_connect(ln, KODE_EVENT_NODE_TOUCHED, &sig_a));
+    TEST_ASSERT_EQUAL_STRING("a line is not touched", kode_error());
 
     const kode_node_t r = nodes[1];
 
