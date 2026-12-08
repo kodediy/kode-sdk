@@ -552,13 +552,13 @@ bool kode_node_set_turn(kode_node_t n, float degrees);
 bool kode_node_set_opacity(kode_node_t n, uint8_t opacity);
 bool kode_node_set_color(kode_node_t n, kode_color_t c);
 bool kode_widget_set_value(kode_widget_t w, int32_t value);
+bool kode_widget_set_color(kode_widget_t w, kode_color_t c);
 bool kode_draw_dot(kode_canvas_t c, uint8_t size);
 bool kode_label_set_text(kode_label_t l, const char *fmt, ...) KODE_PRINTF_FORMAT(2, 3);
 """)
-# The node calls of NODE_HEADER that place, show, hide, order and remove a node.
-PLACING = ["setVisible", "setLayer", "remove", "setPosition", "move", "getX", "getY"]
-# Those only a stage node takes.
-STAGE = ["setParent", "setScale", "setMirror", "setTurn", "setOpacity"]
+# Every node call of NODE_HEADER by its method's name, kode_node_connect() aside.
+NODE_METHODS = ["setVisible", "setLayer", "remove", "disconnect", "setPosition", "move", "getX", "getY", "setSize",
+                "setParent", "setScale", "setMirror", "setTurn", "setOpacity", "setColor"]
 # What a sketch does with the stage's classes: a group as a parent, a node given back to the stage, a signal.
 STAGE_SKETCH = """KodeLabel s_where;  // Says where the ball is.
 
@@ -594,7 +594,7 @@ void loop(void)
 {
 }
 """
-# A sketch that touches a group: a group sends no signal.
+# A sketch that connects a group's touch: it builds, and kode.h answers the refusal at run time.
 GROUP_TOUCHED = ("void onTouched(const KodeEvent *e)\n{\n    (void)e;\n}\n\nvoid setup(void)\n{\n"
                  "    (void)Kode.screen.addGroup().onTouched(onTouched);\n}\n\nvoid loop(void)\n{\n}\n")
 
@@ -626,41 +626,48 @@ class Node(unittest.TestCase):
         self.assertNotIn("node", owners)
         self.assertIn("move", method_names(owners, "kode_node_t"))
 
-    def test_a_widget_and_a_canvas_take_the_placing_calls_and_a_widgets_signals(self):
+    def test_every_class_of_a_node_takes_every_node_call(self):
         owners = node_owners()
-        for handle in ("kode_widget_t", "kode_canvas_t"):
+        for handle in ("kode_node_t", "kode_canvas_t", "kode_sprite_t", "kode_shape_t", "kode_label_t",
+                       "kode_group_t"):
             names = method_names(owners, handle)
-            for name in PLACING + ["setSize", "disconnect", "onPressed", "onChanged", "onSelected"]:
+            for name in NODE_METHODS + ["onTouched"]:
                 self.assertIn(name, names, handle)
-            self.assertNotIn("onShown", names)
-            self.assertNotIn("setColor", names)
-            self.assertEqual(len(names), len(set(names)))
+            self.assertEqual(len(names), len(set(names)), handle)
 
-    def test_a_widget_takes_none_of_the_stages_calls(self):
-        names = method_names(node_owners(), "kode_widget_t")
-        for name in STAGE + ["onTouched", "setColor"]:
-            self.assertNotIn(name, names)
+    def test_a_widget_takes_every_node_call_its_own_setcolor_aside(self):
+        owners = node_owners()
+        names = method_names(owners, "kode_widget_t")
+        for name in NODE_METHODS + ["onPressed", "onChanged", "onSelected"]:
+            self.assertIn(name, names)
+        self.assertEqual(names.count("setColor"), 1)
+        paint = [m for m in owners["kode_widget_t"] if m.name == "setColor"][0]
+        self.assertEqual(paint.fn.name, "kode_widget_set_color")
+        self.assertNotIn("onTouched", names)
 
-    def test_a_canvas_is_a_stage_node_too(self):
+    def test_a_canvas_keeps_its_own_calls_and_a_widgets_signals(self):
         names = method_names(node_owners(), "kode_canvas_t")
-        for name in STAGE + ["onTouched", "drawDot"]:
+        for name in ("drawDot", "onPressed", "onChanged", "onSelected"):
             self.assertIn(name, names)
 
-    def test_each_stage_class_takes_what_means_something_for_it(self):
+    def test_a_stage_class_takes_only_the_stages_signal(self):
         owners = node_owners()
-        taken = {
-            "kode_sprite_t": PLACING + STAGE + ["disconnect", "onTouched"],
-            "kode_shape_t":  PLACING + STAGE + ["setSize", "setColor", "disconnect", "onTouched"],
-            "kode_label_t":  PLACING + STAGE + ["setColor", "disconnect", "onTouched", "setText"],
-            "kode_group_t":  PLACING + ["setParent"],
-        }
-        for handle, names in taken.items():
-            self.assertEqual(sorted(set(method_names(owners, handle))), sorted(names), handle)
+        for handle in ("kode_sprite_t", "kode_shape_t", "kode_label_t", "kode_group_t"):
+            names = method_names(owners, handle)
+            for name in ("onPressed", "onChanged", "onSelected", "onShown", "onHidden"):
+                self.assertNotIn(name, names, handle)
+        self.assertIn("setText", method_names(owners, "kode_label_t"))
 
-    def test_a_group_sends_no_signal(self):
-        names = method_names(node_owners(), "kode_group_t")
-        for name in ("onTouched", "onPressed", "disconnect", "setScale", "setColor"):
-            self.assertNotIn(name, names)
+    def test_a_node_own_line_with_no_method_of_the_class_is_refused(self):
+        with mock.patch.dict(gen_layer.NODE_OWN, {"kode_sprite_t": ("setColor",)}):
+            said = self.refusal(NODE_HEADER)
+        self.assertIn("NODE_OWN", said)
+        self.assertIn("KodeSprite", said)
+
+    def test_a_node_own_line_that_names_no_node_call(self):
+        with mock.patch.dict(gen_layer.NODE_OWN, {"kode_widget_t": ("setValue",)}):
+            said = self.refusal(NODE_HEADER)
+        self.assertIn("setValue", said)
 
     def test_a_node_parameter_is_any_class_as_a_kodenode(self):
         owners = node_owners()
@@ -674,9 +681,9 @@ class Node(unittest.TestCase):
     def test_kodenode_lets_the_classes_that_take_one_read_it_and_the_others_turn_into_one(self):
         owners = node_owners()
         node = gen_layer.node_lines("kode_node_t", owners)
-        for name in ("KodeCanvas", "KodeSprite", "KodeShape", "KodeLabel", "KodeGroup"):
+        for name in ("KodeWidget", "KodeCanvas", "KodeSprite", "KodeShape", "KodeLabel", "KodeGroup"):
             self.assertTrue(any(f"friend class {name};" in line for line in node), name)
-        self.assertFalse(any("KodeWidget" in line or "KodeScreen" in line for line in node))
+        self.assertFalse(any("KodeScreen" in line for line in node))
         for handle in gen_layer.NODE_CALLS:
             if handle != "kode_node_t":
                 self.assertIn("    operator KodeNode(void) const", gen_layer.node_lines(handle, owners))
@@ -1217,11 +1224,11 @@ class Generated(unittest.TestCase):
             sketch.write_text(STAGE_SKETCH, encoding="utf-8")
             compile_sketch(self, sketch)
 
-    def test_a_group_is_never_touched(self):
+    def test_a_groups_touch_builds_and_kode_h_refuses_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             sketch = Path(tmp) / "GroupTouched.ino"
             sketch.write_text(GROUP_TOUCHED, encoding="utf-8")
-            self.assertIn("onTouched", refused_sketch(self, sketch))
+            compile_sketch(self, sketch)
 
     def test_a_number_is_no_widget(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -515,6 +515,7 @@ public:
 
 private:
     kode_node_t handle; /**< What kode.h knows it by. */
+    friend class KodeWidget; /**< Its methods hand a KodeNode's handle to kode.h. */
     friend class KodeCanvas; /**< Its methods hand a KodeNode's handle to kode.h. */
     friend class KodeSprite; /**< Its methods hand a KodeNode's handle to kode.h. */
     friend class KodeShape;  /**< Its methods hand a KodeNode's handle to kode.h. */
@@ -1001,6 +1002,83 @@ public:
     bool setSize(float w, float h) const
     {
         return kode_node_set_size(handle, w, h);
+    }
+
+    /**
+     * @brief kode_node_set_parent(): Put a stage node under another, or back on the stage.
+     *
+     * A child's position counts from its parent's, and it is hidden while its
+     * parent is; it does not take its parent's scale, turn or opacity. Removing a
+     * parent removes the nodes under it.
+     *
+     * @param parent A stage node of the same screen, not this widget or one under it; 0 for the stage.
+     *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no parent", "the parent is
+     *         no node of this screen's stage" or "a node cannot go under itself").
+     */
+    bool setParent(KodeNode parent) const
+    {
+        return kode_node_set_parent(handle, parent.handle);
+    }
+
+    /**
+     * @brief kode_node_set_scale(): Scale a stage node about its centre, across and down by themselves.
+     *
+     * A scale of 0 on either axis draws nothing; the node is still there. A
+     * scale under one sixteenth draws nothing either. The mirror flips a node,
+     * not a negative scale.
+     *
+     * @param sx Scale across, 0 to 16; 1 for its own size.
+     * @param sy Scale down, likewise.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no scale" or "a scale is
+     *         a finite number from 0 to 16").
+     */
+    bool setScale(float sx, float sy) const
+    {
+        return kode_node_set_scale(handle, sx, sy);
+    }
+
+    /**
+     * @brief kode_node_set_mirror(): Flip a stage node about its centre.
+     * @param across true to flip it left for right.
+     * @param down   true to flip it top for bottom.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", or "a widget has no mirror").
+     */
+    bool setMirror(bool across, bool down) const
+    {
+        return kode_node_set_mirror(handle, across, down);
+    }
+
+    /**
+     * @brief kode_node_set_turn(): Turn a stage node about its centre, clockwise.
+     *
+     * A sprite or a label turns by any angle. A rectangle, a circle, a line or a
+     * stage canvas turns by the nearest quarter turn. A group draws nothing, and its children do not turn
+     * with it.
+     *
+     * @param degrees The angle, any finite number; 360 is a whole turn.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no turn" or "a turn is a
+     *         finite number of degrees").
+     */
+    bool setTurn(float degrees) const
+    {
+        return kode_node_set_turn(handle, degrees);
+    }
+
+    /**
+     * @brief kode_node_set_opacity(): Make a stage node see-through.
+     * @param opacity 0, which draws nothing while the node is still there, to 255, whole.
+     *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", or "a widget has no opacity").
+     */
+    bool setOpacity(int32_t opacity) const
+    {
+        return kode_node_set_opacity(handle, kode_arduino_fit_u8(opacity));
     }
 
 private:
@@ -1493,6 +1571,19 @@ public:
         return kode_node_set_opacity(handle, kode_arduino_fit_u8(opacity));
     }
 
+    /**
+     * @brief kode_node_set_color(): Paint a rectangle, a circle, a line or a label.
+     * @param c The colour, such as KODE_BLUE or Kode.rgb(r, g, b); the top byte is ignored.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a sprite has no colour", "a group has
+     *         no colour", "a canvas has no colour", or "widget.setColor()
+     *         paints a widget").
+     */
+    bool setColor(kode_color_t c) const
+    {
+        return kode_node_set_color(handle, c);
+    }
+
 private:
     kode_canvas_t handle; /**< What kode.h knows it by. */
 };
@@ -1672,6 +1763,28 @@ public:
     }
 
     /**
+     * @brief kode_node_set_size(): Give a placed widget a width and a height, in glass pixels, rounded.
+     *
+     * Without a call a placed widget takes the room its content needs. On the
+     * stage, a rectangle's size is in stage pixels, 0 or more, not rounded, and a
+     * line's is where its other end lies from its first, either sign; a sprite,
+     * a circle and a group have no size to set.
+     *
+     * @param w Width, 1 to KODE_NODE_POSITION_MAX; a rectangle's, stage pixels,
+     *          0 or more; a line's run across, any finite number.
+     * @param h Height, likewise; a rectangle's 0 or more; a line's run down, any finite number.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out", "no such widget",
+     *         "a screen has no size", "a size is a number from 1 to
+     *         KODE_NODE_POSITION_MAX", "a size is a finite number", "a
+     *         rectangle's size is 0 or more" or "a circle has no size of its own").
+     */
+    bool setSize(float w, float h) const
+    {
+        return kode_node_set_size(handle, w, h);
+    }
+
+    /**
      * @brief kode_node_set_parent(): Put a stage node under another, or back on the stage.
      *
      * A child's position counts from its parent's, and it is hidden while its
@@ -1746,6 +1859,19 @@ public:
     bool setOpacity(int32_t opacity) const
     {
         return kode_node_set_opacity(handle, kode_arduino_fit_u8(opacity));
+    }
+
+    /**
+     * @brief kode_node_set_color(): Paint a rectangle, a circle, a line or a label.
+     * @param c The colour, such as KODE_BLUE or Kode.rgb(r, g, b); the top byte is ignored.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a sprite has no colour", "a group has
+     *         no colour", "a canvas has no colour", or "widget.setColor()
+     *         paints a widget").
+     */
+    bool setColor(kode_color_t c) const
+    {
+        return kode_node_set_color(handle, c);
     }
 
 private:
@@ -2311,6 +2437,28 @@ public:
     }
 
     /**
+     * @brief kode_node_set_size(): Give a placed widget a width and a height, in glass pixels, rounded.
+     *
+     * Without a call a placed widget takes the room its content needs. On the
+     * stage, a rectangle's size is in stage pixels, 0 or more, not rounded, and a
+     * line's is where its other end lies from its first, either sign; a sprite,
+     * a circle and a group have no size to set.
+     *
+     * @param w Width, 1 to KODE_NODE_POSITION_MAX; a rectangle's, stage pixels,
+     *          0 or more; a line's run across, any finite number.
+     * @param h Height, likewise; a rectangle's 0 or more; a line's run down, any finite number.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out", "no such widget",
+     *         "a screen has no size", "a size is a number from 1 to
+     *         KODE_NODE_POSITION_MAX", "a size is a finite number", "a
+     *         rectangle's size is 0 or more" or "a circle has no size of its own").
+     */
+    bool setSize(float w, float h) const
+    {
+        return kode_node_set_size(handle, w, h);
+    }
+
+    /**
      * @brief kode_node_set_parent(): Put a stage node under another, or back on the stage.
      *
      * A child's position counts from its parent's, and it is hidden while its
@@ -2487,6 +2635,34 @@ public:
     }
 
     /**
+     * @brief kode_node_connect(): Call @p fn when this group sends KODE_EVENT_NODE_TOUCHED.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
+     */
+    bool onTouched(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_NODE_TOUCHED, fn);
+    }
+
+    /**
+     * @brief kode_node_disconnect(): Stop calling the listener connected to @p signal of the node; a call already running finishes.
+     *
+     * @param signal The signal's event name, as connected.
+     * @return true when it was connected; false with Kode.error() saying why
+     *         ("no listener is connected to '<signal>' of this node", or a
+     *         refusal of node.on<Signal>()).
+     */
+    bool disconnect(const char *signal) const
+    {
+        return kode_node_disconnect(handle, signal);
+    }
+
+    /**
      * @brief kode_node_set_position(): Place a widget by hand.
      *
      * The widget leaves the layout and stays where it is put: its top-left
@@ -2551,6 +2727,28 @@ public:
     }
 
     /**
+     * @brief kode_node_set_size(): Give a placed widget a width and a height, in glass pixels, rounded.
+     *
+     * Without a call a placed widget takes the room its content needs. On the
+     * stage, a rectangle's size is in stage pixels, 0 or more, not rounded, and a
+     * line's is where its other end lies from its first, either sign; a sprite,
+     * a circle and a group have no size to set.
+     *
+     * @param w Width, 1 to KODE_NODE_POSITION_MAX; a rectangle's, stage pixels,
+     *          0 or more; a line's run across, any finite number.
+     * @param h Height, likewise; a rectangle's 0 or more; a line's run down, any finite number.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out", "no such widget",
+     *         "a screen has no size", "a size is a number from 1 to
+     *         KODE_NODE_POSITION_MAX", "a size is a finite number", "a
+     *         rectangle's size is 0 or more" or "a circle has no size of its own").
+     */
+    bool setSize(float w, float h) const
+    {
+        return kode_node_set_size(handle, w, h);
+    }
+
+    /**
      * @brief kode_node_set_parent(): Put a stage node under another, or back on the stage.
      *
      * A child's position counts from its parent's, and it is hidden while its
@@ -2566,6 +2764,78 @@ public:
     bool setParent(KodeNode parent) const
     {
         return kode_node_set_parent(handle, parent.handle);
+    }
+
+    /**
+     * @brief kode_node_set_scale(): Scale a stage node about its centre, across and down by themselves.
+     *
+     * A scale of 0 on either axis draws nothing; the node is still there. A
+     * scale under one sixteenth draws nothing either. The mirror flips a node,
+     * not a negative scale.
+     *
+     * @param sx Scale across, 0 to 16; 1 for its own size.
+     * @param sy Scale down, likewise.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no scale" or "a scale is
+     *         a finite number from 0 to 16").
+     */
+    bool setScale(float sx, float sy) const
+    {
+        return kode_node_set_scale(handle, sx, sy);
+    }
+
+    /**
+     * @brief kode_node_set_mirror(): Flip a stage node about its centre.
+     * @param across true to flip it left for right.
+     * @param down   true to flip it top for bottom.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", or "a widget has no mirror").
+     */
+    bool setMirror(bool across, bool down) const
+    {
+        return kode_node_set_mirror(handle, across, down);
+    }
+
+    /**
+     * @brief kode_node_set_turn(): Turn a stage node about its centre, clockwise.
+     *
+     * A sprite or a label turns by any angle. A rectangle, a circle, a line or a
+     * stage canvas turns by the nearest quarter turn. A group draws nothing, and its children do not turn
+     * with it.
+     *
+     * @param degrees The angle, any finite number; 360 is a whole turn.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no turn" or "a turn is a
+     *         finite number of degrees").
+     */
+    bool setTurn(float degrees) const
+    {
+        return kode_node_set_turn(handle, degrees);
+    }
+
+    /**
+     * @brief kode_node_set_opacity(): Make a stage node see-through.
+     * @param opacity 0, which draws nothing while the node is still there, to 255, whole.
+     *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", or "a widget has no opacity").
+     */
+    bool setOpacity(int32_t opacity) const
+    {
+        return kode_node_set_opacity(handle, kode_arduino_fit_u8(opacity));
+    }
+
+    /**
+     * @brief kode_node_set_color(): Paint a rectangle, a circle, a line or a label.
+     * @param c The colour, such as KODE_BLUE or Kode.rgb(r, g, b); the top byte is ignored.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a sprite has no colour", "a group has
+     *         no colour", "a canvas has no colour", or "widget.setColor()
+     *         paints a widget").
+     */
+    bool setColor(kode_color_t c) const
+    {
+        return kode_node_set_color(handle, c);
     }
 
 private:

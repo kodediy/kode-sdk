@@ -108,24 +108,25 @@ HANDLE_BRIEFS = {
 # A node is a screen, a widget, a canvas or a stage node, and the calls that take a kode_node_t are methods
 # of each class that stands for one, as the class's own: widget.move(), sprite.setTurn(). KodeNode is any of
 # them, for a node an event names. The table gives, per class, the node calls it takes by their method's
-# name, or None for all of them: the ones that mean something for what the class stands for. A screen takes
-# none of the placing calls, and its remove() is kode_screen_remove()'s; a widget takes none of the stage's,
-# and its setColor() is kode_widget_set_color()'s. A size is a rectangle's, a line's or a placed widget's,
-# a colour a shape's or a label's. A group draws nothing and its children take none of its scale, mirror,
-# turn or opacity, so it takes none of those, and it is never touched, so it has no signal.
+# name, or None for all of them: a call kode.h refuses for a kind answers its refusal, so a new node call
+# reaches every class. A screen takes none of the placing calls, and its remove() is kode_screen_remove()'s.
 NODE_HANDLE = "kode_node_t"
-NODE_PLACING = ("setVisible", "setLayer", "remove", "setPosition", "move", "getX", "getY")
-NODE_SIGNALS = ("connect", "disconnect")
-NODE_STAGE = ("setParent", "setScale", "setMirror", "setTurn", "setOpacity")
 NODE_CALLS = {
     "kode_node_t":   None,
-    "kode_widget_t": NODE_PLACING + NODE_SIGNALS + ("setSize",),
-    "kode_canvas_t": NODE_PLACING + NODE_SIGNALS + ("setSize",) + NODE_STAGE,
-    "kode_screen_t": NODE_SIGNALS,
-    "kode_sprite_t": NODE_PLACING + NODE_SIGNALS + NODE_STAGE,
-    "kode_shape_t":  NODE_PLACING + NODE_SIGNALS + ("setSize",) + NODE_STAGE + ("setColor",),
-    "kode_label_t":  NODE_PLACING + NODE_SIGNALS + NODE_STAGE + ("setColor",),
-    "kode_group_t":  NODE_PLACING + ("setParent",),
+    "kode_widget_t": None,
+    "kode_canvas_t": None,
+    "kode_screen_t": ("connect", "disconnect"),
+    "kode_sprite_t": None,
+    "kode_shape_t":  None,
+    "kode_label_t":  None,
+    "kode_group_t":  None,
+}
+
+# The node calls a class leaves to a method of its own by the same name, as class -> names: a widget's
+# setColor() is kode_widget_set_color(), which paints it where kode_node_set_color() refuses it. A name
+# here that is no node call, or that the class has no method of its own for, stops the run.
+NODE_OWN = {
+    "kode_widget_t": ("setColor",),
 }
 
 # The signals, by the constant of kode.h that names the event: one on<Signal>() method, which is
@@ -141,7 +142,7 @@ SIGNALS = (
     ("onShown",    "KODE_EVENT_SCREEN_SHOWN",  ("kode_node_t", "kode_screen_t")),
     ("onHidden",   "KODE_EVENT_SCREEN_HIDDEN", ("kode_node_t", "kode_screen_t")),
     ("onTouched",  "KODE_EVENT_NODE_TOUCHED",  ("kode_node_t", "kode_canvas_t", "kode_sprite_t", "kode_shape_t",
-                                                "kode_label_t")),
+                                                "kode_label_t", "kode_group_t")),
 )
 
 # The names the rule cannot give, as (group, method); "" is Kode itself.
@@ -498,26 +499,36 @@ def check_signals(fns, text):
 def expand(owners):
     """The layout with the node's calls on every class that stands for a node, and kode_node_connect() as its signals.
 
-    A class takes what NODE_CALLS gives it; kode_node_connect() becomes one on<Signal>() method of SIGNALS for each
-    class that takes it. A name NODE_CALLS gives that no node call bears out, or a handle it names kode.h has no
-    class for, stops the run, as does a node call that would share a name with a class's own method.
+    A class takes what NODE_CALLS gives it, less what NODE_OWN leaves to its own methods; kode_node_connect()
+    becomes one on<Signal>() method of SIGNALS for each class that takes it. A name NODE_CALLS or NODE_OWN gives
+    that no node call bears out, a name of NODE_OWN the class has no method of its own for, or a handle either
+    names kode.h has no class for, stops the run, as does a node call that would share a name with a class's
+    own method.
     """
     node = owners.get(NODE_HANDLE)
     if node is None:
         return owners
     calls = {method.name for method in node}
-    for handle, given in NODE_CALLS.items():
-        if handle not in HANDLES:
-            fail(f"NODE_CALLS names {handle}, which is no handle of HANDLES: drop the line")
-        for name in given or ():
-            if name not in calls:
-                fail(f"NODE_CALLS gives {handle} '{name}', which is no node call of kode.h: drop it")
+    for table, lines in (("NODE_CALLS", NODE_CALLS), ("NODE_OWN", NODE_OWN)):
+        for handle, given in lines.items():
+            if handle not in HANDLES:
+                fail(f"{table} names {handle}, which is no handle of HANDLES: drop the line")
+            for name in given or ():
+                if name not in calls:
+                    fail(f"{table} gives {handle} '{name}', which is no node call of kode.h: drop it")
+    for handle, given in NODE_OWN.items():
+        own = {method.name for method in owners.get(handle, [])}
+        for name in given:
+            if name not in own:
+                fail(f"NODE_OWN leaves {HANDLES[handle]} '{name}' to a method of its own it has not: drop it")
     out = {owner: list(methods) for owner, methods in owners.items()}
     out[NODE_HANDLE] = []
     for handle, given in NODE_CALLS.items():
         methods = out.setdefault(handle, [])
         for method in node:
             if given is not None and method.name not in given:
+                continue
+            if method.name in NODE_OWN.get(handle, ()):
                 continue
             if method.fn.name == SIGNAL_CALL:
                 for name, constant, classes in SIGNALS:
