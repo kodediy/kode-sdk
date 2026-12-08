@@ -3,7 +3,7 @@
 // left, and a label says where he is. His picture, kody.png, travels in the sketch's data folder
 // with Upload; when it cannot be read, a yellow label stands where he would and says why.
 
-const char *KODY_PATH = "data/kody.png";       // Kody's picture, from the sketch's data folder.
+const char KODY_PATH[] = "data/kody.png";      // Kody's picture, from the sketch's data folder.
 const float STAGE_W = 410;                     // The stage's width: the glass's.
 const float KODY_SIZE = 96;                    // Kody's picture is this many pixels a side.
 const float GROUND_Y = 360;                    // The ground's top edge.

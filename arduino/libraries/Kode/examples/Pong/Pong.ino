@@ -14,13 +14,17 @@ const float BAT_BOTTOM = STAGE_H - BAT_TOP - BAT_H;  // Its lowest top edge.
 const float BAT_SPEED = 120;             // How fast the pad moves the left bat, in pixels a second.
 const float FOLLOW_SPEED = 70;           // How fast the right bat follows the ball: slow enough to miss.
 const float BALL_R = 3;                  // The ball's radius; its position is its centre.
+const float WALL_TOP = BAT_TOP - BALL_R;                // The highest the ball's centre goes: a bat still reaches it.
+const float WALL_BOTTOM = BAT_BOTTOM + BAT_H + BALL_R;  // The lowest, likewise.
 const float BALL_VX = 110;               // The ball's speed across, in pixels a second.
 const float BALL_VY = 50;                // Its speed down at a serve.
 const float SPIN = 80;                   // The speed down a bat gives the ball at its very end.
-const float SCORE_LEFT_X = 78;           // Where the left score starts.
+const float SCORE_LEFT_X = 60;           // Where the left score starts.
 const float SCORE_RIGHT_X = 118;         // Where the right score starts.
 const float SCORE_Y = 12;                // The scores' top.
-const float STEP_MAX = 0.05;             // The longest step the ball takes, so it never passes a bat.
+const float STEP_MAX = 0.05;             // The longest step the game takes: a slow frame slows it, not jumps it.
+const int TOUCH_LAYER = 1;               // The touch halves' layer: in front, so a finger reaches them first.
+const int SEE_THROUGH = 0;               // The touch halves' opacity: they draw nothing.
 
 KodeShape batLeft;    // The pad's bat.
 KodeShape batRight;   // The bat that follows the ball.
@@ -56,8 +60,8 @@ void onRightHalf(const KodeEvent *e) {
 void addHalf(float x, KodeListener onTouched) {
   KodeShape half = Kode.screen.addRect(MIDDLE_X, STAGE_H, KODE_WHITE);
   half.setPosition(x, 0);
-  half.setOpacity(0);
-  half.setLayer(1);
+  half.setOpacity(SEE_THROUGH);
+  half.setLayer(TOUCH_LAYER);
   half.onTouched(onTouched);
 }
 
@@ -69,33 +73,53 @@ void waitForServe() {
   waiting = true;
 }
 
-// Send the ball back off a bat when it reaches it, faster down the further from the bat's middle.
-void hit(float batX, float batY, bool toRight) {
-  bool level = ballY >= batY - BALL_R && ballY <= batY + BAT_H + BALL_R;
-  bool reached;
+// Send the ball back off a bat it reached in the step. The test is swept, so no step is too long:
+// the ball's leading edge was on the near side of the bat's face before the step and is at or past
+// it after, and where it crossed the face the ball was level with the bat. It leaves the face
+// faster down the further from the bat's middle it met it.
+void hit(float beforeX, float beforeY, float batY, bool toRight) {
+  float edge = BALL_R;  // From the centre to the leading edge, across.
+  float face = RIGHT_X;
+  bool across;
   if (toRight) {
-    reached = ballVX < 0 && ballX - BALL_R <= batX + BAT_W && ballX - BALL_R >= batX;
+    edge = -BALL_R;
+    face = LEFT_X + BAT_W;
+    across = ballVX < 0 && beforeX + edge >= face && ballX + edge <= face;
   } else {
-    reached = ballVX > 0 && ballX + BALL_R >= batX && ballX + BALL_R <= batX + BAT_W;
+    across = ballVX > 0 && beforeX + edge <= face && ballX + edge >= face;
   }
-  if (level && reached) {
+  if (!across) {
+    return;
+  }
+  float lead0 = beforeX + edge;
+  float lead1 = ballX + edge;
+  float part = 1;  // The share of the step taken when the leading edge met the face.
+  if (lead0 != lead1) {
+    part = (face - lead0) / (lead1 - lead0);
+  }
+  float metY = beforeY + (ballY - beforeY) * part;  // The ball's height then.
+  if (metY >= batY - BALL_R && metY <= batY + BAT_H + BALL_R) {
+    ballX = face - edge;
+    ballY = metY;
     ballVX = -ballVX;
-    ballVY = SPIN * (ballY - (batY + BAT_H / 2)) / (BAT_H / 2);
+    ballVY = SPIN * (metY - (batY + BAT_H / 2)) / (BAT_H / 2);
   }
 }
 
 void moveBall(float seconds) {
+  float beforeX = ballX;
+  float beforeY = ballY;
   ballX += ballVX * seconds;
   ballY += ballVY * seconds;
-  if (ballY < BALL_R) {
-    ballY = BALL_R;
+  if (ballY < WALL_TOP) {
+    ballY = WALL_TOP;
     ballVY = -ballVY;
-  } else if (ballY > STAGE_H - BALL_R) {
-    ballY = STAGE_H - BALL_R;
+  } else if (ballY > WALL_BOTTOM) {
+    ballY = WALL_BOTTOM;
     ballVY = -ballVY;
   }
-  hit(LEFT_X, leftY, true);
-  hit(RIGHT_X, rightY, false);
+  hit(beforeX, beforeY, leftY, true);
+  hit(beforeX, beforeY, rightY, false);
   if (ballX + BALL_R < 0) {
     pointsRight++;
     scoreRight.setText("%d", pointsRight);
@@ -143,16 +167,19 @@ void loop() {
   float follow = constrain(ballY - (rightY + BAT_H / 2), -FOLLOW_SPEED * seconds, FOLLOW_SPEED * seconds);
   rightY = constrain(rightY + follow, BAT_TOP, BAT_BOTTOM);
 
-  // A touch serves the waiting ball away from that half's bat; a touch in play does nothing.
-  bool fromLeft = serveFromLeft;
-  bool fromRight = serveFromRight;
-  serveFromLeft = false;
-  serveFromRight = false;
-  if (waiting && (fromLeft || fromRight)) {
+  // A touch serves the waiting ball away from that half's bat. A touch is taken only while the
+  // ball waits: one made in play waits for the next serve.
+  bool served = false;
+  if (waiting && serveFromLeft) {
+    serveFromLeft = false;
     ballVX = BALL_VX;
-    if (!fromLeft) {
-      ballVX = -BALL_VX;
-    }
+    served = true;
+  } else if (waiting && serveFromRight) {
+    serveFromRight = false;
+    ballVX = -BALL_VX;
+    served = true;
+  }
+  if (served) {
     ballVY = BALL_VY;
     if (!serveDown) {
       ballVY = -BALL_VY;
