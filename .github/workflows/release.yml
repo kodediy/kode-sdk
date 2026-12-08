@@ -210,4 +210,5 @@ jobs:
             kode:components/kode
             kui:components/kui
             kscreen:components/kscreen
+            kstage:components/kstage
             kode_screen:components/kode_screen
