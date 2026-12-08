@@ -591,7 +591,8 @@ void kode_widget_frame_forget(void);
 
 /** @brief One property change of a frame. */
 typedef struct {
-    uint32_t node;  /**< The widget: kode_node_make() of its screen, generation and place. */
+    uint32_t node;  /**< The widget or the stage node: kode_node_make() of its screen, generation
+                         and place. */
     uint32_t prop;  /**< KODE_NODE_PROP_*.                                                 */
     int32_t  a;     /**< The property's first value.                                       */
     int32_t  b;     /**< Its second value.                                                 */
@@ -687,8 +688,9 @@ bool kode_screen_change_send(kode_send_t *s);
  *   and the glass stays the stage's.
  * - What the Active Object alone can refuse (a frame's passes, the display,
  *   the widget layer's memory, a node it has no memory for) is said once in
- *   the log and once to the next kode_screen_wait_frame(): two refusals
- *   between two waits reach it as the second alone. A node the Active
+ *   the log and once to a kode_screen_wait_frame(): two refusals between
+ *   two waits reach the next wait and the one after it, the node's word
+ *   first, then the frame's. A node the Active
  *   Object refused keeps its handle here; its changes are dropped there.
  */
 

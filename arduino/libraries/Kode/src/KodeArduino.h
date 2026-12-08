@@ -179,7 +179,7 @@ public:
     }
 
     /**
-     * @brief kode_node_set_visible(): Show or hide a widget.
+     * @brief kode_node_set_visible(): Show or hide a widget or a stage node.
      *
      * A hidden widget takes no room and is not drawn; the screen is laid out
      * again with the widgets that are seen. It keeps what it says and its
@@ -241,8 +241,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onPressed(kode_listener_t fn) const
     {
@@ -256,8 +256,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onChanged(kode_listener_t fn) const
     {
@@ -271,8 +271,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onSelected(kode_listener_t fn) const
     {
@@ -286,8 +286,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onShown(kode_listener_t fn) const
     {
@@ -301,8 +301,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onHidden(kode_listener_t fn) const
     {
@@ -316,8 +316,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onTouched(kode_listener_t fn) const
     {
@@ -490,7 +490,7 @@ public:
 
     /**
      * @brief kode_node_set_opacity(): Make a stage node see-through.
-     * @param opacity 0, which draws nothing while the node is still there, to 255, whole.
+     * @param opacity 0, which draws nothing and leaves a touch to what lies under it while the node is still there, to 255, whole.
      *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
      * @return true when the change is on its way; false with Kode.error() saying
      *         why ("no such stage node", or "a widget has no opacity").
@@ -597,8 +597,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onShown(kode_listener_t fn) const
     {
@@ -612,8 +612,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onHidden(kode_listener_t fn) const
     {
@@ -805,7 +805,7 @@ public:
     }
 
     /**
-     * @brief kode_node_set_visible(): Show or hide a widget.
+     * @brief kode_node_set_visible(): Show or hide a widget or a stage node.
      *
      * A hidden widget takes no room and is not drawn; the screen is laid out
      * again with the widgets that are seen. It keeps what it says and its
@@ -867,8 +867,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onPressed(kode_listener_t fn) const
     {
@@ -882,8 +882,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onChanged(kode_listener_t fn) const
     {
@@ -897,8 +897,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onSelected(kode_listener_t fn) const
     {
@@ -1071,7 +1071,7 @@ public:
 
     /**
      * @brief kode_node_set_opacity(): Make a stage node see-through.
-     * @param opacity 0, which draws nothing while the node is still there, to 255, whole.
+     * @param opacity 0, which draws nothing and leaves a touch to what lies under it while the node is still there, to 255, whole.
      *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
      * @return true when the change is on its way; false with Kode.error() saying
      *         why ("no such stage node", or "a widget has no opacity").
@@ -1280,7 +1280,7 @@ public:
     }
 
     /**
-     * @brief kode_node_set_visible(): Show or hide a widget.
+     * @brief kode_node_set_visible(): Show or hide a widget or a stage node.
      *
      * A hidden widget takes no room and is not drawn; the screen is laid out
      * again with the widgets that are seen. It keeps what it says and its
@@ -1342,8 +1342,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onPressed(kode_listener_t fn) const
     {
@@ -1357,8 +1357,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onChanged(kode_listener_t fn) const
     {
@@ -1372,8 +1372,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onSelected(kode_listener_t fn) const
     {
@@ -1387,8 +1387,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onTouched(kode_listener_t fn) const
     {
@@ -1561,7 +1561,7 @@ public:
 
     /**
      * @brief kode_node_set_opacity(): Make a stage node see-through.
-     * @param opacity 0, which draws nothing while the node is still there, to 255, whole.
+     * @param opacity 0, which draws nothing and leaves a touch to what lies under it while the node is still there, to 255, whole.
      *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
      * @return true when the change is on its way; false with Kode.error() saying
      *         why ("no such stage node", or "a widget has no opacity").
@@ -1615,7 +1615,7 @@ public:
     }
 
     /**
-     * @brief kode_node_set_visible(): Show or hide a widget.
+     * @brief kode_node_set_visible(): Show or hide a widget or a stage node.
      *
      * A hidden widget takes no room and is not drawn; the screen is laid out
      * again with the widgets that are seen. It keeps what it says and its
@@ -1677,8 +1677,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onTouched(kode_listener_t fn) const
     {
@@ -1851,7 +1851,7 @@ public:
 
     /**
      * @brief kode_node_set_opacity(): Make a stage node see-through.
-     * @param opacity 0, which draws nothing while the node is still there, to 255, whole.
+     * @param opacity 0, which draws nothing and leaves a touch to what lies under it while the node is still there, to 255, whole.
      *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
      * @return true when the change is on its way; false with Kode.error() saying
      *         why ("no such stage node", or "a widget has no opacity").
@@ -1905,7 +1905,7 @@ public:
     }
 
     /**
-     * @brief kode_node_set_visible(): Show or hide a widget.
+     * @brief kode_node_set_visible(): Show or hide a widget or a stage node.
      *
      * A hidden widget takes no room and is not drawn; the screen is laid out
      * again with the widgets that are seen. It keeps what it says and its
@@ -1967,8 +1967,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onTouched(kode_listener_t fn) const
     {
@@ -2141,7 +2141,7 @@ public:
 
     /**
      * @brief kode_node_set_opacity(): Make a stage node see-through.
-     * @param opacity 0, which draws nothing while the node is still there, to 255, whole.
+     * @param opacity 0, which draws nothing and leaves a touch to what lies under it while the node is still there, to 255, whole.
      *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
      * @return true when the change is on its way; false with Kode.error() saying
      *         why ("no such stage node", or "a widget has no opacity").
@@ -2289,7 +2289,7 @@ public:
     }
 
     /**
-     * @brief kode_node_set_visible(): Show or hide a widget.
+     * @brief kode_node_set_visible(): Show or hide a widget or a stage node.
      *
      * A hidden widget takes no room and is not drawn; the screen is laid out
      * again with the widgets that are seen. It keeps what it says and its
@@ -2351,8 +2351,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onTouched(kode_listener_t fn) const
     {
@@ -2525,7 +2525,7 @@ public:
 
     /**
      * @brief kode_node_set_opacity(): Make a stage node see-through.
-     * @param opacity 0, which draws nothing while the node is still there, to 255, whole.
+     * @param opacity 0, which draws nothing and leaves a touch to what lies under it while the node is still there, to 255, whole.
      *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
      * @return true when the change is on its way; false with Kode.error() saying
      *         why ("no such stage node", or "a widget has no opacity").
@@ -2579,7 +2579,7 @@ public:
     }
 
     /**
-     * @brief kode_node_set_visible(): Show or hide a widget.
+     * @brief kode_node_set_visible(): Show or hide a widget or a stage node.
      *
      * A hidden widget takes no room and is not drawn; the screen is laid out
      * again with the widgets that are seen. It keeps what it says and its
@@ -2641,8 +2641,8 @@ public:
      *         widget", "no such screen", "no such stage node", "listener is
      *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
      *         does not send '<signal>'", "a screen does not send '<signal>'",
-     *         "a stage node does not send '<signal>'" or "a group is not
-     *         touched: connect its children").
+     *         "a stage node does not send '<signal>'", "a group is not
+     *         touched: connect its children" or "a line is not touched").
      */
     bool onTouched(kode_listener_t fn) const
     {
@@ -2815,7 +2815,7 @@ public:
 
     /**
      * @brief kode_node_set_opacity(): Make a stage node see-through.
-     * @param opacity 0, which draws nothing while the node is still there, to 255, whole.
+     * @param opacity 0, which draws nothing and leaves a touch to what lies under it while the node is still there, to 255, whole.
      *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
      * @return true when the change is on its way; false with Kode.error() saying
      *         why ("no such stage node", or "a widget has no opacity").
@@ -5380,8 +5380,8 @@ public:
      *
      * @param path "sd/..." or "flash/...".
      * @return The sprite; 0 with Kode.error() saying why, as canvas.drawPng() does
-     *         for the file, "<path>: out of memory (<n> bytes)", also when the
-     *         stage holds KODE_STAGE_NODES_MAX nodes or no screen is being built.
+     *         for the file, "<path>: out of memory (<n> bytes)", also "a stage
+     *         holds 256 nodes at most" or "no screen is being built".
      *         A KodeSprite here, which tests false for 0.
      */
     KodeSprite addSprite(const char *path) const
@@ -5533,13 +5533,18 @@ public:
      * Reads and decodes the file in the caller's task, which waits for it. The
      * picture is the glass's size (KODE_CANVAS_WIDTH_MAX by KODE_CANVAS_HEIGHT_MAX)
      * or smaller, drawn in the middle over the screen's colour, which shows around
-     * a smaller one; transparency shows the colour. A picture the screen had is let
-     * go. The same PNGs as canvas.drawPng().
+     * a smaller one; transparency shows the colour. On a screen with stage nodes
+     * it is the stage's first layer instead, over the colour and under every
+     * node, at the stage's top left corner at its own size. It is one texture,
+     * shared by its path with the sprites of the same file, and counts one of the
+     * 64 textures the screens hold. A picture the screen had is let go, and
+     * Kode.screen.setBackground() takes it away. The same PNGs as canvas.drawPng().
      *
      * @param path "sd/..." or "flash/...".
      * @return true when the change is on its way; false with Kode.error() saying
      *         why, as canvas.drawPng() does for the file, also when the picture is
-     *         bigger than the glass or no screen is being built.
+     *         bigger than the glass, no screen is being built or the screens hold
+     *         64 textures already.
      */
     bool setBackgroundImage(const char *path) const
     {

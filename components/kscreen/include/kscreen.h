@@ -506,11 +506,13 @@ void kscreen_stage_take(kscreen_t *s);
  * Active Object never blocks", as LVGL's flush and kscreen_present() are,
  * bounded by KSCREEN_STAGE_WORST_MS, 3 s; a frame runs in about 7 ms. No
  * pass of the frame reads or writes a picture after the call returns, except
- * on KODE_IO_ERROR: the frame block and its pictures are then the
- * accelerator's for good, and @c stage_lost latches, so this happens once a
- * boot: at most one frame block and one layer are ever abandoned, and the
- * owner gives the glass back with kscreen_present_end(), which has LVGL
- * redraw all of it. The glass stays the owner's on every other answer.
+ * on KODE_IO_ERROR: the frame's passes may then still read the frame block
+ * and the pictures they name, and @c stage_lost latches, so this happens
+ * once a boot. The owner then abandons the frame block and the layer it
+ * reads, never freeing them, and gives the glass back with
+ * kscreen_present_end(), which has LVGL redraw all of it; the stage's own
+ * pictures and textures it frees as before. The glass stays the owner's on
+ * every other answer.
  *
  * @param s The renderer, taken by kscreen_stage_take().
  * @param f The frame: KDRV_COMPOSE_TO_BACK, with its flip.

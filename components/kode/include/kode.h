@@ -3761,8 +3761,12 @@ kode_widget_t kode_screen_add_image(const char *path);
  * stage node too; the calls below take only stage nodes. Each refuses at the
  * call what the stage cannot draw. A node's properties wait for the frame as
  * a widget's do (see kode_screen_wait_frame()); adding and removing never
- * wait. A finger landing on a node sends its KODE_EVENT_NODE_TOUCHED (see
- * kode_node_connect()). */
+ * wait. A finger landing on a node, but a group or a line, sends its
+ * KODE_EVENT_NODE_TOUCHED (see kode_node_connect()). A frame holds two accelerator passes a node: a node
+ * scaled or cut past the accelerator's side takes more, so a stage near
+ * KODE_STAGE_NODES_MAX nodes, or a smaller stage, may ask more than a frame
+ * holds; that frame is not shown and kode_screen_wait_frame() says "the stage
+ * draws more passes than a frame holds". */
 
 #define KODE_STAGE_NODES_MAX 256U /**< Stage nodes on one screen. */
 
@@ -3789,8 +3793,8 @@ typedef uint32_t kode_label_t;
  *
  * @param path "sd/..." or "flash/...".
  * @return The sprite; 0 with kode_error() saying why, as kode_draw_png() does
- *         for the file, "<path>: out of memory (<n> bytes)", also when the
- *         stage holds KODE_STAGE_NODES_MAX nodes or no screen is being built.
+ *         for the file, "<path>: out of memory (<n> bytes)", also "a stage
+ *         holds 256 nodes at most" or "no screen is being built".
  */
 kode_sprite_t kode_screen_add_sprite(const char *path);
 
