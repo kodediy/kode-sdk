@@ -65,7 +65,9 @@ typedef struct {
     uint32_t           node;    /**< The node's handle; KSTAGE_NODE_NONE for the background. */
     uint32_t           place;   /**< The node's place, 0 to KSTAGE_NODES_MAX - 1: a key for a consumer's
                                      cache of it, with @c node to tell a new node in the same place;
-                                     KSTAGE_ITEM_BG_PLACE for the background. */
+                                     KSTAGE_ITEM_BG_PLACE for both of the background's items, of
+                                     which only the texture is a key: the colour is drawn from
+                                     @c rgb alone and keeps nothing. */
     uint32_t           tex;     /**< A texture item's texture. */
     uint32_t           src_w;   /**< A texture's or a canvas's width in pixels. */
     uint32_t           src_h;   /**< Its height. */

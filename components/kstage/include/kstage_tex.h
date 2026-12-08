@@ -21,7 +21,7 @@ extern "C" {
 #endif
 
 #define KSTAGE_TEX_MAX       64U    /**< Textures one table holds. */
-#define KSTAGE_TEX_KEY_MAX   96U    /**< Bytes of a key, its terminator included: holds any file path the file layer takes (KODE_FILE_PATH_MAX, 91). */
+#define KSTAGE_TEX_KEY_MAX   96U    /**< Bytes of a key, its terminator included: holds any file path the file layer takes (KODE_FILE_PATH_MAX). */
 #define KSTAGE_TEX_SIDE_MAX  4096U  /**< Longest side of a texture: keeps a 16.16 coordinate in an int32_t. */
 #define KSTAGE_TEX_NONE      0U     /**< The id of no texture. */
 
@@ -56,10 +56,21 @@ typedef struct {
     uint32_t     gen;                     /**< Times the slot was freed, modulo 2^24: an old id stops naming it until it wraps. */
 } kstage_tex_t;
 
-/** @brief The table. Several kilobytes: its owner keeps it in a PSRAM block. */
+/**
+ * @brief The table. Several kilobytes: its owner keeps it in a PSRAM block.
+ *
+ * A freed slot is taken again only after every slot freed before it, so a
+ * slot that is freed and taken over and over (a label's mask whose text
+ * changes) spreads its generations over the whole table.
+ */
 typedef struct {
-    kstage_tex_t slot[KSTAGE_TEX_MAX]; /**< The textures, free or held. */
+    kstage_tex_t slot[KSTAGE_TEX_MAX];   /**< The textures, free or held. */
+    uint8_t      free_q[KSTAGE_TEX_MAX]; /**< Free slots, freed longest ago first: KSTAGE_TEX_MAX - @c held of them from @c free_head, wrapping. */
+    uint32_t     free_head;              /**< Where in @c free_q the next slot to take is. */
+    uint32_t     held;                   /**< Slots held. */
 } kstage_tex_table_t;
+
+_Static_assert(KSTAGE_TEX_MAX <= ((uint32_t)UINT8_MAX + 1U), "a slot's place fits a free queue's byte");
 
 /**
  * @brief Turn pixels of red, green, blue, alpha, as kode_png_decode() writes
@@ -70,7 +81,7 @@ typedef struct {
 void kstage_tex_from_rgba(void *pixels, uint32_t count);
 
 /**
- * @brief Empty a table that holds nothing; frees no block.
+ * @brief Empty a table that holds nothing, every slot free; frees no block.
  * @param t The table.
  */
 void kstage_tex_init(kstage_tex_table_t *t);

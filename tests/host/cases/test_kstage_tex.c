@@ -118,6 +118,39 @@ TEST_CASE("a texture's pixels are freed with its last reference, once", "[kstage
     TEST_ASSERT_EQUAL_UINT(2U, fake_psram_free_count());
 }
 
+TEST_CASE("a freed slot is taken again only after every slot freed before it", "[kstage_tex]")
+{
+    const kstage_tex_t *seen[KSTAGE_TEX_MAX];
+    uint32_t            first = KSTAGE_TEX_NONE;
+    uint32_t            id    = KSTAGE_TEX_NONE;
+
+    table_fresh();
+    /* A label's mask freed and made again, over and over: each time another slot. */
+    for ( uint32_t i = 0U; i < KSTAGE_TEX_MAX; i++ )
+    {
+        TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(&s_table, NULL, block(), TEX_W, TEX_H, KSTAGE_FMT_A8, &id));
+        seen[i] = kstage_tex_get(&s_table, id);
+        TEST_ASSERT_NOT_NULL(seen[i]);
+        for ( uint32_t j = 0U; j < i; j++ )
+        {
+            TEST_ASSERT_NOT_EQUAL(seen[j], seen[i]);
+        }
+        if ( 0U == i )
+        {
+            first = id;
+        }
+        kstage_tex_unref(&s_table, id);
+    }
+
+    /* Every slot has had its turn: the first comes round again, under a new id. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(&s_table, NULL, block(), TEX_W, TEX_H, KSTAGE_FMT_A8, &id));
+    TEST_ASSERT_EQUAL_PTR(seen[0], kstage_tex_get(&s_table, id));
+    TEST_ASSERT_NOT_EQUAL(first, id);
+    TEST_ASSERT_NULL(kstage_tex_get(&s_table, first));
+    kstage_tex_unref(&s_table, id);
+    TEST_ASSERT_EQUAL_UINT(KSTAGE_TEX_MAX + 1U, fake_psram_free_count());
+}
+
 TEST_CASE("a full table refuses a texture and frees its pixels", "[kstage_tex]")
 {
     uint32_t ids[KSTAGE_TEX_MAX];

@@ -194,6 +194,7 @@ kstage_t *kstage_create(uint32_t w, uint32_t h)
 
     if ( side_ok(w) && side_ok(h) )
     {
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is one kstage_t */
         s = (kstage_t *)khal_alloc_psram(STAGE_ALIGN, sizeof(kstage_t));
         if ( NULL != s )
         {
@@ -387,7 +388,7 @@ kode_status_t kstage_node_add(kstage_t *s, kstage_kind_t kind, uint32_t parent, 
  * @param tex The table.
  * @param at  The place, held.
  */
-static void place_free(kstage_t *s, kstage_tex_table_t *tex, uint32_t at)
+static void node_place_free(kstage_t *s, kstage_tex_table_t *tex, uint32_t at)
 {
     kstage_node_t *const n   = &s->node[at];
     uint32_t             gen = 0U;
@@ -413,7 +414,7 @@ kode_status_t kstage_node_remove(kstage_t *s, kstage_tex_table_t *tex, uint32_t 
     {
         bool again = true;
 
-        place_free(s, tex, at);
+        node_place_free(s, tex, at);
         /* Every node whose parent went goes too, until a pass finds none. */
         while ( again )
         {
@@ -425,7 +426,7 @@ kode_status_t kstage_node_remove(kstage_t *s, kstage_tex_table_t *tex, uint32_t 
                 if ( n->used && (KSTAGE_NODE_NONE != n->parent) &&
                      (KSTAGE_NODES_MAX == place_of(s, n->parent)) )
                 {
-                    place_free(s, tex, i);
+                    node_place_free(s, tex, i);
                     again = true;
                 }
             }
@@ -537,7 +538,7 @@ static bool under(const kstage_t *s, uint32_t node, uint32_t top)
     uint32_t p     = node;
     uint32_t step  = 0U;
 
-    while ( (!found) && (KSTAGE_NODE_NONE != p) && (step <= KSTAGE_NODES_MAX) )
+    while ( (!found) && (KSTAGE_NODE_NONE != p) && (step < KSTAGE_NODES_MAX) )
     {
         uint32_t const at = place_of(s, p);
 
@@ -828,7 +829,7 @@ bool kstage_node_shown(const kstage_t *s, uint32_t node)
     uint32_t step  = 0U;
     bool     shown = KSTAGE_NODES_MAX != place_of(s, node);
 
-    while ( shown && (KSTAGE_NODE_NONE != p) && (step <= KSTAGE_NODES_MAX) )
+    while ( shown && (KSTAGE_NODE_NONE != p) && (step < KSTAGE_NODES_MAX) )
     {
         uint32_t const at = place_of(s, p);
 

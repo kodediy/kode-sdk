@@ -19,6 +19,8 @@
 #define WALK_BG_TEX    1U   /**< Its step for the background's texture. */
 #define WALK_NODES     2U   /**< Its step for the back-most node. */
 #define ITEM_SCALE_ONE 1.0f /**< The background's scales: its own size. */
+#define ITEM_RADII     2    /**< A circle's landing spans its radius on each side of its centre. */
+#define ITEM_ENDS_PX   1    /**< A line's landing holds the pixels of both its ends: its span plus one. */
 
 /**
  * @brief Whether a coordinate lies inside the drawing window.
@@ -125,7 +127,7 @@ static bool clip_to_stage(const kstage_t *s, kstage_item_t *item)
  * @brief Set whether a texture or a canvas is drawn plain, and the source pixels it reads.
  * @param item The item, clipped, its source's size set.
  */
-static void source_of(kstage_item_t *item)
+static void item_source_set(kstage_item_t *item)
 {
     item->plain = !item->free && (KSTAGE_TURN_0 == item->turns) && !item->across && !item->down &&
                   ((uint32_t)item->to.w == item->src_w) && ((uint32_t)item->to.h == item->src_h);
@@ -293,8 +295,8 @@ static bool circle_item(kstage_item_t *item)
         item->kind = KSTAGE_ITEM_CIRCLE;
         item->to.x = cx - nx;
         item->to.y = cy - ny;
-        item->to.w = nx * 2;
-        item->to.h = ny * 2;
+        item->to.w = nx * ITEM_RADII;
+        item->to.h = ny * ITEM_RADII;
     }
     return ok;
 }
@@ -308,10 +310,13 @@ static bool circle_item(kstage_item_t *item)
 static bool line_item(kstage_item_t *item, const kstage_t *s)
 {
     kstage_ends_t *const e  = &item->ends;
-    bool                 ok = (KODE_OK == kstage_node_ends(s, item->node, e)) && within(e->x0) &&
-                              within(e->y0) && within(e->x1) && within(e->y1) &&
-                              ((e->x0 != e->x1) || (e->y0 != e->y1));
+    bool                 ok = false;
 
+    if ( KODE_OK == kstage_node_ends(s, item->node, e) )
+    {
+        ok = within(e->x0) && within(e->y0) && within(e->x1) && within(e->y1) &&
+             ((e->x0 != e->x1) || (e->y0 != e->y1));
+    }
     if ( ok )
     {
         int32_t const x0 = (int32_t)floorf(fminf(e->x0, e->x1));
@@ -322,8 +327,8 @@ static bool line_item(kstage_item_t *item, const kstage_t *s)
         item->kind = KSTAGE_ITEM_LINE;
         item->to.x = x0;
         item->to.y = y0;
-        item->to.w = (x1 - x0) + 1;
-        item->to.h = (y1 - y0) + 1;
+        item->to.w = (x1 - x0) + ITEM_ENDS_PX;
+        item->to.h = (y1 - y0) + ITEM_ENDS_PX;
     }
     return ok;
 }
@@ -342,9 +347,12 @@ static bool node_item(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t
     uint32_t const             id = kstage_node_at(s, i);
     const kstage_node_t *const n  = kstage_node_get(s, id);
     bool                       ok = (NULL != n) && (0U != n->opacity) &&
-                                    (KSTAGE_NODE_GROUP != n->kind) && kstage_node_shown(s, id) &&
-                                    (KODE_OK == kstage_node_box(s, id, &item->box));
+                                    (KSTAGE_NODE_GROUP != n->kind) && kstage_node_shown(s, id);
 
+    if ( ok )
+    {
+        ok = (KODE_OK == kstage_node_box(s, id, &item->box));
+    }
     if ( ok )
     {
         item->node    = id;
@@ -377,10 +385,13 @@ static bool node_item(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t
                 break;
         }
     }
-    ok = ok && clip_to_stage(s, item);
+    if ( ok )
+    {
+        ok = clip_to_stage(s, item);
+    }
     if ( ok && ((KSTAGE_ITEM_TEX == item->kind) || (KSTAGE_ITEM_CANVAS == item->kind)) )
     {
-        source_of(item);
+        item_source_set(item);
     }
     return ok;
 }
@@ -428,7 +439,7 @@ static bool bg_tex(const kstage_t *s, const kstage_tex_table_t *tex, kstage_item
     }
     if ( ok )
     {
-        source_of(item);
+        item_source_set(item);
     }
     return ok;
 }

@@ -16,7 +16,7 @@
 #include "khal_system.h"
 
 #define TEX_ID_SHIFT  8U                                 /**< Bits of an id that hold the slot's place plus one. */
-#define TEX_ID_SLOT   ((uint32_t)((1UL << TEX_ID_SHIFT) - 1UL)) /**< Mask of those bits. */
+#define TEX_ID_SLOT   ((1U << TEX_ID_SHIFT) - 1U)        /**< Mask of those bits. */
 #define TEX_GEN_MAX   (UINT32_MAX >> TEX_ID_SHIFT)       /**< The last generation; the next is 0. */
 
 _Static_assert(KSTAGE_TEX_MAX < TEX_ID_SLOT, "every slot's place plus one fits below the generation");
@@ -26,6 +26,7 @@ void kstage_tex_from_rgba(void *pixels, uint32_t count)
 {
     if ( NULL != pixels )
     {
+        /* cppcheck-suppress misra-c2012-11.5 ; the caller's block is bytes, BGRA8888 pixels four at a time */
         uint8_t *const px = (uint8_t *)pixels;
 
         for ( uint32_t i = 0U; i < count; i++ )
@@ -94,7 +95,7 @@ static bool key_named(const char *key)
  * @param at The slot's place.
  * @return The id.
  */
-static uint32_t id_of(const kstage_tex_table_t *t, uint32_t at)
+static uint32_t tex_id_of(const kstage_tex_table_t *t, uint32_t at)
 {
     return (t->slot[at].gen << TEX_ID_SHIFT) | (at + 1U);
 }
@@ -104,6 +105,10 @@ void kstage_tex_init(kstage_tex_table_t *t)
     if ( NULL != t )
     {
         (void)memset(t, 0, sizeof(*t));
+        for ( uint32_t i = 0U; i < KSTAGE_TEX_MAX; i++ )
+        {
+            t->free_q[i] = (uint8_t)i;
+        }
     }
 }
 
@@ -119,7 +124,7 @@ uint32_t kstage_tex_find(const kstage_tex_table_t *t, const char *key)
 
             if ( (0U != s->refs) && (0 == strcmp(s->key, key)) )
             {
-                id = id_of(t, i);
+                id = tex_id_of(t, i);
             }
         }
     }
@@ -153,22 +158,33 @@ static bool add_args_ok(const kstage_tex_table_t *t, const char *key, const void
 }
 
 /**
- * @brief The first free slot.
+ * @brief Take the free slot freed longest ago.
  * @param t The table.
  * @return Its place, or KSTAGE_TEX_MAX when the table is full.
  */
-static uint32_t slot_free(const kstage_tex_table_t *t)
+static uint32_t tex_slot_take(kstage_tex_table_t *t)
 {
     uint32_t at = KSTAGE_TEX_MAX;
 
-    for ( uint32_t i = 0U; (KSTAGE_TEX_MAX == at) && (i < KSTAGE_TEX_MAX); i++ )
+    if ( KSTAGE_TEX_MAX > t->held )
     {
-        if ( 0U == t->slot[i].refs )
-        {
-            at = i;
-        }
+        at           = t->free_q[t->free_head];
+        t->free_head = (t->free_head + 1U) % KSTAGE_TEX_MAX;
+        t->held++;
     }
     return at;
+}
+
+/**
+ * @brief Put a slot at the end of the free queue.
+ * @param t  The table.
+ * @param at The slot's place, just freed.
+ */
+static void tex_slot_give(kstage_tex_table_t *t, uint32_t at)
+{
+    /* The free slots sit after the held count's worth of taken ones. */
+    t->free_q[(t->free_head + (KSTAGE_TEX_MAX - t->held)) % KSTAGE_TEX_MAX] = (uint8_t)at;
+    t->held--;
 }
 
 kode_status_t kstage_tex_add(kstage_tex_table_t *t, const char *key, void *pixels, uint32_t w,
@@ -191,7 +207,7 @@ kode_status_t kstage_tex_add(kstage_tex_table_t *t, const char *key, void *pixel
     }
     else
     {
-        at = slot_free(t);
+        at = tex_slot_take(t);
         if ( KSTAGE_TEX_MAX == at )
         {
             st = KODE_NO_RESOURCES;
@@ -214,7 +230,7 @@ kode_status_t kstage_tex_add(kstage_tex_table_t *t, const char *key, void *pixel
         s->fmt    = fmt;
         s->refs   = 1U;
         s->gen    = gen;
-        *id       = id_of(t, at);
+        *id       = tex_id_of(t, at);
     }
     else
     {
@@ -256,6 +272,7 @@ void kstage_tex_unref(kstage_tex_table_t *t, uint32_t id)
             khal_free(s->pixels);
             (void)memset(s, 0, sizeof(*s));
             s->gen = gen;
+            tex_slot_give(t, at);
         }
     }
 }
