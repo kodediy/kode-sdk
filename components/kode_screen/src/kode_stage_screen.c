@@ -332,35 +332,16 @@ static kode_status_t stage_start(kode_stage_screen_t *s)
     if ( NULL != s->stage )
     {
         st = kode_stage_set_bg_rgb(s->stage, s->bg_rgb);
-        if ( (KSTAGE_TEX_NONE != s->bg_tex) && (KODE_OK == kstage_tex_ref(kode_stages_tex(s->e), s->bg_tex)) )
+        if ( KSTAGE_TEX_NONE != s->bg_tex )
         {
-            /* The stage takes a reference of its own, refused or not; the holder keeps its. */
-            (void)kode_stage_set_bg_tex(s->stage, s->bg_tex);
+            if ( KODE_OK == kstage_tex_ref(kode_stages_tex(s->e), s->bg_tex) )
+            {
+                /* The stage takes a reference of its own, refused or not; the holder keeps its. */
+                (void)kode_stage_set_bg_tex(s->stage, s->bg_tex);
+            }
         }
     }
     return st;
-}
-
-/**
- * @brief The stage node a handle of this screen names.
- * @param s    The holder, with a stage.
- * @param node The handle.
- * @return The node; KSTAGE_NODE_NONE for a handle of another screen, a free
- *         place, or a generation that is not the place's.
- */
-static uint32_t node_of(const kode_stage_screen_t *s, uint32_t node)
-{
-    uint32_t slot  = KODE_SLOT_NONE;
-    uint32_t gen   = 0U;
-    uint32_t place = 0U;
-    uint32_t found = KSTAGE_NODE_NONE;
-
-    if ( kode_stage_node_split(node, &slot, &gen, &place) && (slot == s->slot) && (0U != gen)
-         && (gen == s->place[place].gen) )
-    {
-        found = s->place[place].node;
-    }
-    return found;
 }
 
 /**
@@ -382,6 +363,25 @@ static uint32_t place_held(const kode_stage_screen_t *s, uint32_t node)
          && (gen == s->place[place].gen) )
     {
         found = place;
+    }
+    return found;
+}
+
+/**
+ * @brief The stage node a handle of this screen names.
+ * @param s    The holder, with a stage.
+ * @param node The handle.
+ * @return The node; KSTAGE_NODE_NONE for a handle of another screen, a free
+ *         or a reserved place, or a generation that is not the place's.
+ */
+static uint32_t node_of(const kode_stage_screen_t *s, uint32_t node)
+{
+    const uint32_t place = place_held(s, node);
+    uint32_t       found = KSTAGE_NODE_NONE;
+
+    if ( KSTAGE_NODES_MAX > place )
+    {
+        found = s->place[place].node;
     }
     return found;
 }
@@ -486,6 +486,98 @@ static kode_status_t reserved_set(kode_stage_screen_t *s, uint32_t place, uint32
         /* dropped: there is no node to change */
     }
     return st;
+}
+
+/**
+ * @brief Whether a stage node is a node or lies under it.
+ * @param k    The stage's tree.
+ * @param id   The node looked at.
+ * @param root The node.
+ * @return true when @p id is @p root or one of its descendants.
+ */
+static bool node_under(const kstage_t *k, uint32_t id, uint32_t root)
+{
+    uint32_t at    = id;
+    bool     under = false;
+
+    for ( uint32_t step = 0U; (!under) && (KSTAGE_NODE_NONE != at) && (step < KSTAGE_NODES_MAX); step++ )
+    {
+        const kstage_node_t *const n = kstage_node_get(k, at);
+
+        under = (at == root);
+        at    = KSTAGE_NODE_NONE;
+        if ( NULL != n )
+        {
+            at = n->parent;
+        }
+    }
+    return under;
+}
+
+/**
+ * @brief The handle of the place that holds a stage node.
+ * @param s  The holder.
+ * @param id The stage node.
+ * @return Its handle; 0 when no place holds it.
+ */
+static uint32_t handle_of(const kode_stage_screen_t *s, uint32_t id)
+{
+    uint32_t handle = 0U;
+
+    for ( uint32_t i = 0U; (0U == handle) && (i < KSTAGE_NODES_MAX); i++ )
+    {
+        if ( (KSTAGE_NODE_NONE != id) && (id == s->place[i].node) && (0U != s->place[i].gen) )
+        {
+            handle = kode_stage_node_make(s->slot, s->place[i].gen, i);
+        }
+    }
+    return handle;
+}
+
+/**
+ * @brief Move a held node under a reserved handle: its node and every node
+ *        under it leave the stage and their places are reserved, each under
+ *        its parent's handle, with its texture, so the reserved parent's
+ *        removal frees them all.
+ * @param s      The holder, with a stage.
+ * @param place  The node's place.
+ * @param parent The reserved handle.
+ */
+static void place_reserve_under(kode_stage_screen_t *s, uint32_t place, uint32_t parent)
+{
+    const kstage_t *const k    = kode_stage_read(s->stage);
+    const uint32_t        root = s->place[place].node;
+
+    /* Each place under the node notes its parent's handle and a reference of its texture. */
+    for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+    {
+        kode_stage_place_t *const p = &s->place[i];
+
+        if ( (0U != p->gen) && (KSTAGE_NODE_NONE != p->node) && node_under(k, p->node, root) )
+        {
+            const kstage_node_t *const n = kstage_node_get(k, p->node);
+
+            p->parent = parent;
+            if ( i != place )
+            {
+                p->parent = handle_of(s, n->parent);
+            }
+            if ( KODE_OK == kstage_tex_ref(kode_stages_tex(s->e), n->tex) )
+            {
+                p->tex = n->tex;
+            }
+        }
+    }
+    (void)kode_stage_remove(s->stage, root);
+    for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+    {
+        kode_stage_place_t *const p = &s->place[i];
+
+        if ( (0U != p->gen) && (KSTAGE_NODE_NONE != p->node) && (NULL == kstage_node_get(k, p->node)) )
+        {
+            p->node = KSTAGE_NODE_NONE;
+        }
+    }
 }
 
 kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint32_t gen, kstage_kind_t kind,
@@ -669,6 +761,18 @@ kode_status_t kode_stage_screen_set(kode_stage_screen_t *s, uint32_t node, uint3
     else if ( place_reserved(&s->place[place]) )
     {
         st = reserved_set(s, place, prop, a);
+    }
+    else if ( (KODE_NODE_PROP_PARENT == prop) && (0 != a) && (KSTAGE_NODES_MAX > place_held(s, (uint32_t)a)) )
+    {
+        if ( place_reserved(&s->place[place_held(s, (uint32_t)a)]) )
+        {
+            place_reserve_under(s, place, (uint32_t)a);
+            st = KODE_OK;
+        }
+        else
+        {
+            n = s->place[place].node;
+        }
     }
     else
     {

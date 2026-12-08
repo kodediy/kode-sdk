@@ -567,6 +567,47 @@ TEST_CASE("a refused node's place goes with its parent, with an add over it, and
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
 }
 
+TEST_CASE("a node moved under a refused node leaves the stage with what is under it, and goes with it", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e      = engine();
+    kode_stage_screen_t *const h      = holder(e, SLOT_A);
+    const uint32_t             bad    = texture(e, "data/p.png");
+    const uint32_t             id     = texture(e, "data/c.png");
+    const uint32_t             parent = kode_stage_node_make(SLOT_A, GEN_A, PLACE_0);
+    const uint32_t             child  = kode_stage_node_make(SLOT_A, GEN_B, PLACE_1);
+
+    /* A rectangle takes no texture: P is refused and reserved. */
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, kode_stage_screen_add(h, PLACE_0, GEN_A, KSTAGE_NODE_RECT, 0U, bad));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(h, PLACE_1, GEN_B, KSTAGE_NODE_SPRITE, 0U, id));
+    const uint32_t grand = rect(h, PLACE_2, GEN_C, child);
+    const uint32_t count = kstage_count(kode_stage_read(kode_stage_screen_stage(h)));
+
+    /* C under P: C and the node under it leave the stage; their places stay the app's, C with its texture. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, child, KODE_NODE_PROP_PARENT, (int32_t)parent, 0));
+    TEST_ASSERT_EQUAL_UINT32(count - 2U, kstage_count(kode_stage_read(kode_stage_screen_stage(h))));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, h->place[PLACE_1].node);
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, h->place[PLACE_2].node);
+    TEST_ASSERT_EQUAL_UINT32(GEN_B, h->place[PLACE_1].gen);
+    TEST_ASSERT_EQUAL_UINT32(GEN_C, h->place[PLACE_2].gen);
+    TEST_ASSERT_EQUAL_UINT32(parent, h->place[PLACE_1].parent);
+    TEST_ASSERT_EQUAL_UINT32(child, h->place[PLACE_2].parent);
+    TEST_ASSERT_EQUAL_UINT32(1U, kstage_tex_get(kode_stages_tex(e), id)->refs);
+
+    /* P removed: both places go, and C's texture with them. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, parent, KODE_NODE_PROP_REMOVE, 0, 0));
+    TEST_ASSERT_EQUAL_UINT32(0U, h->place[PLACE_1].gen);
+    TEST_ASSERT_EQUAL_UINT32(0U, h->place[PLACE_2].gen);
+    TEST_ASSERT_NULL(kstage_tex_get(kode_stages_tex(e), id));
+    TEST_ASSERT_EQUAL(KODE_ERROR, kode_stage_screen_set(h, grand, KODE_NODE_PROP_REMOVE, 0, 0));
+
+    /* C's place takes a new node. */
+    (void)rect(h, PLACE_1, GEN_C, 0U);
+    TEST_ASSERT_NOT_EQUAL(KSTAGE_NODE_NONE, h->place[PLACE_1].node);
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+    TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}
+
 TEST_CASE("a stage's background texture stays held while the app's side holds it, refused or not", "[kode_stage_screen]")
 {
     kode_stages_t *const       e     = engine();
