@@ -4025,8 +4025,8 @@ bool kode_screen_set_background(kode_color_t color);
  * draws the glass (from its first stage node on, also once every node is
  * removed) it is the stage's first layer instead, over the colour and under
  * every node, at the stage's top left corner at its own size; while the
- * glass cannot take the stage, the picture is drawn in the middle again. It is one texture,
- * shared by its path with the sprites of the same file, and counts one of the
+ * glass cannot take the stage, the page draws the picture in the middle. It
+ * is one texture, shared by its path with the sprites of the same file, and counts one of the
  * 64 textures the screens hold. A picture the screen had is let go, and
  * kode_screen_set_background() takes it away. The same PNGs as kode_draw_png().
  *
