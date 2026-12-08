@@ -145,6 +145,9 @@ kode_stages_t *kode_stages_create(void);
 
 /**
  * @brief Free an engine and its pictures.
+ *
+ * The host cases' seam: the firmware keeps its one engine for the boot.
+ *
  * @param e The engine; NULL does nothing.
  * @return KODE_OK; KODE_DENIED while a stage of it is held or a texture is
  *         in its table, with the engine kept: every reference is given back
@@ -186,6 +189,9 @@ const kstage_t *kode_stage_read(const kode_stage_t *s);
 
 /**
  * @brief The block a node is drawn from, when it has one.
+ *
+ * The host cases' seam: the frames read a node's block directly.
+ *
  * @param s    The stage.
  * @param node The node.
  * @return Its pixels; NULL when the node has none, or names nothing.

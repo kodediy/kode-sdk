@@ -577,8 +577,9 @@ void kode_widget_frame_done(uint32_t wait, uint32_t at_us, uint32_t refused, uin
 /**
  * @brief Forget the frames: the app's changes post one at a time again, as before its first wait.
  *
- * Changes noted and not yet handed over are dropped. For a host case's setup,
- * which is an app that has not waited yet.
+ * Changes noted and not yet handed over are dropped. The host cases' seam,
+ * for a case's setup, which is an app that has not waited yet; the firmware
+ * never forgets.
  */
 void kode_widget_frame_forget(void);
 
