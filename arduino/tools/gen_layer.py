@@ -29,7 +29,10 @@ in the method's declaration; a line kode.h does not bear out stops the run.
 A narrow integer passed by value (NARROW) is an int32_t in the method, which
 hands kode.h the number brought into the narrow type's range, so 256 asks for
 255 instead of 0. A handle's class is built from kode.h's handle by name and
-tests true when kode.h made it; it is no number either way.
+tests true when kode.h made it; it is no number either way. A node taken
+after the handle, as kode_node_set_parent()'s parent, is a KodeNode, which
+every other node's class turns into, so sprite.setParent(group) builds; any
+other handle there stops the run.
 
 A function that takes a format is three methods: the format with arguments,
 where an argument that holds a text (a String) is passed as its characters;
@@ -84,6 +87,10 @@ HANDLES = {
     "kode_screen_t": "KodeScreen",
     "kode_widget_t": "KodeWidget",
     "kode_canvas_t": "KodeCanvas",
+    "kode_sprite_t": "KodeSprite",
+    "kode_shape_t": "KodeShape",
+    "kode_label_t": "KodeLabel",
+    "kode_group_t": "KodeGroup",
 }
 
 # What a handle's class says it is, for its @brief.
@@ -91,19 +98,34 @@ HANDLE_BRIEFS = {
     "kode_node_t": "Any node of a kept screen",
     "kode_screen_t": "A kept screen",
     "kode_widget_t": "A widget of the screen",
-    "kode_canvas_t": "A canvas of the screen",
+    "kode_canvas_t": "A canvas of the screen or of its stage",
+    "kode_sprite_t": "A sprite of the screen's stage",
+    "kode_shape_t": "A rectangle, a circle or a line of the screen's stage",
+    "kode_label_t": "A label of the screen's stage",
+    "kode_group_t": "A group of the screen's stage",
 }
 
-# A node is a screen, a widget or a canvas, and the calls that take a kode_node_t are methods of each class
-# that stands for one, as the class's own: widget.move(), canvas.setVisible(). KodeNode is any of them, for a
-# node an event names. The table gives, per class, the node calls it takes by their method's name, or None
-# for all of them. A screen takes none of the placing calls, and its remove() is kode_screen_remove()'s.
+# A node is a screen, a widget, a canvas or a stage node, and the calls that take a kode_node_t are methods
+# of each class that stands for one, as the class's own: widget.move(), sprite.setTurn(). KodeNode is any of
+# them, for a node an event names. The table gives, per class, the node calls it takes by their method's
+# name, or None for all of them: the ones that mean something for what the class stands for. A screen takes
+# none of the placing calls, and its remove() is kode_screen_remove()'s; a widget takes none of the stage's,
+# and its setColor() is kode_widget_set_color()'s. A size is a rectangle's, a line's or a placed widget's,
+# a colour a shape's or a label's. A group draws nothing and its children take none of its scale, mirror,
+# turn or opacity, so it takes none of those, and it is never touched, so it has no signal.
 NODE_HANDLE = "kode_node_t"
+NODE_PLACING = ("setVisible", "setLayer", "remove", "setPosition", "move", "getX", "getY")
+NODE_SIGNALS = ("connect", "disconnect")
+NODE_STAGE = ("setParent", "setScale", "setMirror", "setTurn", "setOpacity")
 NODE_CALLS = {
     "kode_node_t":   None,
-    "kode_widget_t": None,
-    "kode_canvas_t": None,
-    "kode_screen_t": ("connect", "disconnect"),
+    "kode_widget_t": NODE_PLACING + NODE_SIGNALS + ("setSize",),
+    "kode_canvas_t": NODE_PLACING + NODE_SIGNALS + ("setSize",) + NODE_STAGE,
+    "kode_screen_t": NODE_SIGNALS,
+    "kode_sprite_t": NODE_PLACING + NODE_SIGNALS + NODE_STAGE,
+    "kode_shape_t":  NODE_PLACING + NODE_SIGNALS + ("setSize",) + NODE_STAGE + ("setColor",),
+    "kode_label_t":  NODE_PLACING + NODE_SIGNALS + NODE_STAGE + ("setColor",),
+    "kode_group_t":  NODE_PLACING + ("setParent",),
 }
 
 # The signals, by the constant of kode.h that names the event: one on<Signal>() method, which is
@@ -118,6 +140,8 @@ SIGNALS = (
     ("onSelected", "KODE_EVENT_NODE_SELECTED", ("kode_node_t", "kode_widget_t", "kode_canvas_t")),
     ("onShown",    "KODE_EVENT_SCREEN_SHOWN",  ("kode_node_t", "kode_screen_t")),
     ("onHidden",   "KODE_EVENT_SCREEN_HIDDEN", ("kode_node_t", "kode_screen_t")),
+    ("onTouched",  "KODE_EVENT_NODE_TOUCHED",  ("kode_node_t", "kode_canvas_t", "kode_sprite_t", "kode_shape_t",
+                                                "kode_label_t")),
 )
 
 # The names the rule cannot give, as (group, method); "" is Kode itself.
@@ -516,7 +540,7 @@ def layout(fns):
         if method in CPP_KEYWORDS:
             fail(f"{fn.name}() would be the method '{method}', a C++ keyword: name it in RENAMED")
         for param in fn.params[1:]:
-            if param.type in HANDLES:
+            if param.type in HANDLES and param.type != NODE_HANDLE:
                 fail(f"{fn.name}() takes the {param.type} '{param.name}' after its first parameter, "
                      f"and {HANDLES[param.type]} hands its value to no call: give the class a raw()")
         methods = owners.setdefault(owner, [])
@@ -531,23 +555,28 @@ def layout(fns):
 
 
 def declared_type(param):
-    """The type a method declares a parameter with: a narrow integer's is int32_t, any other kode.h's own."""
+    """The type a method declares a parameter with: a narrow integer's is int32_t, a node's KodeNode, any other kode.h's own."""
     if param.type in NARROW:
         return WIDE
+    if param.type == NODE_HANDLE:
+        return HANDLES[NODE_HANDLE]
     return param.type
 
 
 def declared(param):
-    """A parameter as a method declares it: uint8_t pct as int32_t pct, any other as kode.h writes it."""
-    if param.type in NARROW:
-        return f"{WIDE} {param.name}"
+    """A parameter as a method declares it: uint8_t pct as int32_t pct, kode_node_t parent as KodeNode parent,
+    any other as kode.h writes it."""
+    if param.type in NARROW or param.type == NODE_HANDLE:
+        return f"{declared_type(param)} {param.name}"
     return param.text
 
 
 def passed(param):
-    """A parameter as a method hands it to kode.h: a narrow integer fitted into its type's range."""
+    """A parameter as a method hands it to kode.h: a narrow integer fitted into its type's range, a node's handle."""
     if param.type in NARROW:
         return f"{NARROW[param.type][0]}({param.name})"
+    if param.type == NODE_HANDLE:
+        return f"{param.name}.handle"
     return param.name
 
 
@@ -710,6 +739,9 @@ def comment_lines(fn, handle, names, taken, own=None, brief=None, kinds=None):
             _, smallest, largest = NARROW[by_name[name].type]
             block.append(f"{continued(block[0], DOC_PARAM)}An {WIDE} here, brought into "
                          f"{by_name[name].type}'s range, {smallest} to {largest}.")
+        elif kind == "param" and by_name[name].type == NODE_HANDLE:
+            block.append(f"{continued(block[0], DOC_PARAM)}A {HANDLES[NODE_HANDLE]} here: a node of any "
+                         f"class passes as one, and {HANDLES[NODE_HANDLE]}() is 0.")
         elif kind == "return" and fn.ret in HANDLES:
             block.append(f"{' ' * len(DOC_RETURN)}A {HANDLES[fn.ret]} here, which tests false for 0.")
         lines += block
@@ -837,9 +869,46 @@ def method_lines(method, handle, names=None):
     return lines
 
 
-def handle_class(handle, methods, names):
-    """The class of one handle type."""
+def takes_a_node(methods):
+    """Whether a class's methods take a node after the handle, and so read that KodeNode's handle."""
+    return any(param.type == NODE_HANDLE for method in methods for param in method.fn.params[1:])
+
+
+def node_lines(handle, owners):
+    """What makes a class's node a KodeNode for a call that takes one.
+
+    Every other class of NODE_CALLS turns into a KodeNode by itself, so
+    sprite.setParent(group) reads as it does in C; KodeNode lets a class
+    whose methods take one read its handle.
+    """
+    node = HANDLES[NODE_HANDLE]
+    if handle == NODE_HANDLE:
+        friends = [f"friend class {HANDLES[other]};" for other in HANDLES
+                   if other != NODE_HANDLE and takes_a_node(owners.get(other, []))]
+        width = max((len(friend) for friend in friends), default=0)
+        return [f"    {friend.ljust(width)} /**< Its methods hand a {node}'s handle to kode.h. */"
+                for friend in friends]
+    if handle not in NODE_CALLS:
+        return []
+    return [
+        "",
+        f"    /** @brief This {' '.join(type_words(handle))} as a {node}, for a call that takes any node. */",
+        f"    operator {node}(void) const",
+        "    {",
+        f"        return {node}(handle);",
+        "    }",
+    ]
+
+
+def handle_class(handle, methods, names, owners=None):
+    """The class of one handle type; `owners` is the layer's layout, for what makes its node a KodeNode."""
+    if owners is None:
+        owners = {}
     name = HANDLES[handle]
+    public = node_lines(handle, owners)
+    private = []
+    if handle == NODE_HANDLE:
+        public, private = private, public
     lines = [
         f"/** @brief {HANDLE_BRIEFS[handle]}: the calls of kode.h that take a {handle}. */",
         f"class {name}",
@@ -861,10 +930,11 @@ def handle_class(handle, methods, names):
         "        return KODE_ARDUINO_NO_HANDLE != handle;",
         "    }",
     ]
+    lines += public
     for method in methods:
         lines.append("")
         lines += method_lines(method, handle, names)
-    lines += ["", "private:", f"    {handle} handle; /**< What kode.h knows it by. */", "};"]
+    lines += ["", "private:", f"    {handle} handle; /**< What kode.h knows it by. */"] + private + ["};"]
     return lines
 
 
@@ -1083,7 +1153,7 @@ def header():
     for handle in HANDLES:
         if handle not in owners:
             fail(f"no function of kode.h takes a {handle}: drop it from HANDLES")
-        lines += [""] + handle_class(handle, owners[handle], names)
+        lines += [""] + handle_class(handle, owners[handle], names, owners)
     lines += ["", "/* ---- Groups ---- */"]
     for group in groups:
         lines += [""] + group_class(group, owners[group], names)

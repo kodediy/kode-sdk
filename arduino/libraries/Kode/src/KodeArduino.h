@@ -183,11 +183,13 @@ public:
      *
      * A hidden widget takes no room and is not drawn; the screen is laid out
      * again with the widgets that are seen. It keeps what it says and its
-     * handle, and a hidden button cannot be tapped.
+     * handle, and a hidden button cannot be tapped. A hidden stage node is not
+     * drawn, nor are the nodes under it.
      *
      * @param visible true to show it, false to hide it.
      * @return true when the screen has it on its way; false with Kode.error()
-     *         saying why ("no such widget", or "a screen has no visibility").
+     *         saying why ("no such widget", "no such stage node", or "a screen
+     *         has no visibility").
      */
     bool setVisible(bool visible) const
     {
@@ -200,11 +202,13 @@ public:
      * A higher layer is in front; widgets of one layer stand in the order they
      * were added. The first layer of every widget is 0. A layer orders the placed
      * widgets among themselves and the laid-out widgets among themselves: a placed
-     * widget (see node.setPosition()) draws over the laid-out ones.
+     * widget (see node.setPosition()) draws over the laid-out ones. Stage
+     * nodes are ordered among themselves, all under the widgets.
      *
      * @param layer Its layer, any value.
      * @return true when the screen has it on its way; false with Kode.error()
-     *         saying why ("no such widget", or "a screen has no layer").
+     *         saying why ("no such widget", "no such stage node", or "a screen
+     *         has no layer").
      */
     bool setLayer(int32_t layer) const
     {
@@ -216,11 +220,14 @@ public:
      *
      * A widget's handle names nothing afterwards and its place is not used
      * again on that screen; the other widgets keep theirs. A canvas's or an
-     * image's pixels go with it. Given a screen, this is screen.remove().
-     * It never waits for a frame (see Kode.screen.waitFrame()).
+     * image's pixels go with it. A stage node takes the nodes under it along, and
+     * a sprite's pixels go with the last node that shows them. Given a screen,
+     * this is screen.remove(). It never waits for a frame (see
+     * Kode.screen.waitFrame()).
      *
      * @return true when it is on its way out; false with Kode.error() saying why
-     *         ("no such widget", "no such screen" or "the screen is on the glass").
+     *         ("no such widget", "no such stage node", "no such screen" or "the
+     *         screen is on the glass").
      */
     bool remove(void) const
     {
@@ -231,9 +238,11 @@ public:
      * @brief kode_node_connect(): Call @p fn when this node sends KODE_EVENT_NODE_PRESSED.
      * @param fn     The listener.
      * @return true when connected; false with Kode.error() saying why ("no such
-     *         widget", "no such screen", "listener is NULL", "signal is NULL",
-     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
-     *         or "a screen does not send '<signal>'").
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
      */
     bool onPressed(kode_listener_t fn) const
     {
@@ -244,9 +253,11 @@ public:
      * @brief kode_node_connect(): Call @p fn when this node sends KODE_EVENT_NODE_CHANGED.
      * @param fn     The listener.
      * @return true when connected; false with Kode.error() saying why ("no such
-     *         widget", "no such screen", "listener is NULL", "signal is NULL",
-     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
-     *         or "a screen does not send '<signal>'").
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
      */
     bool onChanged(kode_listener_t fn) const
     {
@@ -257,9 +268,11 @@ public:
      * @brief kode_node_connect(): Call @p fn when this node sends KODE_EVENT_NODE_SELECTED.
      * @param fn     The listener.
      * @return true when connected; false with Kode.error() saying why ("no such
-     *         widget", "no such screen", "listener is NULL", "signal is NULL",
-     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
-     *         or "a screen does not send '<signal>'").
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
      */
     bool onSelected(kode_listener_t fn) const
     {
@@ -270,9 +283,11 @@ public:
      * @brief kode_node_connect(): Call @p fn when this node sends KODE_EVENT_SCREEN_SHOWN.
      * @param fn     The listener.
      * @return true when connected; false with Kode.error() saying why ("no such
-     *         widget", "no such screen", "listener is NULL", "signal is NULL",
-     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
-     *         or "a screen does not send '<signal>'").
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
      */
     bool onShown(kode_listener_t fn) const
     {
@@ -283,13 +298,30 @@ public:
      * @brief kode_node_connect(): Call @p fn when this node sends KODE_EVENT_SCREEN_HIDDEN.
      * @param fn     The listener.
      * @return true when connected; false with Kode.error() saying why ("no such
-     *         widget", "no such screen", "listener is NULL", "signal is NULL",
-     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
-     *         or "a screen does not send '<signal>'").
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
      */
     bool onHidden(kode_listener_t fn) const
     {
         return kode_node_connect(handle, KODE_EVENT_SCREEN_HIDDEN, fn);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this node sends KODE_EVENT_NODE_TOUCHED.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
+     */
+    bool onTouched(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_NODE_TOUCHED, fn);
     }
 
     /**
@@ -316,12 +348,19 @@ public:
      * as a float and drawn rounded to the nearest pixel. A placed widget draws
      * over the laid-out ones; node.setLayer() orders it among the placed ones.
      *
-     * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX.
+     * A stage node's position is in stage pixels, any finite number, kept as
+     * given: its top-left corner, a circle's centre, a line's first end; under a
+     * parent, counted from the parent's. With a stage smaller than the glass
+     * (Kode.screen.setStageSize()) the two grids differ.
+     *
+     * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX;
+     *          a stage node's, stage pixels.
      * @param y Top edge, likewise.
      * @return true when the screen has it on its way; false with Kode.error()
-     *         saying why ("no such widget", "a screen has no position",
-     *         "a position is a number" or "a position is within
-     *         KODE_NODE_POSITION_MAX pixels of the corner").
+     *         saying why ("no such widget", "no such stage node", "a screen has
+     *         no position", "a position is a number" or "a position is within
+     *         KODE_NODE_POSITION_MAX pixels of the corner", which a stage node
+     *         never is told).
      */
     bool setPosition(float x, float y) const
     {
@@ -329,7 +368,7 @@ public:
     }
 
     /**
-     * @brief kode_node_move(): Move a placed widget by a distance, so a speed times a step adds up.
+     * @brief kode_node_move(): Move a placed widget or a stage node by a distance, so a speed times a step adds up.
      *
      * @param dx Pixels to the right; negative to the left.
      * @param dy Pixels down; negative up.
@@ -343,9 +382,10 @@ public:
     }
 
     /**
-     * @brief kode_node_get_x(): Where a placed widget stands: its left edge.
-     * @return The x last set, fractions included; 0 with Kode.error() saying why
-     *         when the widget is laid out or is not a widget.
+     * @brief kode_node_get_x(): Where a placed widget or a stage node stands: its left edge, a circle's centre, a line's first end.
+     * @return The x last set, fractions included, a stage node's 0 until it is
+     *         placed; 0 with Kode.error() saying why when the widget is laid out
+     *         or the handle names no node.
      */
     float getX(void) const
     {
@@ -353,9 +393,8 @@ public:
     }
 
     /**
-     * @brief kode_node_get_y(): Where a placed widget stands: its top edge.
-     * @return The y last set, fractions included; 0 with Kode.error() saying why
-     *         when the widget is laid out or is not a widget.
+     * @brief kode_node_get_y(): Where a placed widget or a stage node stands: its top edge, a circle's centre, a line's first end.
+     * @return The y last set, as node.getX().
      */
     float getY(void) const
     {
@@ -365,22 +404,122 @@ public:
     /**
      * @brief kode_node_set_size(): Give a placed widget a width and a height, in glass pixels, rounded.
      *
-     * Without a call a placed widget takes the room its content needs.
+     * Without a call a placed widget takes the room its content needs. On the
+     * stage, a rectangle's size is in stage pixels, 0 or more, not rounded, and a
+     * line's is where its other end lies from its first, either sign; a sprite,
+     * a circle and a group have no size to set.
      *
-     * @param w Width, 1 to KODE_NODE_POSITION_MAX.
-     * @param h Height, likewise.
+     * @param w Width, 1 to KODE_NODE_POSITION_MAX; a rectangle's, stage pixels,
+     *          0 or more; a line's run across, any finite number.
+     * @param h Height, likewise; a rectangle's 0 or more; a line's run down, any finite number.
      * @return true when the screen has it on its way; false with Kode.error()
      *         saying why ("this widget is laid out", "no such widget",
-     *         "a screen has no size" or "a size is a number from 1 to
-     *         KODE_NODE_POSITION_MAX").
+     *         "a screen has no size", "a size is a number from 1 to
+     *         KODE_NODE_POSITION_MAX", "a size is a finite number", "a
+     *         rectangle's size is 0 or more" or "a circle has no size of its own").
      */
     bool setSize(float w, float h) const
     {
         return kode_node_set_size(handle, w, h);
     }
 
+    /**
+     * @brief kode_node_set_parent(): Put a stage node under another, or back on the stage.
+     *
+     * A child's position counts from its parent's, and it is hidden while its
+     * parent is; it does not take its parent's scale, turn or opacity. Removing a
+     * parent removes the nodes under it.
+     *
+     * @param parent A stage node of the same screen, not this node or one under it; 0 for the stage.
+     *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no parent", "the parent is
+     *         no node of this screen's stage" or "a node cannot go under itself").
+     */
+    bool setParent(KodeNode parent) const
+    {
+        return kode_node_set_parent(handle, parent.handle);
+    }
+
+    /**
+     * @brief kode_node_set_scale(): Scale a stage node about its centre, across and down by themselves.
+     *
+     * A scale of 0 on either axis draws nothing; the node is still there. A
+     * scale under one sixteenth draws nothing either. The mirror flips a node,
+     * not a negative scale.
+     *
+     * @param sx Scale across, 0 to 16; 1 for its own size.
+     * @param sy Scale down, likewise.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no scale" or "a scale is
+     *         a finite number from 0 to 16").
+     */
+    bool setScale(float sx, float sy) const
+    {
+        return kode_node_set_scale(handle, sx, sy);
+    }
+
+    /**
+     * @brief kode_node_set_mirror(): Flip a stage node about its centre.
+     * @param across true to flip it left for right.
+     * @param down   true to flip it top for bottom.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", or "a widget has no mirror").
+     */
+    bool setMirror(bool across, bool down) const
+    {
+        return kode_node_set_mirror(handle, across, down);
+    }
+
+    /**
+     * @brief kode_node_set_turn(): Turn a stage node about its centre, clockwise.
+     *
+     * A sprite or a label turns by any angle. A rectangle, a circle, a line or a
+     * stage canvas turns by the nearest quarter turn. A group draws nothing, and its children do not turn
+     * with it.
+     *
+     * @param degrees The angle, any finite number; 360 is a whole turn.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no turn" or "a turn is a
+     *         finite number of degrees").
+     */
+    bool setTurn(float degrees) const
+    {
+        return kode_node_set_turn(handle, degrees);
+    }
+
+    /**
+     * @brief kode_node_set_opacity(): Make a stage node see-through.
+     * @param opacity 0, which draws nothing while the node is still there, to 255, whole.
+     *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", or "a widget has no opacity").
+     */
+    bool setOpacity(int32_t opacity) const
+    {
+        return kode_node_set_opacity(handle, kode_arduino_fit_u8(opacity));
+    }
+
+    /**
+     * @brief kode_node_set_color(): Paint a rectangle, a circle, a line or a label.
+     * @param c The colour, such as KODE_BLUE or Kode.rgb(r, g, b); the top byte is ignored.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a sprite has no colour", "a group has
+     *         no colour", "a canvas has no colour", or "widget.setColor()
+     *         paints a widget").
+     */
+    bool setColor(kode_color_t c) const
+    {
+        return kode_node_set_color(handle, c);
+    }
+
 private:
     kode_node_t handle; /**< What kode.h knows it by. */
+    friend class KodeCanvas; /**< Its methods hand a KodeNode's handle to kode.h. */
+    friend class KodeSprite; /**< Its methods hand a KodeNode's handle to kode.h. */
+    friend class KodeShape;  /**< Its methods hand a KodeNode's handle to kode.h. */
+    friend class KodeLabel;  /**< Its methods hand a KodeNode's handle to kode.h. */
+    friend class KodeGroup;  /**< Its methods hand a KodeNode's handle to kode.h. */
 };
 
 /** @brief A kept screen: the calls of kode.h that take a kode_screen_t. */
@@ -401,6 +540,12 @@ public:
     explicit operator bool(void) const
     {
         return KODE_ARDUINO_NO_HANDLE != handle;
+    }
+
+    /** @brief This screen as a KodeNode, for a call that takes any node. */
+    operator KodeNode(void) const
+    {
+        return KodeNode(handle);
     }
 
     /**
@@ -448,9 +593,11 @@ public:
      * @brief kode_node_connect(): Call @p fn when this screen sends KODE_EVENT_SCREEN_SHOWN.
      * @param fn     The listener.
      * @return true when connected; false with Kode.error() saying why ("no such
-     *         widget", "no such screen", "listener is NULL", "signal is NULL",
-     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
-     *         or "a screen does not send '<signal>'").
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
      */
     bool onShown(kode_listener_t fn) const
     {
@@ -461,9 +608,11 @@ public:
      * @brief kode_node_connect(): Call @p fn when this screen sends KODE_EVENT_SCREEN_HIDDEN.
      * @param fn     The listener.
      * @return true when connected; false with Kode.error() saying why ("no such
-     *         widget", "no such screen", "listener is NULL", "signal is NULL",
-     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
-     *         or "a screen does not send '<signal>'").
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
      */
     bool onHidden(kode_listener_t fn) const
     {
@@ -505,6 +654,12 @@ public:
     explicit operator bool(void) const
     {
         return KODE_ARDUINO_NO_HANDLE != handle;
+    }
+
+    /** @brief This widget as a KodeNode, for a call that takes any node. */
+    operator KodeNode(void) const
+    {
+        return KodeNode(handle);
     }
 
     /**
@@ -653,11 +808,13 @@ public:
      *
      * A hidden widget takes no room and is not drawn; the screen is laid out
      * again with the widgets that are seen. It keeps what it says and its
-     * handle, and a hidden button cannot be tapped.
+     * handle, and a hidden button cannot be tapped. A hidden stage node is not
+     * drawn, nor are the nodes under it.
      *
      * @param visible true to show it, false to hide it.
      * @return true when the screen has it on its way; false with Kode.error()
-     *         saying why ("no such widget", or "a screen has no visibility").
+     *         saying why ("no such widget", "no such stage node", or "a screen
+     *         has no visibility").
      */
     bool setVisible(bool visible) const
     {
@@ -670,11 +827,13 @@ public:
      * A higher layer is in front; widgets of one layer stand in the order they
      * were added. The first layer of every widget is 0. A layer orders the placed
      * widgets among themselves and the laid-out widgets among themselves: a placed
-     * widget (see node.setPosition()) draws over the laid-out ones.
+     * widget (see node.setPosition()) draws over the laid-out ones. Stage
+     * nodes are ordered among themselves, all under the widgets.
      *
      * @param layer Its layer, any value.
      * @return true when the screen has it on its way; false with Kode.error()
-     *         saying why ("no such widget", or "a screen has no layer").
+     *         saying why ("no such widget", "no such stage node", or "a screen
+     *         has no layer").
      */
     bool setLayer(int32_t layer) const
     {
@@ -686,11 +845,14 @@ public:
      *
      * A widget's handle names nothing afterwards and its place is not used
      * again on that screen; the other widgets keep theirs. A canvas's or an
-     * image's pixels go with it. Given a screen, this is screen.remove().
-     * It never waits for a frame (see Kode.screen.waitFrame()).
+     * image's pixels go with it. A stage node takes the nodes under it along, and
+     * a sprite's pixels go with the last node that shows them. Given a screen,
+     * this is screen.remove(). It never waits for a frame (see
+     * Kode.screen.waitFrame()).
      *
      * @return true when it is on its way out; false with Kode.error() saying why
-     *         ("no such widget", "no such screen" or "the screen is on the glass").
+     *         ("no such widget", "no such stage node", "no such screen" or "the
+     *         screen is on the glass").
      */
     bool remove(void) const
     {
@@ -701,9 +863,11 @@ public:
      * @brief kode_node_connect(): Call @p fn when this widget sends KODE_EVENT_NODE_PRESSED.
      * @param fn     The listener.
      * @return true when connected; false with Kode.error() saying why ("no such
-     *         widget", "no such screen", "listener is NULL", "signal is NULL",
-     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
-     *         or "a screen does not send '<signal>'").
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
      */
     bool onPressed(kode_listener_t fn) const
     {
@@ -714,9 +878,11 @@ public:
      * @brief kode_node_connect(): Call @p fn when this widget sends KODE_EVENT_NODE_CHANGED.
      * @param fn     The listener.
      * @return true when connected; false with Kode.error() saying why ("no such
-     *         widget", "no such screen", "listener is NULL", "signal is NULL",
-     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
-     *         or "a screen does not send '<signal>'").
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
      */
     bool onChanged(kode_listener_t fn) const
     {
@@ -727,9 +893,11 @@ public:
      * @brief kode_node_connect(): Call @p fn when this widget sends KODE_EVENT_NODE_SELECTED.
      * @param fn     The listener.
      * @return true when connected; false with Kode.error() saying why ("no such
-     *         widget", "no such screen", "listener is NULL", "signal is NULL",
-     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
-     *         or "a screen does not send '<signal>'").
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
      */
     bool onSelected(kode_listener_t fn) const
     {
@@ -760,12 +928,19 @@ public:
      * as a float and drawn rounded to the nearest pixel. A placed widget draws
      * over the laid-out ones; node.setLayer() orders it among the placed ones.
      *
-     * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX.
+     * A stage node's position is in stage pixels, any finite number, kept as
+     * given: its top-left corner, a circle's centre, a line's first end; under a
+     * parent, counted from the parent's. With a stage smaller than the glass
+     * (Kode.screen.setStageSize()) the two grids differ.
+     *
+     * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX;
+     *          a stage node's, stage pixels.
      * @param y Top edge, likewise.
      * @return true when the screen has it on its way; false with Kode.error()
-     *         saying why ("no such widget", "a screen has no position",
-     *         "a position is a number" or "a position is within
-     *         KODE_NODE_POSITION_MAX pixels of the corner").
+     *         saying why ("no such widget", "no such stage node", "a screen has
+     *         no position", "a position is a number" or "a position is within
+     *         KODE_NODE_POSITION_MAX pixels of the corner", which a stage node
+     *         never is told).
      */
     bool setPosition(float x, float y) const
     {
@@ -773,7 +948,7 @@ public:
     }
 
     /**
-     * @brief kode_node_move(): Move a placed widget by a distance, so a speed times a step adds up.
+     * @brief kode_node_move(): Move a placed widget or a stage node by a distance, so a speed times a step adds up.
      *
      * @param dx Pixels to the right; negative to the left.
      * @param dy Pixels down; negative up.
@@ -787,9 +962,10 @@ public:
     }
 
     /**
-     * @brief kode_node_get_x(): Where a placed widget stands: its left edge.
-     * @return The x last set, fractions included; 0 with Kode.error() saying why
-     *         when the widget is laid out or is not a widget.
+     * @brief kode_node_get_x(): Where a placed widget or a stage node stands: its left edge, a circle's centre, a line's first end.
+     * @return The x last set, fractions included, a stage node's 0 until it is
+     *         placed; 0 with Kode.error() saying why when the widget is laid out
+     *         or the handle names no node.
      */
     float getX(void) const
     {
@@ -797,9 +973,8 @@ public:
     }
 
     /**
-     * @brief kode_node_get_y(): Where a placed widget stands: its top edge.
-     * @return The y last set, fractions included; 0 with Kode.error() saying why
-     *         when the widget is laid out or is not a widget.
+     * @brief kode_node_get_y(): Where a placed widget or a stage node stands: its top edge, a circle's centre, a line's first end.
+     * @return The y last set, as node.getX().
      */
     float getY(void) const
     {
@@ -809,14 +984,19 @@ public:
     /**
      * @brief kode_node_set_size(): Give a placed widget a width and a height, in glass pixels, rounded.
      *
-     * Without a call a placed widget takes the room its content needs.
+     * Without a call a placed widget takes the room its content needs. On the
+     * stage, a rectangle's size is in stage pixels, 0 or more, not rounded, and a
+     * line's is where its other end lies from its first, either sign; a sprite,
+     * a circle and a group have no size to set.
      *
-     * @param w Width, 1 to KODE_NODE_POSITION_MAX.
-     * @param h Height, likewise.
+     * @param w Width, 1 to KODE_NODE_POSITION_MAX; a rectangle's, stage pixels,
+     *          0 or more; a line's run across, any finite number.
+     * @param h Height, likewise; a rectangle's 0 or more; a line's run down, any finite number.
      * @return true when the screen has it on its way; false with Kode.error()
      *         saying why ("this widget is laid out", "no such widget",
-     *         "a screen has no size" or "a size is a number from 1 to
-     *         KODE_NODE_POSITION_MAX").
+     *         "a screen has no size", "a size is a number from 1 to
+     *         KODE_NODE_POSITION_MAX", "a size is a finite number", "a
+     *         rectangle's size is 0 or more" or "a circle has no size of its own").
      */
     bool setSize(float w, float h) const
     {
@@ -827,7 +1007,7 @@ private:
     kode_widget_t handle; /**< What kode.h knows it by. */
 };
 
-/** @brief A canvas of the screen: the calls of kode.h that take a kode_canvas_t. */
+/** @brief A canvas of the screen or of its stage: the calls of kode.h that take a kode_canvas_t. */
 class KodeCanvas
 {
 public:
@@ -845,6 +1025,12 @@ public:
     explicit operator bool(void) const
     {
         return KODE_ARDUINO_NO_HANDLE != handle;
+    }
+
+    /** @brief This canvas as a KodeNode, for a call that takes any node. */
+    operator KodeNode(void) const
+    {
+        return KodeNode(handle);
     }
 
     /**
@@ -1020,11 +1206,13 @@ public:
      *
      * A hidden widget takes no room and is not drawn; the screen is laid out
      * again with the widgets that are seen. It keeps what it says and its
-     * handle, and a hidden button cannot be tapped.
+     * handle, and a hidden button cannot be tapped. A hidden stage node is not
+     * drawn, nor are the nodes under it.
      *
      * @param visible true to show it, false to hide it.
      * @return true when the screen has it on its way; false with Kode.error()
-     *         saying why ("no such widget", or "a screen has no visibility").
+     *         saying why ("no such widget", "no such stage node", or "a screen
+     *         has no visibility").
      */
     bool setVisible(bool visible) const
     {
@@ -1037,11 +1225,13 @@ public:
      * A higher layer is in front; widgets of one layer stand in the order they
      * were added. The first layer of every widget is 0. A layer orders the placed
      * widgets among themselves and the laid-out widgets among themselves: a placed
-     * widget (see node.setPosition()) draws over the laid-out ones.
+     * widget (see node.setPosition()) draws over the laid-out ones. Stage
+     * nodes are ordered among themselves, all under the widgets.
      *
      * @param layer Its layer, any value.
      * @return true when the screen has it on its way; false with Kode.error()
-     *         saying why ("no such widget", or "a screen has no layer").
+     *         saying why ("no such widget", "no such stage node", or "a screen
+     *         has no layer").
      */
     bool setLayer(int32_t layer) const
     {
@@ -1053,11 +1243,14 @@ public:
      *
      * A widget's handle names nothing afterwards and its place is not used
      * again on that screen; the other widgets keep theirs. A canvas's or an
-     * image's pixels go with it. Given a screen, this is screen.remove().
-     * It never waits for a frame (see Kode.screen.waitFrame()).
+     * image's pixels go with it. A stage node takes the nodes under it along, and
+     * a sprite's pixels go with the last node that shows them. Given a screen,
+     * this is screen.remove(). It never waits for a frame (see
+     * Kode.screen.waitFrame()).
      *
      * @return true when it is on its way out; false with Kode.error() saying why
-     *         ("no such widget", "no such screen" or "the screen is on the glass").
+     *         ("no such widget", "no such stage node", "no such screen" or "the
+     *         screen is on the glass").
      */
     bool remove(void) const
     {
@@ -1068,9 +1261,11 @@ public:
      * @brief kode_node_connect(): Call @p fn when this canvas sends KODE_EVENT_NODE_PRESSED.
      * @param fn     The listener.
      * @return true when connected; false with Kode.error() saying why ("no such
-     *         widget", "no such screen", "listener is NULL", "signal is NULL",
-     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
-     *         or "a screen does not send '<signal>'").
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
      */
     bool onPressed(kode_listener_t fn) const
     {
@@ -1081,9 +1276,11 @@ public:
      * @brief kode_node_connect(): Call @p fn when this canvas sends KODE_EVENT_NODE_CHANGED.
      * @param fn     The listener.
      * @return true when connected; false with Kode.error() saying why ("no such
-     *         widget", "no such screen", "listener is NULL", "signal is NULL",
-     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
-     *         or "a screen does not send '<signal>'").
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
      */
     bool onChanged(kode_listener_t fn) const
     {
@@ -1094,13 +1291,30 @@ public:
      * @brief kode_node_connect(): Call @p fn when this canvas sends KODE_EVENT_NODE_SELECTED.
      * @param fn     The listener.
      * @return true when connected; false with Kode.error() saying why ("no such
-     *         widget", "no such screen", "listener is NULL", "signal is NULL",
-     *         "unknown signal '<as typed>'", "a widget does not send '<signal>'"
-     *         or "a screen does not send '<signal>'").
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
      */
     bool onSelected(kode_listener_t fn) const
     {
         return kode_node_connect(handle, KODE_EVENT_NODE_SELECTED, fn);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this canvas sends KODE_EVENT_NODE_TOUCHED.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
+     */
+    bool onTouched(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_NODE_TOUCHED, fn);
     }
 
     /**
@@ -1127,12 +1341,19 @@ public:
      * as a float and drawn rounded to the nearest pixel. A placed widget draws
      * over the laid-out ones; node.setLayer() orders it among the placed ones.
      *
-     * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX.
+     * A stage node's position is in stage pixels, any finite number, kept as
+     * given: its top-left corner, a circle's centre, a line's first end; under a
+     * parent, counted from the parent's. With a stage smaller than the glass
+     * (Kode.screen.setStageSize()) the two grids differ.
+     *
+     * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX;
+     *          a stage node's, stage pixels.
      * @param y Top edge, likewise.
      * @return true when the screen has it on its way; false with Kode.error()
-     *         saying why ("no such widget", "a screen has no position",
-     *         "a position is a number" or "a position is within
-     *         KODE_NODE_POSITION_MAX pixels of the corner").
+     *         saying why ("no such widget", "no such stage node", "a screen has
+     *         no position", "a position is a number" or "a position is within
+     *         KODE_NODE_POSITION_MAX pixels of the corner", which a stage node
+     *         never is told).
      */
     bool setPosition(float x, float y) const
     {
@@ -1140,7 +1361,7 @@ public:
     }
 
     /**
-     * @brief kode_node_move(): Move a placed widget by a distance, so a speed times a step adds up.
+     * @brief kode_node_move(): Move a placed widget or a stage node by a distance, so a speed times a step adds up.
      *
      * @param dx Pixels to the right; negative to the left.
      * @param dy Pixels down; negative up.
@@ -1154,9 +1375,10 @@ public:
     }
 
     /**
-     * @brief kode_node_get_x(): Where a placed widget stands: its left edge.
-     * @return The x last set, fractions included; 0 with Kode.error() saying why
-     *         when the widget is laid out or is not a widget.
+     * @brief kode_node_get_x(): Where a placed widget or a stage node stands: its left edge, a circle's centre, a line's first end.
+     * @return The x last set, fractions included, a stage node's 0 until it is
+     *         placed; 0 with Kode.error() saying why when the widget is laid out
+     *         or the handle names no node.
      */
     float getX(void) const
     {
@@ -1164,9 +1386,8 @@ public:
     }
 
     /**
-     * @brief kode_node_get_y(): Where a placed widget stands: its top edge.
-     * @return The y last set, fractions included; 0 with Kode.error() saying why
-     *         when the widget is laid out or is not a widget.
+     * @brief kode_node_get_y(): Where a placed widget or a stage node stands: its top edge, a circle's centre, a line's first end.
+     * @return The y last set, as node.getX().
      */
     float getY(void) const
     {
@@ -1176,22 +1397,1179 @@ public:
     /**
      * @brief kode_node_set_size(): Give a placed widget a width and a height, in glass pixels, rounded.
      *
-     * Without a call a placed widget takes the room its content needs.
+     * Without a call a placed widget takes the room its content needs. On the
+     * stage, a rectangle's size is in stage pixels, 0 or more, not rounded, and a
+     * line's is where its other end lies from its first, either sign; a sprite,
+     * a circle and a group have no size to set.
      *
-     * @param w Width, 1 to KODE_NODE_POSITION_MAX.
-     * @param h Height, likewise.
+     * @param w Width, 1 to KODE_NODE_POSITION_MAX; a rectangle's, stage pixels,
+     *          0 or more; a line's run across, any finite number.
+     * @param h Height, likewise; a rectangle's 0 or more; a line's run down, any finite number.
      * @return true when the screen has it on its way; false with Kode.error()
      *         saying why ("this widget is laid out", "no such widget",
-     *         "a screen has no size" or "a size is a number from 1 to
-     *         KODE_NODE_POSITION_MAX").
+     *         "a screen has no size", "a size is a number from 1 to
+     *         KODE_NODE_POSITION_MAX", "a size is a finite number", "a
+     *         rectangle's size is 0 or more" or "a circle has no size of its own").
      */
     bool setSize(float w, float h) const
     {
         return kode_node_set_size(handle, w, h);
     }
 
+    /**
+     * @brief kode_node_set_parent(): Put a stage node under another, or back on the stage.
+     *
+     * A child's position counts from its parent's, and it is hidden while its
+     * parent is; it does not take its parent's scale, turn or opacity. Removing a
+     * parent removes the nodes under it.
+     *
+     * @param parent A stage node of the same screen, not this canvas or one under it; 0 for the stage.
+     *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no parent", "the parent is
+     *         no node of this screen's stage" or "a node cannot go under itself").
+     */
+    bool setParent(KodeNode parent) const
+    {
+        return kode_node_set_parent(handle, parent.handle);
+    }
+
+    /**
+     * @brief kode_node_set_scale(): Scale a stage node about its centre, across and down by themselves.
+     *
+     * A scale of 0 on either axis draws nothing; the node is still there. A
+     * scale under one sixteenth draws nothing either. The mirror flips a node,
+     * not a negative scale.
+     *
+     * @param sx Scale across, 0 to 16; 1 for its own size.
+     * @param sy Scale down, likewise.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no scale" or "a scale is
+     *         a finite number from 0 to 16").
+     */
+    bool setScale(float sx, float sy) const
+    {
+        return kode_node_set_scale(handle, sx, sy);
+    }
+
+    /**
+     * @brief kode_node_set_mirror(): Flip a stage node about its centre.
+     * @param across true to flip it left for right.
+     * @param down   true to flip it top for bottom.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", or "a widget has no mirror").
+     */
+    bool setMirror(bool across, bool down) const
+    {
+        return kode_node_set_mirror(handle, across, down);
+    }
+
+    /**
+     * @brief kode_node_set_turn(): Turn a stage node about its centre, clockwise.
+     *
+     * A sprite or a label turns by any angle. A rectangle, a circle, a line or a
+     * stage canvas turns by the nearest quarter turn. A group draws nothing, and its children do not turn
+     * with it.
+     *
+     * @param degrees The angle, any finite number; 360 is a whole turn.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no turn" or "a turn is a
+     *         finite number of degrees").
+     */
+    bool setTurn(float degrees) const
+    {
+        return kode_node_set_turn(handle, degrees);
+    }
+
+    /**
+     * @brief kode_node_set_opacity(): Make a stage node see-through.
+     * @param opacity 0, which draws nothing while the node is still there, to 255, whole.
+     *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", or "a widget has no opacity").
+     */
+    bool setOpacity(int32_t opacity) const
+    {
+        return kode_node_set_opacity(handle, kode_arduino_fit_u8(opacity));
+    }
+
 private:
     kode_canvas_t handle; /**< What kode.h knows it by. */
+};
+
+/** @brief A sprite of the screen's stage: the calls of kode.h that take a kode_sprite_t. */
+class KodeSprite
+{
+public:
+    /** @brief None yet. */
+    KodeSprite(void) : handle(KODE_ARDUINO_NO_HANDLE)
+    {
+    }
+
+    /** @brief The one kode.h answered, by name: a number is no handle. */
+    explicit KodeSprite(kode_sprite_t from) : handle(from)
+    {
+    }
+
+    /** @brief Whether kode.h made it: false for none yet and for one it could not make. */
+    explicit operator bool(void) const
+    {
+        return KODE_ARDUINO_NO_HANDLE != handle;
+    }
+
+    /** @brief This sprite as a KodeNode, for a call that takes any node. */
+    operator KodeNode(void) const
+    {
+        return KodeNode(handle);
+    }
+
+    /**
+     * @brief kode_node_set_visible(): Show or hide a widget.
+     *
+     * A hidden widget takes no room and is not drawn; the screen is laid out
+     * again with the widgets that are seen. It keeps what it says and its
+     * handle, and a hidden button cannot be tapped. A hidden stage node is not
+     * drawn, nor are the nodes under it.
+     *
+     * @param visible true to show it, false to hide it.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "no such stage node", or "a screen
+     *         has no visibility").
+     */
+    bool setVisible(bool visible) const
+    {
+        return kode_node_set_visible(handle, visible);
+    }
+
+    /**
+     * @brief kode_node_set_layer(): Put a widget in front of or behind the others.
+     *
+     * A higher layer is in front; widgets of one layer stand in the order they
+     * were added. The first layer of every widget is 0. A layer orders the placed
+     * widgets among themselves and the laid-out widgets among themselves: a placed
+     * widget (see node.setPosition()) draws over the laid-out ones. Stage
+     * nodes are ordered among themselves, all under the widgets.
+     *
+     * @param layer Its layer, any value.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "no such stage node", or "a screen
+     *         has no layer").
+     */
+    bool setLayer(int32_t layer) const
+    {
+        return kode_node_set_layer(handle, layer);
+    }
+
+    /**
+     * @brief kode_node_remove(): Take a node off its screen for good.
+     *
+     * A widget's handle names nothing afterwards and its place is not used
+     * again on that screen; the other widgets keep theirs. A canvas's or an
+     * image's pixels go with it. A stage node takes the nodes under it along, and
+     * a sprite's pixels go with the last node that shows them. Given a screen,
+     * this is screen.remove(). It never waits for a frame (see
+     * Kode.screen.waitFrame()).
+     *
+     * @return true when it is on its way out; false with Kode.error() saying why
+     *         ("no such widget", "no such stage node", "no such screen" or "the
+     *         screen is on the glass").
+     */
+    bool remove(void) const
+    {
+        return kode_node_remove(handle);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this sprite sends KODE_EVENT_NODE_TOUCHED.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
+     */
+    bool onTouched(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_NODE_TOUCHED, fn);
+    }
+
+    /**
+     * @brief kode_node_disconnect(): Stop calling the listener connected to @p signal of the node; a call already running finishes.
+     *
+     * @param signal The signal's event name, as connected.
+     * @return true when it was connected; false with Kode.error() saying why
+     *         ("no listener is connected to '<signal>' of this node", or a
+     *         refusal of node.on<Signal>()).
+     */
+    bool disconnect(const char *signal) const
+    {
+        return kode_node_disconnect(handle, signal);
+    }
+
+    /**
+     * @brief kode_node_set_position(): Place a widget by hand.
+     *
+     * The widget leaves the layout and stays where it is put: its top-left
+     * corner at (@p x, @p y) in glass pixels, the glass being 410 by 502. The
+     * others are laid out as if it were not there and it does not count when the
+     * look picks their size. It is drawn at one size, the face a screen with a
+     * canvas or an image gives (see node.setSize()). The position is kept
+     * as a float and drawn rounded to the nearest pixel. A placed widget draws
+     * over the laid-out ones; node.setLayer() orders it among the placed ones.
+     *
+     * A stage node's position is in stage pixels, any finite number, kept as
+     * given: its top-left corner, a circle's centre, a line's first end; under a
+     * parent, counted from the parent's. With a stage smaller than the glass
+     * (Kode.screen.setStageSize()) the two grids differ.
+     *
+     * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX;
+     *          a stage node's, stage pixels.
+     * @param y Top edge, likewise.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "no such stage node", "a screen has
+     *         no position", "a position is a number" or "a position is within
+     *         KODE_NODE_POSITION_MAX pixels of the corner", which a stage node
+     *         never is told).
+     */
+    bool setPosition(float x, float y) const
+    {
+        return kode_node_set_position(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move(): Move a placed widget or a stage node by a distance, so a speed times a step adds up.
+     *
+     * @param dx Pixels to the right; negative to the left.
+     * @param dy Pixels down; negative up.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out" before its first
+     *         node.setPosition(), or the reasons of that call).
+     */
+    bool move(float dx, float dy) const
+    {
+        return kode_node_move(handle, dx, dy);
+    }
+
+    /**
+     * @brief kode_node_get_x(): Where a placed widget or a stage node stands: its left edge, a circle's centre, a line's first end.
+     * @return The x last set, fractions included, a stage node's 0 until it is
+     *         placed; 0 with Kode.error() saying why when the widget is laid out
+     *         or the handle names no node.
+     */
+    float getX(void) const
+    {
+        return kode_node_get_x(handle);
+    }
+
+    /**
+     * @brief kode_node_get_y(): Where a placed widget or a stage node stands: its top edge, a circle's centre, a line's first end.
+     * @return The y last set, as node.getX().
+     */
+    float getY(void) const
+    {
+        return kode_node_get_y(handle);
+    }
+
+    /**
+     * @brief kode_node_set_parent(): Put a stage node under another, or back on the stage.
+     *
+     * A child's position counts from its parent's, and it is hidden while its
+     * parent is; it does not take its parent's scale, turn or opacity. Removing a
+     * parent removes the nodes under it.
+     *
+     * @param parent A stage node of the same screen, not this sprite or one under it; 0 for the stage.
+     *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no parent", "the parent is
+     *         no node of this screen's stage" or "a node cannot go under itself").
+     */
+    bool setParent(KodeNode parent) const
+    {
+        return kode_node_set_parent(handle, parent.handle);
+    }
+
+    /**
+     * @brief kode_node_set_scale(): Scale a stage node about its centre, across and down by themselves.
+     *
+     * A scale of 0 on either axis draws nothing; the node is still there. A
+     * scale under one sixteenth draws nothing either. The mirror flips a node,
+     * not a negative scale.
+     *
+     * @param sx Scale across, 0 to 16; 1 for its own size.
+     * @param sy Scale down, likewise.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no scale" or "a scale is
+     *         a finite number from 0 to 16").
+     */
+    bool setScale(float sx, float sy) const
+    {
+        return kode_node_set_scale(handle, sx, sy);
+    }
+
+    /**
+     * @brief kode_node_set_mirror(): Flip a stage node about its centre.
+     * @param across true to flip it left for right.
+     * @param down   true to flip it top for bottom.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", or "a widget has no mirror").
+     */
+    bool setMirror(bool across, bool down) const
+    {
+        return kode_node_set_mirror(handle, across, down);
+    }
+
+    /**
+     * @brief kode_node_set_turn(): Turn a stage node about its centre, clockwise.
+     *
+     * A sprite or a label turns by any angle. A rectangle, a circle, a line or a
+     * stage canvas turns by the nearest quarter turn. A group draws nothing, and its children do not turn
+     * with it.
+     *
+     * @param degrees The angle, any finite number; 360 is a whole turn.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no turn" or "a turn is a
+     *         finite number of degrees").
+     */
+    bool setTurn(float degrees) const
+    {
+        return kode_node_set_turn(handle, degrees);
+    }
+
+    /**
+     * @brief kode_node_set_opacity(): Make a stage node see-through.
+     * @param opacity 0, which draws nothing while the node is still there, to 255, whole.
+     *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", or "a widget has no opacity").
+     */
+    bool setOpacity(int32_t opacity) const
+    {
+        return kode_node_set_opacity(handle, kode_arduino_fit_u8(opacity));
+    }
+
+private:
+    kode_sprite_t handle; /**< What kode.h knows it by. */
+};
+
+/** @brief A rectangle, a circle or a line of the screen's stage: the calls of kode.h that take a kode_shape_t. */
+class KodeShape
+{
+public:
+    /** @brief None yet. */
+    KodeShape(void) : handle(KODE_ARDUINO_NO_HANDLE)
+    {
+    }
+
+    /** @brief The one kode.h answered, by name: a number is no handle. */
+    explicit KodeShape(kode_shape_t from) : handle(from)
+    {
+    }
+
+    /** @brief Whether kode.h made it: false for none yet and for one it could not make. */
+    explicit operator bool(void) const
+    {
+        return KODE_ARDUINO_NO_HANDLE != handle;
+    }
+
+    /** @brief This shape as a KodeNode, for a call that takes any node. */
+    operator KodeNode(void) const
+    {
+        return KodeNode(handle);
+    }
+
+    /**
+     * @brief kode_node_set_visible(): Show or hide a widget.
+     *
+     * A hidden widget takes no room and is not drawn; the screen is laid out
+     * again with the widgets that are seen. It keeps what it says and its
+     * handle, and a hidden button cannot be tapped. A hidden stage node is not
+     * drawn, nor are the nodes under it.
+     *
+     * @param visible true to show it, false to hide it.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "no such stage node", or "a screen
+     *         has no visibility").
+     */
+    bool setVisible(bool visible) const
+    {
+        return kode_node_set_visible(handle, visible);
+    }
+
+    /**
+     * @brief kode_node_set_layer(): Put a widget in front of or behind the others.
+     *
+     * A higher layer is in front; widgets of one layer stand in the order they
+     * were added. The first layer of every widget is 0. A layer orders the placed
+     * widgets among themselves and the laid-out widgets among themselves: a placed
+     * widget (see node.setPosition()) draws over the laid-out ones. Stage
+     * nodes are ordered among themselves, all under the widgets.
+     *
+     * @param layer Its layer, any value.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "no such stage node", or "a screen
+     *         has no layer").
+     */
+    bool setLayer(int32_t layer) const
+    {
+        return kode_node_set_layer(handle, layer);
+    }
+
+    /**
+     * @brief kode_node_remove(): Take a node off its screen for good.
+     *
+     * A widget's handle names nothing afterwards and its place is not used
+     * again on that screen; the other widgets keep theirs. A canvas's or an
+     * image's pixels go with it. A stage node takes the nodes under it along, and
+     * a sprite's pixels go with the last node that shows them. Given a screen,
+     * this is screen.remove(). It never waits for a frame (see
+     * Kode.screen.waitFrame()).
+     *
+     * @return true when it is on its way out; false with Kode.error() saying why
+     *         ("no such widget", "no such stage node", "no such screen" or "the
+     *         screen is on the glass").
+     */
+    bool remove(void) const
+    {
+        return kode_node_remove(handle);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this shape sends KODE_EVENT_NODE_TOUCHED.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
+     */
+    bool onTouched(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_NODE_TOUCHED, fn);
+    }
+
+    /**
+     * @brief kode_node_disconnect(): Stop calling the listener connected to @p signal of the node; a call already running finishes.
+     *
+     * @param signal The signal's event name, as connected.
+     * @return true when it was connected; false with Kode.error() saying why
+     *         ("no listener is connected to '<signal>' of this node", or a
+     *         refusal of node.on<Signal>()).
+     */
+    bool disconnect(const char *signal) const
+    {
+        return kode_node_disconnect(handle, signal);
+    }
+
+    /**
+     * @brief kode_node_set_position(): Place a widget by hand.
+     *
+     * The widget leaves the layout and stays where it is put: its top-left
+     * corner at (@p x, @p y) in glass pixels, the glass being 410 by 502. The
+     * others are laid out as if it were not there and it does not count when the
+     * look picks their size. It is drawn at one size, the face a screen with a
+     * canvas or an image gives (see node.setSize()). The position is kept
+     * as a float and drawn rounded to the nearest pixel. A placed widget draws
+     * over the laid-out ones; node.setLayer() orders it among the placed ones.
+     *
+     * A stage node's position is in stage pixels, any finite number, kept as
+     * given: its top-left corner, a circle's centre, a line's first end; under a
+     * parent, counted from the parent's. With a stage smaller than the glass
+     * (Kode.screen.setStageSize()) the two grids differ.
+     *
+     * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX;
+     *          a stage node's, stage pixels.
+     * @param y Top edge, likewise.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "no such stage node", "a screen has
+     *         no position", "a position is a number" or "a position is within
+     *         KODE_NODE_POSITION_MAX pixels of the corner", which a stage node
+     *         never is told).
+     */
+    bool setPosition(float x, float y) const
+    {
+        return kode_node_set_position(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move(): Move a placed widget or a stage node by a distance, so a speed times a step adds up.
+     *
+     * @param dx Pixels to the right; negative to the left.
+     * @param dy Pixels down; negative up.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out" before its first
+     *         node.setPosition(), or the reasons of that call).
+     */
+    bool move(float dx, float dy) const
+    {
+        return kode_node_move(handle, dx, dy);
+    }
+
+    /**
+     * @brief kode_node_get_x(): Where a placed widget or a stage node stands: its left edge, a circle's centre, a line's first end.
+     * @return The x last set, fractions included, a stage node's 0 until it is
+     *         placed; 0 with Kode.error() saying why when the widget is laid out
+     *         or the handle names no node.
+     */
+    float getX(void) const
+    {
+        return kode_node_get_x(handle);
+    }
+
+    /**
+     * @brief kode_node_get_y(): Where a placed widget or a stage node stands: its top edge, a circle's centre, a line's first end.
+     * @return The y last set, as node.getX().
+     */
+    float getY(void) const
+    {
+        return kode_node_get_y(handle);
+    }
+
+    /**
+     * @brief kode_node_set_size(): Give a placed widget a width and a height, in glass pixels, rounded.
+     *
+     * Without a call a placed widget takes the room its content needs. On the
+     * stage, a rectangle's size is in stage pixels, 0 or more, not rounded, and a
+     * line's is where its other end lies from its first, either sign; a sprite,
+     * a circle and a group have no size to set.
+     *
+     * @param w Width, 1 to KODE_NODE_POSITION_MAX; a rectangle's, stage pixels,
+     *          0 or more; a line's run across, any finite number.
+     * @param h Height, likewise; a rectangle's 0 or more; a line's run down, any finite number.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out", "no such widget",
+     *         "a screen has no size", "a size is a number from 1 to
+     *         KODE_NODE_POSITION_MAX", "a size is a finite number", "a
+     *         rectangle's size is 0 or more" or "a circle has no size of its own").
+     */
+    bool setSize(float w, float h) const
+    {
+        return kode_node_set_size(handle, w, h);
+    }
+
+    /**
+     * @brief kode_node_set_parent(): Put a stage node under another, or back on the stage.
+     *
+     * A child's position counts from its parent's, and it is hidden while its
+     * parent is; it does not take its parent's scale, turn or opacity. Removing a
+     * parent removes the nodes under it.
+     *
+     * @param parent A stage node of the same screen, not this shape or one under it; 0 for the stage.
+     *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no parent", "the parent is
+     *         no node of this screen's stage" or "a node cannot go under itself").
+     */
+    bool setParent(KodeNode parent) const
+    {
+        return kode_node_set_parent(handle, parent.handle);
+    }
+
+    /**
+     * @brief kode_node_set_scale(): Scale a stage node about its centre, across and down by themselves.
+     *
+     * A scale of 0 on either axis draws nothing; the node is still there. A
+     * scale under one sixteenth draws nothing either. The mirror flips a node,
+     * not a negative scale.
+     *
+     * @param sx Scale across, 0 to 16; 1 for its own size.
+     * @param sy Scale down, likewise.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no scale" or "a scale is
+     *         a finite number from 0 to 16").
+     */
+    bool setScale(float sx, float sy) const
+    {
+        return kode_node_set_scale(handle, sx, sy);
+    }
+
+    /**
+     * @brief kode_node_set_mirror(): Flip a stage node about its centre.
+     * @param across true to flip it left for right.
+     * @param down   true to flip it top for bottom.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", or "a widget has no mirror").
+     */
+    bool setMirror(bool across, bool down) const
+    {
+        return kode_node_set_mirror(handle, across, down);
+    }
+
+    /**
+     * @brief kode_node_set_turn(): Turn a stage node about its centre, clockwise.
+     *
+     * A sprite or a label turns by any angle. A rectangle, a circle, a line or a
+     * stage canvas turns by the nearest quarter turn. A group draws nothing, and its children do not turn
+     * with it.
+     *
+     * @param degrees The angle, any finite number; 360 is a whole turn.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no turn" or "a turn is a
+     *         finite number of degrees").
+     */
+    bool setTurn(float degrees) const
+    {
+        return kode_node_set_turn(handle, degrees);
+    }
+
+    /**
+     * @brief kode_node_set_opacity(): Make a stage node see-through.
+     * @param opacity 0, which draws nothing while the node is still there, to 255, whole.
+     *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", or "a widget has no opacity").
+     */
+    bool setOpacity(int32_t opacity) const
+    {
+        return kode_node_set_opacity(handle, kode_arduino_fit_u8(opacity));
+    }
+
+    /**
+     * @brief kode_node_set_color(): Paint a rectangle, a circle, a line or a label.
+     * @param c The colour, such as KODE_BLUE or Kode.rgb(r, g, b); the top byte is ignored.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a sprite has no colour", "a group has
+     *         no colour", "a canvas has no colour", or "widget.setColor()
+     *         paints a widget").
+     */
+    bool setColor(kode_color_t c) const
+    {
+        return kode_node_set_color(handle, c);
+    }
+
+private:
+    kode_shape_t handle; /**< What kode.h knows it by. */
+};
+
+/** @brief A label of the screen's stage: the calls of kode.h that take a kode_label_t. */
+class KodeLabel
+{
+public:
+    /** @brief None yet. */
+    KodeLabel(void) : handle(KODE_ARDUINO_NO_HANDLE)
+    {
+    }
+
+    /** @brief The one kode.h answered, by name: a number is no handle. */
+    explicit KodeLabel(kode_label_t from) : handle(from)
+    {
+    }
+
+    /** @brief Whether kode.h made it: false for none yet and for one it could not make. */
+    explicit operator bool(void) const
+    {
+        return KODE_ARDUINO_NO_HANDLE != handle;
+    }
+
+    /** @brief This label as a KodeNode, for a call that takes any node. */
+    operator KodeNode(void) const
+    {
+        return KodeNode(handle);
+    }
+
+    /**
+     * @brief kode_label_set_text(): Give a label a new text, printf-style; the text it shows already changes nothing.
+     *
+     * Formatted in the caller's task; the new text waits for the frame as a
+     * widget's does. A text whose lines are wider or taller than 502 pixels, or
+     * one no memory is free for, is refused at the frame, and the label keeps
+     * what it showed. The next Kode.screen.waitFrame() says which ("a label's
+     * text was not drawn: its mask of <n> bytes is wider or taller than 502
+     * pixels", or "a label's text was not drawn: no memory was free for its mask
+     * of <n> bytes"; another refusal heard with it is said at the next wait,
+     * one at a time), and
+     * the next text set on any label is posted even when it is the same. A text
+     * the screens cannot take as a texture leaves the label showing nothing, and
+     * the wait says "the screen refused a stage node: no memory for it, its
+     * texture or its stage".
+     *
+     * @param fmt A printf format.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("format is NULL", "text is too long (127 bytes at most)", "no
+     *         such stage node", "this stage node is not a label", "a screen is no
+     *         label" or "widget.setText() changes a widget's text").
+     */
+    template <typename First, typename... Rest>
+    bool setText(const char *fmt, const First &first, const Rest &...rest) const
+    {
+        return kode_label_set_text(handle, fmt, kode_arduino_text(first, 0), kode_arduino_text(rest, 0)...);
+    }
+
+    /**
+     * @brief kode_label_set_text(): Give a label a new text, printf-style; the text it shows already changes nothing.
+     *
+     * kode_label_set_text() with a text as it is: a '%' in it is shown, not read.
+     *
+     * Formatted in the caller's task; the new text waits for the frame as a
+     * widget's does. A text whose lines are wider or taller than 502 pixels, or
+     * one no memory is free for, is refused at the frame, and the label keeps
+     * what it showed. The next Kode.screen.waitFrame() says which ("a label's
+     * text was not drawn: its mask of <n> bytes is wider or taller than 502
+     * pixels", or "a label's text was not drawn: no memory was free for its mask
+     * of <n> bytes"; another refusal heard with it is said at the next wait,
+     * one at a time), and
+     * the next text set on any label is posted even when it is the same. A text
+     * the screens cannot take as a texture leaves the label showing nothing, and
+     * the wait says "the screen refused a stage node: no memory for it, its
+     * texture or its stage".
+     *
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("format is NULL", "text is too long (127 bytes at most)", "no
+     *         such stage node", "this stage node is not a label", "a screen is no
+     *         label" or "widget.setText() changes a widget's text").
+     */
+    bool setText(const char *text) const
+    {
+        bool answer;
+        if ( nullptr == text )
+        {
+            answer = kode_label_set_text(handle, text);
+        }
+        else
+        {
+            answer = kode_label_set_text(handle, "%s", text);
+        }
+        return answer;
+    }
+
+    /**
+     * @brief kode_label_set_text(): Give a label a new text, printf-style; the text it shows already changes nothing.
+     *
+     * kode_label_set_text() with the text an object holds, a String for one, as it is.
+     *
+     * Formatted in the caller's task; the new text waits for the frame as a
+     * widget's does. A text whose lines are wider or taller than 502 pixels, or
+     * one no memory is free for, is refused at the frame, and the label keeps
+     * what it showed. The next Kode.screen.waitFrame() says which ("a label's
+     * text was not drawn: its mask of <n> bytes is wider or taller than 502
+     * pixels", or "a label's text was not drawn: no memory was free for its mask
+     * of <n> bytes"; another refusal heard with it is said at the next wait,
+     * one at a time), and
+     * the next text set on any label is posted even when it is the same. A text
+     * the screens cannot take as a texture leaves the label showing nothing, and
+     * the wait says "the screen refused a stage node: no memory for it, its
+     * texture or its stage".
+     *
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("format is NULL", "text is too long (127 bytes at most)", "no
+     *         such stage node", "this stage node is not a label", "a screen is no
+     *         label" or "widget.setText() changes a widget's text").
+     */
+    template <typename Text>
+    auto setText(const Text &text) const -> decltype(text.c_str(), bool())
+    {
+        return kode_label_set_text(handle, "%s", text.c_str());
+    }
+
+    /**
+     * @brief kode_node_set_visible(): Show or hide a widget.
+     *
+     * A hidden widget takes no room and is not drawn; the screen is laid out
+     * again with the widgets that are seen. It keeps what it says and its
+     * handle, and a hidden button cannot be tapped. A hidden stage node is not
+     * drawn, nor are the nodes under it.
+     *
+     * @param visible true to show it, false to hide it.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "no such stage node", or "a screen
+     *         has no visibility").
+     */
+    bool setVisible(bool visible) const
+    {
+        return kode_node_set_visible(handle, visible);
+    }
+
+    /**
+     * @brief kode_node_set_layer(): Put a widget in front of or behind the others.
+     *
+     * A higher layer is in front; widgets of one layer stand in the order they
+     * were added. The first layer of every widget is 0. A layer orders the placed
+     * widgets among themselves and the laid-out widgets among themselves: a placed
+     * widget (see node.setPosition()) draws over the laid-out ones. Stage
+     * nodes are ordered among themselves, all under the widgets.
+     *
+     * @param layer Its layer, any value.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "no such stage node", or "a screen
+     *         has no layer").
+     */
+    bool setLayer(int32_t layer) const
+    {
+        return kode_node_set_layer(handle, layer);
+    }
+
+    /**
+     * @brief kode_node_remove(): Take a node off its screen for good.
+     *
+     * A widget's handle names nothing afterwards and its place is not used
+     * again on that screen; the other widgets keep theirs. A canvas's or an
+     * image's pixels go with it. A stage node takes the nodes under it along, and
+     * a sprite's pixels go with the last node that shows them. Given a screen,
+     * this is screen.remove(). It never waits for a frame (see
+     * Kode.screen.waitFrame()).
+     *
+     * @return true when it is on its way out; false with Kode.error() saying why
+     *         ("no such widget", "no such stage node", "no such screen" or "the
+     *         screen is on the glass").
+     */
+    bool remove(void) const
+    {
+        return kode_node_remove(handle);
+    }
+
+    /**
+     * @brief kode_node_connect(): Call @p fn when this label sends KODE_EVENT_NODE_TOUCHED.
+     * @param fn     The listener.
+     * @return true when connected; false with Kode.error() saying why ("no such
+     *         widget", "no such screen", "no such stage node", "listener is
+     *         NULL", "signal is NULL", "unknown signal '<as typed>'", "a widget
+     *         does not send '<signal>'", "a screen does not send '<signal>'",
+     *         "a stage node does not send '<signal>'" or "a group is not
+     *         touched: connect its children").
+     */
+    bool onTouched(kode_listener_t fn) const
+    {
+        return kode_node_connect(handle, KODE_EVENT_NODE_TOUCHED, fn);
+    }
+
+    /**
+     * @brief kode_node_disconnect(): Stop calling the listener connected to @p signal of the node; a call already running finishes.
+     *
+     * @param signal The signal's event name, as connected.
+     * @return true when it was connected; false with Kode.error() saying why
+     *         ("no listener is connected to '<signal>' of this node", or a
+     *         refusal of node.on<Signal>()).
+     */
+    bool disconnect(const char *signal) const
+    {
+        return kode_node_disconnect(handle, signal);
+    }
+
+    /**
+     * @brief kode_node_set_position(): Place a widget by hand.
+     *
+     * The widget leaves the layout and stays where it is put: its top-left
+     * corner at (@p x, @p y) in glass pixels, the glass being 410 by 502. The
+     * others are laid out as if it were not there and it does not count when the
+     * look picks their size. It is drawn at one size, the face a screen with a
+     * canvas or an image gives (see node.setSize()). The position is kept
+     * as a float and drawn rounded to the nearest pixel. A placed widget draws
+     * over the laid-out ones; node.setLayer() orders it among the placed ones.
+     *
+     * A stage node's position is in stage pixels, any finite number, kept as
+     * given: its top-left corner, a circle's centre, a line's first end; under a
+     * parent, counted from the parent's. With a stage smaller than the glass
+     * (Kode.screen.setStageSize()) the two grids differ.
+     *
+     * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX;
+     *          a stage node's, stage pixels.
+     * @param y Top edge, likewise.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "no such stage node", "a screen has
+     *         no position", "a position is a number" or "a position is within
+     *         KODE_NODE_POSITION_MAX pixels of the corner", which a stage node
+     *         never is told).
+     */
+    bool setPosition(float x, float y) const
+    {
+        return kode_node_set_position(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move(): Move a placed widget or a stage node by a distance, so a speed times a step adds up.
+     *
+     * @param dx Pixels to the right; negative to the left.
+     * @param dy Pixels down; negative up.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out" before its first
+     *         node.setPosition(), or the reasons of that call).
+     */
+    bool move(float dx, float dy) const
+    {
+        return kode_node_move(handle, dx, dy);
+    }
+
+    /**
+     * @brief kode_node_get_x(): Where a placed widget or a stage node stands: its left edge, a circle's centre, a line's first end.
+     * @return The x last set, fractions included, a stage node's 0 until it is
+     *         placed; 0 with Kode.error() saying why when the widget is laid out
+     *         or the handle names no node.
+     */
+    float getX(void) const
+    {
+        return kode_node_get_x(handle);
+    }
+
+    /**
+     * @brief kode_node_get_y(): Where a placed widget or a stage node stands: its top edge, a circle's centre, a line's first end.
+     * @return The y last set, as node.getX().
+     */
+    float getY(void) const
+    {
+        return kode_node_get_y(handle);
+    }
+
+    /**
+     * @brief kode_node_set_parent(): Put a stage node under another, or back on the stage.
+     *
+     * A child's position counts from its parent's, and it is hidden while its
+     * parent is; it does not take its parent's scale, turn or opacity. Removing a
+     * parent removes the nodes under it.
+     *
+     * @param parent A stage node of the same screen, not this label or one under it; 0 for the stage.
+     *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no parent", "the parent is
+     *         no node of this screen's stage" or "a node cannot go under itself").
+     */
+    bool setParent(KodeNode parent) const
+    {
+        return kode_node_set_parent(handle, parent.handle);
+    }
+
+    /**
+     * @brief kode_node_set_scale(): Scale a stage node about its centre, across and down by themselves.
+     *
+     * A scale of 0 on either axis draws nothing; the node is still there. A
+     * scale under one sixteenth draws nothing either. The mirror flips a node,
+     * not a negative scale.
+     *
+     * @param sx Scale across, 0 to 16; 1 for its own size.
+     * @param sy Scale down, likewise.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no scale" or "a scale is
+     *         a finite number from 0 to 16").
+     */
+    bool setScale(float sx, float sy) const
+    {
+        return kode_node_set_scale(handle, sx, sy);
+    }
+
+    /**
+     * @brief kode_node_set_mirror(): Flip a stage node about its centre.
+     * @param across true to flip it left for right.
+     * @param down   true to flip it top for bottom.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", or "a widget has no mirror").
+     */
+    bool setMirror(bool across, bool down) const
+    {
+        return kode_node_set_mirror(handle, across, down);
+    }
+
+    /**
+     * @brief kode_node_set_turn(): Turn a stage node about its centre, clockwise.
+     *
+     * A sprite or a label turns by any angle. A rectangle, a circle, a line or a
+     * stage canvas turns by the nearest quarter turn. A group draws nothing, and its children do not turn
+     * with it.
+     *
+     * @param degrees The angle, any finite number; 360 is a whole turn.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no turn" or "a turn is a
+     *         finite number of degrees").
+     */
+    bool setTurn(float degrees) const
+    {
+        return kode_node_set_turn(handle, degrees);
+    }
+
+    /**
+     * @brief kode_node_set_opacity(): Make a stage node see-through.
+     * @param opacity 0, which draws nothing while the node is still there, to 255, whole.
+     *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", or "a widget has no opacity").
+     */
+    bool setOpacity(int32_t opacity) const
+    {
+        return kode_node_set_opacity(handle, kode_arduino_fit_u8(opacity));
+    }
+
+    /**
+     * @brief kode_node_set_color(): Paint a rectangle, a circle, a line or a label.
+     * @param c The colour, such as KODE_BLUE or Kode.rgb(r, g, b); the top byte is ignored.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a sprite has no colour", "a group has
+     *         no colour", "a canvas has no colour", or "widget.setColor()
+     *         paints a widget").
+     */
+    bool setColor(kode_color_t c) const
+    {
+        return kode_node_set_color(handle, c);
+    }
+
+private:
+    kode_label_t handle; /**< What kode.h knows it by. */
+};
+
+/** @brief A group of the screen's stage: the calls of kode.h that take a kode_group_t. */
+class KodeGroup
+{
+public:
+    /** @brief None yet. */
+    KodeGroup(void) : handle(KODE_ARDUINO_NO_HANDLE)
+    {
+    }
+
+    /** @brief The one kode.h answered, by name: a number is no handle. */
+    explicit KodeGroup(kode_group_t from) : handle(from)
+    {
+    }
+
+    /** @brief Whether kode.h made it: false for none yet and for one it could not make. */
+    explicit operator bool(void) const
+    {
+        return KODE_ARDUINO_NO_HANDLE != handle;
+    }
+
+    /** @brief This group as a KodeNode, for a call that takes any node. */
+    operator KodeNode(void) const
+    {
+        return KodeNode(handle);
+    }
+
+    /**
+     * @brief kode_node_set_visible(): Show or hide a widget.
+     *
+     * A hidden widget takes no room and is not drawn; the screen is laid out
+     * again with the widgets that are seen. It keeps what it says and its
+     * handle, and a hidden button cannot be tapped. A hidden stage node is not
+     * drawn, nor are the nodes under it.
+     *
+     * @param visible true to show it, false to hide it.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "no such stage node", or "a screen
+     *         has no visibility").
+     */
+    bool setVisible(bool visible) const
+    {
+        return kode_node_set_visible(handle, visible);
+    }
+
+    /**
+     * @brief kode_node_set_layer(): Put a widget in front of or behind the others.
+     *
+     * A higher layer is in front; widgets of one layer stand in the order they
+     * were added. The first layer of every widget is 0. A layer orders the placed
+     * widgets among themselves and the laid-out widgets among themselves: a placed
+     * widget (see node.setPosition()) draws over the laid-out ones. Stage
+     * nodes are ordered among themselves, all under the widgets.
+     *
+     * @param layer Its layer, any value.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "no such stage node", or "a screen
+     *         has no layer").
+     */
+    bool setLayer(int32_t layer) const
+    {
+        return kode_node_set_layer(handle, layer);
+    }
+
+    /**
+     * @brief kode_node_remove(): Take a node off its screen for good.
+     *
+     * A widget's handle names nothing afterwards and its place is not used
+     * again on that screen; the other widgets keep theirs. A canvas's or an
+     * image's pixels go with it. A stage node takes the nodes under it along, and
+     * a sprite's pixels go with the last node that shows them. Given a screen,
+     * this is screen.remove(). It never waits for a frame (see
+     * Kode.screen.waitFrame()).
+     *
+     * @return true when it is on its way out; false with Kode.error() saying why
+     *         ("no such widget", "no such stage node", "no such screen" or "the
+     *         screen is on the glass").
+     */
+    bool remove(void) const
+    {
+        return kode_node_remove(handle);
+    }
+
+    /**
+     * @brief kode_node_set_position(): Place a widget by hand.
+     *
+     * The widget leaves the layout and stays where it is put: its top-left
+     * corner at (@p x, @p y) in glass pixels, the glass being 410 by 502. The
+     * others are laid out as if it were not there and it does not count when the
+     * look picks their size. It is drawn at one size, the face a screen with a
+     * canvas or an image gives (see node.setSize()). The position is kept
+     * as a float and drawn rounded to the nearest pixel. A placed widget draws
+     * over the laid-out ones; node.setLayer() orders it among the placed ones.
+     *
+     * A stage node's position is in stage pixels, any finite number, kept as
+     * given: its top-left corner, a circle's centre, a line's first end; under a
+     * parent, counted from the parent's. With a stage smaller than the glass
+     * (Kode.screen.setStageSize()) the two grids differ.
+     *
+     * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX;
+     *          a stage node's, stage pixels.
+     * @param y Top edge, likewise.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "no such stage node", "a screen has
+     *         no position", "a position is a number" or "a position is within
+     *         KODE_NODE_POSITION_MAX pixels of the corner", which a stage node
+     *         never is told).
+     */
+    bool setPosition(float x, float y) const
+    {
+        return kode_node_set_position(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move(): Move a placed widget or a stage node by a distance, so a speed times a step adds up.
+     *
+     * @param dx Pixels to the right; negative to the left.
+     * @param dy Pixels down; negative up.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out" before its first
+     *         node.setPosition(), or the reasons of that call).
+     */
+    bool move(float dx, float dy) const
+    {
+        return kode_node_move(handle, dx, dy);
+    }
+
+    /**
+     * @brief kode_node_get_x(): Where a placed widget or a stage node stands: its left edge, a circle's centre, a line's first end.
+     * @return The x last set, fractions included, a stage node's 0 until it is
+     *         placed; 0 with Kode.error() saying why when the widget is laid out
+     *         or the handle names no node.
+     */
+    float getX(void) const
+    {
+        return kode_node_get_x(handle);
+    }
+
+    /**
+     * @brief kode_node_get_y(): Where a placed widget or a stage node stands: its top edge, a circle's centre, a line's first end.
+     * @return The y last set, as node.getX().
+     */
+    float getY(void) const
+    {
+        return kode_node_get_y(handle);
+    }
+
+    /**
+     * @brief kode_node_set_parent(): Put a stage node under another, or back on the stage.
+     *
+     * A child's position counts from its parent's, and it is hidden while its
+     * parent is; it does not take its parent's scale, turn or opacity. Removing a
+     * parent removes the nodes under it.
+     *
+     * @param parent A stage node of the same screen, not this group or one under it; 0 for the stage.
+     *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no parent", "the parent is
+     *         no node of this screen's stage" or "a node cannot go under itself").
+     */
+    bool setParent(KodeNode parent) const
+    {
+        return kode_node_set_parent(handle, parent.handle);
+    }
+
+private:
+    kode_group_t handle; /**< What kode.h knows it by. */
 };
 
 /* ---- Groups ---- */
@@ -3487,8 +4865,8 @@ public:
      * makes KODE_FRAME_HOLD_MS or more after its last wait, goes at once with
      * the ones waiting. Making, adding, showing and removing a screen or a
      * widget, and drawing on a canvas, never wait, and the changes waiting go
-     * ahead of them. The change past KODE_FRAME_CHANGES_MAX in one frame sends
-     * the ones before it ahead. A loop that makes a change within
+     * ahead of them. The change past KODE_FRAME_CHANGES_MAX in one frame, or
+     * the text past 288, sends the ones before it ahead. A loop that makes a change within
      * KODE_FRAME_HOLD_MS of its wait and never waits again has stopped: that
      * change waits for the next request that goes at once.
      *
@@ -3497,11 +4875,20 @@ public:
      * answered at that rate, one that misses a slot is answered at the next, and
      * one that waits again more than two refreshes after the last frame is
      * answered at once and starts the grid again. The answer comes after the
-     * frame's render pass, also while the glass sleeps.
+     * frame's render pass, also while the glass sleeps. A screen whose frame
+     * takes longer than a refresh is answered every second, third or fourth
+     * refresh instead, the same length each time, and back at every refresh once
+     * its frames fit again.
+     *
+     * A frame the screen could not show leaves the last one on the glass; the
+     * wait still answers, and sets Kode.error() to why, once for each such
+     * refusal: the frames after it that the same refusal keeps off the glass say
+     * nothing more. An app that never waits finds each refusal in the log, once.
      *
      * @return The seconds since the frame before the one this wait returns for,
-     *         never 0 for a frame; one refresh for the app's first wait; 0 with
-     *         Kode.error() saying why ("the screen is busy").
+     *         never 0 for a frame, also for one not shown; one refresh for the
+     *         app's first wait; 0 with Kode.error() saying why ("the screen is
+     *         busy").
      */
     float waitFrame(void) const
     {
@@ -3713,15 +5100,157 @@ public:
     }
 
     /**
+     * @brief kode_screen_add_sprite(): Add a PNG file to the stage as a sprite, at its own size.
+     *
+     * Reads and decodes the file in the caller's task, which waits for it. A file
+     * a node of any kept screen already shows is not read again: the sprites of
+     * one path share its pixels until the last of them goes. A picture with no
+     * transparency takes 2 bytes a pixel, any other 4. The same PNGs as
+     * canvas.drawPng(), at most the glass's size.
+     *
+     * @param path "sd/..." or "flash/...".
+     * @return The sprite; 0 with Kode.error() saying why, as canvas.drawPng() does
+     *         for the file, "<path>: out of memory (<n> bytes)", also when the
+     *         stage holds KODE_STAGE_NODES_MAX nodes or no screen is being built.
+     *         A KodeSprite here, which tests false for 0.
+     */
+    KodeSprite addSprite(const char *path) const
+    {
+        return KodeSprite(kode_screen_add_sprite(path));
+    }
+
+    /**
+     * @brief kode_screen_add_rect(): Add a filled rectangle to the stage.
+     * @param w Width, stage pixels, 0 or more; 0 draws nothing.
+     * @param h Height, likewise.
+     * @param c The colour, such as KODE_BLUE or Kode.rgb(r, g, b); the top byte is ignored.
+     * @return The rectangle; 0 with Kode.error() saying why ("a size is a finite
+     *         number, 0 or more", "a stage holds 256 nodes at most", "no screen
+     *         is being built" or "the screen is busy").
+     *         A KodeShape here, which tests false for 0.
+     */
+    KodeShape addRect(float w, float h, kode_color_t c) const
+    {
+        return KodeShape(kode_screen_add_rect(w, h, c));
+    }
+
+    /**
+     * @brief kode_screen_add_circle(): Add a filled circle to the stage; its position is its centre.
+     *
+     * Scaled by two different scales it is an ellipse.
+     *
+     * @param r The radius, stage pixels, 0 or more; 0 draws nothing.
+     * @param c The colour.
+     * @return The circle; 0 with Kode.error() saying why ("a radius is a finite
+     *         number, 0 or more", or as Kode.screen.addRect()).
+     *         A KodeShape here, which tests false for 0.
+     */
+    KodeShape addCircle(float r, kode_color_t c) const
+    {
+        return KodeShape(kode_screen_add_circle(r, c));
+    }
+
+    /**
+     * @brief kode_screen_add_line(): Add a line one pixel wide to the stage, from its position to its position plus (dx, dy).
+     * @param dx Stage pixels across to its other end; negative to the left.
+     * @param dy Stage pixels down; negative up.
+     * @param c  The colour.
+     * @return The line; 0 with Kode.error() saying why ("a line's run is a finite
+     *         number", or as Kode.screen.addRect()).
+     *         A KodeShape here, which tests false for 0.
+     */
+    KodeShape addLine(float dx, float dy, kode_color_t c) const
+    {
+        return KodeShape(kode_screen_add_line(dx, dy, c));
+    }
+
+    /**
+     * @brief kode_screen_add_group(): Add a group to the stage: it draws nothing, and moves and hides the nodes under it.
+     * @return The group; 0 with Kode.error() saying why, as Kode.screen.addRect().
+     *         A KodeGroup here, which tests false for 0.
+     */
+    KodeGroup addGroup(void) const
+    {
+        return KodeGroup(kode_screen_add_group());
+    }
+
+    /**
+     * @brief kode_screen_add_label(): Add a label to the stage: a text in the kit's body face, in the
+     *                                 light grey the interface writes its words in, 0xDED7CD.
+     *
+     * A new-line starts a line under the last; nothing wraps. The label's
+     * position is where its first line starts, at the line's top; a glyph that
+     * reaches left of it or above it still draws. An empty text draws nothing. A
+     * label takes a colour (node.setColor()), a scale, a turn by any angle,
+     * a mirror and an opacity. Scaled, turned or mirrored, it keeps the centre
+     * of the box its ink covers still, so a new text that changes that box moves
+     * where its text starts. It counts one of the 64 textures the screens hold.
+     * A text wider or taller than 502 pixels is refused at the frame, as
+     * label.setText() says.
+     *
+     * @param text The text, at most 127 bytes; "" for none yet.
+     * @return The label; 0 with Kode.error() saying why ("text is NULL", "text
+     *         is too long (127 bytes at most)", "the screens hold 64 textures at
+     *         most", "out of memory (128 bytes)", or as Kode.screen.addRect()).
+     *         A KodeLabel here, which tests false for 0.
+     */
+    KodeLabel addLabel(const char *text) const
+    {
+        return KodeLabel(kode_screen_add_label(text));
+    }
+
+    /**
+     * @brief kode_screen_add_stage_canvas(): Add a canvas to the stage: pixels the draw calls take, as a widget
+     *                                        canvas's. It starts black.
+     *
+     * kode_draw_*() take its handle and never wait for a frame. What is drawn is
+     * copied into the next frame once; a canvas left alone costs no copy. It is
+     * no widget: a finger on it is its KODE_EVENT_NODE_TOUCHED, as any stage
+     * node's. It takes w * h * 2 bytes of PSRAM.
+     *
+     * @param w Width, 1 to KODE_CANVAS_WIDTH_MAX.
+     * @param h Height, 1 to KODE_CANVAS_HEIGHT_MAX.
+     * @return The canvas; 0 with Kode.error() saying why ("a stage canvas is 1 to
+     *         410 wide and 1 to 502 high", "out of memory (<n> bytes)", or as
+     *         Kode.screen.addRect()).
+     *         A KodeCanvas here, which tests false for 0.
+     */
+    KodeCanvas addStageCanvas(uint32_t w, uint32_t h) const
+    {
+        return KodeCanvas(kode_screen_add_stage_canvas(w, h));
+    }
+
+    /**
+     * @brief kode_screen_set_stage_size(): Give the stage of the screen being built a size smaller than the glass.
+     *
+     * The stage is drawn scaled up by the largest scale in sixteenths that fits
+     * it on the glass, in the middle; the glass's own size scales by one. The
+     * nodes keep their positions in stage pixels, so they move on the glass with
+     * the scale. Widgets stay in glass pixels.
+     *
+     * @param w Width, 1 to KODE_CANVAS_WIDTH_MAX; 0 with @p h 0 for the glass's size.
+     * @param h Height, 1 to KODE_CANVAS_HEIGHT_MAX; 0 with @p w 0 likewise.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("a stage is 1 to 410 wide and 1 to 502 high, or 0 x 0 for the
+     *         glass", or "no screen is being built").
+     */
+    bool setStageSize(uint32_t w, uint32_t h) const
+    {
+        return kode_screen_set_stage_size(w, h);
+    }
+
+    /**
      * @brief kode_screen_set_background(): Set the colour behind the screen being built.
      *
      * It is behind every widget and is no widget: the widgets keep their colours
      * and the layout does not count it. A picture the screen had is taken away.
-     * Each screen keeps its own.
+     * Each screen keeps its own. It is also the first layer of the screen's
+     * stage, made now or later; a screen with no stage makes none for it.
      *
      * @param color The colour, such as KODE_BLUE or Kode.rgb(r, g, b); the top byte is ignored.
      * @return true when the change is on its way; false with Kode.error() saying
-     *         why ("no screen is being built" once it was removed).
+     *         why ("no screen is being built" once it was removed, or "the screen
+     *         is busy", when nothing changed and the call may be made again).
      */
     bool setBackground(kode_color_t color) const
     {
