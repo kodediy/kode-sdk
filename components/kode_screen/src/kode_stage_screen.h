@@ -205,11 +205,22 @@ bool kode_stage_tex_unword(uint32_t word, uint32_t *w, uint32_t *h, kstage_fmt_t
 kode_status_t kode_stage_screen_tex(kode_stages_t *e, const char *key, void *pixels, uint32_t word,
                                     uint32_t *id);
 
-/** @brief One place of a screen's stage. */
+/**
+ * @brief One place of a screen's stage.
+ *
+ * A place whose node the stage refused stays the app's, reserved: its
+ * generation set, no node, and the texture it was added with still held, so
+ * the engine's table holds every texture the app's side counts held and a
+ * later node of the same file shows. It is freed by the handle's removal, by
+ * its parent's (the handle it was added under or set to), by an add at the
+ * same place, which the app makes only after freeing it, and with its screen.
+ */
 typedef struct {
-    uint32_t               node;   /**< The stage node there; KSTAGE_NODE_NONE for a free place. */
+    uint32_t               node;   /**< The stage node there; KSTAGE_NODE_NONE for a free or a reserved place. */
     uint32_t               gen;    /**< The generation the app's side gave it; 0 for a free place. */
     struct kode_canvasbuf *canvas; /**< A stage canvas's pixels, freed with the place; NULL for none. */
+    uint32_t               tex;    /**< A reserved place's texture, one reference held; KSTAGE_TEX_NONE otherwise. */
+    uint32_t               parent; /**< A reserved place's parent's handle as the app gave it; 0 for the stage. */
 } kode_stage_place_t;
 
 /** @brief A kept screen's stage: from khal_alloc_psram(), the Active Object's alone. */
@@ -220,8 +231,9 @@ typedef struct {
     uint32_t           w;                        /**< The stage's width, kept until it is made. */
     uint32_t           h;                        /**< Its height. */
     uint32_t           bg_rgb;                   /**< Its background's colour, 0xRRGGBB. */
-    uint32_t           bg_tex;                   /**< Its background's texture, one reference held
-                                                      until the stage takes it; KSTAGE_TEX_NONE for none. */
+    uint32_t           bg_tex;                   /**< Its background's texture as the app last set it, one
+                                                      reference held until another is set or the holder
+                                                      goes, the stage holding its own; KSTAGE_TEX_NONE for none. */
     kode_stage_place_t place[KSTAGE_NODES_MAX];  /**< Each place's node. */
 } kode_stage_screen_t;
 
@@ -281,7 +293,8 @@ bool kode_stage_screen_wants_frame(const kode_stage_screen_t *s, bool staging, b
  * @return KODE_OK; KODE_DENIED for a place held or out of range, a
  *         generation of 0, a parent that names no node of this stage, or a
  *         node or texture the stage refuses; KODE_NO_RESOURCES with no PSRAM
- *         for the stage.
+ *         for the stage. A node refused at a free place leaves it reserved
+ *         with @p tex (kode_stage_place_t); a reserved place is freed first.
  */
 kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint32_t gen, kstage_kind_t kind,
                                     uint32_t parent, uint32_t tex);
@@ -290,7 +303,9 @@ kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint
  * @brief Apply a property change to the node a handle names.
  *
  * KODE_NODE_PROP_REMOVE removes it and every node under it, and frees their
- * places. Floats travel as their bits (kode_bits_f32()).
+ * places, reserved ones included. Of a reserved place only REMOVE, which
+ * frees it, and PARENT, which it keeps, are taken. Floats travel as their
+ * bits (kode_bits_f32()).
  *
  * @param s    The holder.
  * @param node The node's handle, kode_stage_node_make().
@@ -381,7 +396,8 @@ kode_status_t kode_stage_screen_bg_rgb(kode_stage_screen_t *s, uint32_t rgb);
  * @brief Set the stage's background texture, kept likewise.
  * @param s   The holder.
  * @param tex A texture of the engine's table, its reference taken over on
- *            every outcome; KSTAGE_TEX_NONE for the colour alone.
+ *            every outcome and kept by the holder, refused or not, until
+ *            another is set; KSTAGE_TEX_NONE for the colour alone.
  * @return KODE_OK; KODE_DENIED for a NULL holder or a texture the stage refuses.
  */
 kode_status_t kode_stage_screen_bg_tex(kode_stage_screen_t *s, uint32_t tex);

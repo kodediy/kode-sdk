@@ -290,6 +290,7 @@ void kode_stage_screen_free(kode_stage_screen_t *s)
                 /* The stage that read them is gone. */
                 kode_canvasbuf_drop(s->place[i].canvas);
             }
+            kstage_tex_unref(kode_stages_tex(s->e), s->place[i].tex);
         }
         kstage_tex_unref(kode_stages_tex(s->e), s->bg_tex);
         khal_free(s);
@@ -331,11 +332,10 @@ static kode_status_t stage_start(kode_stage_screen_t *s)
     if ( NULL != s->stage )
     {
         st = kode_stage_set_bg_rgb(s->stage, s->bg_rgb);
-        if ( KSTAGE_TEX_NONE != s->bg_tex )
+        if ( (KSTAGE_TEX_NONE != s->bg_tex) && (KODE_OK == kstage_tex_ref(kode_stages_tex(s->e), s->bg_tex)) )
         {
-            /* The stage takes the reference over, refused or not. */
+            /* The stage takes a reference of its own, refused or not; the holder keeps its. */
             (void)kode_stage_set_bg_tex(s->stage, s->bg_tex);
-            s->bg_tex = KSTAGE_TEX_NONE;
         }
     }
     return st;
@@ -364,27 +364,128 @@ static uint32_t node_of(const kode_stage_screen_t *s, uint32_t node)
 }
 
 /**
- * @brief Free every place whose node the stage no longer holds: what a
- *        removal took with it.
- * @param s The holder, with a stage.
+ * @brief The place a handle of this screen names while the app holds it,
+ *        with a node or reserved.
+ * @param s    The holder.
+ * @param node The handle.
+ * @return Its place; KSTAGE_NODES_MAX for a handle of another screen, a free
+ *         place, or a generation that is not the place's.
+ */
+static uint32_t place_held(const kode_stage_screen_t *s, uint32_t node)
+{
+    uint32_t slot  = KODE_SLOT_NONE;
+    uint32_t gen   = 0U;
+    uint32_t place = 0U;
+    uint32_t found = KSTAGE_NODES_MAX;
+
+    if ( kode_stage_node_split(node, &slot, &gen, &place) && (slot == s->slot) && (0U != gen)
+         && (gen == s->place[place].gen) )
+    {
+        found = place;
+    }
+    return found;
+}
+
+/**
+ * @brief Whether a place is reserved: the app holds it, the stage refused its node.
+ * @param p The place.
+ * @return true when it is.
+ */
+static bool place_reserved(const kode_stage_place_t *p)
+{
+    return (0U != p->gen) && (KSTAGE_NODE_NONE == p->node);
+}
+
+/**
+ * @brief Free a place, and give back what it holds.
+ * @param s     The holder.
+ * @param place The place.
+ */
+static void place_clear(kode_stage_screen_t *s, uint32_t place)
+{
+    kode_stage_place_t *const p = &s->place[place];
+
+    if ( NULL != p->canvas )
+    {
+        kode_canvasbuf_drop(p->canvas);
+    }
+    kstage_tex_unref(kode_stages_tex(s->e), p->tex);
+    p->node   = KSTAGE_NODE_NONE;
+    p->gen    = 0U;
+    p->canvas = NULL;
+    p->tex    = KSTAGE_TEX_NONE;
+    p->parent = 0U;
+}
+
+/**
+ * @brief Free every place whose node the stage no longer holds, and every
+ *        reserved place whose parent the app no longer holds: what a removal
+ *        took with it.
+ * @param s The holder.
  */
 static void places_sweep(kode_stage_screen_t *s)
 {
-    const kstage_t *const k = kode_stage_read(s->stage);
+    const kstage_t *const k    = kode_stage_read(s->stage);
+    bool                  more = true;
 
-    for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+    /* A reserved place freed can free one reserved under it: at most every place a pass. */
+    for ( uint32_t pass = 0U; more && (pass < KSTAGE_NODES_MAX); pass++ )
     {
-        if ( (0U != s->place[i].gen) && (NULL == kstage_node_get(k, s->place[i].node)) )
+        more = false;
+        for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
         {
-            if ( NULL != s->place[i].canvas )
+            const kode_stage_place_t *const p = &s->place[i];
+
+            if ( place_reserved(p) )
             {
-                kode_canvasbuf_drop(s->place[i].canvas);
+                if ( (0U != p->parent) && (KSTAGE_NODES_MAX == place_held(s, p->parent)) )
+                {
+                    place_clear(s, i);
+                    more = true;
+                }
             }
-            s->place[i].node   = KSTAGE_NODE_NONE;
-            s->place[i].gen    = 0U;
-            s->place[i].canvas = NULL;
+            else if ( (0U != p->gen) && (NULL == kstage_node_get(k, p->node)) )
+            {
+                place_clear(s, i);
+                more = true;
+            }
+            else
+            {
+                /* free, or its node is held */
+            }
         }
     }
+}
+
+/**
+ * @brief A request for a reserved place: its removal frees it, a new parent is kept.
+ * @param s     The holder.
+ * @param place The reserved place.
+ * @param prop  The property.
+ * @param a     Its first value.
+ * @return KODE_OK for REMOVE and for PARENT; KODE_ERROR for anything else,
+ *         which a node the stage refused cannot take.
+ */
+static kode_status_t reserved_set(kode_stage_screen_t *s, uint32_t place, uint32_t prop, int32_t a)
+{
+    kode_status_t st = KODE_ERROR;
+
+    if ( KODE_NODE_PROP_REMOVE == prop )
+    {
+        place_clear(s, place);
+        places_sweep(s);
+        st = KODE_OK;
+    }
+    else if ( KODE_NODE_PROP_PARENT == prop )
+    {
+        s->place[place].parent = (uint32_t)a;
+        st                     = KODE_OK;
+    }
+    else
+    {
+        /* dropped: there is no node to change */
+    }
+    return st;
 }
 
 kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint32_t gen, kstage_kind_t kind,
@@ -395,10 +496,18 @@ kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint
     uint32_t      node = KSTAGE_NODE_NONE;
     uint32_t      owed = tex;
     bool          ok   = (NULL != s) && (KSTAGE_NODES_MAX > place) && (0U != gen);
+    bool          free = false;
 
+    if ( ok && place_reserved(&s->place[place]) )
+    {
+        /* The app adds at a place it freed: the node it reserved for is gone. */
+        place_clear(s, place);
+        places_sweep(s);
+    }
     if ( ok )
     {
-        ok = (0U == s->place[place].gen);
+        ok   = (0U == s->place[place].gen);
+        free = ok;
     }
     if ( ok && (NULL == s->stage) )
     {
@@ -418,8 +527,12 @@ kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint
     }
     if ( ok && (KSTAGE_TEX_NONE != tex) )
     {
-        st  = kode_stage_set_texture(s->stage, node, tex, 0, 0);
-        owed = KSTAGE_TEX_NONE;
+        /* The stage takes a reference of its own on every outcome; owed keeps the caller's. */
+        st = kstage_tex_ref(kode_stages_tex(s->e), tex);
+        if ( KODE_OK == st )
+        {
+            st = kode_stage_set_texture(s->stage, node, tex, 0, 0);
+        }
         if ( KODE_OK != st )
         {
             (void)kode_stage_remove(s->stage, node);
@@ -430,6 +543,19 @@ kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint
     {
         s->place[place].node = node;
         s->place[place].gen  = gen;
+    }
+    else if ( free )
+    {
+        /* Refused: the place stays the app's, holding the texture the app counts held. */
+        s->place[place].node   = KSTAGE_NODE_NONE;
+        s->place[place].gen    = gen;
+        s->place[place].tex    = owed;
+        s->place[place].parent = parent;
+        owed                   = KSTAGE_TEX_NONE;
+    }
+    else
+    {
+        /* a place held, out of range or a generation of 0: nothing is the app's */
     }
     if ( (KSTAGE_TEX_NONE != owed) && (NULL != s) )
     {
@@ -528,12 +654,25 @@ static kode_status_t prop_apply(kode_stage_screen_t *s, uint32_t node, uint32_t 
 
 kode_status_t kode_stage_screen_set(kode_stage_screen_t *s, uint32_t node, uint32_t prop, int32_t a, int32_t b)
 {
-    kode_status_t st = KODE_ERROR;
-    uint32_t      n  = KSTAGE_NODE_NONE;
+    kode_status_t st    = KODE_ERROR;
+    uint32_t      n     = KSTAGE_NODE_NONE;
+    uint32_t      place = KSTAGE_NODES_MAX;
 
-    if ( (NULL != s) && (NULL != s->stage) )
+    if ( NULL != s )
     {
-        n = node_of(s, node);
+        place = place_held(s, node);
+    }
+    if ( KSTAGE_NODES_MAX == place )
+    {
+        /* dropped: not a place the app holds */
+    }
+    else if ( place_reserved(&s->place[place]) )
+    {
+        st = reserved_set(s, place, prop, a);
+    }
+    else
+    {
+        n = s->place[place].node;
     }
     if ( KSTAGE_NODE_NONE != n )
     {
@@ -678,28 +817,39 @@ kode_status_t kode_stage_screen_bg_tex(kode_stage_screen_t *s, uint32_t tex)
 {
     kode_status_t st = KODE_DENIED;
 
-    if ( NULL == s )
+    if ( NULL != s )
     {
-        /* nothing to hand a reference back to */
-    }
-    else if ( NULL != s->stage )
-    {
-        st = kode_stage_set_bg_tex(s->stage, tex);
-    }
-    else
-    {
-        const kstage_tex_t *const t = kstage_tex_get(kode_stages_tex(s->e), tex);
+        kstage_tex_table_t *const t  = kode_stages_tex(s->e);
+        const kstage_tex_t *const at = kstage_tex_get(t, tex);
 
-        if ( (KSTAGE_TEX_NONE != tex) && ((NULL == t) || (KSTAGE_FMT_A8 == t->fmt)) )
+        if ( (KSTAGE_TEX_NONE != tex) && ((NULL == at) || (KSTAGE_FMT_A8 == at->fmt)) )
         {
-            /* A mask, or no texture: refused, as the stage refuses it. */
-            kstage_tex_unref(kode_stages_tex(s->e), tex);
+            /* A mask, or no texture: refused, as the stage refuses it; the app's side takes neither. */
+            kstage_tex_unref(t, tex);
         }
         else
         {
-            kstage_tex_unref(kode_stages_tex(s->e), s->bg_tex);
+            st = KODE_OK;
+            if ( (NULL != s->stage) && (KSTAGE_TEX_NONE != tex) )
+            {
+                /* The stage takes a reference of its own on every outcome; the holder keeps the caller's. */
+                st = kstage_tex_ref(t, tex);
+                if ( KODE_OK == st )
+                {
+                    st = kode_stage_set_bg_tex(s->stage, tex);
+                }
+            }
+            else if ( NULL != s->stage )
+            {
+                st = kode_stage_set_bg_tex(s->stage, tex);
+            }
+            else
+            {
+                /* kept for the stage */
+            }
+            /* Refused by the stage or not, the holder keeps what the app's side counts held. */
+            kstage_tex_unref(t, s->bg_tex);
             s->bg_tex = tex;
-            st        = KODE_OK;
         }
     }
     return st;

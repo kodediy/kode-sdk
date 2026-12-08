@@ -219,8 +219,11 @@ TEST_CASE("removing a node frees the places of the nodes under it", "[kode_stage
     TEST_ASSERT_EQUAL_UINT32(0U, h->place[PLACE_1].gen);
     TEST_ASSERT_EQUAL(KODE_ERROR, kode_stage_screen_set(h, child, KODE_NODE_PROP_LAYER, 1, 0));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, beside, KODE_NODE_PROP_LAYER, 1, 0));
-    /* A parent that names no node is refused, and the place stays free. */
+    /* A parent that names no node is refused; the place stays the app's until the parent's removal is swept. */
     TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_screen_add(h, PLACE_1, GEN_A, KSTAGE_NODE_RECT, top, KSTAGE_TEX_NONE));
+    TEST_ASSERT_EQUAL_UINT32(GEN_A, h->place[PLACE_1].gen);
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, h->place[PLACE_1].node);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, beside, KODE_NODE_PROP_REMOVE, 0, 0));
     TEST_ASSERT_EQUAL_UINT32(0U, h->place[PLACE_1].gen);
     kode_stage_screen_free(h);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
@@ -497,6 +500,102 @@ TEST_CASE("a label's new mask takes the old one's place, which is freed; an empt
 #define INK_LEFT  (-2)  /**< A mask that starts left of its text's origin: "jog"'s hook. */
 #define INK_UP    (-3)  /**< And above it. */
 #define MASK_H2   5U    /**< "jog"'s mask's height: its descender. */
+
+TEST_CASE("a sprite refused for want of PSRAM keeps its file held, so the next sprite of it shows", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e     = engine();
+    kode_stage_screen_t *const h     = holder(e, SLOT_A);
+    const uint32_t             id    = texture(e, "data/k.png");
+    const uint32_t             first = kode_stage_node_make(SLOT_A, GEN_A, PLACE_0);
+    uint32_t                   again = KSTAGE_TEX_NONE;
+
+    /* No PSRAM for the stage: the node is refused, its place and its texture stay the app's. */
+    fake_psram_refuse(1U);
+    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, kode_stage_screen_add(h, PLACE_0, GEN_A, KSTAGE_NODE_SPRITE, 0U, id));
+    TEST_ASSERT_NULL(kode_stage_screen_stage(h));
+    TEST_ASSERT_EQUAL_UINT32(GEN_A, h->place[PLACE_0].gen);
+    TEST_ASSERT_EQUAL_UINT32(1U, kstage_tex_get(kode_stages_tex(e), id)->refs);
+
+    /* The app's side counts the file held and sends no pixels: the second sprite finds it and shows. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_tex(e, "data/k.png", NULL, 0U, &again));
+    TEST_ASSERT_EQUAL_UINT32(id, again);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(h, PLACE_1, GEN_B, KSTAGE_NODE_SPRITE, 0U, again));
+    TEST_ASSERT_EQUAL_UINT32(id, node_at(h, PLACE_1)->tex);
+    TEST_ASSERT_EQUAL_UINT32(2U, kstage_tex_get(kode_stages_tex(e), id)->refs);
+
+    /* The refused one takes no change; its removal frees its place and its reference. */
+    TEST_ASSERT_EQUAL(KODE_ERROR, kode_stage_screen_set(h, first, KODE_NODE_PROP_LAYER, 1, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, first, KODE_NODE_PROP_REMOVE, 0, 0));
+    TEST_ASSERT_EQUAL_UINT32(0U, h->place[PLACE_0].gen);
+    TEST_ASSERT_EQUAL_UINT32(1U, kstage_tex_get(kode_stages_tex(e), id)->refs);
+    kode_stage_screen_free(h);
+    TEST_ASSERT_NULL(kstage_tex_get(kode_stages_tex(e), id));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("a refused node's place goes with its parent, with an add over it, and with its screen", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e     = engine();
+    kode_stage_screen_t *const h     = holder(e, SLOT_A);
+    const uint32_t             top   = rect(h, PLACE_0, GEN_A, 0U);
+    const uint32_t             id    = texture(e, "data/k.png");
+    const uint32_t             under = kode_stage_node_make(SLOT_A, GEN_B, PLACE_1);
+    const uint32_t             below = kode_stage_node_make(SLOT_A, GEN_C, PLACE_2);
+
+    /* A rectangle takes no texture: refused under top, and so is a child under the refused one. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_ref(kode_stages_tex(e), id));
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, kode_stage_screen_add(h, PLACE_1, GEN_B, KSTAGE_NODE_RECT, top, id));
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, kode_stage_screen_add(h, PLACE_2, GEN_C, KSTAGE_NODE_RECT, under, KSTAGE_TEX_NONE));
+    TEST_ASSERT_EQUAL_UINT32(GEN_B, h->place[PLACE_1].gen);
+    TEST_ASSERT_EQUAL_UINT32(GEN_C, h->place[PLACE_2].gen);
+    TEST_ASSERT_EQUAL_UINT32(2U, kstage_tex_get(kode_stages_tex(e), id)->refs);
+
+    /* Top removed: both reserved places go, the deeper one after the one it hung from. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, top, KODE_NODE_PROP_REMOVE, 0, 0));
+    TEST_ASSERT_EQUAL_UINT32(0U, h->place[PLACE_1].gen);
+    TEST_ASSERT_EQUAL_UINT32(0U, h->place[PLACE_2].gen);
+    TEST_ASSERT_EQUAL_UINT32(1U, kstage_tex_get(kode_stages_tex(e), id)->refs);
+    TEST_ASSERT_EQUAL(KODE_ERROR, kode_stage_screen_set(h, below, KODE_NODE_PROP_REMOVE, 0, 0));
+
+    /* Refused again at the stage, then the app frees the place and adds there: the new node takes it. */
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, kode_stage_screen_add(h, PLACE_1, GEN_B, KSTAGE_NODE_RECT, 0U, id));
+    TEST_ASSERT_EQUAL_UINT32(1U, kstage_tex_get(kode_stages_tex(e), id)->refs);
+    (void)rect(h, PLACE_1, GEN_C, 0U);
+    TEST_ASSERT_NULL(kstage_tex_get(kode_stages_tex(e), id));
+    TEST_ASSERT_EQUAL(KODE_ERROR, kode_stage_screen_set(h, under, KODE_NODE_PROP_REMOVE, 0, 0));
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("a stage's background texture stays held while the app's side holds it, refused or not", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e     = engine();
+    kode_stage_screen_t *const h     = holder(e, SLOT_A);
+    const uint32_t             bg    = texture(e, "data/bg.png");
+    uint32_t                   again = KSTAGE_TEX_NONE;
+
+    /* Kept for a stage that PSRAM then refuses: still held under its key. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_bg_tex(h, bg));
+    fake_psram_refuse(1U);
+    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, kode_stage_screen_add(h, PLACE_0, GEN_A, KSTAGE_NODE_RECT, 0U, KSTAGE_TEX_NONE));
+    TEST_ASSERT_EQUAL_UINT32(1U, kstage_tex_get(kode_stages_tex(e), bg)->refs);
+
+    /* The stage made later holds one of its own beside the holder's. */
+    (void)rect(h, PLACE_1, GEN_B, 0U);
+    TEST_ASSERT_EQUAL_UINT32(2U, kstage_tex_get(kode_stages_tex(e), bg)->refs);
+    TEST_ASSERT_EQUAL_UINT32(bg, kode_stage_read(kode_stage_screen_stage(h))->bg_tex);
+
+    /* The same file set again: found with no pixels, and still two references. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_tex(e, "data/bg.png", NULL, 0U, &again));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_bg_tex(h, again));
+    TEST_ASSERT_EQUAL_UINT32(2U, kstage_tex_get(kode_stages_tex(e), bg)->refs);
+
+    /* The colour alone: the stage and the holder let it go. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_bg_tex(h, KSTAGE_TEX_NONE));
+    TEST_ASSERT_NULL(kstage_tex_get(kode_stages_tex(e), bg));
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
 
 /** @brief Assert a node's box on the holder's stage. */
 static void stage_box_is(const kode_stage_screen_t *h, uint32_t place, float x, float y, float w, float bh)
