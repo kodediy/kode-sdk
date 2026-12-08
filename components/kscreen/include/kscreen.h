@@ -511,8 +511,8 @@ void kscreen_stage_take(kscreen_t *s);
  * once a boot. The owner then abandons the frame block and the layer it
  * reads, never freeing them, and gives the glass back with
  * kscreen_present_end(), which has LVGL redraw all of it; the stage's own
- * pictures and textures it frees as before. The glass stays the owner's on
- * every other answer.
+ * pictures and textures it frees when it would have. The glass stays the
+ * owner's on every other answer.
  *
  * @param s The renderer, taken by kscreen_stage_take().
  * @param f The frame: KDRV_COMPOSE_TO_BACK, with its flip.

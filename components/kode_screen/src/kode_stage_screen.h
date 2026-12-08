@@ -399,8 +399,9 @@ kode_status_t kode_stage_screen_bg_rgb(kode_stage_screen_t *s, uint32_t rgb);
  * @brief Set the stage's background texture, kept likewise.
  * @param s   The holder.
  * @param tex A texture of the engine's table, its reference taken over on
- *            every outcome and kept by the holder, refused or not, until
- *            another is set; KSTAGE_TEX_NONE for the colour alone.
+ *            every outcome: kept by the holder until another is set, also
+ *            when the stage refuses it; a mask, or an id the table lacks,
+ *            is given back and not kept. KSTAGE_TEX_NONE for the colour alone.
  * @return KODE_OK; KODE_DENIED for a NULL holder or a texture the stage refuses.
  */
 kode_status_t kode_stage_screen_bg_tex(kode_stage_screen_t *s, uint32_t tex);
