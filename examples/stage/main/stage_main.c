@@ -32,8 +32,7 @@ KODE_APP_MANIFEST("Stage", "example");
 #define KODY_WHERE_Y    90.0f             /**< Its top. */
 #define KODY_MISSING_X  40.0f             /**< Where the reason the picture is missing starts. */
 #define KODY_WHY_MAX    128U              /**< Bytes of that reason, NUL included: a label's 127 and its end. */
-#define KODY_WHY_BREAK  ": "              /**< Where the reason goes onto a second line. */
-#define KODY_WHY_BREAK_LEN 2U             /**< The bytes of KODY_WHY_BREAK. */
+#define KODY_WHY_BREAK  ": "              /**< Where the reason goes onto a second line: its space becomes one. */
 
 /* ---- Pong of shapes: a stage of half the glass, drawn twice as large ---- */
 
@@ -48,18 +47,20 @@ KODE_APP_MANIFEST("Stage", "example");
 #define PONG_BAT_RIGHT_X (PONG_W_F - PONG_BAT_LEFT_X - PONG_BAT_W) /**< The right bat's left edge. */
 #define PONG_BAT_TOP    30.0f             /**< A bat's highest top edge, clear of the glass's round corners. */
 #define PONG_BAT_BOTTOM (PONG_H_F - PONG_BAT_TOP - PONG_BAT_H) /**< Its lowest top edge. */
+#define PONG_WALL_TOP   (PONG_BAT_TOP - PONG_BALL_R) /**< The highest the ball's centre goes: a bat still reaches it. */
+#define PONG_WALL_BOTTOM (PONG_BAT_BOTTOM + PONG_BAT_H + PONG_BALL_R) /**< The lowest, likewise. */
 #define PONG_BAT_SPEED  120.0f            /**< How fast the pad moves the left bat, in pixels a second. */
 #define PONG_FOLLOW_SPEED 70.0f           /**< How fast the right bat follows the ball: slow enough to miss. */
 #define PONG_BALL_R     3.0f              /**< The ball's radius. */
 #define PONG_BALL_VX    110.0f            /**< The ball's speed across, in pixels a second. */
 #define PONG_BALL_VY    50.0f             /**< Its speed down at a serve. */
 #define PONG_SPIN       80.0f             /**< The speed down a bat gives the ball at its very end. */
-#define PONG_SCORE_LEFT_X  78.0f          /**< Where the left score starts. */
+#define PONG_SCORE_LEFT_X  60.0f          /**< Where the left score starts. */
 #define PONG_SCORE_RIGHT_X 118.0f         /**< Where the right score starts. */
 #define PONG_SCORE_Y    12.0f             /**< The scores' top. */
 #define PONG_TOUCH_LAYER 1                /**< The touch halves' layer: in front, so a finger reaches them first. */
 #define PONG_SEE_THROUGH 0U               /**< The touch halves' opacity: they draw nothing. */
-#define PONG_DT_MAX     0.05f             /**< The longest step the ball takes, so a slow frame never lets it pass a bat. */
+#define PONG_DT_MAX     0.05f             /**< The longest step the game takes: a slow frame slows the game, not jumps it. */
 
 /** @brief The Kody screen. */
 typedef struct {
@@ -68,6 +69,7 @@ typedef struct {
     kode_label_t  where;       /**< Says where he stands. */
     float         x;           /**< His left edge. */
     bool          facing_left; /**< Whether he is mirrored. */
+    bool          ready;       /**< The screen was built. */
 } kody_scene_t;
 
 /** @brief The Pong screen. */
@@ -88,6 +90,7 @@ typedef struct {
     uint32_t      points_right; /**< The right bat's points. */
     bool          waiting;      /**< The ball waits in the middle for a serve. */
     bool          serve_down;   /**< The next serve goes down; each serve turns it. */
+    bool          ready;        /**< The screen was built. */
 } pong_t;
 
 static kody_scene_t s_kody; /**< The Kody screen. */
@@ -124,36 +127,36 @@ static float clamp(float v, float lo, float hi)
 }
 
 /**
- * @brief Write why Kody's picture is missing on a label, on two lines at its first ": ".
+ * @brief Write why Kody's picture is missing on a label, on two lines at its first ": ": a label does not wrap.
  * @param label The label.
- * @param why   The reason, as kode_error() said it.
+ * @param why   A copy of the reason kode_error() said, which this breaks in place.
  */
-static void kody_say_missing(kode_label_t label, const char *why)
+static void kody_say_missing(kode_label_t label, char *why)
 {
-    const char *const cut = strstr(why, KODY_WHY_BREAK);
+    char *const cut = strstr(why, KODY_WHY_BREAK);
 
-    if ( NULL == cut )
+    if ( NULL != cut )
     {
-        (void)kode_label_set_text(label, "%s", why);
+        cut[sizeof(KODY_WHY_BREAK) - 2U] = '\n';
     }
-    else
-    {
-        const int head = (int)(cut - why) + 1;
-
-        (void)kode_label_set_text(label, "%.*s\n%s", head, why, &cut[KODY_WHY_BREAK_LEN]);
-    }
+    (void)kode_label_set_text(label, "%s", why);
 }
 
 /**
- * @brief Build the Kody screen: the ground, Kody, and the line that says where he is.
+ * @brief Say in the log why a screen could not be built.
+ * @param what The screen.
+ */
+static void say_unbuilt(const char *what)
+{
+    kode_print("%s: not built: %s", what, kode_error());
+}
+
+/**
+ * @brief Fill the Kody screen, the one being built: the ground, Kody, and the line that says where he is.
  * @param k The screen's state.
  */
-static void kody_build(kody_scene_t *k)
+static void kody_fill(kody_scene_t *k)
 {
-    k->screen      = kode_screen_make(NULL);
-    k->x           = KODY_START_X;
-    k->facing_left = false;
-
     kode_shape_t const ground = kode_screen_add_rect(KODY_STAGE_W, KODY_GROUND_H, KODE_WARM_GREY);
     (void)kode_node_set_position(ground, 0.0f, KODY_GROUND_Y);
 
@@ -176,6 +179,26 @@ static void kody_build(kody_scene_t *k)
 
     k->where = kode_screen_add_label("");
     (void)kode_node_set_position(k->where, KODY_WHERE_X, KODY_WHERE_Y);
+}
+
+/**
+ * @brief Make the Kody screen and fill it; the log says why when it cannot be made.
+ * @param k The screen's state; its ready says whether the screen was made.
+ */
+static void kody_build(kody_scene_t *k)
+{
+    k->screen      = kode_screen_make(NULL);
+    k->x           = KODY_START_X;
+    k->facing_left = false;
+    k->ready       = (0U != k->screen);
+    if ( k->ready )
+    {
+        kody_fill(k);
+    }
+    else
+    {
+        say_unbuilt("Kody");
+    }
 }
 
 /**
@@ -242,15 +265,16 @@ static void pong_right_touched(const kode_event_t *e)
  * @brief Add one bat's half of the field: a rectangle that draws nothing and hears a finger.
  * @param x  Its left edge.
  * @param fn What runs when a finger lands on it.
+ * @return true when a finger reaches it; false with kode_error() saying why.
  */
-static void pong_add_half(float x, kode_listener_t fn)
+static bool pong_add_half(float x, kode_listener_t fn)
 {
     kode_shape_t const half = kode_screen_add_rect(PONG_MIDDLE_X, PONG_H_F, KODE_WHITE);
 
     (void)kode_node_set_position(half, x, 0.0f);
     (void)kode_node_set_opacity(half, PONG_SEE_THROUGH);
     (void)kode_node_set_layer(half, PONG_TOUCH_LAYER);
-    (void)kode_node_connect(half, KODE_EVENT_NODE_TOUCHED, fn);
+    return kode_node_connect(half, KODE_EVENT_NODE_TOUCHED, fn);
 }
 
 /**
@@ -267,12 +291,13 @@ static void pong_wait(pong_t *p)
 }
 
 /**
- * @brief Build the Pong screen: the centre line, two bats, the ball, two scores and the touch halves.
+ * @brief Fill the Pong screen, the one being built: the centre line, two bats, the ball, two scores and the
+ *        touch halves.
  * @param p The screen's state.
+ * @return true when both halves hear a finger; false with kode_error() saying why.
  */
-static void pong_build(pong_t *p)
+static bool pong_fill(pong_t *p)
 {
-    p->screen = kode_screen_make(NULL);
     (void)kode_screen_set_stage_size(PONG_W, PONG_H);
 
     kode_shape_t const line = kode_screen_add_line(0.0f, PONG_H_F, KODE_WARM_GREY);
@@ -291,31 +316,65 @@ static void pong_build(pong_t *p)
     (void)kode_node_set_position(p->score_left, PONG_SCORE_LEFT_X, PONG_SCORE_Y);
     (void)kode_node_set_position(p->score_right, PONG_SCORE_RIGHT_X, PONG_SCORE_Y);
 
-    pong_add_half(0.0f, pong_left_touched);
-    pong_add_half(PONG_MIDDLE_X, pong_right_touched);
-
     p->serve_down = true;
     pong_wait(p);
+
+    bool heard = pong_add_half(0.0f, pong_left_touched);
+    if ( heard )
+    {
+        heard = pong_add_half(PONG_MIDDLE_X, pong_right_touched);
+    }
+    return heard;
 }
 
 /**
- * @brief Send the waiting ball away from the bat whose half a finger touched; a touch in play does nothing.
+ * @brief Make the Pong screen and fill it; the log says why when it cannot be made or hears no finger.
+ * @param p The screen's state; its ready says whether the screen was made and hears a finger.
+ */
+static void pong_build(pong_t *p)
+{
+    p->screen = kode_screen_make(NULL);
+    p->ready  = (0U != p->screen);
+    if ( p->ready )
+    {
+        p->ready = pong_fill(p);
+    }
+    if ( !p->ready )
+    {
+        say_unbuilt("Pong");
+    }
+}
+
+/**
+ * @brief Send the waiting ball away from the bat whose half a finger touched.
+ *
+ * A touch is taken only while the ball waits: one made in play waits for
+ * the next serve.
+ *
  * @param p The screen's state.
  */
 static void pong_serve(pong_t *p)
 {
-    const bool from_left  = s_serve_from_left;
-    const bool from_right = s_serve_from_right;
+    bool served = false;
 
-    s_serve_from_left  = false;
-    s_serve_from_right = false;
-    if ( p->waiting && (from_left || from_right) )
+    if ( p->waiting && s_serve_from_left )
     {
-        p->ball_vx = PONG_BALL_VX;
-        if ( !from_left )
-        {
-            p->ball_vx = -PONG_BALL_VX;
-        }
+        s_serve_from_left = false;
+        p->ball_vx        = PONG_BALL_VX;
+        served            = true;
+    }
+    else if ( p->waiting && s_serve_from_right )
+    {
+        s_serve_from_right = false;
+        p->ball_vx         = -PONG_BALL_VX;
+        served             = true;
+    }
+    else
+    {
+        /* In play, or no finger yet. */
+    }
+    if ( served )
+    {
         p->ball_vy = PONG_BALL_VY;
         if ( !p->serve_down )
         {
@@ -327,61 +386,110 @@ static void pong_serve(pong_t *p)
 }
 
 /**
- * @brief Send the ball back off a bat when it reaches it, faster down the further from the bat's middle.
- * @param p      The screen's state.
- * @param bat_x  The bat's left edge.
- * @param bat_y  Its top edge.
+ * @brief Forget the touches made while the Pong screen was away.
+ */
+static void pong_shown(void)
+{
+    s_serve_from_left  = false;
+    s_serve_from_right = false;
+}
+
+/**
+ * @brief Send the ball back off a bat it reached in the step.
+ *
+ * Swept, so no step is too long: the ball's leading edge was on the near
+ * side of the bat's face before the step and is at or past it after, and
+ * where it crossed the face the ball was level with the bat. It leaves the
+ * face faster down the further from the bat's middle it met it.
+ *
+ * @param p        The screen's state, the ball moved by the step.
+ * @param before_x The ball's centre across before the step.
+ * @param before_y Its centre down before the step.
+ * @param bat_y    The bat's top edge.
  * @param to_right true for the left bat, which sends the ball right.
  */
-static void pong_hit(pong_t *p, float bat_x, float bat_y, bool to_right)
+static void pong_hit(pong_t *p, float before_x, float before_y, float bat_y, bool to_right)
 {
-    const bool level = ((bat_y - PONG_BALL_R) <= p->ball_y) && ((bat_y + PONG_BAT_H + PONG_BALL_R) >= p->ball_y);
-    bool       reached;
+    float edge   = PONG_BALL_R;     /* From the centre to the leading edge, across. */
+    float face   = PONG_BAT_RIGHT_X;
+    bool  moving = (0.0f < p->ball_vx);
 
     if ( to_right )
     {
-        reached = (0.0f > p->ball_vx) && ((p->ball_x - PONG_BALL_R) <= (bat_x + PONG_BAT_W))
-                  && ((p->ball_x - PONG_BALL_R) >= bat_x);
+        edge   = -PONG_BALL_R;
+        face   = PONG_BAT_LEFT_X + PONG_BAT_W;
+        moving = (0.0f > p->ball_vx);
+    }
+
+    const float lead_0 = before_x + edge;
+    const float lead_1 = p->ball_x + edge;
+    bool        across = false;
+
+    if ( moving && to_right )
+    {
+        across = (lead_0 >= face) && (lead_1 <= face);
+    }
+    else if ( moving )
+    {
+        across = (lead_0 <= face) && (lead_1 >= face);
     }
     else
     {
-        reached = (0.0f < p->ball_vx) && ((p->ball_x + PONG_BALL_R) >= bat_x)
-                  && ((p->ball_x + PONG_BALL_R) <= (bat_x + PONG_BAT_W));
+        /* Going away from this bat. */
     }
-    if ( level && reached )
+    if ( across )
     {
-        const float off_middle = (p->ball_y - (bat_y + (PONG_BAT_H / 2.0f))) / (PONG_BAT_H / 2.0f);
+        /* The share of the step taken when the leading edge met the face, and the ball's height then. */
+        float part = 1.0f;
 
-        p->ball_vx = -p->ball_vx;
-        p->ball_vy = PONG_SPIN * off_middle;
+        if ( lead_0 != lead_1 )
+        {
+            part = (face - lead_0) / (lead_1 - lead_0);
+        }
+
+        const float met_y = before_y + ((p->ball_y - before_y) * part);
+        const bool  level = ((bat_y - PONG_BALL_R) <= met_y) && ((bat_y + PONG_BAT_H + PONG_BALL_R) >= met_y);
+
+        if ( level )
+        {
+            const float off_middle = (met_y - (bat_y + (PONG_BAT_H / 2.0f))) / (PONG_BAT_H / 2.0f);
+
+            p->ball_x  = face - edge;
+            p->ball_y  = met_y;
+            p->ball_vx = -p->ball_vx;
+            p->ball_vy = PONG_SPIN * off_middle;
+        }
     }
 }
 
 /**
- * @brief Move the ball one step: off the top and the bottom, off the bats, and a point when it leaves the field.
+ * @brief Move the ball one step: off the walls, off the bats, and a point when it leaves the field.
  * @param p  The screen's state.
  * @param dt The seconds of the step.
  */
 static void pong_ball(pong_t *p, float dt)
 {
+    const float before_x = p->ball_x;
+    const float before_y = p->ball_y;
+
     p->ball_x += p->ball_vx * dt;
     p->ball_y += p->ball_vy * dt;
-    if ( PONG_BALL_R > p->ball_y )
+    if ( PONG_WALL_TOP > p->ball_y )
     {
-        p->ball_y  = PONG_BALL_R;
+        p->ball_y  = PONG_WALL_TOP;
         p->ball_vy = -p->ball_vy;
     }
-    else if ( (PONG_H_F - PONG_BALL_R) < p->ball_y )
+    else if ( PONG_WALL_BOTTOM < p->ball_y )
     {
-        p->ball_y  = PONG_H_F - PONG_BALL_R;
+        p->ball_y  = PONG_WALL_BOTTOM;
         p->ball_vy = -p->ball_vy;
     }
     else
     {
-        /* Between the top and the bottom. */
+        /* Between the walls. */
     }
-    pong_hit(p, PONG_BAT_LEFT_X, p->left_y, true);
-    pong_hit(p, PONG_BAT_RIGHT_X, p->right_y, false);
+    pong_hit(p, before_x, before_y, p->left_y, true);
+    pong_hit(p, before_x, before_y, p->right_y, false);
     if ( 0.0f > (p->ball_x + PONG_BALL_R) )
     {
         p->points_right++;
@@ -443,15 +551,28 @@ void app_main(void)
     kody_build(&s_kody);
     pong_build(&s_pong);
 
-    bool on_kody = true;
-    (void)kode_screen_show(s_kody.screen);
+    bool on_kody = s_kody.ready;
+    if ( on_kody )
+    {
+        (void)kode_screen_show(s_kody.screen);
+    }
+    else if ( s_pong.ready )
+    {
+        pong_shown();
+        (void)kode_screen_show(s_pong.screen);
+    }
+    else
+    {
+        /* Neither screen was built. */
+    }
 
-    for ( ;; )
+    /* With neither screen built there is nothing to show, and the log says why. */
+    while ( s_kody.ready || s_pong.ready )
     {
         /* One wait a pass: the changes below reach the glass together at the next one. */
         const float dt = kode_screen_wait_frame();
 
-        if ( kode_button_was_pressed(KODE_BUTTON_BOTTOM) )
+        if ( kode_button_was_pressed(KODE_BUTTON_BOTTOM) && s_kody.ready && s_pong.ready )
         {
             on_kody = !on_kody;
             if ( on_kody )
@@ -460,6 +581,7 @@ void app_main(void)
             }
             else
             {
+                pong_shown();
                 (void)kode_screen_show(s_pong.screen);
             }
         }
