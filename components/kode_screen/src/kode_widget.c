@@ -1717,7 +1717,10 @@ bool kode_screen_set_background_image(const char *path)
         ok = false;
     }
     /* The file is read and decoded before the screen's lock is taken. */
-    ok = ok && kode_png_load(BG_IMAGE_WHO, path, &png);
+    if ( ok )
+    {
+        ok = kode_png_load(BG_IMAGE_WHO, path, &png);
+    }
     if ( ok )
     {
         ok = kode_screen_background_image_add(path, &png);
