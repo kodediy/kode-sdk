@@ -225,7 +225,8 @@ typedef struct {
 typedef struct {
     kscreen_t screen;                                        /**< LVGL on the glass.            */
     bool      open;                                          /**< kscreen_open() worked.         */
-    screen_t *kept[KODE_SCREENS_MAX];                        /**< The kept screens by slot, each from khal_alloc_psram(); NULL for none. */
+    screen_t *block[KODE_SCREENS_MAX];                       /**< Each slot's screen memory, from khal_alloc_psram() in prepare(); never freed. */
+    screen_t *kept[KODE_SCREENS_MAX];                        /**< The kept screens by slot, each its slot's block; NULL for none. */
     uint32_t  shown;                                         /**< The slot on the glass, KODE_SLOT_NONE before the first. */
     char      marked[LOOK_MARKED_MAX];                       /**< A text with its numbers marked, on its way to a label. */
     char      part[KODE_SCREEN_TEXT_MAX];                    /**< A name or a number cut out of a text, likewise. */
@@ -2961,28 +2962,22 @@ static void background_request(screen_t *s, KodeScreenReqEvt const *r)
 }
 
 /**
- * @brief The kept screen at @p slot, taken from PSRAM when the slot keeps none yet.
+ * @brief The kept screen at @p slot, its slot's block cleared and kept when
+ *        the slot keeps none yet.
  * @param g    The glass.
- * @param slot The slot.
- * @return The screen; NULL when the slot is none or PSRAM has no room.
+ * @param slot The slot, below KODE_SCREENS_MAX.
+ * @return The screen.
  */
 static screen_t *screen_take(glass_t *g, uint32_t slot)
 {
-    screen_t *s = screen_at(g, slot);
+    screen_t *s = g->kept[slot];
 
-    if ( (NULL == s) && (KODE_SCREENS_MAX > slot) )
+    if ( NULL == s )
     {
-        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a screen_t */
-        s = (screen_t *)khal_alloc_psram(SCREEN_ALLOC_ALIGN, sizeof(screen_t));
-        if ( NULL == s )
-        {
-            KLOG_E(TAG, "no memory for screen %" PRIu32 "; its requests are dropped", slot);
-        }
-        else
-        {
-            s->slot       = slot;
-            g->kept[slot] = s;
-        }
+        s = g->block[slot];
+        (void)memset(s, 0, sizeof(*s));
+        s->slot       = slot;
+        g->kept[slot] = s;
     }
     return s;
 }
@@ -3097,33 +3092,25 @@ static uint32_t shown_gen(const glass_t *g)
  */
 static void screen_new(glass_t *g, KodeScreenReqEvt const *r)
 {
-    screen_t *const s = screen_take(g, r->slot);
+    screen_t *const s         = screen_take(g, r->slot);
+    const uint32_t  left      = s->gen;
+    const uint32_t  left_slot = g->shown;
+    const uint32_t  left_gen  = shown_gen(g);
 
-    if ( NULL == s )
+    screen_start(s, r);
+    g->shown = r->slot;
+    glass_turned(left_slot, left_gen, r->slot, s->gen);
+    if ( g->open )
     {
-        kode_stage_screen_free(r->stage);
-    }
-    else
-    {
-        const uint32_t left      = s->gen;
-        const uint32_t left_slot = g->shown;
-        const uint32_t left_gen  = shown_gen(g);
-
-        screen_start(s, r);
-        g->shown = r->slot;
-        glass_turned(left_slot, left_gen, r->slot, s->gen);
-        if ( g->open )
+        if ( NULL != s->scr )
         {
-            if ( NULL != s->scr )
-            {
-                screen_build(s);
-            }
-            screen_glass(g, s);
+            screen_build(s);
         }
-        /* The old screen's lv_canvas objects are deleted: its pixels go. */
-        kode_canvasbuf_retire(r->slot, left);
-        (void)memset(s->buf, 0, sizeof(s->buf));
+        screen_glass(g, s);
     }
+    /* The old screen's lv_canvas objects are deleted: its pixels go. */
+    kode_canvasbuf_retire(r->slot, left);
+    (void)memset(s->buf, 0, sizeof(s->buf));
 }
 
 /**
@@ -3133,23 +3120,14 @@ static void screen_new(glass_t *g, KodeScreenReqEvt const *r)
  */
 static void screen_make(glass_t *g, KodeScreenReqEvt const *r)
 {
-    screen_t *s = NULL;
-
     if ( NULL != screen_at(g, r->slot) )
     {
         KLOG_W(TAG, "screen %" PRIu32 " is kept already; dropped", (uint32_t)r->slot);
-    }
-    else
-    {
-        s = screen_take(g, r->slot);
-    }
-    if ( NULL == s )
-    {
         kode_stage_screen_free(r->stage);
     }
     else
     {
-        screen_start(s, r);
+        screen_start(screen_take(g, r->slot), r);
     }
 }
 
@@ -3205,7 +3183,6 @@ static void screen_remove(glass_t *g, uint32_t slot)
         rows_free(s);
         screen_stage_free(s);
         g->kept[slot] = NULL;
-        khal_free(s);
     }
 }
 
@@ -3996,11 +3973,15 @@ static void request_apply(glass_t *g, KodeScreenReqEvt const *r)
 }
 
 /**
- * @brief The table's prepare(): take the glass's memory, in the caller's task.
- * @return true when the glass has its memory (also when it already had).
+ * @brief The table's prepare(): take the glass's memory and every slot's
+ *        screen, in the caller's task, so the Active Object never allocates one.
+ * @return true when the glass and every screen have their memory (also when
+ *         they already had).
  */
 static bool screen_prepare(void)
 {
+    bool ok = false;
+
     if ( (lv_font_get_line_height(&kui_font_body) != (int32_t)KODE_SCREEN_LINE_H)
         || (lv_font_get_line_height(&kui_font_code) != (int32_t)KODE_SCREEN_NUMBER_H) )
     {
@@ -4017,7 +3998,27 @@ static bool screen_prepare(void)
             kode_glass_stage_init(&s_glass->st);
         }
     }
-    return (NULL != s_glass) && cover_prepare();
+    if ( NULL != s_glass )
+    {
+        ok = true;
+        for ( uint32_t i = 0U; i < (uint32_t)KODE_SCREENS_MAX; i++ )
+        {
+            if ( NULL == s_glass->block[i] )
+            {
+                /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a screen_t */
+                s_glass->block[i] = (screen_t *)khal_alloc_psram(SCREEN_ALLOC_ALIGN, sizeof(screen_t));
+            }
+            if ( NULL == s_glass->block[i] )
+            {
+                ok = false;
+            }
+        }
+    }
+    if ( ok )
+    {
+        ok = cover_prepare();
+    }
+    return ok;
 }
 
 /**
@@ -4038,69 +4039,67 @@ static void screen_attach(QActive *ao)
  */
 static bool screen_event(QEvt const *e)
 {
+    /* Events come only after attach(), and prepare() took the glass before it: g is never NULL. */
     glass_t *const g       = s_glass;
-    bool           handled = (NULL != g);
+    bool           handled = true;
 
+    switch ( e->sig )
+    {
+        case DISPLAY_STATE_SIG: {
+            if ( (!g->open)
+                && (kscreen_open(&g->screen, Q_EVT_CAST(DisplayStateEvt)) == KODE_OK) )
+            {
+                g->open = true;
+                /* LVGL's own screen is on the glass until the first kept
+                 * screen is shown, and carries the compass sheet then. */
+                lv_obj_add_style(lv_screen_active(), &kui_style_screen, LV_PART_MAIN);
+                if ( NULL != screen_at(g, g->shown) )
+                {
+                    screen_glass(g, g->kept[g->shown]);
+                }
+                compass_show(g);
+            }
+            break;
+        }
+        case TOUCH_EVT_SIG: {
+            stage_touch(g, Q_EVT_CAST(TouchEvt));
+            kscreen_touch(&g->screen, Q_EVT_CAST(TouchEvt));
+            break;
+        }
+        case DISPLAY_REPAINT_SIG: {
+            kscreen_repaint(&g->screen);
+            /* The panel's memory was lost: the stage is drawn whole again. */
+            g->st.framed = NULL;
+            break;
+        }
+        case DISPLAY_PARK_SIG: {
+            kscreen_park(&g->screen, Q_EVT_CAST(DisplayParkEvt)->seq);
+            break;
+        }
+        case POWER_CRITICAL_SIG: {
+            kscreen_critical(&g->screen, Q_EVT_CAST(PowerCriticalEvt));
+            break;
+        }
+        case KODE_SCREEN_TICK_SIG: {
+            render_pass(g);
+            break;
+        }
+        case KODE_SCREEN_FRAME_SIG: {
+            frame_fired(g);
+            break;
+        }
+        case KODE_SCREEN_REQ_SIG: {
+            request_apply(g, Q_EVT_CAST(KodeScreenReqEvt));
+            break;
+        }
+        default: {
+            handled = false;
+            break;
+        }
+    }
     if ( handled )
     {
-        switch ( e->sig )
-        {
-            case DISPLAY_STATE_SIG: {
-                if ( (!g->open)
-                    && (kscreen_open(&g->screen, Q_EVT_CAST(DisplayStateEvt)) == KODE_OK) )
-                {
-                    g->open = true;
-                    /* LVGL's own screen is on the glass until the first kept
-                     * screen is shown, and carries the compass sheet then. */
-                    lv_obj_add_style(lv_screen_active(), &kui_style_screen, LV_PART_MAIN);
-                    if ( NULL != screen_at(g, g->shown) )
-                    {
-                        screen_glass(g, g->kept[g->shown]);
-                    }
-                    compass_show(g);
-                }
-                break;
-            }
-            case TOUCH_EVT_SIG: {
-                stage_touch(g, Q_EVT_CAST(TouchEvt));
-                kscreen_touch(&g->screen, Q_EVT_CAST(TouchEvt));
-                break;
-            }
-            case DISPLAY_REPAINT_SIG: {
-                kscreen_repaint(&g->screen);
-                /* The panel's memory was lost: the stage is drawn whole again. */
-                g->st.framed = NULL;
-                break;
-            }
-            case DISPLAY_PARK_SIG: {
-                kscreen_park(&g->screen, Q_EVT_CAST(DisplayParkEvt)->seq);
-                break;
-            }
-            case POWER_CRITICAL_SIG: {
-                kscreen_critical(&g->screen, Q_EVT_CAST(PowerCriticalEvt));
-                break;
-            }
-            case KODE_SCREEN_TICK_SIG: {
-                render_pass(g);
-                break;
-            }
-            case KODE_SCREEN_FRAME_SIG: {
-                frame_fired(g);
-                break;
-            }
-            case KODE_SCREEN_REQ_SIG: {
-                request_apply(g, Q_EVT_CAST(KodeScreenReqEvt));
-                break;
-            }
-            default: {
-                handled = false;
-                break;
-            }
-        }
-        if ( handled )
-        {
-            stage_owe(g);
-        }
+        stage_owe(g);
     }
     return handled;
 }
