@@ -520,7 +520,7 @@ static bool node_under(const kstage_t *k, uint32_t id, uint32_t root)
  * @param id The stage node.
  * @return Its handle; 0 when no place holds it.
  */
-static uint32_t handle_of(const kode_stage_screen_t *s, uint32_t id)
+static uint32_t handle_holding(const kode_stage_screen_t *s, uint32_t id)
 {
     uint32_t handle = 0U;
 
@@ -560,7 +560,7 @@ static void place_reserve_under(kode_stage_screen_t *s, uint32_t place, uint32_t
             p->parent = parent;
             if ( i != place )
             {
-                p->parent = handle_of(s, n->parent);
+                p->parent = handle_holding(s, n->parent);
             }
             if ( KODE_OK == kstage_tex_ref(kode_stages_tex(s->e), n->tex) )
             {

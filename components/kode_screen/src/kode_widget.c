@@ -174,13 +174,6 @@ static uint32_t s_built = KODE_SLOT_NONE;
 /** @brief The screen the last kode_screen_new() made, until it is removed; guarded by s_screen_lock. */
 static uint32_t s_new_slot = KODE_SLOT_NONE;
 
-/**
- * @brief The stages' engine, made with the first screen and handed to the
- *        Active Object in every screen's holder; never called on here after
- *        it is made. Guarded by s_screen_lock.
- */
-static kode_stages_t *s_stages;
-
 /** @brief The last generation given to a screen, 0 before the first; guarded by s_screen_lock. */
 static uint32_t s_gen_last;
 
@@ -727,13 +720,16 @@ static uint32_t gen_next(void)
  */
 static kode_stage_screen_t *screen_stage_hold(uint32_t slot)
 {
+    /* The stages' engine, made with the first screen and handed to the Active
+       Object in every holder; never called on here after it is made. */
+    static kode_stages_t *engine = NULL;
     kode_stage_screen_t *h = NULL;
 
-    if ( NULL == s_stages )
+    if ( NULL == engine )
     {
-        s_stages = kode_stages_create();
+        engine = kode_stages_create();
     }
-    h = kode_stage_screen_make(s_stages, slot, (uint32_t)KBSP_LCD_H_RES, (uint32_t)KBSP_LCD_V_RES);
+    h = kode_stage_screen_make(engine, slot, (uint32_t)KBSP_LCD_H_RES, (uint32_t)KBSP_LCD_V_RES);
     if ( NULL == h )
     {
         kode_err_set("no memory for the screen's stage");
