@@ -403,6 +403,14 @@ kode_status_t kode_stage_screen_bg_rgb(kode_stage_screen_t *s, uint32_t rgb);
 kode_status_t kode_stage_screen_bg_tex(kode_stage_screen_t *s, uint32_t tex);
 
 /**
+ * @brief The stage's background texture as the app last set it: the
+ *        screen's picture, which the page draws when the stage does not.
+ * @param s The holder; may be NULL.
+ * @return The texture, valid while it stays set; NULL for none and for a NULL holder.
+ */
+const kstage_tex_t *kode_stage_screen_bg_pic(const kode_stage_screen_t *s);
+
+/**
  * @brief Whether a widget over the stage takes a finger landing at a glass point.
  * @param ctx What the caller handed with the callback.
  * @param x   The point's column on the glass.

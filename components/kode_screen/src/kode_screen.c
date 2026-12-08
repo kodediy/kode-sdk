@@ -208,10 +208,8 @@ typedef struct {
     kode_canvasbuf_t *buf[KODE_WIDGETS_MAX];                  /**< A canvas's or an image's pixels, from its request until its screen is left. */
     uint32_t  bg_color;                                      /**< The background colour, 0xRRGGBB; meaningful when bg_color_set. */
     bool      bg_color_set;                                  /**< A colour was set; else the kit's black shows.   */
-    uint8_t  *bg;                                            /**< The background picture's ARGB8888 pixels, which the screen frees; NULL for none. */
-    uint32_t  bg_w;                                          /**< Their width.                                   */
-    uint32_t  bg_h;                                          /**< Their height.                                  */
-    lv_obj_t *bg_obj;                                        /**< The picture's lv_canvas, behind the page; NULL for none. */
+    lv_obj_t *bg_obj;                                        /**< The picture's lv_canvas, behind the page, over
+                                                               *   the stage's background texture; NULL for none. */
     kode_look_mode_t  mode;                                  /**< How big the widgets on the glass are drawn. */
     kode_look_shape_t shape;                                 /**< What the text alone on the glass was read as. */
     lv_obj_t *scr;                                           /**< Its LVGL screen; NULL until it is first shown. */
@@ -2851,20 +2849,35 @@ static void label_text(glass_t *g, kode_stage_screen_t *h, uint32_t node, const 
 }
 
 /**
- * @brief Draw a screen's background on its LVGL screen: the colour, and the
- *        picture in the middle over it, behind the page. A screen whose
- *        stage draws the glass has none: the stage is under its widgets.
- * @param s The screen; its LVGL screen exists.
+ * @brief Take the picture's object off a screen's LVGL screen, before the
+ *        texture it draws can go.
+ * @param s The screen.
  */
-static void background_show(screen_t *s)
+static void background_hide(screen_t *s)
 {
-    const bool staged = (NULL != s_glass) && (s_glass->clear == s);
-
     if ( NULL != s->bg_obj )
     {
         lv_obj_delete(s->bg_obj);
         s->bg_obj = NULL;
     }
+}
+
+/**
+ * @brief Draw a screen's background on its LVGL screen: the colour, and the
+ *        picture in the middle over it, behind the page. A screen whose
+ *        stage draws the glass has none: the stage is under its widgets.
+ *
+ * The picture is the stage's background texture (kode_stage_screen_bg_pic()),
+ * read in place: the page and the stage show one block.
+ *
+ * @param s The screen; its LVGL screen exists.
+ */
+static void background_show(screen_t *s)
+{
+    const bool                staged = (NULL != s_glass) && (s_glass->clear == s);
+    const kstage_tex_t *const pic    = kode_stage_screen_bg_pic(s->stage);
+
+    background_hide(s);
     if ( staged )
     {
         lv_obj_set_style_bg_opa(s->scr, LV_OPA_TRANSP, LV_PART_MAIN);
@@ -2881,11 +2894,17 @@ static void background_show(screen_t *s)
     {
         (void)lv_obj_remove_local_style_prop(s->scr, LV_STYLE_BG_COLOR, LV_PART_MAIN);
     }
-    if ( (NULL != s->bg) && !staged )
+    if ( (NULL != pic) && !staged )
     {
-        lv_obj_t *const cv = lv_canvas_create(s->scr);
+        lv_obj_t *const   cv  = lv_canvas_create(s->scr);
+        lv_color_format_t fmt = LV_COLOR_FORMAT_ARGB8888;
 
-        lv_canvas_set_buffer(cv, s->bg, (int32_t)s->bg_w, (int32_t)s->bg_h, LV_COLOR_FORMAT_ARGB8888);
+        /* An opaque file a sprite read first is held as RGB565; BGRA8888 is LVGL's ARGB8888 in memory. */
+        if ( KSTAGE_FMT_RGB565 == pic->fmt )
+        {
+            fmt = LV_COLOR_FORMAT_RGB565;
+        }
+        lv_canvas_set_buffer(cv, pic->pixels, (int32_t)pic->w, (int32_t)pic->h, fmt);
         lv_obj_set_scrollable(cv, false);
         lv_obj_set_clickable(cv, false);
         lv_obj_align(cv, LV_ALIGN_CENTER, 0, 0);
@@ -2895,27 +2914,12 @@ static void background_show(screen_t *s)
 }
 
 /**
- * @brief Free a screen's background picture, once the object that drew it is gone.
- * @param s The screen.
- */
-static void background_free(screen_t *s)
-{
-    if ( NULL != s->bg_obj )
-    {
-        lv_obj_delete(s->bg_obj);
-        s->bg_obj = NULL;
-    }
-    khal_free(s->bg);
-    s->bg = NULL;
-}
-
-/**
- * @brief Take a screen's background away: the picture, which is freed, and the colour.
+ * @brief Take a screen's background colour away; its picture went with its stage.
  * @param s The screen.
  */
 static void background_reset(screen_t *s)
 {
-    background_free(s);
+    background_hide(s);
     s->bg_color_set = false;
     s->bg_color     = 0U;
     if ( NULL != s->scr )
@@ -2925,51 +2929,31 @@ static void background_reset(screen_t *s)
 }
 
 /**
- * @brief Apply a KODE_SCREEN_OP_BACKGROUND: a colour, which takes the picture away, or a picture, which goes over the colour.
+ * @brief Apply a KODE_SCREEN_OP_BACKGROUND: a colour, which takes the picture away.
  *
- * The picture it replaces is freed once the page no longer draws it. The
- * request's pixels are the screen's: they are freed here when the request is dropped.
+ * The picture is the stage's background texture (KODE_SCREEN_OP_STAGE_BG):
+ * the page's object goes first, then the texture it drew.
  *
  * @param s The kept screen; NULL when the slot keeps none.
- * @param r The request: its generation in num[0], the colour in num[1] or the width, the height in num[2] or 0 for a colour.
+ * @param r The request: its generation in num[0], the colour in num[1].
  */
 static void background_request(screen_t *s, KodeScreenReqEvt const *r)
 {
-    const uint32_t w = (uint32_t)r->num[1];
-    const uint32_t h = (uint32_t)r->num[2];
-
     if ( (NULL == s) || ((uint32_t)r->num[0] != s->gen) )
     {
         KLOG_W(TAG, "no screen to take the background; dropped");
-        khal_free(r->pixels);
     }
-    else if ( 0U == h )
+    else
     {
-        background_free(s);
-        s->bg_color     = w & KODE_TEXT_RGB_MASK;
+        background_hide(s);
+        s->bg_color     = (uint32_t)r->num[1] & KODE_TEXT_RGB_MASK;
         s->bg_color_set = true;
-        if ( NULL != s->scr )
-        {
-            background_show(s);
-        }
         if ( NULL != s->stage )
         {
             /* The stage's first layer; a screen with none makes nothing for it. */
             (void)kode_stage_screen_bg_rgb(s->stage, s->bg_color);
+            (void)kode_stage_screen_bg_tex(s->stage, KSTAGE_TEX_NONE);
         }
-    }
-    else if ( (NULL == r->pixels) || (KODE_CANVAS_WIDTH_MAX < w) || (KODE_CANVAS_HEIGHT_MAX < h) )
-    {
-        KLOG_W(TAG, "the background has no pixels or is too big; dropped");
-        khal_free(r->pixels);
-    }
-    else
-    {
-        /* The page's object goes first, then the pixels it drew. */
-        background_free(s);
-        s->bg   = r->pixels;
-        s->bg_w = w;
-        s->bg_h = h;
         if ( NULL != s->scr )
         {
             background_show(s);
@@ -3011,6 +2995,8 @@ static screen_t *screen_take(glass_t *g, uint32_t slot)
  */
 static void stage_free(screen_t *s)
 {
+    /* The picture's object draws the stage's background texture: it goes first. */
+    background_hide(s);
     if ( NULL != s_glass )
     {
         kode_glass_stage_forget(&s_glass->st, s->stage);
@@ -3203,10 +3189,10 @@ static void screen_remove(glass_t *g, uint32_t slot)
         if ( NULL != s->scr )
         {
             lv_obj_delete(s->scr);
+            s->bg_obj = NULL;
         }
         /* Its lv_canvas objects are deleted: its pixels go. */
         kode_canvasbuf_retire(slot, s->gen);
-        khal_free(s->bg);
         rows_free(s);
         stage_free(s);
         g->kept[slot] = NULL;
@@ -3507,6 +3493,11 @@ static void stage_request(glass_t *g, KodeScreenReqEvt const *r)
     if ( NULL != s )
     {
         held = &s->stage;
+        if ( KODE_SCREEN_OP_STAGE_BG == r->op )
+        {
+            /* The page's picture draws the texture this replaces: it goes first. */
+            background_hide(s);
+        }
     }
     if ( (KODE_SCREEN_OP_STAGE_SET == r->op) && ((int32_t)KODE_NODE_PROP_TEXT == r->num[0]) )
     {
@@ -3530,6 +3521,10 @@ static void stage_request(glass_t *g, KodeScreenReqEvt const *r)
     else
     {
         kode_glass_stage_request(&g->st, held, (uint32_t)r->slot, r);
+    }
+    if ( (KODE_SCREEN_OP_STAGE_BG == r->op) && (NULL != s) && (NULL != s->scr) )
+    {
+        background_show(s);
     }
 }
 

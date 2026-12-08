@@ -7768,12 +7768,10 @@ typedef struct {
                                    *   @c num[0], from 0.                               */
 #define KODE_SCREEN_OP_ICON   22U /**< An icon at @c widget: @c glyphs its glyph's images,
                                    *   @c text the glyph's name.                        */
-#define KODE_SCREEN_OP_BACKGROUND 23U /**< The background of the screen at @c slot, behind every widget;
-                                   *   @c num[0] is its generation. @c num[2] 0: a colour, @c num[1]
-                                   *   its 0xRRGGBB, and a picture it had is let go. Else: a picture,
-                                   *   centred, @c num[1] wide and @c num[2] high, whose pixels are
-                                   *   @c pixels; they replace the picture it had, which is let go,
-                                   *   and the colour stays under it.                    */
+#define KODE_SCREEN_OP_BACKGROUND 23U /**< The background colour of the screen at @c slot, behind every
+                                   *   widget and the first layer of its stage: @c num[0] is its
+                                   *   generation, @c num[1] its 0xRRGGBB. A picture it had
+                                   *   (KODE_SCREEN_OP_STAGE_BG) is let go.               */
 #define KODE_SCREEN_OP_STAGE_ADD 24U /**< A stage node on the screen at @c slot, at place @c widget
                                    *   (0 to 255): @c num[0] its kstage kind, with
                                    *   KODE_STAGE_ADD_HIDDEN to add it hidden, @c num[1] its
@@ -7792,9 +7790,11 @@ typedef struct {
                                    *   @c text.                                         */
 #define KODE_SCREEN_OP_STAGE_SIZE 26U /**< The size of the stage of the screen at @c slot: @c num[0]
                                    *   wide, @c num[1] high, pixels.                    */
-#define KODE_SCREEN_OP_STAGE_BG 27U /**< A texture over the background of the stage of the screen
-                                   *   at @c slot, as KODE_SCREEN_OP_STAGE_ADD's; the colour under
-                                   *   it is the screen's (KODE_SCREEN_OP_BACKGROUND). */
+#define KODE_SCREEN_OP_STAGE_BG 27U /**< The picture behind the screen at @c slot, a texture as
+                                   *   KODE_SCREEN_OP_STAGE_ADD's: over the background of its stage,
+                                   *   and drawn centred by its page while the stage does not draw
+                                   *   the glass; the colour under it is the screen's
+                                   *   (KODE_SCREEN_OP_BACKGROUND). */
 
 /** @brief Which property a KODE_SCREEN_OP_NODE changes. */
 #define KODE_NODE_PROP_VISIBLE 1U /**< @c num[1] is 1 to show the node, 0 to hide it.  */
@@ -7836,11 +7836,9 @@ typedef struct {
                                                  *   images, kui_glyph_row(); NULL for every other op.
                                                  *   It is the kit's const rodata, not the app's state,
                                                  *   so the screen reads nothing of the app's side. */
-    uint8_t *pixels;                            /**< KODE_SCREEN_OP_BACKGROUND's picture: w * h * 4 bytes of ARGB8888 from
-                                                 *   khal_alloc_psram() with KODE_CANVAS_ALIGN, which the screen frees,
-                                                 *   also when it drops the request; KODE_SCREEN_OP_STAGE_ADD's and
-                                                 *   _STAGE_BG's texture, which the screen takes likewise; NULL for a
-                                                 *   colour and every other op. */
+    uint8_t *pixels;                            /**< KODE_SCREEN_OP_STAGE_ADD's and _STAGE_BG's texture, from
+                                                 *   khal_alloc_psram(), which the screen takes, also when it drops
+                                                 *   the request; NULL for a texture held already and every other op. */
 } KodeScreenReqEvt;
 
 /** @brief One line of console input (CONSOLE_LINE_SIG): published by AO_Log

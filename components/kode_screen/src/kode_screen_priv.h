@@ -900,12 +900,24 @@ bool kode_stage_size_set(const char *who, uint32_t w, uint32_t h);
 
 
 /**
- * @brief Set a texture over the background of the stage of the screen being built. Posted.
+ * @brief Set the picture behind the screen being built: the texture over
+ *        the background of its stage, made now or later, which its page also
+ *        draws while the stage does not. Posted.
  * @param who The public call, for its errors.
  * @param tex The texture, its pixels taken on every outcome; not a mask.
  * @return true when posted; false with kode_error() saying why, as kode_stage_node_add().
  */
 bool kode_stage_bg_tex_set(const char *who, kode_stage_tex_in_t *tex);
+
+/**
+ * @brief Give back the reference a slot's background texture held: a colour
+ *        set on its screen took the picture away.
+ *
+ * Called with the screen lock held.
+ *
+ * @param slot The kept screen.
+ */
+void kode_stage_app_bg_drop(uint32_t slot);
 
 /**
  * @brief Forget a slot's stage nodes and give back the textures they held:

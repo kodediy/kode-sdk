@@ -4011,13 +4011,18 @@ bool kode_screen_set_background(kode_color_t color);
  * Reads and decodes the file in the caller's task, which waits for it. The
  * picture is the glass's size (KODE_CANVAS_WIDTH_MAX by KODE_CANVAS_HEIGHT_MAX)
  * or smaller, drawn in the middle over the screen's colour, which shows around
- * a smaller one; transparency shows the colour. A picture the screen had is let
- * go. The same PNGs as kode_draw_png().
+ * a smaller one; transparency shows the colour. On a screen with stage nodes
+ * it is the stage's first layer instead, over the colour and under every
+ * node, at the stage's top left corner at its own size. It is one texture,
+ * shared by its path with the sprites of the same file, and counts one of the
+ * 64 textures the screens hold. A picture the screen had is let go, and
+ * kode_screen_set_background() takes it away. The same PNGs as kode_draw_png().
  *
  * @param path "sd/..." or "flash/...".
  * @return true when the change is on its way; false with kode_error() saying
  *         why, as kode_draw_png() does for the file, also when the picture is
- *         bigger than the glass or no screen is being built.
+ *         bigger than the glass, no screen is being built or the screens hold
+ *         64 textures already.
  */
 bool kode_screen_set_background_image(const char *path);
 

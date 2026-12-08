@@ -574,8 +574,10 @@ TEST_CASE("a stage's background texture stays held while the app's side holds it
     const uint32_t             bg    = texture(e, "data/bg.png");
     uint32_t                   again = KSTAGE_TEX_NONE;
 
-    /* Kept for a stage that PSRAM then refuses: still held under its key. */
+    /* Kept for a stage that PSRAM then refuses: still held under its key, and the page's picture. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_bg_tex(h, bg));
+    TEST_ASSERT_EQUAL_PTR(kstage_tex_get(kode_stages_tex(e), bg), kode_stage_screen_bg_pic(h));
+    TEST_ASSERT_NULL(kode_stage_screen_bg_pic(NULL));
     fake_psram_refuse(1U);
     TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, kode_stage_screen_add(h, PLACE_0, GEN_A, KSTAGE_NODE_RECT, 0U, KSTAGE_TEX_NONE));
     TEST_ASSERT_EQUAL_UINT32(1U, kstage_tex_get(kode_stages_tex(e), bg)->refs);
@@ -590,9 +592,22 @@ TEST_CASE("a stage's background texture stays held while the app's side holds it
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_bg_tex(h, again));
     TEST_ASSERT_EQUAL_UINT32(2U, kstage_tex_get(kode_stages_tex(e), bg)->refs);
 
+    /* The stage's walk draws it first, over the colour, under every node. */
+    {
+        uint32_t      at = KSTAGE_ITEM_START;
+        kstage_item_t item;
+
+        TEST_ASSERT_TRUE(kstage_item_next(kode_stage_read(kode_stage_screen_stage(h)), kode_stages_tex(e), &at, &item));
+        TEST_ASSERT_EQUAL(KSTAGE_ITEM_FILL, item.kind);
+        TEST_ASSERT_TRUE(kstage_item_next(kode_stage_read(kode_stage_screen_stage(h)), kode_stages_tex(e), &at, &item));
+        TEST_ASSERT_EQUAL(KSTAGE_ITEM_TEX, item.kind);
+        TEST_ASSERT_EQUAL_UINT32(bg, item.tex);
+    }
+
     /* The colour alone: the stage and the holder let it go. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_bg_tex(h, KSTAGE_TEX_NONE));
     TEST_ASSERT_NULL(kstage_tex_get(kode_stages_tex(e), bg));
+    TEST_ASSERT_NULL(kode_stage_screen_bg_pic(h));
     kode_stage_screen_free(h);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
 }

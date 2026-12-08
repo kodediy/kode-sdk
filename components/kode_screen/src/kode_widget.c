@@ -70,6 +70,7 @@ _Static_assert(KODE_WAIT_SLOTS < KODE_WAIT_NONE, "no caller has the slot of nobo
 #define SIGNALS       6U       /**< How many signals a node has a place for: s_signals. */
 #define SIGNAL_SCREEN 3U       /**< The index of a screen's first signal; a widget's are under it. */
 #define SIGNAL_STAGE  5U       /**< The index of a stage node's first signal; a screen's are under it. */
+#define BG_IMAGE_WHO  "kode_screen_set_background_image" /**< The public call a background picture's errors name. */
 #define SIGNAL_NONE   SIGNALS  /**< No signal: a name none has. */
 
 /** @brief Each signal's event name, by the index a connection is kept under: a widget's, a screen's, a stage node's. */
@@ -1612,11 +1613,16 @@ bool kode_screen_set_background(kode_color_t color)
         if ( ok )
         {
             const uint32_t rgb = color & KODE_TEXT_RGB_MASK;
-            /* The screen's half also makes it the first layer of the screen's stage, now or once it is made. */
+            /* The screen's half also makes it the first layer of the screen's stage, now or once it is made,
+             * and takes the picture away. */
             send_t         s   = { KODE_SCREEN_OP_BACKGROUND, slot, 0U,
                                    { (int32_t)k->gen, (int32_t)rgb, 0, 0 }, "", NULL, NULL, NULL, NULL };
 
             ok = screen_send(&s);
+        }
+        if ( ok )
+        {
+            kode_stage_app_bg_drop(slot);
         }
         khal_mutex_unlock(s_screen_lock);
     }
@@ -1625,17 +1631,9 @@ bool kode_screen_set_background(kode_color_t color)
 
 bool kode_screen_background_image_add(const char *path, kode_png_t *png)
 {
-    bool     ok   = false;
-    uint32_t slot = KODE_SLOT_NONE;
+    bool ok = false;
 
-    khal_mutex_lock(s_screen_lock);
-    kept_t *const k = screen_built(&slot);
-
-    if ( NULL == k )
-    {
-        /* screen_built() said why */
-    }
-    else if ( !size_fits(png->w, png->h) )
+    if ( !size_fits(png->w, png->h) )
     {
         kode_err_set("%s is %" PRIu32 " x %" PRIu32 ": a background picture is 1 to %" PRIu32 " wide and 1 to %"
                      PRIu32 " high", path, png->w, png->h, (uint32_t)KODE_CANVAS_WIDTH_MAX,
@@ -1643,18 +1641,13 @@ bool kode_screen_background_image_add(const char *path, kode_png_t *png)
     }
     else
     {
-        send_t s = { KODE_SCREEN_OP_BACKGROUND, slot, 0U, { (int32_t)k->gen, (int32_t)png->w, (int32_t)png->h, 0 },
-                     "", NULL, NULL, NULL, png->rgba };
+        /* The picture is the stage's background texture, shared by its path; the page draws it too. */
+        kode_stage_tex_in_t tex = { path, png->rgba, png->w, png->h, KSTAGE_FMT_BGRA8888 };
 
-        kode_png_swap_rb(png);
-        ok = screen_send(&s);
-        if ( ok )
-        {
-            /* The pixels are the screen's from here: it frees them. */
-            png->rgba = NULL;
-        }
+        kstage_tex_from_rgba(png->rgba, png->w * png->h);
+        png->rgba = NULL;
+        ok        = kode_stage_bg_tex_set(BG_IMAGE_WHO, &tex);
     }
-    khal_mutex_unlock(s_screen_lock);
     kode_png_free(png);
     return ok;
 }
@@ -1662,7 +1655,7 @@ bool kode_screen_background_image_add(const char *path, kode_png_t *png)
 bool kode_screen_set_background_image(const char *path)
 {
     kode_png_t png = { 0U, 0U, NULL };
-    bool       ok  = screen_enter("kode_screen_set_background_image");
+    bool       ok  = screen_enter(BG_IMAGE_WHO);
 
     if ( ok && (NULL == path) )
     {
@@ -1670,7 +1663,7 @@ bool kode_screen_set_background_image(const char *path)
         ok = false;
     }
     /* The file is read and decoded before the screen's lock is taken. */
-    ok = ok && kode_png_load("kode_screen_set_background_image", path, &png);
+    ok = ok && kode_png_load(BG_IMAGE_WHO, path, &png);
     if ( ok )
     {
         ok = kode_screen_background_image_add(path, &png);

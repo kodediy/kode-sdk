@@ -1217,6 +1217,20 @@ bool kode_stage_bg_tex_set(const char *who, kode_stage_tex_in_t *tex)
     return ok;
 }
 
+void kode_stage_app_bg_drop(uint32_t slot)
+{
+    if ( KODE_SCREENS_MAX > slot )
+    {
+        app_stage_t *const t = s_stages[slot];
+
+        if ( NULL != t )
+        {
+            tex_unref(t->bg_tex);
+            t->bg_tex = TEX_NONE;
+        }
+    }
+}
+
 void kode_stage_app_screen_changed(uint32_t slot)
 {
     if ( KODE_SCREENS_MAX > slot )

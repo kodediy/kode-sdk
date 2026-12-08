@@ -855,6 +855,17 @@ kode_status_t kode_stage_screen_bg_tex(kode_stage_screen_t *s, uint32_t tex)
     return st;
 }
 
+const kstage_tex_t *kode_stage_screen_bg_pic(const kode_stage_screen_t *s)
+{
+    const kstage_tex_t *pic = NULL;
+
+    if ( NULL != s )
+    {
+        pic = kstage_tex_get(kode_stages_tex(s->e), s->bg_tex);
+    }
+    return pic;
+}
+
 kode_status_t kode_stage_screen_frame(kode_stage_screen_t *s, const kdrv_compose_pic_t *layer, uint32_t glass_w,
                                       uint32_t glass_h, kdrv_compose_frame_t *out, kode_stage_why_t *why)
 {
