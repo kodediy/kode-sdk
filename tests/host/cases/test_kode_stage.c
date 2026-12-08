@@ -18,6 +18,7 @@
 #include "kdrv_compose_frame.h"
 #include "khal_system.h"
 #include "kode_stage.h"
+#include "stage_support.h"
 #include "kstage_fit.h"
 #include "kstage_item.h"
 #include "kstage_px.h"
@@ -453,7 +454,7 @@ TEST_CASE("two scales land each axis by its own: a sprite, a rectangle and a lin
     TEST_ASSERT_EQUAL_UINT16(21U, s_frame.pass[1].from.w);
     TEST_ASSERT_EQUAL_UINT16(13U, s_frame.pass[1].from.h);
     /* Both ends are marked: the corners of the mask. */
-    const uint8_t *const line = (const uint8_t *)kode_stage_block(s, ln);
+    const uint8_t *const line = (const uint8_t *)stage_support_block(s, ln);
 
     TEST_ASSERT_NOT_NULL(line);
     TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, line[0]);
@@ -475,7 +476,7 @@ TEST_CASE("a circle scaled by two scales is an ellipse whose mask is drawn at it
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, c, 2.0f, 0.5f));
     frame_ok(s, &d);
 
-    const uint8_t *const mask   = (const uint8_t *)kode_stage_block(s, c);
+    const uint8_t *const mask   = (const uint8_t *)stage_support_block(s, c);
     unsigned const       allocs = fake_psram_alloc_count();
 
     TEST_ASSERT_NOT_NULL(mask);
@@ -500,7 +501,7 @@ TEST_CASE("a circle scaled by two scales is an ellipse whose mask is drawn at it
     TEST_ASSERT_EQUAL_INT16(40, s_frame.pass[1].y);
     TEST_ASSERT_EQUAL_UINT16(10U, s_frame.pass[1].from.w);
     TEST_ASSERT_EQUAL_UINT16(40U, s_frame.pass[1].from.h);
-    mask_upright(kode_stage_block(s, c));
+    mask_upright(stage_support_block(s, c));
 
     /* Back to 2 x 0.5, turned a quarter: the same upright ellipse. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, c, 2.0f, 0.5f));
@@ -509,7 +510,7 @@ TEST_CASE("a circle scaled by two scales is an ellipse whose mask is drawn at it
     TEST_ASSERT_EQUAL_INT16(45, s_frame.pass[1].x);
     TEST_ASSERT_EQUAL_UINT16(10U, s_frame.pass[1].from.w);
     TEST_ASSERT_EQUAL_UINT16(40U, s_frame.pass[1].from.h);
-    mask_upright(kode_stage_block(s, c));
+    mask_upright(stage_support_block(s, c));
     /* Each mask was drawn again in the block of the same bytes. */
     TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
     done(e, s);
@@ -541,7 +542,7 @@ TEST_CASE("a free turn of a sprite with two scales: its turned size from both, a
     /* A pixel down the falling diagonal from the centre, and one as far up the rising one. */
     size_t const         fall = ((((size_t)27U * 34U) + 27U) * KSTAGE_BGRA_BYTES) + KSTAGE_BGRA_A;
     size_t const         rise = ((((size_t)6U * 34U) + 27U) * KSTAGE_BGRA_BYTES) + KSTAGE_BGRA_A;
-    const uint8_t *const px   = (const uint8_t *)kode_stage_block(s, n);
+    const uint8_t *const px   = (const uint8_t *)stage_support_block(s, n);
 
     TEST_ASSERT_NOT_NULL(px);
     TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, px[fall]);
@@ -551,7 +552,7 @@ TEST_CASE("a free turn of a sprite with two scales: its turned size from both, a
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(34U, s_frame.pass[1].from.w);
 
-    const uint8_t *const again = (const uint8_t *)kode_stage_block(s, n);
+    const uint8_t *const again = (const uint8_t *)stage_support_block(s, n);
 
     TEST_ASSERT_NOT_NULL(again);
     TEST_ASSERT_EQUAL_UINT8(0U, again[fall]);
@@ -570,7 +571,7 @@ TEST_CASE("a circle's mask is made once and again only for a new radius", "[kode
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_rgb(s, c, RED));
     frame_ok(s, &d);
 
-    const void *const mask   = kode_stage_block(s, c);
+    const void *const mask   = stage_support_block(s, c);
     unsigned const    allocs = fake_psram_alloc_count();
     unsigned const    frees  = fake_psram_free_count();
 
@@ -591,7 +592,7 @@ TEST_CASE("a circle's mask is made once and again only for a new radius", "[kode
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_opacity(s, c, (uint8_t)HALF_OPA));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, c, 70.0f, 60.0f));
     frame_ok(s, &d);
-    TEST_ASSERT_EQUAL_PTR(mask, kode_stage_block(s, c));
+    TEST_ASSERT_EQUAL_PTR(mask, stage_support_block(s, c));
     TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
     TEST_ASSERT_EQUAL_HEX32(BLUE, s_frame.pass[1].colour);
     TEST_ASSERT_EQUAL_UINT8(HALF_OPA, s_frame.pass[1].opa);
@@ -606,7 +607,7 @@ TEST_CASE("a circle's mask is made once and again only for a new radius", "[kode
     /* Removed: its mask goes with it. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_remove(s, c));
     TEST_ASSERT_EQUAL_UINT(frees + 2U, fake_psram_free_count());
-    TEST_ASSERT_NULL(kode_stage_block(s, c));
+    TEST_ASSERT_NULL(stage_support_block(s, c));
     done(e, s);
 }
 
@@ -621,7 +622,7 @@ TEST_CASE("a free turn makes the sprite's own picture, remade for a new angle or
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, n, 30.0f));
     frame_ok(s, &d);
 
-    const void *const turned = kode_stage_block(s, n);
+    const void *const turned = stage_support_block(s, n);
     unsigned const    allocs = fake_psram_alloc_count();
 
     TEST_ASSERT_NOT_NULL(turned);
@@ -636,7 +637,7 @@ TEST_CASE("a free turn makes the sprite's own picture, remade for a new angle or
     /* A move makes none. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, 120.0f, 100.0f));
     frame_ok(s, &d);
-    TEST_ASSERT_EQUAL_PTR(turned, kode_stage_block(s, n));
+    TEST_ASSERT_EQUAL_PTR(turned, stage_support_block(s, n));
     TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
 
     /* A scale is drawn into it: a new one at the landing's size, the old one freed. */
@@ -649,14 +650,14 @@ TEST_CASE("a free turn makes the sprite's own picture, remade for a new angle or
     TEST_ASSERT_EQUAL_UINT16(44U, s_frame.pass[1].from.w);
 
     /* A new angle of the same turned size is drawn again in the same block. */
-    const uint8_t *const before = (const uint8_t *)kode_stage_block(s, n);
+    const uint8_t *const before = (const uint8_t *)stage_support_block(s, n);
     uint8_t const        corner = before[0U];
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, n, 31.0f));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT(allocs + 1U, fake_psram_alloc_count());
     TEST_ASSERT_EQUAL_UINT(frees + 1U, fake_psram_free_count());
-    TEST_ASSERT_EQUAL_PTR(before, kode_stage_block(s, n));
+    TEST_ASSERT_EQUAL_PTR(before, stage_support_block(s, n));
     TEST_ASSERT_EQUAL_UINT8(corner, before[0U]);
 
     /* A new angle that needs more bytes makes a new one and frees the old. */
@@ -668,7 +669,7 @@ TEST_CASE("a free turn makes the sprite's own picture, remade for a new angle or
     /* No turn: the accelerator scales it itself, and the block goes. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, n, 0.0f));
     frame_ok(s, &d);
-    TEST_ASSERT_NULL(kode_stage_block(s, n));
+    TEST_ASSERT_NULL(stage_support_block(s, n));
     TEST_ASSERT_EQUAL_UINT(frees + 3U, fake_psram_free_count());
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[1].kind);
     done(e, s);
@@ -703,7 +704,7 @@ TEST_CASE("a label and a see-through rectangle blend masks in their colours; a c
     /* The label as it is: its mask in its colour, no block of its own. */
     TEST_ASSERT_EQUAL_PTR(px, s_frame.pass[1].src.px);
     TEST_ASSERT_EQUAL_HEX32(GREY, s_frame.pass[1].colour);
-    TEST_ASSERT_NULL(kode_stage_block(s, label));
+    TEST_ASSERT_NULL(stage_support_block(s, label));
     /* The rectangle: a whole mask, at half. */
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[2].kind);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_A8, s_frame.pass[2].src.fmt);
@@ -712,21 +713,21 @@ TEST_CASE("a label and a see-through rectangle blend masks in their colours; a c
     TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, s_frame.pass[2].src.px[(6U * 8U) - 1U]);
     /* The canvas: a copy taken under its lock. */
     TEST_ASSERT_EQUAL_UINT(1U, s_locks);
-    TEST_ASSERT_EQUAL_PTR(kode_stage_block(s, can), s_frame.pass[3].src.px);
+    TEST_ASSERT_EQUAL_PTR(stage_support_block(s, can), s_frame.pass[3].src.px);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_RGB565, s_frame.pass[3].src.fmt);
 
     /* Scaled, the label is drawn from a mask of its own. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, label, 2.0f, 2.0f));
     frame_ok(s, &d);
-    TEST_ASSERT_NOT_NULL(kode_stage_block(s, label));
-    TEST_ASSERT_EQUAL_PTR(kode_stage_block(s, label), s_frame.pass[1].src.px);
+    TEST_ASSERT_NOT_NULL(stage_support_block(s, label));
+    TEST_ASSERT_EQUAL_PTR(stage_support_block(s, label), s_frame.pass[1].src.px);
     TEST_ASSERT_EQUAL_UINT16(2U * SIDE, s_frame.pass[1].from.w);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_A8, s_frame.pass[1].src.fmt);
 
     /* A new texture: drawn again, in the block it has, which is no smaller. */
     unsigned const       allocs = fake_psram_alloc_count();
     unsigned const       frees  = fake_psram_free_count();
-    const uint8_t *const block  = (const uint8_t *)kode_stage_block(s, label);
+    const uint8_t *const block  = (const uint8_t *)stage_support_block(s, label);
 
     TEST_ASSERT_EQUAL_UINT8(0U, block[0]);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, label, texture_of(e, SIDE, KSTAGE_FMT_A8), 0, 0));
@@ -734,7 +735,7 @@ TEST_CASE("a label and a see-through rectangle blend masks in their colours; a c
     TEST_ASSERT_EQUAL_UINT(allocs + 1U, fake_psram_alloc_count());
     /* The old texture went with its last reference. */
     TEST_ASSERT_EQUAL_UINT(frees + 1U, fake_psram_free_count());
-    TEST_ASSERT_EQUAL_PTR(block, kode_stage_block(s, label));
+    TEST_ASSERT_EQUAL_PTR(block, stage_support_block(s, label));
     /* The new texture is whole everywhere: so is its block. */
     TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, block[0]);
 
@@ -750,7 +751,7 @@ TEST_CASE("a label and a see-through rectangle blend masks in their colours; a c
     /* At its own size again, the label is its texture: its block goes. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, label, 1.0f, 1.0f));
     frame_ok(s, &d);
-    TEST_ASSERT_NULL(kode_stage_block(s, label));
+    TEST_ASSERT_NULL(stage_support_block(s, label));
     TEST_ASSERT_EQUAL_UINT(frees + 2U, fake_psram_free_count());
     done(e, s);
 }
@@ -938,7 +939,7 @@ TEST_CASE("a node larger than the accelerator reads is drawn from its part on th
     TEST_ASSERT_EQUAL_UINT16(GLASS_W, s_frame.pass[1].from.w);
     TEST_ASSERT_EQUAL_UINT16(GLASS_H, s_frame.pass[1].from.h);
 
-    const uint8_t *const mask = (const uint8_t *)kode_stage_block(s, c);
+    const uint8_t *const mask = (const uint8_t *)stage_support_block(s, c);
 
     TEST_ASSERT_NOT_NULL(mask);
     TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[((GLASS_H / 2U) * GLASS_W) + (GLASS_W / 2U)]);
@@ -973,7 +974,7 @@ TEST_CASE("a node larger than the accelerator reads is drawn from its part on th
     TEST_ASSERT_EQUAL_UINT16(5U, s_frame.count);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_BGRA8888, s_frame.pass[4].src.fmt);
     TEST_ASSERT_EQUAL_UINT16(GLASS_W, s_frame.pass[4].from.w);
-    TEST_ASSERT_EQUAL_PTR(kode_stage_block(s, big), s_frame.pass[4].src.px);
+    TEST_ASSERT_EQUAL_PTR(stage_support_block(s, big), s_frame.pass[4].src.px);
 
     /* A move that keeps a cut node cut draws its part again, in the same block. */
     unsigned const allocs = fake_psram_alloc_count();
@@ -981,7 +982,7 @@ TEST_CASE("a node larger than the accelerator reads is drawn from its part on th
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, c, 10.0f, (float)GLASS_H / 2.0f));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
-    TEST_ASSERT_EQUAL_PTR(mask, kode_stage_block(s, c));
+    TEST_ASSERT_EQUAL_PTR(mask, stage_support_block(s, c));
     /* Its centre now 10 columns in: its part on the glass is 310 wide. */
     TEST_ASSERT_EQUAL_UINT16(310U, s_frame.pass[1].from.w);
     TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[((GLASS_H / 2U) * 310U) + 309U]);
@@ -1006,12 +1007,12 @@ TEST_CASE("a line's mask lives with its run; removing a parent frees its childre
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_radius(s, c, 5.0f));
     frame_ok(s, &d);
 
-    const uint8_t *const mask   = (const uint8_t *)kode_stage_block(s, l);
+    const uint8_t *const mask   = (const uint8_t *)stage_support_block(s, l);
     unsigned const       allocs = fake_psram_alloc_count();
     unsigned const       frees  = fake_psram_free_count();
 
     TEST_ASSERT_NOT_NULL(mask);
-    TEST_ASSERT_NOT_NULL(kode_stage_block(s, c));
+    TEST_ASSERT_NOT_NULL(stage_support_block(s, c));
     TEST_ASSERT_EQUAL_UINT16(21U, s_frame.pass[1].from.w);
     TEST_ASSERT_EQUAL_UINT16(6U, s_frame.pass[1].from.h);
     /* Both ends marked. */
@@ -1033,8 +1034,8 @@ TEST_CASE("a line's mask lives with its run; removing a parent frees its childre
 
     /* The parent goes, and both children's blocks with it. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_remove(s, group));
-    TEST_ASSERT_NULL(kode_stage_block(s, l));
-    TEST_ASSERT_NULL(kode_stage_block(s, c));
+    TEST_ASSERT_NULL(stage_support_block(s, l));
+    TEST_ASSERT_NULL(stage_support_block(s, c));
     TEST_ASSERT_EQUAL_UINT(frees + 3U, fake_psram_free_count());
     done(e, s);
 }
@@ -1108,8 +1109,8 @@ TEST_CASE("a texture wider than the accelerator reads is drawn from its part on 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, label, line, 0, 0));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
-    TEST_ASSERT_NOT_NULL(kode_stage_block(s, label));
-    TEST_ASSERT_EQUAL_PTR(kode_stage_block(s, label), s_frame.pass[1].src.px);
+    TEST_ASSERT_NOT_NULL(stage_support_block(s, label));
+    TEST_ASSERT_EQUAL_PTR(stage_support_block(s, label), s_frame.pass[1].src.px);
     TEST_ASSERT_EQUAL_INT16(0, s_frame.pass[1].x);
     TEST_ASSERT_EQUAL_UINT16(GLASS_W, s_frame.pass[1].from.w);
     TEST_ASSERT_EQUAL_UINT16(20U, s_frame.pass[1].from.h);
@@ -1266,7 +1267,7 @@ TEST_CASE("a plain texture taller than the accelerator reads blends its own rows
 
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
-    TEST_ASSERT_NULL(kode_stage_block(s, n));
+    TEST_ASSERT_NULL(stage_support_block(s, n));
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[1].kind);
     TEST_ASSERT_EQUAL_PTR(&px[(size_t)50U * 100U * KSTAGE_BGRA_BYTES], s_frame.pass[1].src.px);
     TEST_ASSERT_EQUAL_UINT16(0U, s_frame.pass[1].from.y);
@@ -1280,7 +1281,7 @@ TEST_CASE("a plain texture taller than the accelerator reads blends its own rows
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, 20.0f, -51.0f));
     frame_ok(s, &d);
-    TEST_ASSERT_NULL(kode_stage_block(s, n));
+    TEST_ASSERT_NULL(stage_support_block(s, n));
     TEST_ASSERT_EQUAL_PTR(&px[(size_t)51U * 100U * KSTAGE_BGRA_BYTES], s_frame.pass[1].src.px);
     TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
     done(e, s);
@@ -1314,7 +1315,7 @@ TEST_CASE("a plain texture wider than the accelerator reads copies its rows into
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
 
-    const uint32_t *const block = (const uint32_t *)kode_stage_block(s, n);
+    const uint32_t *const block = (const uint32_t *)stage_support_block(s, n);
 
     TEST_ASSERT_NOT_NULL(block);
     TEST_ASSERT_EQUAL_PTR(block, s_frame.pass[1].src.px);
@@ -1328,7 +1329,7 @@ TEST_CASE("a plain texture wider than the accelerator reads copies its rows into
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, -51.0f, 30.0f));
     frame_ok(s, &d);
-    TEST_ASSERT_EQUAL_PTR(block, kode_stage_block(s, n));
+    TEST_ASSERT_EQUAL_PTR(block, stage_support_block(s, n));
     TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
     TEST_ASSERT_EQUAL_UINT32(51U, block[0]);
     TEST_ASSERT_EQUAL_UINT32(51U + GLASS_W - 1U, block[GLASS_W - 1U]);
@@ -1346,7 +1347,7 @@ TEST_CASE("a circle's mask is centred on its box's own centre", "[kode_stage]")
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_radius(s, c, 1.5f));
     frame_ok(s, &d);
 
-    const uint8_t *const mask = (const uint8_t *)kode_stage_block(s, c);
+    const uint8_t *const mask = (const uint8_t *)stage_support_block(s, c);
 
     TEST_ASSERT_NOT_NULL(mask);
     TEST_ASSERT_EQUAL_INT16(9, s_frame.pass[1].x);

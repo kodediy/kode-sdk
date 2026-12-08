@@ -285,24 +285,6 @@ const kstage_t *kode_stage_read(const kode_stage_t *s)
     return k;
 }
 
-/* cppcheck-suppress misra-c2012-8.7 ; the host cases read a node's block through it; the frames read the block directly */
-const void *kode_stage_block(const kode_stage_t *s, uint32_t node)
-{
-    const void *px = NULL;
-
-    if ( (NULL != s) && (KSTAGE_NODE_NONE != node) )
-    {
-        for ( uint32_t i = 0U; (i < KSTAGE_NODES_MAX) && (NULL == px); i++ )
-        {
-            if ( node == s->block[i].node )
-            {
-                px = s->block[i].px;
-            }
-        }
-    }
-    return px;
-}
-
 void kode_stage_redraw_all(kode_stage_t *s)
 {
     if ( NULL != s )

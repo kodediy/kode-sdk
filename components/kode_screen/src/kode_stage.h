@@ -188,17 +188,6 @@ void kode_stage_free(kode_stage_t *s);
 const kstage_t *kode_stage_read(const kode_stage_t *s);
 
 /**
- * @brief The block a node is drawn from, when it has one.
- *
- * The host cases' seam: the frames read a node's block directly.
- *
- * @param s    The stage.
- * @param node The node.
- * @return Its pixels; NULL when the node has none, or names nothing.
- */
-const void *kode_stage_block(const kode_stage_t *s, uint32_t node);
-
-/**
  * @brief Have the next frame made even when nothing changed: the stage's
  *        screen comes back to the glass.
  * @param s The stage; NULL does nothing.

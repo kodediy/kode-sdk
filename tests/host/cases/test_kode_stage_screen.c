@@ -20,6 +20,7 @@
 #include "kode_look.h"
 #include "kode_screen_priv.h"
 #include "kode_stage.h"
+#include "stage_support.h"
 #include "kode_stage_int.h"
 #include "kode_stage_screen.h"
 #include "kstage_fit.h"
@@ -741,7 +742,7 @@ TEST_CASE("a stage canvas is copied into the frame after a draw, once, and freed
     /* The first frame copies it; with no draw since, the next has nothing to do. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_frame(h, NULL, GLASS_W, GLASS_H, &s_frame, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
-    const uint16_t *const copy = (const uint16_t *)kode_stage_block(kode_stage_screen_stage(h), h->place[PLACE_0].node);
+    const uint16_t *const copy = (const uint16_t *)stage_support_block(kode_stage_screen_stage(h), h->place[PLACE_0].node);
 
     TEST_ASSERT_NOT_NULL(copy);
     TEST_ASSERT_EQUAL_HEX16(0U, copy[0]);
