@@ -102,15 +102,17 @@ bool kstage_item_next(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t
                       kstage_item_t *item);
 
 /**
- * @brief The front-most node the walk draws whose whole pixels hold a point
- *        of the stage.
+ * @brief The front-most node the walk draws, or would draw but for its
+ *        opacity of 0, whose whole pixels hold a point of the stage.
  *
  * A node is found where the walk lands it: in its item's whole pixels cut to
- * the stage, the pixel that holds the point. So a node the walk leaves out
- * (hidden, at opacity 0, with nothing to draw, outside the drawing window) is
- * never found, and a sprite or a label turned by an angle that is no quarter
- * turn is found in its turned picture's bounding box. A line is never found,
- * as a group never is: a line's pixels are a thin trail across its box.
+ * the stage, the pixel that holds the point. A node at opacity 0 is found
+ * where the walk would land it: it is the way to make an invisible touch
+ * area. Any other node the walk leaves out (hidden, with nothing to draw,
+ * outside the drawing window) is never found, and a sprite or a label turned
+ * by an angle that is no quarter turn is found in its turned picture's
+ * bounding box. A line is never found, as a group never is: a line's pixels
+ * are a thin trail across its box.
  *
  * @param s   The stage.
  * @param tex The table its textures belong to.

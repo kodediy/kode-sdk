@@ -677,9 +677,39 @@ TEST_CASE("the hit test finds a node in the whole pixels the walk draws it in", 
     TEST_ASSERT_EQUAL_UINT32(r, kstage_hit(s, &s_tex, 1.9f, 1.0f));
     TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 2.5f, 1.0f));
 
-    /* At opacity 0 the walk leaves it out, and so does the hit. */
+    /* At opacity 0 the walk leaves it out, and the hit finds it where the walk would land it. */
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_opacity(s, r, 0U));
+    TEST_ASSERT_EQUAL_UINT32(r, kstage_hit(s, &s_tex, 1.9f, 1.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 2.5f, 1.0f));
+    at = KSTAGE_ITEM_START;
+    TEST_ASSERT_TRUE(kstage_item_next(s, &s_tex, &at, &item));   /* the background */
+    TEST_ASSERT_FALSE(kstage_item_next(s, &s_tex, &at, &item));
+
+    /* Hidden, it is not found. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_visible(s, r, false));
     TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 1.0f, 1.0f));
+    kstage_delete(s, &s_tex);
+}
+
+TEST_CASE("a rectangle at opacity 0 over a sprite takes the touch while its layer is above", "[kstage_node]")
+{
+    kstage_t *const s  = stage_fresh();
+    const uint32_t  r  = rect(s, 0.0f, 0.0f, (float)TEX_W, (float)TEX_H);
+    const uint32_t  sp = add(s, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sp, texture(KSTAGE_FMT_BGRA8888), 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_opacity(s, r, 0U));
+
+    /* The same layer: the sprite, made after it, is in front. */
+    TEST_ASSERT_EQUAL_UINT32(sp, kstage_hit(s, &s_tex, 1.0f, 1.0f));
+
+    /* A layer above: the clear rectangle takes it. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_layer(s, r, 1));
+    TEST_ASSERT_EQUAL_UINT32(r, kstage_hit(s, &s_tex, 1.0f, 1.0f));
+
+    /* Hidden, it passes it to the sprite. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_visible(s, r, false));
+    TEST_ASSERT_EQUAL_UINT32(sp, kstage_hit(s, &s_tex, 1.0f, 1.0f));
     kstage_delete(s, &s_tex);
 }
 

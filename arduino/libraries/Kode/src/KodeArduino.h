@@ -490,7 +490,7 @@ public:
 
     /**
      * @brief kode_node_set_opacity(): Make a stage node see-through.
-     * @param opacity 0, which draws nothing and leaves a touch to what lies under it while the node is still there, to 255, whole.
+     * @param opacity 0, which draws nothing yet still takes a touch where the node would be drawn (an invisible touch area), to 255, whole.
      *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
      * @return true when the change is on its way; false with Kode.error() saying
      *         why ("no such stage node", or "a widget has no opacity").
@@ -1071,7 +1071,7 @@ public:
 
     /**
      * @brief kode_node_set_opacity(): Make a stage node see-through.
-     * @param opacity 0, which draws nothing and leaves a touch to what lies under it while the node is still there, to 255, whole.
+     * @param opacity 0, which draws nothing yet still takes a touch where the node would be drawn (an invisible touch area), to 255, whole.
      *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
      * @return true when the change is on its way; false with Kode.error() saying
      *         why ("no such stage node", or "a widget has no opacity").
@@ -1561,7 +1561,7 @@ public:
 
     /**
      * @brief kode_node_set_opacity(): Make a stage node see-through.
-     * @param opacity 0, which draws nothing and leaves a touch to what lies under it while the node is still there, to 255, whole.
+     * @param opacity 0, which draws nothing yet still takes a touch where the node would be drawn (an invisible touch area), to 255, whole.
      *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
      * @return true when the change is on its way; false with Kode.error() saying
      *         why ("no such stage node", or "a widget has no opacity").
@@ -1851,7 +1851,7 @@ public:
 
     /**
      * @brief kode_node_set_opacity(): Make a stage node see-through.
-     * @param opacity 0, which draws nothing and leaves a touch to what lies under it while the node is still there, to 255, whole.
+     * @param opacity 0, which draws nothing yet still takes a touch where the node would be drawn (an invisible touch area), to 255, whole.
      *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
      * @return true when the change is on its way; false with Kode.error() saying
      *         why ("no such stage node", or "a widget has no opacity").
@@ -2141,7 +2141,7 @@ public:
 
     /**
      * @brief kode_node_set_opacity(): Make a stage node see-through.
-     * @param opacity 0, which draws nothing and leaves a touch to what lies under it while the node is still there, to 255, whole.
+     * @param opacity 0, which draws nothing yet still takes a touch where the node would be drawn (an invisible touch area), to 255, whole.
      *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
      * @return true when the change is on its way; false with Kode.error() saying
      *         why ("no such stage node", or "a widget has no opacity").
@@ -2525,7 +2525,7 @@ public:
 
     /**
      * @brief kode_node_set_opacity(): Make a stage node see-through.
-     * @param opacity 0, which draws nothing and leaves a touch to what lies under it while the node is still there, to 255, whole.
+     * @param opacity 0, which draws nothing yet still takes a touch where the node would be drawn (an invisible touch area), to 255, whole.
      *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
      * @return true when the change is on its way; false with Kode.error() saying
      *         why ("no such stage node", or "a widget has no opacity").
@@ -2815,7 +2815,7 @@ public:
 
     /**
      * @brief kode_node_set_opacity(): Make a stage node see-through.
-     * @param opacity 0, which draws nothing and leaves a touch to what lies under it while the node is still there, to 255, whole.
+     * @param opacity 0, which draws nothing yet still takes a touch where the node would be drawn (an invisible touch area), to 255, whole.
      *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
      * @return true when the change is on its way; false with Kode.error() saying
      *         why ("no such stage node", or "a widget has no opacity").

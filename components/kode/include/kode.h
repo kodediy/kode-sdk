@@ -3194,9 +3194,10 @@ bool kode_node_remove(kode_node_t n);
  * shown as a number, named or not. A text shown as words, the title, an
  * icon, a picture and a canvas widget pass it to the stage. The system's
  * notices over the screen take it too, and so do the compass's page and a
- * glass gone dark, which the finger only wakes. A node that is not drawn
- * is passed through: hidden, under a hidden parent, at opacity 0, with no
- * area (scaled to 0) or off the stage. A group is never touched itself:
+ * glass gone dark, which the finger only wakes. A node at opacity 0 still
+ * takes it where it would be drawn: an invisible touch area. Any other node
+ * that is not drawn is passed through: hidden, under a hidden parent, with
+ * no area (scaled to 0) or off the stage. A group is never touched itself:
  * connect its children. A line is never touched: a touch finds what lies
  * under it. A circle is found in the whole square box around it. A sprite or
  * a label turned by an angle that is no quarter turn is found in the box
@@ -3975,7 +3976,7 @@ bool kode_node_set_turn(kode_node_t n, float degrees);
 /**
  * @brief Make a stage node see-through.
  * @param n       A stage node.
- * @param opacity 0, which draws nothing and leaves a touch to what lies under it while the node is still there, to 255, whole.
+ * @param opacity 0, which draws nothing yet still takes a touch where the node would be drawn (an invisible touch area), to 255, whole.
  * @return true when the change is on its way; false with kode_error() saying
  *         why ("no such stage node", or "a widget has no opacity").
  */

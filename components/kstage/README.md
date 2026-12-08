@@ -9,6 +9,6 @@ Pixel loops. `kstage_px.h` marks a filled ellipse (a circle when its radii are e
 
 The walk. `kstage_item.h` hands what a stage draws, back to front, one draw item at a time: the background's colour and texture, then every shown node with its box in whole pixels (its own size times its scale across and its scale down, then turned), cut to the stage, and the source pixels that show. It decides the order, what shows and the clipping for a frame of accelerator passes, which is built from its items.
 
-The hit. `kstage_hit()` (`kstage_item.h`) finds the front-most node the walk draws in the whole pixel that holds a stage point; a line, like a group, is never found. `kstage_fit()` places a stage's picture on the glass and `kstage_to_stage()` (`kstage_fit.h`) brings a glass pixel back to that point through a smaller stage's fit. A finger landing on a node is found this way.
+The hit. `kstage_hit()` (`kstage_item.h`) finds the front-most node the walk draws in the whole pixel that holds a stage point, a node at opacity 0 included where the walk would draw it (an invisible touch area); a line, like a group, is never found. `kstage_fit()` places a stage's picture on the glass and `kstage_to_stage()` (`kstage_fit.h`) brings a glass pixel back to that point through a smaller stage's fit. A finger landing on a node is found this way.
 
 Depends on: kdefs, khal

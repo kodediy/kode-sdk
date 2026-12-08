@@ -970,10 +970,8 @@ TEST_CASE("a landing finds the front-most shown node: the higher layer, then the
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, a, KODE_NODE_PROP_LAYER, LAYER_UP, 0));
     TEST_ASSERT_EQUAL_UINT32(a, landing(h, on_both, y));
 
-    /* Opacity 0 and hidden, neither drawn, both pass it through. */
+    /* Opacity 0 still takes it; hidden passes it through. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, a, KODE_NODE_PROP_OPACITY, 0, 0));
-    TEST_ASSERT_EQUAL_UINT32(b, landing(h, on_both, y));
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, a, KODE_NODE_PROP_OPACITY, KSTAGE_OPAQUE, 0));
     TEST_ASSERT_EQUAL_UINT32(a, landing(h, on_both, y));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, a, KODE_NODE_PROP_VISIBLE, 0, 0));
     TEST_ASSERT_EQUAL_UINT32(b, landing(h, on_both, y));

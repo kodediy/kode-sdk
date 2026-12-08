@@ -331,7 +331,8 @@ kode_status_t kstage_node_set_turn(kstage_t *s, uint32_t node, float deg);
  * @brief Set a node's opacity, its own alone: its children keep theirs.
  * @param s       The stage.
  * @param node    The node.
- * @param opacity 0 (nothing drawn) to KSTAGE_OPAQUE.
+ * @param opacity 0 (nothing drawn, yet still found by kstage_hit(): an invisible
+ *                touch area) to KSTAGE_OPAQUE.
  * @return KODE_OK; KODE_DENIED for a NULL stage or a handle that names no node.
  */
 kode_status_t kstage_node_set_opacity(kstage_t *s, uint32_t node, uint8_t opacity);

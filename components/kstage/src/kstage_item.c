@@ -335,19 +335,25 @@ static bool line_item(kstage_item_t *item, const kstage_t *s)
 
 /**
  * @brief The item of the i-th node from the back, when it draws.
- * @param s    The stage.
- * @param tex  The table.
- * @param i    The node's place in the draw order, below kstage_count().
- * @param item Receives the item.
- * @return true when the node draws something on the stage.
+ * @param s     The stage.
+ * @param tex   The table.
+ * @param i     The node's place in the draw order, below kstage_count().
+ * @param clear true to take a node at opacity 0 as if it drew: a touch's view.
+ * @param item  Receives the item.
+ * @return true when the node draws something on the stage, or would but for
+ *         its opacity of 0 when @p clear.
  */
-static bool node_item(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t i,
+static bool node_item(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t i, bool clear,
                       kstage_item_t *item)
 {
     uint32_t const             id = kstage_node_at(s, i);
     const kstage_node_t *const n  = kstage_node_get(s, id);
-    bool                       ok = (NULL != n) && (0U != n->opacity) &&
-                                    (KSTAGE_NODE_GROUP != n->kind) && kstage_node_shown(s, id);
+    bool                       ok = (NULL != n) && (KSTAGE_NODE_GROUP != n->kind) && kstage_node_shown(s, id);
+
+    if ( ok && !clear )
+    {
+        ok = (0U != n->opacity);
+    }
 
     if ( ok )
     {
@@ -474,7 +480,7 @@ bool kstage_item_next(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t
             }
             else if ( (step - WALK_NODES) < kstage_count(s) )
             {
-                found = node_item(s, tex, step - WALK_NODES, item);
+                found = node_item(s, tex, step - WALK_NODES, false, item);
             }
             else
             {
@@ -512,13 +518,16 @@ uint32_t kstage_hit(const kstage_t *s, const kstage_tex_table_t *tex, float x, f
     if ( (NULL != s) && (NULL != tex) && (0.0f <= x) && (x < (float)s->w) && (0.0f <= y) &&
          (y < (float)s->h) )
     {
-        uint32_t      at = KSTAGE_ITEM_START;
-        kstage_item_t item;
+        uint32_t const count = kstage_count(s);
 
-        /* Back to front: the last item that holds the point is the front-most. */
-        while ( kstage_item_next(s, tex, &at, &item) )
+        /* Back to front, as the walk lands the nodes, a node at opacity 0
+         * included: the last that holds the point is the front-most. */
+        for ( uint32_t i = 0U; i < count; i++ )
         {
-            if ( (KSTAGE_NODE_NONE != item.node) && (KSTAGE_ITEM_LINE != item.kind) &&
+            kstage_item_t item;
+
+            (void)memset(&item, 0, sizeof(item));
+            if ( node_item(s, tex, i, true, &item) && (KSTAGE_ITEM_LINE != item.kind) &&
                  rect_holds(&item.clip, x, y) )
             {
                 found = item.node;
