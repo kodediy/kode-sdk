@@ -562,7 +562,8 @@ void kode_widget_text_done(uint32_t wait, bool drawn);
  * Called by the screen's half on the Active Object's thread, after the render
  * pass. Takes no lock. A word whose slot is KODE_WAIT_NONE is nobody's. The
  * wait sets the caller's error once for each refusal it hears: a word it
- * heard already says nothing.
+ * heard already says nothing. One answer's refusal and bytes go to one of
+ * its waiters, the one posted last, and 0 to the others.
  *
  * @param wait    The request's num[3], as the caller made it.
  * @param at_us   The frame's time: khal_time_us() when it was answered, cut to 32 bits.

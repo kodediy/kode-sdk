@@ -236,7 +236,7 @@ typedef struct {
     uint32_t  frame_last;                                    /**< When the last frame answered was due, khal_time_us() cut to 32 bits. */
     uint32_t  frame_due;                                     /**< While armed: when the next frame is due, the same way. */
     uint32_t  waiters;                                       /**< Callers waiting for the next frame. */
-    uint32_t  waiter[KODE_WAIT_SLOTS];                       /**< Their wait words, as their requests carried them. */
+    uint32_t  waiter[KODE_WAIT_SLOTS];                       /**< Their wait words, as their requests carried them; the last is the caller posted last. */
     kode_glass_stage_t st;                                   /**< Its part in the shown screen's stage. */
     screen_t *clear;                                         /**< The screen whose own background gives way to its
                                                               *   stage: the shown one, while staging; NULL for none. */
@@ -3631,7 +3631,9 @@ static void frame_arm(glass_t *g)
 
 /**
  * @brief Answer every caller waiting for a frame with the time it is answered
- *        at, and the refusal said since the last answer or lasting still.
+ *        at; the refusal said since the last answer or lasting still, and a
+ *        refused text's bytes, go to the caller posted last alone, so one
+ *        answer is said once however many wait for it.
  * @param g The glass.
  */
 static void glass_frame_answer(glass_t *g)
@@ -3647,7 +3649,14 @@ static void glass_frame_answer(glass_t *g)
     }
     for ( uint32_t i = 0U; i < g->waiters; i++ )
     {
-        kode_widget_frame_done(g->waiter[i], at, told, bytes);
+        if ( (i + 1U) == g->waiters )
+        {
+            kode_widget_frame_done(g->waiter[i], at, told, bytes);
+        }
+        else
+        {
+            kode_widget_frame_done(g->waiter[i], at, 0U, 0U);
+        }
     }
     g->waiters = 0U;
 }
@@ -3683,7 +3692,7 @@ static void frame_request(glass_t *g, KodeScreenReqEvt const *r)
     {
         uint32_t at = g->waiters;
 
-        /* A word of the same slot is a caller that gave up: this one takes its place. */
+        /* A word of the same slot is a caller that gave up: it goes, and the last word moves to its place. */
         for ( uint32_t i = 0U; i < g->waiters; i++ )
         {
             if ( (g->waiter[i] & KODE_WAIT_SLOT_MASK) == (wait & KODE_WAIT_SLOT_MASK) )
@@ -3695,7 +3704,12 @@ static void frame_request(glass_t *g, KodeScreenReqEvt const *r)
         {
             g->waiters++;
         }
-        g->waiter[at] = wait;
+        else
+        {
+            g->waiter[at] = g->waiter[g->waiters - 1U];
+        }
+        /* The last word is the caller posted last: the one the answer's refusal goes to. */
+        g->waiter[g->waiters - 1U] = wait;
         frame_arm(g);
     }
 }

@@ -237,12 +237,6 @@ static atomic_uint_least32_t s_late_why;
 /** @brief A refused label text a late answer brought likewise, its mask's bytes. */
 static atomic_uint_least32_t s_late_bytes;
 
-/** @brief The time of the answer whose refusals a wait said last: another task's wait for the same answer says none. Guarded by s_screen_lock. */
-static uint32_t s_said_at;
-
-/** @brief s_said_at names an answer; guarded by s_screen_lock. */
-static bool s_said_known;
-
 /** @brief A refusal word a label's refused text kept from being said, said at the next wait; guarded by s_screen_lock. */
 static uint32_t s_refusal_owed;
 
@@ -2023,26 +2017,13 @@ static float frame_dt(uint32_t at_us)
  *        owed to the next wait, one word at a time, and said there unless that
  *        answer brings a new word of its own. A frames' refusal that lasts is
  *        said once. A refused text makes every label post its next text, the
- *        same or not, since which label it was is not said. One answer is said
- *        once, though several tasks waited for it.
- * @param refused_in The answer's refusal word; 0 for none.
- * @param bytes_in   The refused text's mask, bytes and KODE_STAGE_TEXT_NO_MEMORY; 0 for none.
- * @param at_us      The answer's time, which names it.
+ *        same or not, since which label it was is not said. The screen gives
+ *        an answer's refusal to one of the tasks that waited for it.
+ * @param refused The answer's refusal word; 0 for none.
+ * @param bytes   The refused text's mask, bytes and KODE_STAGE_TEXT_NO_MEMORY; 0 for none.
  */
-static void refusal_say(uint32_t refused_in, uint32_t bytes_in, uint32_t at_us)
+static void refusal_say(uint32_t refused, uint32_t bytes)
 {
-    uint32_t refused = refused_in;
-    uint32_t bytes   = bytes_in;
-
-    if ( s_said_known && (at_us == s_said_at) )
-    {
-        /* Another task's wait for this answer said what it refused. */
-        refused = 0U;
-        bytes   = 0U;
-    }
-    s_said_at    = at_us;
-    s_said_known = true;
-
     const uint32_t size = bytes & KODE_STAGE_TEXT_BYTES_MASK;
     uint32_t       word = s_refusal_owed;
 
@@ -2145,7 +2126,7 @@ float kode_screen_wait_frame(void)
         {
             khal_mutex_lock(s_screen_lock);
             dt = frame_dt(at_us);
-            refusal_say(refused, bytes, at_us);
+            refusal_say(refused, bytes);
             khal_mutex_unlock(s_screen_lock);
         }
     }
@@ -2170,8 +2151,6 @@ void kode_widget_frame_forget(void)
     s_frame_waiter       = NULL;
     s_stage_refusal_said = 0U;
     s_refusal_owed       = 0U;
-    s_said_at            = 0U;
-    s_said_known         = false;
     atomic_store(&s_late_why, 0U);
     atomic_store(&s_late_bytes, 0U);
     if ( NULL != s_screen_lock )
