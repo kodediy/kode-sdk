@@ -224,6 +224,18 @@ static atomic_uint_least32_t s_wait_bytes[KODE_WAIT_SLOTS];
 /** @brief The last refusal a wait said, so each is said once; guarded by s_screen_lock. */
 static uint32_t s_refusal_said;
 
+/** @brief A refusal word a late answer brought to a wait that had given up, said at the next wait. */
+static atomic_uint_least32_t s_late_why;
+
+/** @brief A refused label text a late answer brought likewise, its mask's bytes. */
+static atomic_uint_least32_t s_late_bytes;
+
+/** @brief The time of the answer whose refusals a wait said last: another task's wait for the same answer says none. Guarded by s_screen_lock. */
+static uint32_t s_said_at;
+
+/** @brief s_said_at names an answer; guarded by s_screen_lock. */
+static bool s_said_known;
+
 /** @brief A refusal word a label's refused text kept from being said, said at the next wait; guarded by s_screen_lock. */
 static uint32_t s_refusal_owed;
 
@@ -1737,7 +1749,8 @@ static bool slot_attempt(void *ctx)
  * @brief Wait for the screen to answer a slot's text or frame, up to KODE_SCREEN_BUSY_MS.
  *
  * A give left by an earlier request of the slot, one that timed out and was
- * answered late, wakes this wait too; the ticket tells it from this one's.
+ * answered late, wakes this wait too; the ticket tells it from this one's,
+ * and the refusal it carries is kept for the next frame's wait.
  *
  * @param slot   The slot.
  * @param ticket The request's ticket.
@@ -1768,6 +1781,21 @@ static bool answer_wait(uint32_t slot, uint32_t ticket, bool *done, uint32_t *at
                 *done    = ((answer & WAIT_ANSWER_DONE) != 0U);
                 *at_us   = atomic_load(&s_wait_at[slot]);
                 *refused = atomic_load(&s_wait_why[slot]);
+                if ( !answered )
+                {
+                    const uint32_t late  = *refused;
+                    const uint32_t bytes = atomic_load(&s_wait_bytes[slot]);
+
+                    /* An answer to a wait that gave up: its refusal is not lost. */
+                    if ( 0U != late )
+                    {
+                        atomic_store(&s_late_why, late);
+                    }
+                    if ( 0U != bytes )
+                    {
+                        atomic_store(&s_late_bytes, bytes);
+                    }
+                }
             }
         }
     }
@@ -1947,12 +1975,26 @@ static float frame_dt(uint32_t at_us)
  *        owed to the next wait, one word at a time, and said there unless that
  *        answer brings a new word of its own. A frames' refusal that lasts is
  *        said once. A refused text makes every label post its next text, the
- *        same or not, since which label it was is not said.
- * @param refused The answer's refusal word; 0 for none.
- * @param bytes   The refused text's mask, bytes and KODE_STAGE_TEXT_NO_MEMORY; 0 for none.
+ *        same or not, since which label it was is not said. One answer is said
+ *        once, though several tasks waited for it.
+ * @param refused_in The answer's refusal word; 0 for none.
+ * @param bytes_in   The refused text's mask, bytes and KODE_STAGE_TEXT_NO_MEMORY; 0 for none.
+ * @param at_us      The answer's time, which names it.
  */
-static void refusal_say(uint32_t refused, uint32_t bytes)
+static void refusal_say(uint32_t refused_in, uint32_t bytes_in, uint32_t at_us)
 {
+    uint32_t refused = refused_in;
+    uint32_t bytes   = bytes_in;
+
+    if ( s_said_known && (at_us == s_said_at) )
+    {
+        /* Another task's wait for this answer said what it refused. */
+        refused = 0U;
+        bytes   = 0U;
+    }
+    s_said_at    = at_us;
+    s_said_known = true;
+
     const uint32_t size = bytes & KODE_STAGE_TEXT_BYTES_MASK;
     uint32_t       word = s_refusal_owed;
 
@@ -2037,6 +2079,14 @@ float kode_screen_wait_frame(void)
         {
             /* Written before the answer, read while the slot is still this caller's. */
             bytes = atomic_load(&s_wait_bytes[slot]);
+            if ( 0U == refused )
+            {
+                refused = atomic_exchange(&s_late_why, 0U);
+            }
+            if ( 0U == bytes )
+            {
+                bytes = atomic_exchange(&s_late_bytes, 0U);
+            }
         }
         if ( !ok )
         {
@@ -2047,7 +2097,7 @@ float kode_screen_wait_frame(void)
         {
             khal_mutex_lock(s_screen_lock);
             dt = frame_dt(at_us);
-            refusal_say(refused, bytes);
+            refusal_say(refused, bytes, at_us);
             khal_mutex_unlock(s_screen_lock);
         }
     }
@@ -2071,6 +2121,9 @@ void kode_widget_frame_forget(void)
     s_frame_waiter = NULL;
     s_refusal_said = 0U;
     s_refusal_owed = 0U;
+    s_said_known   = false;
+    atomic_store(&s_late_why, 0U);
+    atomic_store(&s_late_bytes, 0U);
     if ( NULL != s_screen_lock )
     {
         khal_mutex_unlock(s_screen_lock);

@@ -3872,6 +3872,7 @@ static void stage_touch(glass_t *g, TouchEvt const *t)
     const kode_stage_glass_t at = {
         .open        = g->open,
         .parked      = g->screen.parked,
+        .staging     = g->screen.staging,
         .was_pressed = g->screen.pressed,
         .widget_at   = &stage_widget_at,
         .ctx         = g,

@@ -976,7 +976,7 @@ bool kode_stage_screen_touch(const kode_stage_screen_t *s, TouchEvt const *t, co
 {
     bool sent = false;
 
-    if ( (NULL != g) && g->open && !g->parked )
+    if ( (NULL != g) && g->open && !g->parked && g->staging )
     {
         const uint32_t node = kode_stage_screen_touched(s, t, g->was_pressed, g->widget_at, g->ctx, g->glass_w,
                                                         g->glass_h);

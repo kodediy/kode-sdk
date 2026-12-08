@@ -6769,20 +6769,23 @@ TEST_CASE("the touch samples send node_touched on each landing alone, while the 
     /* Each sample in the order AO_Touch publishes them, the press before it kept as the widget layer keeps it. */
     const struct {
         TouchEvt t;      /* The sample. */
-        bool     parked; /* The glass is dark. */
-        bool     open;   /* The glass shows the app's screens. */
-        bool     sent;   /* It sends node_touched. */
+        bool     parked;  /* The glass is dark. */
+        bool     open;    /* The glass shows the app's screens. */
+        bool     staging; /* The stage draws the glass. */
+        bool     sent;    /* It sends node_touched. */
     } run[] = {
-        { touch_at(TOUCH_IN, TOUCH_IN, true), false, true, true },               /* down on the box */
-        { touch_at(TOUCH_IN + 1, TOUCH_IN, true), false, true, false },          /* a move */
-        { touch_at(TOUCH_IN + 1, TOUCH_IN, false), false, true, false },         /* the lift */
-        { touch_at(TOUCH_IN, TOUCH_IN, true), true, true, false },               /* down on a dark glass */
-        { touch_at(TOUCH_IN, TOUCH_IN, false), false, true, false },             /* its lift */
-        { touch_at(TOUCH_OUT, TOUCH_OUT, true), false, true, false },            /* down beside the box */
-        { touch_at(TOUCH_OUT, TOUCH_OUT, false), false, true, false },           /* its lift */
-        { touch_at(TOUCH_IN, TOUCH_IN, true), false, false, false },             /* down, the glass not the app's */
-        { touch_at(TOUCH_IN, TOUCH_IN, false), false, false, false },            /* its lift */
-        { touch_at(TOUCH_IN, TOUCH_IN, true), false, true, true },               /* a second landing after a lift */
+        { touch_at(TOUCH_IN, TOUCH_IN, true), false, true, true, true },         /* down on the box */
+        { touch_at(TOUCH_IN + 1, TOUCH_IN, true), false, true, true, false },    /* a move */
+        { touch_at(TOUCH_IN + 1, TOUCH_IN, false), false, true, true, false },   /* the lift */
+        { touch_at(TOUCH_IN, TOUCH_IN, true), true, true, true, false },         /* down on a dark glass */
+        { touch_at(TOUCH_IN, TOUCH_IN, false), false, true, true, false },       /* its lift */
+        { touch_at(TOUCH_OUT, TOUCH_OUT, true), false, true, true, false },      /* down beside the box */
+        { touch_at(TOUCH_OUT, TOUCH_OUT, false), false, true, true, false },     /* its lift */
+        { touch_at(TOUCH_IN, TOUCH_IN, true), false, false, true, false },       /* down, the glass not the app's */
+        { touch_at(TOUCH_IN, TOUCH_IN, false), false, false, true, false },      /* its lift */
+        { touch_at(TOUCH_IN, TOUCH_IN, true), false, true, false, false },       /* down, LVGL showing the page alone */
+        { touch_at(TOUCH_IN, TOUCH_IN, false), false, true, false, false },      /* its lift */
+        { touch_at(TOUCH_IN, TOUCH_IN, true), false, true, true, true },         /* a second landing after a lift */
     };
     bool     pressed = false;
     uint32_t sent    = 0U;
@@ -6792,6 +6795,7 @@ TEST_CASE("the touch samples send node_touched on each landing alone, while the 
         const kode_stage_glass_t g = {
             .open        = run[i].open,
             .parked      = run[i].parked,
+            .staging     = run[i].staging,
             .was_pressed = pressed,
             .widget_at   = &no_widget_at,
             .ctx         = NULL,
@@ -6818,7 +6822,7 @@ TEST_CASE("the touch samples send node_touched on each landing alone, while the 
 
     /* No holder, no glass: nothing. */
     const TouchEvt           down = touch_at(TOUCH_IN, TOUCH_IN, true);
-    const kode_stage_glass_t lit  = { .open = true, .widget_at = &no_widget_at,
+    const kode_stage_glass_t lit  = { .open = true, .staging = true, .widget_at = &no_widget_at,
                                       .glass_w = KBSP_LCD_H_RES, .glass_h = KBSP_LCD_V_RES };
 
     TEST_ASSERT_FALSE(kode_stage_screen_touch(NULL, &down, &lit));

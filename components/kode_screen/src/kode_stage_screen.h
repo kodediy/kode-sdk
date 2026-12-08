@@ -449,6 +449,7 @@ uint32_t kode_stage_screen_touched(const kode_stage_screen_t *s, TouchEvt const 
 typedef struct {
     bool                   open;        /**< The glass shows the app's screens.           */
     bool                   parked;      /**< The glass is dark; a finger only wakes it.   */
+    bool                   staging;     /**< The stage draws the glass (kscreen_stage_take()). */
     bool                   was_pressed; /**< The sample before this one was pressed.      */
     kode_stage_widget_at_t widget_at;   /**< The widget layer.                            */
     const void            *ctx;         /**< Handed to widget_at.                         */
@@ -462,7 +463,8 @@ typedef struct {
  *        the widget layer reads it.
  * @param s The shown screen's holder; NULL for none.
  * @param t The sample.
- * @param g The glass: nothing is sent while it is closed or parked.
+ * @param g The glass: nothing is sent while it is closed, parked, or not the
+ *          stage's (LVGL shows the page alone and no node is seen).
  * @return true when the event was queued.
  */
 bool kode_stage_screen_touch(const kode_stage_screen_t *s, TouchEvt const *t, const kode_stage_glass_t *g);
