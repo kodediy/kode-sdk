@@ -124,7 +124,8 @@ NODE_CALLS = {
 
 # The node calls a class leaves to a method of its own by the same name, as class -> names: a widget's
 # setColor() is kode_widget_set_color(), which paints it where kode_node_set_color() refuses it. A name
-# here that is no node call, or that the class has no method of its own for, stops the run.
+# here that is no node call, that NODE_CALLS does not give the class, or that the class has no method of
+# its own for, stops the run, as does a line for kode_node_t, whose methods are the node calls.
 NODE_OWN = {
     "kode_widget_t": ("setColor",),
 }
@@ -501,9 +502,9 @@ def expand(owners):
 
     A class takes what NODE_CALLS gives it, less what NODE_OWN leaves to its own methods; kode_node_connect()
     becomes one on<Signal>() method of SIGNALS for each class that takes it. A name NODE_CALLS or NODE_OWN gives
-    that no node call bears out, a name of NODE_OWN the class has no method of its own for, or a handle either
-    names kode.h has no class for, stops the run, as does a node call that would share a name with a class's
-    own method.
+    that no node call bears out, a name of NODE_OWN the class has no method of its own for or that NODE_CALLS
+    does not give it, a line of NODE_OWN for the node itself, or a handle either names kode.h has no class for,
+    stops the run, as does a node call that would share a name with a class's own method.
     """
     node = owners.get(NODE_HANDLE)
     if node is None:
@@ -517,8 +518,14 @@ def expand(owners):
                 if name not in calls:
                     fail(f"{table} gives {handle} '{name}', which is no node call of kode.h: drop it")
     for handle, given in NODE_OWN.items():
+        if handle == NODE_HANDLE:
+            fail(f"NODE_OWN names {HANDLES[handle]}, whose methods are the node calls themselves: drop the line")
+        if handle not in NODE_CALLS:
+            fail(f"NODE_OWN names {HANDLES[handle]}, which NODE_CALLS gives no node call: drop the line")
         own = {method.name for method in owners.get(handle, [])}
         for name in given:
+            if NODE_CALLS[handle] is not None and name not in NODE_CALLS[handle]:
+                fail(f"NODE_OWN leaves {HANDLES[handle]} '{name}', which NODE_CALLS does not give it: drop it")
             if name not in own:
                 fail(f"NODE_OWN leaves {HANDLES[handle]} '{name}' to a method of its own it has not: drop it")
     out = {owner: list(methods) for owner, methods in owners.items()}

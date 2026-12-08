@@ -669,6 +669,18 @@ class Node(unittest.TestCase):
             said = self.refusal(NODE_HEADER)
         self.assertIn("setValue", said)
 
+    def test_a_node_own_line_for_the_node_itself_is_refused(self):
+        with mock.patch.dict(gen_layer.NODE_OWN, {"kode_node_t": ("setColor",)}):
+            said = self.refusal(NODE_HEADER)
+        self.assertIn("NODE_OWN", said)
+        self.assertIn("KodeNode", said)
+
+    def test_a_node_own_line_that_node_calls_does_not_give_the_class_is_refused(self):
+        with mock.patch.dict(gen_layer.NODE_OWN, {"kode_screen_t": ("remove",)}):
+            said = self.refusal(NODE_HEADER)
+        self.assertIn("NODE_CALLS does not give it", said)
+        self.assertIn("remove", said)
+
     def test_a_node_parameter_is_any_class_as_a_kodenode(self):
         owners = node_owners()
         parent = [m for m in owners["kode_sprite_t"] if m.name == "setParent"][0]
@@ -1224,7 +1236,7 @@ class Generated(unittest.TestCase):
             sketch.write_text(STAGE_SKETCH, encoding="utf-8")
             compile_sketch(self, sketch)
 
-    def test_a_groups_touch_builds_and_kode_h_refuses_it(self):
+    def test_a_group_takes_ontouched_as_every_stage_class_does(self):
         with tempfile.TemporaryDirectory() as tmp:
             sketch = Path(tmp) / "GroupTouched.ino"
             sketch.write_text(GROUP_TOUCHED, encoding="utf-8")

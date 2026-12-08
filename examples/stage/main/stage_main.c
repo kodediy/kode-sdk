@@ -33,6 +33,7 @@ KODE_APP_MANIFEST("Stage", "example");
 #define KODY_MISSING_X  40.0f             /**< Where the reason the picture is missing starts. */
 #define KODY_WHY_MAX    128U              /**< Bytes of that reason, NUL included: a label's 127 and its end. */
 #define KODY_WHY_BREAK  ": "              /**< Where the reason goes onto a second line: its space becomes one. */
+#define KODY_WHY_SPACE  (sizeof(KODY_WHY_BREAK) - sizeof(" ")) /**< The place of the break's space, its last character. */
 
 /* ---- Pong of shapes: a stage of half the glass, drawn twice as large ---- */
 
@@ -137,7 +138,7 @@ static void kody_say_missing(kode_label_t label, char *why)
 
     if ( NULL != cut )
     {
-        cut[sizeof(KODY_WHY_BREAK) - 2U] = '\n';
+        cut[KODY_WHY_SPACE] = '\n';
     }
     (void)kode_label_set_text(label, "%s", why);
 }
