@@ -438,8 +438,9 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
     # AO_Scheduler, off in the SDK and on in kodeOS, spelled out for the same
     # reason: without it test_scheduler_ao.c would compile out and pass.
     "CONFIG_KODE_SCHEDULER=1"
-    # The compose frames behind AO_Display, off in the SDK: on here, or the
-    # cases in test_display_ao.c would ask a call that only refuses.
+    # The compose frames behind AO_Display, on by default only where
+    # kode_screen is in the build: on here, or the cases in test_display_ao.c
+    # would ask a call that only refuses.
     "CONFIG_KODE_COMPOSE=1"
     # The JPEG codec's calls, off in the SDK: on here for the same reason.
     "CONFIG_KODE_JPEG=1"
