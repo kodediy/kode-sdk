@@ -1087,7 +1087,7 @@ bool kode_stage_screen_touch(const kode_stage_screen_t *s, TouchEvt const *t, co
 
         if ( 0U != node )
         {
-            sent = kode_event_push_node(KODE_EVENT_NODE_TOUCHED, node, 0);
+            sent = kode_event_push_touched(node, t->x, t->y);
         }
     }
     return sent;

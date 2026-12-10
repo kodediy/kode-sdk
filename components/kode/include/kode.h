@@ -432,8 +432,8 @@ typedef struct {
     const char *source; /**< Who sent it; "" when nobody. */
     int32_t     value;  /**< Its number; 0 when it has none. */
     const char *text;   /**< Its payload; "" when it has none. */
-    int16_t     x;      /**< A touch event's x, in glass pixels; 0 for every other event. */
-    int16_t     y;      /**< A touch event's y, in glass pixels; 0 for every other event. */
+    int16_t     x;      /**< A touch event's or KODE_EVENT_NODE_TOUCHED's x, in glass pixels; 0 for every other event. */
+    int16_t     y;      /**< A touch event's or KODE_EVENT_NODE_TOUCHED's y, in glass pixels; 0 for every other event. */
     uint32_t    node;   /**< The node that sent a node's signal (kode_node_connect()); 0 for every other event. */
 } kode_event_t;
 
@@ -3209,7 +3209,10 @@ bool kode_node_remove(kode_node_t n);
  * around its turned picture.
  *
  * @p fn runs in the listener task, as a kode_listener_t, after the event's
- * own listeners, with the node in the event's node. A node holds one
+ * own listeners, with the node in the event's node. KODE_EVENT_NODE_TOUCHED
+ * also carries the landing in the event's x and y, in glass pixels, the
+ * point the touch events give for that landing, on a smaller stage too; every
+ * other signal has x and y at 0. A node holds one
  * listener per signal: connecting another takes its place. The connection
  * goes with the node, removed or its screen removed (a group removed takes
  * its children's), and an event still queued for it then reaches nobody. A

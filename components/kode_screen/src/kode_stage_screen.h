@@ -466,8 +466,8 @@ typedef struct {
 
 /**
  * @brief Send KODE_EVENT_NODE_TOUCHED for a touch sample that lands on a
- *        stage node of the shown screen; called with every sample, before
- *        the widget layer reads it.
+ *        stage node of the shown screen, with the sample's point in glass
+ *        pixels; called with every sample, before the widget layer reads it.
  * @param s The shown screen's holder; NULL for none.
  * @param t The sample.
  * @param g The glass: nothing is sent while it is closed, parked, or not the
