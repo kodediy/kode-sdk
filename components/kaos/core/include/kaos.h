@@ -1784,7 +1784,8 @@ struct kdrv_compose_frame;  /* kdrv_compose_frame.h's frame: taken by pointer be
  * ran. A blocking request, asked by the renderer's AO inside its own pass
  * (kscreen), by AO_Autotest's bench row or by a worker task; the call holds
  * that AO's step for up to @p timeout_ms plus two seconds.
- * Built with CONFIG_KODE_COMPOSE; without it every frame is refused, logged.
+ * Built with CONFIG_KODE_COMPOSE, on by default where kode_screen is in the
+ * build; without it every frame is refused, logged.
  *
  * The frame is a PSRAM block of the caller's, lent with the request: it and
  * the pictures it names, its scratch pictures included, must outlive the

@@ -96,8 +96,8 @@ void kode_glass_stage_forget(kode_glass_stage_t *g, const kode_stage_screen_t *h
  *        shown stage before any render pass can draw it, or given back when
  *        the shown screen has none, and whether a stage frame is owed.
  *
- * A shown stage the glass cannot draw (turned, one framebuffer, a build
- * without CONFIG_KODE_COMPOSE, a lost frame) is refused once with
+ * A shown stage the glass cannot draw (turned, one framebuffer, a project
+ * that sets CONFIG_KODE_COMPOSE=n, a lost frame) is refused once with
  * KODE_STAGE_REFUSED_GLASS, and LVGL keeps the glass.
  *
  * @param g    The part.

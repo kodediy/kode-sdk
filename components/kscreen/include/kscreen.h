@@ -236,8 +236,9 @@ kode_status_t kscreen_set_rotation(kscreen_t *s, lv_display_rotation_t rot);
  * and the result shown by an LVGL object. AO_Display owns the accelerator;
  * each call below asks it for one pass and returns when the pixels are there,
  * as the render pass waits for a flush. Call them from the owner's thread
- * only, after kscreen_open() has succeeded. The app's sdkconfig.defaults says
- * CONFIG_KODE_COMPOSE=y; without it every pass is refused. So is a pass asked
+ * only, after kscreen_open() has succeeded. They are built with
+ * CONFIG_KODE_COMPOSE, on by default where kode_screen is in the build and
+ * set by hand otherwise; without it every pass is refused. So is a pass asked
  * while the glass is asleep: the renderer is parked then, and composes again
  * once it is told to repaint.
  *
