@@ -182,7 +182,7 @@ static bool pic_view(const kscreen_pic_t *pic, kdrv_compose_pic_t *out)
      * accelerator reads them with nothing between. */
     if ( (NULL != pic) && (NULL != pic->buf.data)
         && ((uint32_t)LV_COLOR_FORMAT_RGB565 == (uint32_t)pic->buf.header.cf)
-        && kscreen_geom_packed((uint16_t)pic->buf.header.w, (uint32_t)pic->buf.header.stride) )
+        && kscreen_geom_packed((uint16_t)pic->buf.header.w, KDRV_COMPOSE_PX_BYTES, (uint32_t)pic->buf.header.stride) )
     {
         (void)memset(out, 0, sizeof(*out));
         out->px    = pic->buf.data;
@@ -794,7 +794,7 @@ kode_status_t kscreen_layer_draw(kscreen_t *s, kscreen_layer_t *l, lv_obj_t *obj
         }
         s->layer_owed = false;
         if ( (lv_snapshot_take_to_draw_buf(what, LV_COLOR_FORMAT_ARGB8888, &l->buf) == LV_RESULT_OK)
-             && kscreen_geom_packed((uint16_t)l->buf.header.w, (uint32_t)l->buf.header.stride) )
+             && kscreen_geom_packed((uint16_t)l->buf.header.w, KSCREEN_LAYER_PX_BYTES, (uint32_t)l->buf.header.stride) )
         {
             *drawn = true;
         }
@@ -987,7 +987,7 @@ static bool layer_direct(lv_layer_t const *layer)
         && (LV_DISPLAY_ROTATION_0 == lv_display_get_rotation(disp))
         && (lv_display_get_buf_active(disp) == buf)
         && ((uint32_t)LV_COLOR_FORMAT_RGB565 == (uint32_t)buf->header.cf)
-        && kscreen_geom_packed((uint16_t)buf->header.w, (uint32_t)buf->header.stride)
+        && kscreen_geom_packed((uint16_t)buf->header.w, KDRV_COMPOSE_PX_BYTES, (uint32_t)buf->header.stride)
         && (lv_area_get_width(&layer->buf_area) == (int32_t)buf->header.w)
         && (lv_area_get_height(&layer->buf_area) == (int32_t)buf->header.h) )
     {

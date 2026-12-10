@@ -13,6 +13,7 @@
 #include "kscreen_geom.h"
 
 #define GLASS_W  ((uint16_t)KBSP_LCD_H_RES)
+#define LAYER_PX_BYTES 4U /**< A pixel of the widget layer, bytes. */
 #define GLASS_H  ((uint16_t)KBSP_LCD_V_RES)
 
 TEST_CASE("a picture is allocated in whole cache lines, and only within the limit",
@@ -112,10 +113,13 @@ TEST_CASE("the copy of a turned glass is turned back, into a picture of the turn
  * come out sheared: it is told apart here, by its stride. */
 TEST_CASE("a picture whose rows carry padding is not one the accelerator reads", "[kscreen_geom]")
 {
-    TEST_ASSERT_TRUE(kscreen_geom_packed(GLASS_W, (uint32_t)GLASS_W * KDRV_COMPOSE_PX_BYTES));
-    TEST_ASSERT_TRUE(kscreen_geom_packed(1U, KDRV_COMPOSE_PX_BYTES));
-    TEST_ASSERT_FALSE(kscreen_geom_packed(GLASS_W, ((uint32_t)GLASS_W * KDRV_COMPOSE_PX_BYTES) + 4U));
-    TEST_ASSERT_FALSE(kscreen_geom_packed(GLASS_W, (uint32_t)GLASS_W));
+    TEST_ASSERT_TRUE(kscreen_geom_packed(GLASS_W, KDRV_COMPOSE_PX_BYTES, (uint32_t)GLASS_W * KDRV_COMPOSE_PX_BYTES));
+    TEST_ASSERT_TRUE(kscreen_geom_packed(1U, KDRV_COMPOSE_PX_BYTES, KDRV_COMPOSE_PX_BYTES));
+    TEST_ASSERT_FALSE(kscreen_geom_packed(GLASS_W, KDRV_COMPOSE_PX_BYTES, ((uint32_t)GLASS_W * KDRV_COMPOSE_PX_BYTES) + 4U));
+    TEST_ASSERT_FALSE(kscreen_geom_packed(GLASS_W, KDRV_COMPOSE_PX_BYTES, (uint32_t)GLASS_W));
+    /* The widget layer: four bytes a pixel. */
+    TEST_ASSERT_TRUE(kscreen_geom_packed(GLASS_W, LAYER_PX_BYTES, (uint32_t)GLASS_W * LAYER_PX_BYTES));
+    TEST_ASSERT_FALSE(kscreen_geom_packed(GLASS_W, LAYER_PX_BYTES, (uint32_t)GLASS_W * KDRV_COMPOSE_PX_BYTES));
 }
 
 /* A dim paints its destination black before it lays the source over it. Given
