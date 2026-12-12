@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_stage_int.h
- * @brief What kode_stage.c and kode_stage_frame.c share: the engine, a stage,
- *        a node's block and its lifetime. Private to the engine's folder.
+ * @brief What kode_stage.c and kode_stage_frame.c share: the engine, its
+ *        shared masks, a stage, a node's block and its lifetime. Private to
+ *        the engine's folder.
  */
 #ifndef KODE_STAGE_INT_H_
 #define KODE_STAGE_INT_H_
@@ -38,7 +39,8 @@ typedef enum {
  */
 typedef struct {
     kode_stage_hold_t hold;   /**< What it holds. */
-    uint32_t          tex;    /**< The texture it was drawn from. */
+    uint32_t          tex;    /**< The texture it was drawn from; with @c masked, the node-held
+                                   mask's generation; a canvas's copy, its format. */
     uint32_t          lw;     /**< The whole landing's width in pixels. */
     uint32_t          lh;     /**< Its height. */
     int32_t           ox;     /**< The block's first column in the landing. */
@@ -55,6 +57,7 @@ typedef struct {
     float             sy;     /**< The scale down them. */
     bool              across; /**< Mirrored left for right. */
     bool              down;   /**< Mirrored top for bottom. */
+    bool              masked; /**< tex holds a node-held mask's generation, not a texture id. */
 } kode_stage_key_t;
 
 /** The place of the background's block: the walk's for the background. */
@@ -77,12 +80,37 @@ typedef struct {
     uint32_t bytes; /**< Its size, a multiple of KDRV_COMPOSE_ALIGN. */
 } kode_stage_pic_t;
 
+/** @brief What an entry of the shared mask table holds. */
+typedef enum {
+    KODE_STAGE_SHAPE_FREE = 0, /**< Nothing: the entry is free. */
+    KODE_STAGE_SHAPE_RRECT,    /**< A rounded rectangle's coverage, by width, height and radius;
+                                    radius 0 is the whole mask, any size its bytes hold. */
+    KODE_STAGE_SHAPE_GLYPH     /**< A glyph image's copy, by the image's address; kept for the engine's life. */
+} kode_stage_shape_kind_t;
+
+/** @brief An entry of the shared mask table: A8 coverage many nodes draw the same. */
+typedef struct {
+    kode_stage_shape_kind_t kind;  /**< What it holds. */
+    uint32_t                w;     /**< Width in pixels; a row is @c w bytes. */
+    uint32_t                h;     /**< Height in pixels. */
+    uint32_t                r;     /**< A rounded rectangle's radius in pixels. */
+    const void             *glyph; /**< A glyph's key: its image's address; NULL for a rounded rectangle. */
+    uint8_t                *px;    /**< The coverage, from khal_alloc_psram(); NULL for none. */
+    uint32_t                bytes; /**< What @c px holds: a mask that needs no more is written in it. */
+    uint32_t                named; /**< The frame number that last named it. */
+} kode_stage_shape_t;
+
 struct kode_stages {
-    kstage_tex_table_t tex;     /**< Every screen's textures. */
-    uint32_t           stages;  /**< Stages made and not freed. */
-    kode_stage_pic_t   pic;     /**< The stage's picture, RGB565, for a stage of another size than the glass. */
-    kode_stage_pic_t   scratch; /**< The scratch picture, BGRA8888. */
-    kode_stage_pic_t   solid;   /**< A mask whole everywhere, A8: written whole when it is made. */
+    kstage_tex_table_t tex;                          /**< Every screen's textures. */
+    uint32_t           stages;                       /**< Stages made and not freed. */
+    kode_stage_pic_t   pic;                          /**< The stage's picture, RGB565, for a stage of
+                                                          another size than the glass. */
+    kode_stage_pic_t   scratch;                      /**< The scratch picture, BGRA8888. */
+    kode_stage_shape_t shape[KODE_STAGE_SHAPES_MAX]; /**< The shared mask table. */
+    uint32_t           frame_no;                     /**< The frame being built, or the last one:
+                                                          raised as each frame begins. */
+    bool               glyph_told;                   /**< A glyph refused was said in the log: one
+                                                          line for the engine's life. */
 };
 
 struct kode_stage {
@@ -113,6 +141,30 @@ bool kode_stage_pic_hold(kode_stage_pic_t *p, uint32_t need);
  */
 kode_stage_block_t *kode_stage_block_hold(kode_stage_t *s, const kstage_item_t *item,
                                           const kode_stage_key_t *key, uint32_t bytes, bool *fresh);
+
+/**
+ * @brief The entry of the shared mask table a new mask takes: a free one,
+ *        else the rounded rectangle's that a frame named longest ago and the
+ *        frame being built has not named. A glyph's is never taken.
+ * @param e The engine.
+ * @return Its index; KODE_STAGE_SHAPES_MAX for none.
+ */
+uint32_t kode_stage_shape_take(const kode_stages_t *e);
+
+/**
+ * @brief Hold an entry's pixels for @p bytes: the allocation it has while it
+ *        holds them, else a new one, the old freed. Its pixels are not kept.
+ * @param sh    The entry.
+ * @param bytes Bytes, 1 or more.
+ * @return false with no PSRAM, the entry left free.
+ */
+bool kode_stage_shape_hold(kode_stage_shape_t *sh, uint32_t bytes);
+
+/**
+ * @brief Free an entry of the shared mask table: its pixels, and it is free.
+ * @param sh The entry.
+ */
+void kode_stage_shape_drop(kode_stage_shape_t *sh);
 
 /**
  * @brief Free the block of an item's place, when it has one.

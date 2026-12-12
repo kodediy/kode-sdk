@@ -7,17 +7,22 @@
  */
 #include "kode_stage.h"
 
+#include <inttypes.h>
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
 
 #include "kdrv_compose.h"
 #include "khal_system.h"
+#include "kode_log.h"
 #include "kode_stage_int.h"
+
+#define TAG "kode.stage"
 
 #define STAGE_ALIGN 8U /**< Alignment asked for the engine's and a stage's own block. */
 #define BLOCK_ALIGN 4U /**< Alignment asked for a node's block: a BGRA8888 pixel. The accelerator
                             reads a source at any address; only a picture it writes is aligned. */
+#define SHAPE_ALIGN 4U /**< Alignment asked for a shared mask, as for a node's block. */
 
 _Static_assert(KDRV_COMPOSE_NODES == KSTAGE_NODES_MAX, "a frame counts its passes for every node a stage holds");
 _Static_assert(KSTAGE_DRAW_LIMIT < (float)INT16_MAX, "a landing inside the drawing window is a pass's int16_t");
@@ -78,6 +83,180 @@ static void pic_drop(kode_stage_pic_t *p)
     p->bytes = 0U;
 }
 
+/* ---- The shared mask table ---- */
+
+uint32_t kode_stage_shape_take(const kode_stages_t *e)
+{
+    uint32_t at = KODE_STAGE_SHAPES_MAX;
+
+    for ( uint32_t i = 0U; (i < KODE_STAGE_SHAPES_MAX) && (KODE_STAGE_SHAPES_MAX == at); i++ )
+    {
+        if ( KODE_STAGE_SHAPE_FREE == e->shape[i].kind )
+        {
+            at = i;
+        }
+    }
+    if ( KODE_STAGE_SHAPES_MAX == at )
+    {
+        uint32_t most = 0U;
+
+        for ( uint32_t i = 0U; i < KODE_STAGE_SHAPES_MAX; i++ )
+        {
+            const kode_stage_shape_t *const sh = &e->shape[i];
+            /* Frames since it was named, across the frame number's wrap: 0 for the frame being built. */
+            uint32_t const age = e->frame_no - sh->named;
+
+            if ( (KODE_STAGE_SHAPE_RRECT == sh->kind) && (age > most) )
+            {
+                at   = i;
+                most = age;
+            }
+        }
+    }
+    return at;
+}
+
+void kode_stage_shape_drop(kode_stage_shape_t *sh)
+{
+    khal_free(sh->px);
+    (void)memset(sh, 0, sizeof(*sh));
+    sh->kind = KODE_STAGE_SHAPE_FREE;
+}
+
+bool kode_stage_shape_hold(kode_stage_shape_t *sh, uint32_t bytes)
+{
+    if ( (NULL == sh->px) || (sh->bytes < bytes) )
+    {
+        kode_stage_shape_drop(sh);
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a mask's bytes */
+        sh->px = (uint8_t *)khal_alloc_psram(SHAPE_ALIGN, (size_t)bytes);
+        if ( NULL != sh->px )
+        {
+            sh->bytes = bytes;
+        }
+    }
+    return NULL != sh->px;
+}
+
+/**
+ * @brief Say once, for the engine's life, that a glyph's copy was refused.
+ * @param e     The engine.
+ * @param why   What refused it.
+ * @param bytes The bytes it asked for.
+ */
+static void glyph_tell(kode_stages_t *e, const char *why, uint32_t bytes)
+{
+    if ( !e->glyph_told )
+    {
+        e->glyph_told = true;
+        KLOG_W(TAG, "a glyph's copy refused, %s: %" PRIu32 " bytes", why, bytes);
+    }
+}
+
+/**
+ * @brief A glyph's copy by its key, and how many the table holds.
+ * @param e     The engine.
+ * @param key   The glyph's key.
+ * @param count Receives the glyphs held.
+ * @return Its entry; NULL for none.
+ */
+static const kode_stage_shape_t *glyph_find(const kode_stages_t *e, const void *key, uint32_t *count)
+{
+    const kode_stage_shape_t *found = NULL;
+
+    *count = 0U;
+    for ( uint32_t i = 0U; i < KODE_STAGE_SHAPES_MAX; i++ )
+    {
+        const kode_stage_shape_t *const sh = &e->shape[i];
+
+        if ( KODE_STAGE_SHAPE_GLYPH == sh->kind )
+        {
+            (*count)++;
+            if ( key == sh->glyph )
+            {
+                found = sh;
+            }
+        }
+    }
+    return found;
+}
+
+/**
+ * @brief Copy a glyph image into an entry of the table it takes.
+ * @param e      The engine.
+ * @param key    The glyph's key.
+ * @param a8     Its coverage.
+ * @param w      Width.
+ * @param h      Height.
+ * @param stride Bytes from a row to the next.
+ * @param count  The glyphs the table holds.
+ * @return The entry; NULL, said once, with the glyph part full or no PSRAM.
+ */
+static const kode_stage_shape_t *glyph_copy(kode_stages_t *e, const void *key, const uint8_t *a8,
+                                            uint32_t w, uint32_t h, uint32_t stride, uint32_t count)
+{
+    uint32_t const      bytes = w * h;
+    kode_stage_shape_t *sh    = NULL;
+
+    if ( KODE_STAGE_GLYPHS_MAX <= count )
+    {
+        glyph_tell(e, "the glyph part is full", bytes);
+    }
+    else
+    {
+        uint32_t const at = kode_stage_shape_take(e);
+
+        /* Unreachable while fewer glyphs than KODE_STAGE_GLYPHS_MAX are held: a
+         * frame names at most KSTAGE_NODES_MAX rounded rectangles. */
+        if ( (KODE_STAGE_SHAPES_MAX > at) && kode_stage_shape_hold(&e->shape[at], bytes) )
+        {
+            sh = &e->shape[at];
+            for ( uint32_t y = 0U; y < h; y++ )
+            {
+                (void)memcpy(&sh->px[(size_t)y * w], &a8[(size_t)y * stride], (size_t)w);
+            }
+            sh->kind  = KODE_STAGE_SHAPE_GLYPH;
+            sh->w     = w;
+            sh->h     = h;
+            sh->r     = 0U;
+            sh->glyph = key;
+        }
+        else
+        {
+            glyph_tell(e, "no PSRAM", bytes);
+        }
+    }
+    return sh;
+}
+
+kode_status_t kode_stage_glyph(kode_stages_t *e, const void *key, const uint8_t *a8, uint32_t w,
+                               uint32_t h, uint32_t stride, kstage_mask_t *out)
+{
+    kode_status_t st = KODE_DENIED;
+
+    if ( (NULL != e) && (NULL != key) && (NULL != a8) && (NULL != out) && (0U != w) && (0U != h) &&
+         (KSTAGE_SIDE_MAX >= w) && (KSTAGE_SIDE_MAX >= h) && (stride >= w) )
+    {
+        uint32_t                  count = 0U;
+        const kode_stage_shape_t *sh    = glyph_find(e, key, &count);
+
+        if ( NULL == sh )
+        {
+            sh = glyph_copy(e, key, a8, w, h, stride, count);
+        }
+        st = KODE_NO_RESOURCES;
+        if ( NULL != sh )
+        {
+            out->a8     = sh->px;
+            out->w      = sh->w;
+            out->h      = sh->h;
+            out->stride = sh->w;
+            st          = KODE_OK;
+        }
+    }
+    return st;
+}
+
 /**
  * @brief Free one place's block.
  * @param b The block.
@@ -111,7 +290,8 @@ static bool key_same(const kode_stage_key_t *a, const kode_stage_key_t *b)
     return (a->hold == b->hold) && (a->tex == b->tex) && (a->lw == b->lw) && (a->lh == b->lh) &&
            (a->ox == b->ox) && (a->oy == b->oy) && (a->w == b->w) && (a->h == b->h) &&
            (a->a == b->a) && (a->b == b->b) && (a->c == b->c) && (a->d == b->d) &&
-           (a->across == b->across) && (a->down == b->down) && same_f(a->deg, b->deg) &&
+           (a->across == b->across) && (a->down == b->down) && (a->masked == b->masked) &&
+           same_f(a->deg, b->deg) &&
            same_f(a->sx, b->sx) && same_f(a->sy, b->sy);
 }
 
@@ -208,7 +388,10 @@ kode_status_t kode_stages_delete(kode_stages_t *e)
         {
             pic_drop(&e->pic);
             pic_drop(&e->scratch);
-            pic_drop(&e->solid);
+            for ( uint32_t i = 0U; i < KODE_STAGE_SHAPES_MAX; i++ )
+            {
+                kode_stage_shape_drop(&e->shape[i]);
+            }
             khal_free(e);
         }
     }

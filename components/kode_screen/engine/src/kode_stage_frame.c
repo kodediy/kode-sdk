@@ -245,7 +245,7 @@ static void fill(build_t *b, uint8_t into, const kstage_px_rect_t *at, uint32_t 
 /**
  * @brief Blend a block of a picture onto the stage, pixel for pixel.
  * @param b    The frame being built.
- * @param src  The picture: a texture, a node's block, a canvas's copy, the solid mask.
+ * @param src  The picture: a texture, a label's held mask, a node's block, a canvas's copy, a shared mask.
  * @param from The block of it read.
  * @param at   The stage pixels written, the same size.
  * @param item The item, for its opacity and colour.
@@ -750,21 +750,52 @@ static void draw_line(build_t *b, const kstage_item_t *item)
     }
 }
 
-/**
- * @brief A texture as a source the pixel loops read.
- * @param t The texture.
- * @return Its pixels as a source.
- */
-static kstage_px_src_t src_of(const kstage_tex_t *t)
-{
-    kstage_px_src_t src;
+/** @brief What a texture item draws from: the table's texture, or a label's held mask. */
+typedef struct {
+    kstage_px_src_t px;     /**< Its pixels, rows @c px.stride pixels apart. */
+    uint32_t        key;    /**< What a block drawn from it is keyed by: the texture's id, or the mask's generation. */
+    bool            masked; /**< A label's held mask: @c key is its generation. */
+} tex_src_t;
 
-    src.px     = t->pixels;
-    src.w      = t->w;
-    src.h      = t->h;
-    src.stride = t->w;
-    src.fmt    = t->fmt;
-    return src;
+/**
+ * @brief What a texture item draws from: the label's held mask, else its
+ *        texture in the table.
+ * @param b    The frame being built.
+ * @param item The item.
+ * @param src  Receives it.
+ * @return false when it draws from neither.
+ */
+static bool tex_src_of(const build_t *b, const kstage_item_t *item, tex_src_t *src)
+{
+    bool ok = true;
+
+    (void)memset(src, 0, sizeof(*src));
+    if ( NULL != item->mask.a8 )
+    {
+        src->px.px     = item->mask.a8;
+        src->px.w      = item->mask.w;
+        src->px.h      = item->mask.h;
+        src->px.stride = item->mask.stride;
+        src->px.fmt    = KSTAGE_FMT_A8;
+        src->key       = item->mask_gen;
+        src->masked    = true;
+    }
+    else
+    {
+        const kstage_tex_t *const t = kstage_tex_get(&b->s->e->tex, item->tex);
+
+        ok = (NULL != t);
+        if ( ok )
+        {
+            src->px.px     = t->pixels;
+            src->px.w      = t->w;
+            src->px.h      = t->h;
+            src->px.stride = t->w;
+            src->px.fmt    = t->fmt;
+            src->key       = item->tex;
+        }
+    }
+    return ok;
 }
 
 /**
@@ -777,11 +808,11 @@ static kstage_px_src_t src_of(const kstage_tex_t *t)
  *        of the landing on the stage: A8 for a mask, BGRA8888 else.
  * @param b    The frame being built.
  * @param item The item.
- * @param t    Its texture.
+ * @param t    What it draws from.
  */
-static void draw_baked(build_t *b, const kstage_item_t *item, const kstage_tex_t *t)
+static void draw_baked(build_t *b, const kstage_item_t *item, const tex_src_t *t)
 {
-    bool const       a8    = (KSTAGE_FMT_A8 == t->fmt);
+    bool const       a8    = (KSTAGE_FMT_A8 == t->px.fmt);
     kstage_fmt_t     fmt   = KSTAGE_FMT_BGRA8888;
     uint32_t         bytes = KSTAGE_BGRA_BYTES;
     kode_stage_key_t key;
@@ -793,7 +824,8 @@ static void draw_baked(build_t *b, const kstage_item_t *item, const kstage_tex_t
         bytes = KSTAGE_A8_BYTES;
     }
     key_clip(&key, KODE_STAGE_HOLD_BAKED, item);
-    key.tex    = item->tex;
+    key.tex    = t->key;
+    key.masked = t->masked;
     key.deg    = item->deg;
     key.sx     = item->sx;
     key.sy     = item->sy;
@@ -808,9 +840,8 @@ static void draw_baked(build_t *b, const kstage_item_t *item, const kstage_tex_t
         {
             kstage_px_pic_t const  out   = { nb->px, key.w, key.h, fmt };
             kstage_px_rect_t const whole = px_rect(-key.ox, -key.oy, item->to.w, item->to.h);
-            kstage_px_src_t const  src   = src_of(t);
 
-            kstage_px_turn(&out, &whole, &src, item->across, item->down, item->deg, item->sx, item->sy);
+            kstage_px_turn(&out, &whole, &t->px, item->across, item->down, item->deg, item->sx, item->sy);
         }
         kdrv_compose_pic_t const pic = pic_of(nb->px, key.w, key.h, fmt_of(fmt));
 
@@ -843,29 +874,31 @@ static uint32_t tex_px_bytes(kstage_fmt_t fmt)
 }
 
 /**
- * @brief A texture drawn plain that is wider or taller than the accelerator reads.
+ * @brief A texture or a held mask drawn plain whose rows are wider, or which
+ *        is taller, than the accelerator reads.
  *
- * Only taller: its rows run on in memory, so the rows the stage shows are a
+ * Rows no wider: they run on in memory, so the rows the stage shows are a
  * picture of their own, blended as they are. Wider: the rows the stage
  * shows are copied, as they are, into a block of the clip's size.
  *
  * @param b    The frame being built.
  * @param item The item, @c plain.
- * @param t    Its texture.
+ * @param t    What it draws from.
  * @return true when it is drawn from a block of its node's.
  */
-static bool draw_plain_big(build_t *b, const kstage_item_t *item, const kstage_tex_t *t)
+static bool draw_plain_big(build_t *b, const kstage_item_t *item, const tex_src_t *t)
 {
-    uint32_t const       bytes = tex_px_bytes(t->fmt);
+    uint32_t const       bytes  = tex_px_bytes(t->px.fmt);
+    uint32_t const       stride = t->px.stride;
     /* cppcheck-suppress misra-c2012-11.5 ; a texture's pixels are untyped, and its format says how its bytes lie */
-    const uint8_t *const px    = (const uint8_t *)t->pixels;
-    bool                 block = false;
+    const uint8_t *const px     = (const uint8_t *)t->px.px;
+    bool                 block  = false;
 
-    if ( KDRV_COMPOSE_SIDE_MAX >= t->w )
+    if ( KDRV_COMPOSE_SIDE_MAX >= stride )
     {
         kstage_px_rect_t const   from = px_rect(item->from.x, 0, item->from.w, item->from.h);
-        kdrv_compose_pic_t const rows = pic_of(&px[(size_t)(uint32_t)item->from.y * t->w * bytes], t->w,
-                                               (uint32_t)item->from.h, fmt_of(t->fmt));
+        kdrv_compose_pic_t const rows = pic_of(&px[(size_t)(uint32_t)item->from.y * stride * bytes], stride,
+                                               (uint32_t)item->from.h, fmt_of(t->px.fmt));
 
         blend(b, &rows, &from, &item->clip, item);
     }
@@ -875,8 +908,9 @@ static bool draw_plain_big(build_t *b, const kstage_item_t *item, const kstage_t
         bool             fresh = false;
 
         key_clip(&key, KODE_STAGE_HOLD_ROWS, item);
-        key.tex = item->tex;
-        block   = true;
+        key.tex    = t->key;
+        key.masked = t->masked;
+        block      = true;
 
         kode_stage_block_t *const nb = block_for(b, item, &key, key.w * key.h * bytes, &fresh);
 
@@ -890,13 +924,13 @@ static bool draw_plain_big(build_t *b, const kstage_item_t *item, const kstage_t
 
                 for ( uint32_t y = 0U; y < key.h; y++ )
                 {
-                    size_t const at = ((((size_t)(uint32_t)item->from.y + y) * t->w) +
+                    size_t const at = ((((size_t)(uint32_t)item->from.y + y) * stride) +
                                        (size_t)(uint32_t)item->from.x) * bytes;
 
                     (void)memcpy(&out[(size_t)y * run], &px[at], run);
                 }
             }
-            kdrv_compose_pic_t const pic = pic_of(nb->px, key.w, key.h, fmt_of(t->fmt));
+            kdrv_compose_pic_t const pic = pic_of(nb->px, key.w, key.h, fmt_of(t->px.fmt));
 
             blend_clip(b, &pic, item);
         }
@@ -905,33 +939,35 @@ static bool draw_plain_big(build_t *b, const kstage_item_t *item, const kstage_t
 }
 
 /**
- * @brief A texture item: the background's, a sprite's or a label's.
+ * @brief A texture item: the background's, a sprite's, or a label's texture
+ *        or held mask. Its pixels are read by their rows, @c stride apart.
  * @param b    The frame being built.
  * @param item The item.
  * @return true when the item is drawn from a block of its node's.
  */
 static bool draw_texture(build_t *b, const kstage_item_t *item)
 {
-    const kstage_tex_t *const t     = kstage_tex_get(&b->s->e->tex, item->tex);
-    bool                      block = false;
+    tex_src_t  t;
+    bool const have  = tex_src_of(b, item, &t);
+    bool       block = false;
 
-    if ( NULL == t )
+    if ( !have )
     {
         /* The walk handed a held texture: nothing to draw. */
     }
-    else if ( item->plain && !kode_stage_tex_ok(t->w, t->h) )
+    else if ( item->plain && !kode_stage_tex_ok(t.px.stride, t.px.h) )
     {
-        block = draw_plain_big(b, item, t);
+        block = draw_plain_big(b, item, &t);
     }
-    else if ( item->free || ((KSTAGE_FMT_A8 == t->fmt) && !item->plain) ||
-              !kode_stage_tex_ok(t->w, t->h) )
+    else if ( item->free || ((KSTAGE_FMT_A8 == t.px.fmt) && !item->plain) ||
+              !kode_stage_tex_ok(t.px.stride, t.px.h) )
     {
-        draw_baked(b, item, t);
+        draw_baked(b, item, &t);
         block = true;
     }
     else
     {
-        kdrv_compose_pic_t const pic = pic_of(t->pixels, t->w, t->h, fmt_of(t->fmt));
+        kdrv_compose_pic_t const pic = pic_of(t.px.px, t.px.stride, t.px.h, fmt_of(t.px.fmt));
 
         land(b, &pic, item);
     }
@@ -939,19 +975,22 @@ static bool draw_texture(build_t *b, const kstage_item_t *item)
 }
 
 /**
- * @brief A canvas: a copy of its owner's pixels, taken under the owner's lock
- *        when they changed, landed.
+ * @brief A canvas: a copy of its owner's pixels in their own format, RGB565
+ *        or BGRA8888, taken under the owner's lock when they changed, landed;
+ *        a BGRA8888 copy blends by its own alpha.
  * @param b    The frame being built.
  * @param item The item.
  */
 static void draw_canvas(build_t *b, const kstage_item_t *item)
 {
-    const kstage_node_t *const n = kstage_node_get(b->s->stage, item->node);
+    const kstage_node_t *const n     = kstage_node_get(b->s->stage, item->node);
+    uint32_t const             bytes = tex_px_bytes(item->fmt);
     kode_stage_key_t           key;
     bool                       fresh = false;
 
     (void)memset(&key, 0, sizeof(key));
     key.hold = KODE_STAGE_HOLD_CANVAS;
+    key.tex  = (uint32_t)item->fmt;
     key.w    = item->src_w;
     key.h    = item->src_h;
     if ( (NULL == n) || !kode_stage_tex_ok(key.w, key.h) )
@@ -960,7 +999,7 @@ static void draw_canvas(build_t *b, const kstage_item_t *item)
     }
     else
     {
-        kode_stage_block_t *const nb = block_for(b, item, &key, key.w * key.h * KSTAGE_RGB565_BYTES, &fresh);
+        kode_stage_block_t *const nb = block_for(b, item, &key, key.w * key.h * bytes, &fresh);
 
         if ( NULL != nb )
         {
@@ -978,9 +1017,8 @@ static void draw_canvas(build_t *b, const kstage_item_t *item)
                 }
                 for ( uint32_t y = 0U; y < key.h; y++ )
                 {
-                    (void)memcpy(&row[(size_t)y * key.w * KSTAGE_RGB565_BYTES],
-                                 &src[(size_t)y * c->stride * KSTAGE_RGB565_BYTES],
-                                 (size_t)key.w * KSTAGE_RGB565_BYTES);
+                    (void)memcpy(&row[(size_t)y * key.w * bytes], &src[(size_t)y * c->stride * bytes],
+                                 (size_t)key.w * bytes);
                 }
                 if ( NULL != c->lock )
                 {
@@ -988,7 +1026,7 @@ static void draw_canvas(build_t *b, const kstage_item_t *item)
                 }
                 nb->stale = false;
             }
-            kdrv_compose_pic_t const pic = pic_of(nb->px, key.w, key.h, (uint8_t)KDRV_COMPOSE_FMT_RGB565);
+            kdrv_compose_pic_t const pic = pic_of(nb->px, key.w, key.h, fmt_of(item->fmt));
 
             land(b, &pic, item);
         }
@@ -996,36 +1034,148 @@ static void draw_canvas(build_t *b, const kstage_item_t *item)
 }
 
 /**
- * @brief A fill item: the background's colour, or a rectangle.
- * @param b    The frame being built.
- * @param item The item.
+ * @brief Whether an entry of the shared mask table holds a rounded rectangle:
+ *        of a size and a radius, or for radius 0 the whole mask, any size.
+ * @param sh The entry.
+ * @param w  Width.
+ * @param h  Height.
+ * @param r  Radius.
+ * @return true when it does.
  */
-static void draw_fill(build_t *b, const kstage_item_t *item)
+static bool shape_is(const kode_stage_shape_t *sh, uint32_t w, uint32_t h, uint32_t r)
 {
-    if ( KSTAGE_OPAQUE == item->opacity )
+    return (KODE_STAGE_SHAPE_RRECT == sh->kind) && (r == sh->r) &&
+           ((0U == r) || ((w == sh->w) && (h == sh->h)));
+}
+
+/**
+ * @brief The shared mask of a rounded rectangle, named by this frame: the
+ *        table's entry when it has one, else written into the entry
+ *        kode_stage_shape_take() gives. The whole mask, radius 0, is one
+ *        entry, written again larger for a larger stage.
+ * @param b The frame being built.
+ * @param w Width, 1 to KSTAGE_SIDE_MAX.
+ * @param h Height, likewise.
+ * @param r Radius, 0 to half the shorter side.
+ * @return The mask, @p h rows of @p w bytes; NULL, the refusal noted, with no
+ *         entry to take or no PSRAM.
+ */
+static const uint8_t *shape_rrect(build_t *b, uint32_t w, uint32_t h, uint32_t r)
+{
+    kode_stages_t *const e    = b->s->e;
+    uint32_t const       need = w * h;
+    uint32_t             at   = KODE_STAGE_SHAPES_MAX;
+    const uint8_t       *px   = NULL;
+
+    for ( uint32_t i = 0U; (i < KODE_STAGE_SHAPES_MAX) && (KODE_STAGE_SHAPES_MAX == at); i++ )
     {
-        fill(b, b->into, &item->clip, OPAQUE_ARGB | (item->rgb & RGB_MASK));
+        if ( shape_is(&e->shape[i], w, h, r) )
+        {
+            at = i;
+        }
+    }
+    if ( (KODE_STAGE_SHAPES_MAX > at) && (e->shape[at].bytes >= need) )
+    {
+        e->shape[at].named = e->frame_no;
+        px                 = e->shape[at].px;
     }
     else
     {
-        kode_stage_pic_t *const solid = &b->s->e->solid;
-        uint32_t const          need  = b->s->stage->w * b->s->stage->h;
-
-        /* A fill paints opaque: a see-through rectangle is a whole mask in its
-         * colour. The mask is the stage's size, so it is held once a frame and
-         * never moves under an earlier pass of the same frame. */
-        if ( (solid->bytes < need) && kode_stage_pic_hold(solid, need) )
+        if ( KODE_STAGE_SHAPES_MAX == at )
         {
-            (void)memset(solid->px, (int32_t)KSTAGE_OPAQUE, (size_t)solid->bytes);
+            at = kode_stage_shape_take(e);
         }
-        if ( solid->bytes < need )
+        else if ( e->frame_no == e->shape[at].named )
+        {
+            /* The whole mask, too small and named by a pass of this frame: it
+             * stays. Unreachable: one frame draws one stage. */
+            at = KODE_STAGE_SHAPES_MAX;
+        }
+        else
+        {
+            /* The whole mask, too small: written again larger. */
+        }
+        if ( (KODE_STAGE_SHAPES_MAX == at) || !kode_stage_shape_hold(&e->shape[at], need) )
         {
             refuse(b, KODE_STAGE_WHY_MEMORY);
         }
         else
         {
-            kdrv_compose_pic_t const pic = pic_of(solid->px, (uint32_t)item->clip.w,
-                                                  (uint32_t)item->clip.h, (uint8_t)KDRV_COMPOSE_FMT_A8);
+            kode_stage_shape_t *const sh = &e->shape[at];
+
+            /* The size and the radius are the caller's, inside what it takes. */
+            (void)kstage_px_rrect_mask(sh->px, w, h, r);
+            sh->kind  = KODE_STAGE_SHAPE_RRECT;
+            sh->w     = w;
+            sh->h     = h;
+            sh->r     = r;
+            sh->glyph = NULL;
+            sh->named = e->frame_no;
+            px        = sh->px;
+        }
+    }
+    return px;
+}
+
+/**
+ * @brief A rounded rectangle: one blend, in its colour, of the rows of its
+ *        shared mask the stage shows, a picture of their own so a mask taller
+ *        than the accelerator reads blends them alone.
+ * @param b    The frame being built.
+ * @param item The item, its @c radius 1 or more.
+ */
+static void draw_rrect(build_t *b, const kstage_item_t *item)
+{
+    uint32_t const w = (uint32_t)item->to.w;
+    uint32_t const h = (uint32_t)item->to.h;
+
+    if ( (KDRV_COMPOSE_SIDE_MAX < w) || (KSTAGE_SIDE_MAX < h) )
+    {
+        refuse(b, KODE_STAGE_WHY_SIDE);
+    }
+    else
+    {
+        const uint8_t *const px = shape_rrect(b, w, h, item->radius);
+
+        if ( NULL != px )
+        {
+            int32_t const            dy   = item->clip.y - item->to.y;
+            uint32_t const           oy   = (uint32_t)dy;
+            kstage_px_rect_t const   from = px_rect(item->clip.x - item->to.x, 0, item->clip.w, item->clip.h);
+            kdrv_compose_pic_t const rows = pic_of(&px[(size_t)oy * w], w, (uint32_t)item->clip.h,
+                                                   (uint8_t)KDRV_COMPOSE_FMT_A8);
+
+            blend(b, &rows, &from, &item->clip, item);
+        }
+    }
+}
+
+/**
+ * @brief A fill item: the background's colour, or a rectangle. An opaque one
+ *        with square corners is a fill; one not opaque is a blend of the
+ *        whole mask in its colour, as a fill paints opaque; a rounded one is
+ *        draw_rrect()'s.
+ * @param b    The frame being built.
+ * @param item The item.
+ */
+static void draw_fill(build_t *b, const kstage_item_t *item)
+{
+    if ( 0U != item->radius )
+    {
+        draw_rrect(b, item);
+    }
+    else if ( KSTAGE_OPAQUE == item->opacity )
+    {
+        fill(b, b->into, &item->clip, OPAQUE_ARGB | (item->rgb & RGB_MASK));
+    }
+    else
+    {
+        const uint8_t *const px = shape_rrect(b, b->s->stage->w, b->s->stage->h, 0U);
+
+        if ( NULL != px )
+        {
+            kdrv_compose_pic_t const pic = pic_of(px, (uint32_t)item->clip.w, (uint32_t)item->clip.h,
+                                                  (uint8_t)KDRV_COMPOSE_FMT_A8);
 
             blend_clip(b, &pic, item);
         }
@@ -1280,6 +1430,8 @@ kode_status_t kode_stage_frame(kode_stage_t *s, const kode_stage_dst_t *dst,
 
         (void)memset(&fit, 0, sizeof(fit));
         b.limit = KDRV_COMPOSE_FRAME_MAX - (uint32_t)dst->spare;
+        /* A shared mask this frame names is not written over until the next one. */
+        s->e->frame_no++;
 
         bool const small = build_begin(&b, dst, &fit);
 

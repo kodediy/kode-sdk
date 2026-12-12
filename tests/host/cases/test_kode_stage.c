@@ -1359,3 +1359,562 @@ TEST_CASE("a circle's mask is centred on its box's own centre", "[kode_stage]")
     TEST_ASSERT_EQUAL_UINT8(0U, mask[(3U * 4U) + 1U]);
     done(e, s);
 }
+
+/* ---- The shared mask table, masked labels, glyphs, BGRA canvases ---- */
+
+#define RR_W      40.0f /**< A rounded rectangle's width. */
+#define RR_H      20.0f /**< Its height. */
+#define RR_R      6.0f  /**< Its radius. */
+#define RR_R2     4.0f  /**< Another radius. */
+#define ROW_W0    8U    /**< The first of the full table's rectangles' widths; each next one a pixel wider. */
+#define ROW_H     8U    /**< Their height. */
+#define ROW_R     2U    /**< Their radius. */
+#define ROW_STEP  8U    /**< Rows between their tops. */
+#define ROW_WRAP  60U   /**< Rectangles down the glass before the next starts at its top. */
+#define ROW_NEW   100U  /**< A new shape's width: with ROW_H2, a size none of them has, of fewer bytes than the last. */
+#define ROW_H2    9U    /**< A new shape's height. */
+#define ROW_WIDE  300U  /**< A width none of them has, wider than every one. */
+#define REF_MAX   4096U /**< Bytes of a reference mask. */
+#define GLYPH_W   5U    /**< A glyph image's width. */
+#define GLYPH_H   3U    /**< Its height. */
+#define GLYPH_ROW 7U    /**< Bytes from a row of it to the next, in flash. */
+#define MASK_W    6U    /**< A label's held mask's width. */
+#define MASK_H    4U    /**< Its height. */
+#define MASK_ROW  8U    /**< Bytes from a row of it to the next. */
+#define CAN_W     4U    /**< A canvas's width. */
+#define CAN_H     3U    /**< Its height. */
+#define CAN_ROW   5U    /**< Pixels from a row of it to the next. */
+#define MASK_MID  ((MASK_H * 2U * MASK_W) + MASK_W) /**< A pixel in the middle of that mask scaled by two. */
+#define SIDE_MID  ((SIDE * 2U * SIDE) + SIDE)       /**< A pixel in the middle of a SIDE square scaled by two. */
+
+/** @brief A glyph image in flash, GLYPH_H rows of GLYPH_ROW bytes. */
+static const uint8_t s_glyph[GLYPH_H * GLYPH_ROW] = {
+    1U, 2U, 3U, 4U, 5U, 0xEEU, 0xEEU,
+    6U, 7U, 8U, 9U, 10U, 0xEEU, 0xEEU,
+    11U, 12U, 13U, 14U, 15U, 0xEEU, 0xEEU,
+};
+
+/** @brief Addresses enough to key every glyph the table holds, and one more. */
+static uint8_t s_glyph_keys[KODE_STAGE_GLYPHS_MAX + 1U];
+
+/** @brief A reference mask a case compares against. */
+static uint8_t s_ref[REF_MAX];
+
+/** @brief Whether a mask is the rounded rectangle of a size and a radius. */
+static bool rrect_is(const uint8_t *px, uint32_t w, uint32_t h, uint32_t r)
+{
+    TEST_ASSERT_TRUE(w * h <= REF_MAX);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_px_rrect_mask(s_ref, w, h, r));
+    return 0 == memcmp(px, s_ref, (size_t)w * h);
+}
+
+/** @brief A rectangle of a size and a radius at (x, y), in red. */
+static uint32_t rrect(kode_stage_t *s, float x, float y, float w, float h, float r)
+{
+    uint32_t const n = node(s, KSTAGE_NODE_RECT, x, y);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, n, w, h));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_radius(s, n, r));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_rgb(s, n, RED));
+    return n;
+}
+
+/** @brief Fill the glyph part of an engine's table, every glyph its own key. */
+static void glyphs_fill(kode_stages_t *e)
+{
+    kstage_mask_t m;
+
+    for ( uint32_t i = 0U; i < KODE_STAGE_GLYPHS_MAX; i++ )
+    {
+        TEST_ASSERT_EQUAL(KODE_OK, kode_stage_glyph(e, &s_glyph_keys[i], s_glyph, GLYPH_W, GLYPH_H,
+                                                    GLYPH_ROW, &m));
+    }
+}
+
+/**
+ * @brief Fill an engine's table: every glyph, then a frame of KSTAGE_NODES_MAX
+ *        rounded rectangles each of its own width, rectangle i in node[i].
+ */
+static void table_full(kode_stages_t *e, kode_stage_t *s, uint32_t node_of[KSTAGE_NODES_MAX])
+{
+    kode_stage_dst_t const d = dst_glass();
+
+    glyphs_fill(e);
+    for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+    {
+        node_of[i] = rrect(s, 0.0f, (float)((i % ROW_WRAP) * ROW_STEP), (float)(ROW_W0 + i), (float)ROW_H,
+                           (float)ROW_R);
+    }
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(KSTAGE_NODES_MAX + 1U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT(KSTAGE_NODES_MAX, stage_support_shapes(e, KODE_STAGE_SHAPE_RRECT));
+    TEST_ASSERT_EQUAL_UINT(0U, stage_support_shapes(e, KODE_STAGE_SHAPE_FREE));
+}
+
+TEST_CASE("a rounded rectangle is one blend of a shared mask", "[kode_stage]")
+{
+    kode_stages_t         *e = NULL;
+    kode_stage_t *const    s = fresh(&e);
+    uint32_t const         n = rrect(s, 10.0f, 10.0f, RR_W, RR_H, RR_R);
+    kode_stage_dst_t const d = dst_glass();
+
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_A8, s_frame.pass[1].src.fmt);
+    TEST_ASSERT_EQUAL_HEX32(RED, s_frame.pass[1].colour);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, s_frame.pass[1].opa);
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)RR_W, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)RR_H, s_frame.pass[1].from.h);
+    TEST_ASSERT_TRUE(rrect_is(s_frame.pass[1].src.px, (uint32_t)RR_W, (uint32_t)RR_H, (uint32_t)RR_R));
+    /* Its corner is out, its middle in; the mask is the engine's, not the node's. */
+    TEST_ASSERT_EQUAL_UINT8(0U, s_frame.pass[1].src.px[0]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, s_frame.pass[1].src.px[(10U * (uint32_t)RR_W) + 20U]);
+    TEST_ASSERT_NULL(stage_support_block(s, n));
+    done(e, s);
+}
+
+TEST_CASE("two of the same size and radius share one mask, a third of another radius makes a second",
+          "[kode_stage]")
+{
+    kode_stages_t         *e = NULL;
+    kode_stage_t *const    s = fresh(&e);
+    kode_stage_dst_t const d = dst_glass();
+
+    (void)rrect(s, 10.0f, 10.0f, RR_W, RR_H, RR_R);
+    (void)rrect(s, 10.0f, 100.0f, RR_W, RR_H, RR_R);
+    (void)rrect(s, 10.0f, 200.0f, RR_W, RR_H, RR_R2);
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(4U, s_frame.count);
+    TEST_ASSERT_EQUAL_PTR(s_frame.pass[1].src.px, s_frame.pass[2].src.px);
+    TEST_ASSERT_NOT_EQUAL(s_frame.pass[1].src.px, s_frame.pass[3].src.px);
+    TEST_ASSERT_TRUE(rrect_is(s_frame.pass[3].src.px, (uint32_t)RR_W, (uint32_t)RR_H, (uint32_t)RR_R2));
+    TEST_ASSERT_EQUAL_UINT(2U, stage_support_shapes(e, KODE_STAGE_SHAPE_RRECT));
+
+    /* A frame that names them again writes nothing. */
+    unsigned const allocs = fake_psram_alloc_count();
+
+    kode_stage_redraw_all(s);
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
+    done(e, s);
+}
+
+TEST_CASE("radius 0 is the table's whole mask, made once", "[kode_stage]")
+{
+    kode_stages_t         *e      = NULL;
+    kode_stage_t *const    s      = fresh(&e);
+    uint32_t const         small  = rrect(s, 10.0f, 10.0f, 4.0f, 4.0f, 0.0f);
+    uint32_t const         large  = rrect(s, 20.0f, 20.0f, 200.0f, 300.0f, 0.0f);
+    uint32_t const         opaque = rrect(s, 30.0f, 30.0f, 8.0f, 8.0f, 0.0f);
+    kode_stage_dst_t const d      = dst_glass();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_opacity(s, small, (uint8_t)HALF_OPA));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_opacity(s, large, (uint8_t)HALF_OPA));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(4U, s_frame.count);
+    TEST_ASSERT_EQUAL_PTR(s_frame.pass[1].src.px, s_frame.pass[2].src.px);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, s_frame.pass[2].src.px[(300U * 200U) - 1U]);
+    /* An opaque one is a fill, as at radius 0 always. */
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_FILL, s_frame.pass[3].kind);
+    TEST_ASSERT_EQUAL_UINT(1U, stage_support_shapes(e, KODE_STAGE_SHAPE_RRECT));
+
+    unsigned const allocs = fake_psram_alloc_count();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, large, 100.0f, 50.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_opacity(s, opaque, (uint8_t)HALF_OPA));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_PTR(s_frame.pass[1].src.px, s_frame.pass[3].src.px);
+    TEST_ASSERT_EQUAL_UINT(1U, stage_support_shapes(e, KODE_STAGE_SHAPE_RRECT));
+    done(e, s);
+}
+
+TEST_CASE("a frame of 257 distinct rounded rectangles is refused with MEMORY and nothing is written over",
+          "[kode_stage]")
+{
+    static uint32_t       node_of[KSTAGE_NODES_MAX];
+    static kode_stage_shape_t before[KODE_STAGE_SHAPES_MAX];
+    static uint32_t       sums[KODE_STAGE_SHAPES_MAX];
+    kode_stages_t        *e = NULL;
+    kode_stage_t *const   s = fresh(&e);
+
+    table_full(e, s, node_of);
+    (void)memcpy(before, e->shape, sizeof(before));
+    for ( uint32_t i = 0U; i < KODE_STAGE_SHAPES_MAX; i++ )
+    {
+        for ( uint32_t j = 0U; j < (e->shape[i].w * e->shape[i].h); j++ )
+        {
+            sums[i] += e->shape[i].px[j];
+        }
+    }
+
+    /* One more stage of one, its frame held in the frame the table was filled in. */
+    kode_stage_t *const    other = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_dst_t const d     = dst_glass();
+    kode_stage_why_t       why   = KODE_STAGE_WHY_NONE;
+
+    TEST_ASSERT_NOT_NULL(other);
+    (void)rrect(other, 0.0f, 0.0f, (float)ROW_WIDE, (float)ROW_H, (float)ROW_R);
+    e->frame_no--;
+    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, kode_stage_frame(other, &d, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_MEMORY, why);
+    TEST_ASSERT_EQUAL_UINT16(0U, s_frame.count);
+    TEST_ASSERT_EQUAL_MEMORY(before, e->shape, sizeof(before));
+    for ( uint32_t i = 0U; i < KODE_STAGE_SHAPES_MAX; i++ )
+    {
+        uint32_t sum = 0U;
+
+        for ( uint32_t j = 0U; j < (e->shape[i].w * e->shape[i].h); j++ )
+        {
+            sum += e->shape[i].px[j];
+        }
+        TEST_ASSERT_EQUAL_UINT32(sums[i], sum);
+    }
+
+    /* In a frame of its own it takes the entry named longest ago. */
+    frame_ok(other, &d);
+    TEST_ASSERT_TRUE(rrect_is(s_frame.pass[1].src.px, ROW_WIDE, ROW_H, ROW_R));
+    kode_stage_free(other);
+    done(e, s);
+}
+
+TEST_CASE("an entry a pass of this frame names is never written over", "[kode_stage]")
+{
+    static uint32_t        node_of[KSTAGE_NODES_MAX];
+    kode_stages_t         *e    = NULL;
+    kode_stage_t *const    s    = fresh(&e);
+    kode_stage_dst_t const d    = dst_glass();
+    uint32_t const         last = KSTAGE_NODES_MAX - 1U;
+
+    table_full(e, s, node_of);
+    /* The last two take new shapes: each takes an entry the frame has not named. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, node_of[last - 1U], (float)ROW_NEW, (float)ROW_H2));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, node_of[last], (float)ROW_NEW + 1.0f, (float)ROW_H2));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(KSTAGE_NODES_MAX + 1U, s_frame.count);
+    for ( uint32_t i = 0U; i < (last - 1U); i++ )
+    {
+        TEST_ASSERT_TRUE(rrect_is(s_frame.pass[1U + i].src.px, ROW_W0 + i, ROW_H, ROW_R));
+    }
+    TEST_ASSERT_NOT_EQUAL(s_frame.pass[last].src.px, s_frame.pass[last + 1U].src.px);
+    TEST_ASSERT_TRUE(rrect_is(s_frame.pass[last].src.px, ROW_NEW, ROW_H2, ROW_R));
+    TEST_ASSERT_TRUE(rrect_is(s_frame.pass[last + 1U].src.px, ROW_NEW + 1U, ROW_H2, ROW_R));
+    TEST_ASSERT_EQUAL_UINT(KSTAGE_NODES_MAX, stage_support_shapes(e, KODE_STAGE_SHAPE_RRECT));
+    done(e, s);
+}
+
+TEST_CASE("the entry named longest ago is written in its own allocation when it fits", "[kode_stage]")
+{
+    static uint32_t        node_of[KSTAGE_NODES_MAX];
+    kode_stages_t         *e    = NULL;
+    kode_stage_t *const    s    = fresh(&e);
+    kode_stage_dst_t const d    = dst_glass();
+    uint32_t const         last = KSTAGE_NODES_MAX - 1U;
+
+    table_full(e, s, node_of);
+
+    const uint8_t *const old    = s_frame.pass[KSTAGE_NODES_MAX].src.px;
+    unsigned const       allocs = fake_psram_alloc_count();
+    unsigned const       frees  = fake_psram_free_count();
+
+    /* Narrower: written over the last one's own entry, in its allocation. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, node_of[last], (float)ROW_NEW, (float)ROW_H2));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_PTR(old, s_frame.pass[KSTAGE_NODES_MAX].src.px);
+    TEST_ASSERT_TRUE(rrect_is(old, ROW_NEW, ROW_H2, ROW_R));
+    TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_UINT(frees, fake_psram_free_count());
+
+    /* Wider than any: freed and allocated. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, node_of[last], (float)ROW_WIDE, (float)ROW_H));
+    frame_ok(s, &d);
+    TEST_ASSERT_TRUE(rrect_is(s_frame.pass[KSTAGE_NODES_MAX].src.px, ROW_WIDE, ROW_H, ROW_R));
+    TEST_ASSERT_EQUAL_UINT(allocs + 1U, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_UINT(frees + 1U, fake_psram_free_count());
+    done(e, s);
+}
+
+TEST_CASE("a rounded rectangle taller than the accelerator reads blends the rows the stage shows; wider is refused",
+          "[kode_stage]")
+{
+    kode_stages_t         *e   = NULL;
+    kode_stage_t *const    s   = fresh(&e);
+    uint32_t const         n   = rrect(s, 10.0f, -100.0f, RR_W, 700.0f, RR_R);
+    kode_stage_dst_t const d   = dst_glass();
+    kode_stage_why_t       why = KODE_STAGE_WHY_NONE;
+
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)RR_W, s_frame.pass[1].src.w);
+    TEST_ASSERT_EQUAL_UINT16(0U, s_frame.pass[1].from.y);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_H, s_frame.pass[1].from.h);
+    /* The first row shown is the landing's 100th: inside the straight edge, whole across but the sides. */
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, s_frame.pass[1].src.px[0]);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, n, 600.0f, RR_H));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, 10.0f, 10.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_frame(s, &d, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SIDE, why);
+    done(e, s);
+}
+
+TEST_CASE("a masked label lands as one blend", "[kode_stage]")
+{
+    static uint8_t         a8[MASK_H * MASK_ROW];
+    kode_stages_t         *e     = NULL;
+    kode_stage_t *const    s     = fresh(&e);
+    uint32_t const         label = node(s, KSTAGE_NODE_LABEL, 20.0f, 20.0f);
+    kstage_mask_t const    m     = { a8, MASK_W, MASK_H, MASK_ROW };
+    kode_stage_dst_t const d     = dst_glass();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s->stage, label, &m, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_rgb(s, label, GREY));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL_PTR(a8, s_frame.pass[1].src.px);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_A8, s_frame.pass[1].src.fmt);
+    /* Read by its stride: the picture is a row's bytes wide, the blend its width. */
+    TEST_ASSERT_EQUAL_UINT16(MASK_ROW, s_frame.pass[1].src.w);
+    TEST_ASSERT_EQUAL_UINT16(MASK_W, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT16(MASK_H, s_frame.pass[1].from.h);
+    TEST_ASSERT_EQUAL_HEX32(GREY, s_frame.pass[1].colour);
+    TEST_ASSERT_NULL(stage_support_block(s, label));
+    done(e, s);
+}
+
+TEST_CASE("a masked label scaled bakes once and keeps its block until a new mask raises the generation",
+          "[kode_stage]")
+{
+    static uint8_t         full[MASK_H * MASK_ROW];
+    static uint8_t         none[MASK_H * MASK_ROW];
+    kode_stages_t         *e     = NULL;
+    kode_stage_t *const    s     = fresh(&e);
+    uint32_t const         label = node(s, KSTAGE_NODE_LABEL, 20.0f, 20.0f);
+    kstage_mask_t const    m     = { full, MASK_W, MASK_H, MASK_ROW };
+    kstage_mask_t const    m2    = { none, MASK_W, MASK_H, MASK_ROW };
+    kode_stage_dst_t const d     = dst_glass();
+
+    (void)memset(full, (int32_t)KSTAGE_OPAQUE, sizeof(full));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s->stage, label, &m, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, label, 2.0f, 2.0f));
+    frame_ok(s, &d);
+
+    const uint8_t *const block = (const uint8_t *)stage_support_block(s, label);
+
+    TEST_ASSERT_NOT_NULL(block);
+    TEST_ASSERT_EQUAL_PTR(block, s_frame.pass[1].src.px);
+    TEST_ASSERT_EQUAL_UINT16(2U * MASK_W, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, block[MASK_MID]);
+
+    /* A colour and a move keep it: nothing drawn, nothing allocated. */
+    unsigned const allocs = fake_psram_alloc_count();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_rgb(s, label, BLUE));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, label, 30.0f, 30.0f));
+    (void)memset(full, 0, sizeof(full));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_PTR(block, s_frame.pass[1].src.px);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, block[MASK_MID]);
+    TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
+
+    /* A new mask of the same size: baked again in the same block. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s->stage, label, &m2, 0, 0));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_PTR(block, s_frame.pass[1].src.px);
+    TEST_ASSERT_EQUAL_UINT8(0U, block[MASK_MID]);
+    TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
+    done(e, s);
+}
+
+TEST_CASE("a label that changes from a texture to a mask of the same number bakes again", "[kode_stage]")
+{
+    static uint8_t         none[SIDE * SIDE];
+    kode_stages_t         *e     = NULL;
+    kode_stage_t *const    s     = fresh(&e);
+    uint32_t const         label = node(s, KSTAGE_NODE_LABEL, 20.0f, 20.0f);
+    uint32_t const         id    = texture_of(e, SIDE, KSTAGE_FMT_A8);
+    kstage_mask_t const    m     = { none, SIDE, SIDE, SIDE };
+    kode_stage_dst_t const d     = dst_glass();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, label, id, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, label, 2.0f, 2.0f));
+    frame_ok(s, &d);
+
+    const uint8_t *const block = (const uint8_t *)stage_support_block(s, label);
+
+    TEST_ASSERT_NOT_NULL(block);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, block[SIDE_MID]);
+
+    /* The mask's generation is the texture's id: only what the number names tells them apart. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, label, KSTAGE_TEX_NONE, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s->stage, label, &m, 0, 0));
+    TEST_ASSERT_EQUAL_UINT32(id, kstage_node_get(s->stage, label)->mask_gen);
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_PTR(block, s_frame.pass[1].src.px);
+    TEST_ASSERT_EQUAL_UINT8(0U, block[SIDE_MID]);
+    done(e, s);
+}
+
+TEST_CASE("a glyph is copied once: two labels of it name one copy; a third ask allocates nothing",
+          "[kode_stage]")
+{
+    kode_stages_t         *e      = NULL;
+    kode_stage_t *const    s      = fresh(&e);
+    uint32_t const         one    = node(s, KSTAGE_NODE_LABEL, 20.0f, 20.0f);
+    uint32_t const         two    = node(s, KSTAGE_NODE_LABEL, 40.0f, 20.0f);
+    unsigned const         allocs = fake_psram_alloc_count();
+    kode_stage_dst_t const d      = dst_glass();
+    kstage_mask_t          a;
+    kstage_mask_t          b;
+    kstage_mask_t          c;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_glyph(e, s_glyph, s_glyph, GLYPH_W, GLYPH_H, GLYPH_ROW, &a));
+    TEST_ASSERT_EQUAL_UINT(allocs + 1U, fake_psram_alloc_count());
+    TEST_ASSERT_NOT_EQUAL(s_glyph, a.a8);
+    TEST_ASSERT_EQUAL_UINT32(GLYPH_W, a.w);
+    TEST_ASSERT_EQUAL_UINT32(GLYPH_H, a.h);
+    TEST_ASSERT_EQUAL_UINT32(GLYPH_W, a.stride);
+    for ( uint32_t y = 0U; y < GLYPH_H; y++ )
+    {
+        TEST_ASSERT_EQUAL_MEMORY(&s_glyph[y * GLYPH_ROW], &a.a8[y * GLYPH_W], GLYPH_W);
+    }
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_glyph(e, s_glyph, s_glyph, GLYPH_W, GLYPH_H, GLYPH_ROW, &b));
+    TEST_ASSERT_EQUAL_PTR(a.a8, b.a8);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s->stage, one, &a, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s->stage, two, &b, 0, 0));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
+    TEST_ASSERT_EQUAL_PTR(a.a8, s_frame.pass[1].src.px);
+    TEST_ASSERT_EQUAL_PTR(a.a8, s_frame.pass[2].src.px);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_glyph(e, s_glyph, s_glyph, GLYPH_W, GLYPH_H, GLYPH_ROW, &c));
+    TEST_ASSERT_EQUAL_PTR(a.a8, c.a8);
+    TEST_ASSERT_EQUAL_UINT(allocs + 1U, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_UINT(1U, stage_support_shapes(e, KODE_STAGE_SHAPE_GLYPH));
+
+    /* A bad argument is refused. */
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_glyph(NULL, s_glyph, s_glyph, GLYPH_W, GLYPH_H, GLYPH_ROW, &c));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_glyph(e, NULL, s_glyph, GLYPH_W, GLYPH_H, GLYPH_ROW, &c));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_glyph(e, &c, NULL, GLYPH_W, GLYPH_H, GLYPH_ROW, &c));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_glyph(e, &c, s_glyph, 0U, GLYPH_H, GLYPH_ROW, &c));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_glyph(e, &c, s_glyph, GLYPH_W, 0U, GLYPH_ROW, &c));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_glyph(e, &c, s_glyph, KSTAGE_SIDE_MAX + 1U, GLYPH_H,
+                                                    KSTAGE_SIDE_MAX + 1U, &c));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_glyph(e, &c, s_glyph, GLYPH_W, GLYPH_H, GLYPH_W - 1U, &c));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_glyph(e, &c, s_glyph, GLYPH_W, GLYPH_H, GLYPH_ROW, NULL));
+    TEST_ASSERT_EQUAL_UINT(1U, stage_support_shapes(e, KODE_STAGE_SHAPE_GLYPH));
+    done(e, s);
+}
+
+TEST_CASE("the glyph part full is NO_RESOURCES and logged with the bytes", "[kode_stage]")
+{
+    kode_stages_t      *e = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kstage_mask_t       m;
+
+    glyphs_fill(e);
+    TEST_ASSERT_EQUAL_UINT(KODE_STAGE_GLYPHS_MAX, stage_support_shapes(e, KODE_STAGE_SHAPE_GLYPH));
+
+    unsigned const allocs = fake_psram_alloc_count();
+
+    fake_klog_reset();
+    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, kode_stage_glyph(e, &s_glyph_keys[KODE_STAGE_GLYPHS_MAX], s_glyph,
+                                                          GLYPH_W, GLYPH_H, GLYPH_ROW, &m));
+    TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
+    TEST_ASSERT_NOT_NULL(fake_klog_last());
+    /* 5 x 3: 15 bytes asked. */
+    TEST_ASSERT_NOT_NULL(strstr(fake_klog_last(), "15 bytes"));
+
+    /* Said once: a second refusal adds no line. */
+    const char *const said = fake_klog_last();
+
+    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, kode_stage_glyph(e, &s_glyph_keys[KODE_STAGE_GLYPHS_MAX], s_glyph,
+                                                          GLYPH_W, GLYPH_H, GLYPH_ROW, &m));
+    TEST_ASSERT_EQUAL_PTR(said, fake_klog_last());
+    TEST_ASSERT_NULL(fake_klog_line(1U));
+
+    /* A glyph held is still found. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_glyph(e, &s_glyph_keys[0], s_glyph, GLYPH_W, GLYPH_H, GLYPH_ROW, &m));
+    done(e, s);
+}
+
+TEST_CASE("a glyph with no PSRAM is NO_RESOURCES and leaves its entry free", "[kode_stage]")
+{
+    kode_stages_t      *e = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kstage_mask_t       m;
+
+    fake_klog_reset();
+    fake_psram_refuse(1U);
+    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, kode_stage_glyph(e, s_glyph, s_glyph, GLYPH_W, GLYPH_H, GLYPH_ROW, &m));
+    TEST_ASSERT_NOT_NULL(strstr(fake_klog_last(), "15 bytes"));
+    TEST_ASSERT_EQUAL_UINT(0U, stage_support_shapes(e, KODE_STAGE_SHAPE_GLYPH));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_glyph(e, s_glyph, s_glyph, GLYPH_W, GLYPH_H, GLYPH_ROW, &m));
+    done(e, s);
+}
+
+TEST_CASE("a BGRA canvas is copied in BGRA and blended, an RGB565 one as before", "[kode_stage]")
+{
+    static uint32_t        bgra[CAN_H * CAN_ROW];
+    static uint16_t        rgb[CAN_H * CAN_ROW];
+    kode_stages_t         *e   = NULL;
+    kode_stage_t *const    s   = fresh(&e);
+    uint32_t const         can = node(s, KSTAGE_NODE_CANVAS, 60.0f, 70.0f);
+    kstage_canvas_t const  cb  = { bgra, CAN_W, CAN_H, CAN_ROW, KSTAGE_FMT_BGRA8888, NULL, NULL };
+    kstage_canvas_t const  cr  = { rgb, CAN_W, CAN_H, CAN_ROW, KSTAGE_FMT_RGB565, NULL, NULL };
+    kode_stage_dst_t const d   = dst_glass();
+
+    for ( uint32_t i = 0U; i < (CAN_H * CAN_ROW); i++ )
+    {
+        bgra[i] = 0x80000000U | i;
+        rgb[i]  = (uint16_t)(i + 1U);
+    }
+
+    /* RGB565 first, then the same node in BGRA: a block of four bytes a pixel. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_canvas(s, can, &cr));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_RGB565, s_frame.pass[1].src.fmt);
+    TEST_ASSERT_EQUAL_UINT16(rgb[CAN_ROW], ((const uint16_t *)stage_support_block(s, can))[CAN_W]);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_canvas(s, can, &cb));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_BGRA8888, s_frame.pass[1].src.fmt);
+    TEST_ASSERT_EQUAL_UINT32(CAN_W * CAN_H * KSTAGE_BGRA_BYTES, s_frame.pass[1].src.bytes);
+
+    const uint32_t *const block = (const uint32_t *)stage_support_block(s, can);
+
+    TEST_ASSERT_EQUAL_PTR(block, s_frame.pass[1].src.px);
+    for ( uint32_t y = 0U; y < CAN_H; y++ )
+    {
+        TEST_ASSERT_EQUAL_MEMORY(&bgra[y * CAN_ROW], &block[y * CAN_W], CAN_W * KSTAGE_BGRA_BYTES);
+    }
+
+    /* And back to RGB565: copied as two bytes a pixel again. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_canvas(s, can, &cr));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_RGB565, s_frame.pass[1].src.fmt);
+    TEST_ASSERT_EQUAL_UINT16(rgb[CAN_ROW], ((const uint16_t *)stage_support_block(s, can))[CAN_W]);
+    done(e, s);
+}
+
+TEST_CASE("delete frees every shape and glyph", "[kode_stage]")
+{
+    kode_stages_t         *e  = NULL;
+    kode_stage_t *const    s  = fresh(&e);
+    uint32_t const         bx = rrect(s, 10.0f, 10.0f, RR_W, RR_H, 0.0f);
+    kode_stage_dst_t const d  = dst_glass();
+    kstage_mask_t          m;
+
+    (void)rrect(s, 10.0f, 100.0f, RR_W, RR_H, RR_R);
+    (void)rrect(s, 10.0f, 200.0f, RR_W, RR_H, RR_R2);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_opacity(s, bx, (uint8_t)HALF_OPA));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_glyph(e, s_glyph, s_glyph, GLYPH_W, GLYPH_H, GLYPH_ROW, &m));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_glyph(e, &s_glyph_keys[0], s_glyph, GLYPH_W, GLYPH_H, GLYPH_ROW, &m));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT(3U, stage_support_shapes(e, KODE_STAGE_SHAPE_RRECT));
+    done(e, s);
+    TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}
