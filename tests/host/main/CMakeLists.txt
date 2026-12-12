@@ -260,6 +260,7 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kui/drag/src/kui_gesture.c"
     "${SDK_DIR}/components/kui/drag/src/kui_spring.c"
     "${SDK_DIR}/components/kui/drag/src/kui_drag.c"
+    "${SDK_DIR}/components/kui/drag/src/kui_scroll.c"
     "${SDK_DIR}/components/kui/glass/src/kui_glass.c"
     "${SDK_DIR}/components/kui/kody/src/kui_kody_anchor.c"
     "${SDK_DIR}/components/kui/multitap/src/kui_multitap.c"

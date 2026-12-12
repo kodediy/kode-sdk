@@ -40,6 +40,7 @@ idf_component_register(
          "drag/src/kui_gesture.c"
          "drag/src/kui_spring.c"
          "drag/src/kui_drag.c"
+         "drag/src/kui_scroll.c"
          "glass/src/kui_glass.c"
          "panel/src/kui_panel.c"
          "core/src/kui_pill.c"
