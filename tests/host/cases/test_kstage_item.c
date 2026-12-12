@@ -546,3 +546,242 @@ TEST_CASE("radius 0 leaves the item a plain fill", "[kstage_item]")
     TEST_ASSERT_EQUAL_UINT32(0U, it[1].radius);
     TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
 }
+
+/** @brief A group under @p parent at (x, y), w x h, cutting its children to that box. */
+static uint32_t clip_group(kstage_t *s, uint32_t parent, float x, float y, float w, float h)
+{
+    uint32_t g = KSTAGE_NODE_NONE;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_add(s, KSTAGE_NODE_GROUP, parent, &g));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, g, x, y));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, g, w, h));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_clip(s, g, true));
+    return g;
+}
+
+/** @brief A rectangle under @p parent at (x, y) from it, w x h. */
+static uint32_t child_rect(kstage_t *s, uint32_t parent, float x, float y, float w, float h)
+{
+    uint32_t n = KSTAGE_NODE_NONE;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_add(s, KSTAGE_NODE_RECT, parent, &n));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, n, x, y));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, n, w, h));
+    return n;
+}
+
+/** @brief Assert a rectangle of whole pixels. */
+static void px_is(const kstage_px_rect_t *r, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    TEST_ASSERT_EQUAL_INT32(x, r->x);
+    TEST_ASSERT_EQUAL_INT32(y, r->y);
+    TEST_ASSERT_EQUAL_INT32(w, r->w);
+    TEST_ASSERT_EQUAL_INT32(h, r->h);
+}
+
+TEST_CASE("a clipping group cuts its children's items to its box", "[kstage_item]")
+{
+    kstage_t *const s = stage_fresh();
+    uint32_t const  g = clip_group(s, KSTAGE_NODE_NONE, 5.0f, 5.0f, 10.0f, 10.0f);
+    uint32_t const  r = child_rect(s, g, -2.0f, -2.0f, 8.0f, 8.0f);
+    kstage_item_t   it[3];
+
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 3U));
+    TEST_ASSERT_EQUAL_UINT32(r, it[1].node);
+    px_is(&it[1].to, 3, 3, 8, 8);
+    px_is(&it[1].clip, 5, 5, 6, 6);
+
+    /* A group of no size that clips shows none of its children. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, g, 0.0f, 0.0f));
+    TEST_ASSERT_EQUAL_UINT(1U, walk(s, it, 3U));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a child wholly outside it gives no item", "[kstage_item]")
+{
+    kstage_t *const s = stage_fresh();
+    uint32_t const  g = clip_group(s, KSTAGE_NODE_NONE, 5.0f, 5.0f, 10.0f, 10.0f);
+    kstage_item_t   it[3];
+
+    (void)child_rect(s, g, 20.0f, 0.0f, 8.0f, 8.0f);
+    (void)child_rect(s, g, 0.0f, 10.0f, 8.0f, 8.0f);
+
+    /* Both lie on the stage, past the group's right edge and on its bottom one. */
+    TEST_ASSERT_EQUAL_UINT(1U, walk(s, it, 3U));
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_FILL, it[0].kind);
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, it[0].node);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("clips nest: a child is cut by both boxes", "[kstage_item]")
+{
+    kstage_t *const s     = stage_fresh();
+    uint32_t const  outer = clip_group(s, KSTAGE_NODE_NONE, 0.0f, 0.0f, 20.0f, 20.0f);
+    uint32_t const  inner = clip_group(s, outer, 10.0f, 10.0f, 20.0f, 20.0f);
+    uint32_t const  r     = child_rect(s, inner, -5.0f, -5.0f, 30.0f, 30.0f);
+    kstage_item_t   it[3];
+
+    /* Inner reaches 10..30, outer 0..20: the rectangle shows 10..20 both ways. */
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 3U));
+    TEST_ASSERT_EQUAL_UINT32(r, it[1].node);
+    px_is(&it[1].to, 5, 5, 30, 30);
+    px_is(&it[1].clip, 10, 10, 10, 10);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a plain sprite cut by a clip lands the source pixels the clip shows", "[kstage_item]")
+{
+    kstage_t *const s  = stage_fresh();
+    uint32_t const  g  = clip_group(s, KSTAGE_NODE_NONE, 10.0f, 10.0f, 5.0f, 5.0f);
+    uint32_t const  sp = sprite(s, 8U, 8U, -2.0f, -1.0f);
+    kstage_item_t   it[3];
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_parent(s, sp, g));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 3U));
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_TEX, it[1].kind);
+    TEST_ASSERT_TRUE(it[1].plain);
+    px_is(&it[1].to, 8, 9, 8, 8);
+    px_is(&it[1].clip, 10, 10, 5, 5);
+    px_is(&it[1].from, 2, 1, 5, 5);
+
+    /* Mirrored it is no longer plain: the whole source, the clip still cut. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mirror(s, sp, true, false));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 3U));
+    TEST_ASSERT_FALSE(it[1].plain);
+    px_is(&it[1].clip, 10, 10, 5, 5);
+    px_is(&it[1].from, 0, 0, 8, 8);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a group that does not clip cuts nothing", "[kstage_item]")
+{
+    kstage_t *const s = stage_fresh();
+    uint32_t const  g = clip_group(s, KSTAGE_NODE_NONE, 5.0f, 5.0f, 4.0f, 4.0f);
+    kstage_item_t   it[3];
+
+    (void)child_rect(s, g, 0.0f, 0.0f, 20.0f, 20.0f);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_clip(s, g, false));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 3U));
+    px_is(&it[1].clip, 5, 5, 20, 20);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a moved group moves its clip with it", "[kstage_item]")
+{
+    kstage_t *const s   = stage_fresh();
+    uint32_t const  top = node(s, KSTAGE_NODE_GROUP, 0.0f, 0.0f);
+    uint32_t const  g   = clip_group(s, top, 0.0f, 0.0f, 10.0f, 10.0f);
+    kstage_item_t   it[3];
+
+    (void)child_rect(s, g, 0.0f, 0.0f, 30.0f, 30.0f);
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 3U));
+    px_is(&it[1].clip, 0, 0, 10, 10);
+
+    /* Its own position moves it. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, g, 5.0f, 3.0f));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 3U));
+    px_is(&it[1].clip, 5, 3, 10, 10);
+
+    /* So does a parent's, summed with its own; the group's own scale does not size it. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, top, 20.0f, 10.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, g, 0.5f, 0.5f));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 3U));
+    px_is(&it[1].to, 25, 13, 30, 30);
+    px_is(&it[1].clip, 25, 13, 10, 10);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a stage with no background gives no background item", "[kstage_item]")
+{
+    kstage_t *const s = stage_fresh();
+    uint32_t const  r = node(s, KSTAGE_NODE_RECT, 1.0f, 1.0f);
+    kstage_item_t   it[4];
+
+    TEST_ASSERT_TRUE(s->bg_shown);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, r, 4.0f, 4.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_set_bg_tex(s, &s_tex, texture(8U, 8U)));
+    TEST_ASSERT_EQUAL_UINT(3U, walk(s, it, 4U));
+
+    /* Neither the colour nor the texture: the rectangle alone. */
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_set_bg_shown(s, false));
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    TEST_ASSERT_EQUAL_UINT(1U, walk(s, it, 4U));
+    TEST_ASSERT_EQUAL_UINT32(r, it[0].node);
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_set_bg_shown(s, false));
+    TEST_ASSERT_FALSE(kstage_changed(s));
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_set_bg_shown(s, true));
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    TEST_ASSERT_EQUAL_UINT(3U, walk(s, it, 4U));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_set_bg_shown(NULL, false));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a node that takes no touch is passed to the one under it", "[kstage_item]")
+{
+    kstage_t *const s     = stage_fresh();
+    uint32_t const  back  = node(s, KSTAGE_NODE_RECT, 0.0f, 0.0f);
+    uint32_t const  front = node(s, KSTAGE_NODE_RECT, 5.0f, 5.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, back, 20.0f, 20.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, front, 10.0f, 10.0f));
+    TEST_ASSERT_EQUAL_UINT32(front, kstage_hit(s, &s_tex, 8.0f, 8.0f));
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_touch(s, front, false));
+    TEST_ASSERT_EQUAL_UINT32(back, kstage_hit(s, &s_tex, 8.0f, 8.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_touch(s, back, false));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 8.0f, 8.0f));
+
+    /* It still draws. */
+    kstage_item_t it[3];
+    TEST_ASSERT_EQUAL_UINT(3U, walk(s, it, 3U));
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_touch(s, front, true));
+    TEST_ASSERT_EQUAL_UINT32(front, kstage_hit(s, &s_tex, 8.0f, 8.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a point outside a clip finds no child of it", "[kstage_item]")
+{
+    kstage_t *const s    = stage_fresh();
+    uint32_t const  back = node(s, KSTAGE_NODE_RECT, 0.0f, 0.0f);
+    uint32_t const  g    = clip_group(s, KSTAGE_NODE_NONE, 5.0f, 5.0f, 10.0f, 10.0f);
+    uint32_t const  r    = child_rect(s, g, 0.0f, 0.0f, 20.0f, 20.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, back, (float)STAGE_W, (float)STAGE_H));
+    TEST_ASSERT_EQUAL_UINT32(r, kstage_hit(s, &s_tex, 7.0f, 7.0f));
+    TEST_ASSERT_EQUAL_UINT32(r, kstage_hit(s, &s_tex, 14.9f, 14.9f));
+    /* Inside the rectangle, past the clip: what lies under it. */
+    TEST_ASSERT_EQUAL_UINT32(back, kstage_hit(s, &s_tex, 15.0f, 7.0f));
+    TEST_ASSERT_EQUAL_UINT32(back, kstage_hit(s, &s_tex, 20.0f, 20.0f));
+
+    /* Nested: the inner clip alone would hold the point; the outer does not. */
+    uint32_t const inner = clip_group(s, g, 5.0f, 5.0f, 20.0f, 20.0f);
+    uint32_t const deep  = child_rect(s, inner, 0.0f, 0.0f, 20.0f, 20.0f);
+    TEST_ASSERT_EQUAL_UINT32(deep, kstage_hit(s, &s_tex, 12.0f, 12.0f));
+    TEST_ASSERT_EQUAL_UINT32(back, kstage_hit(s, &s_tex, 17.0f, 17.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a node at opacity 0 is found, a line and a group never are", "[kstage_item]")
+{
+    kstage_t *const s     = stage_fresh();
+    uint32_t const  clear = node(s, KSTAGE_NODE_RECT, 0.0f, 0.0f);
+    uint32_t const  g     = clip_group(s, KSTAGE_NODE_NONE, 0.0f, 0.0f, 30.0f, 30.0f);
+    uint32_t        ln    = KSTAGE_NODE_NONE;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, clear, 10.0f, 10.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_opacity(s, clear, 0U));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_add(s, KSTAGE_NODE_LINE, g, &ln));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, ln, 0.0f, 5.5f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, ln, 25.0f, 0.0f));
+
+    /* The line, in front and drawn, passes the point to the clear rectangle. */
+    TEST_ASSERT_EQUAL_UINT32(clear, kstage_hit(s, &s_tex, 5.0f, 5.5f));
+    /* The group's box holds the point; nothing that draws does. */
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 20.0f, 5.5f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 20.0f, 20.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}

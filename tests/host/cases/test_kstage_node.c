@@ -938,3 +938,86 @@ TEST_CASE("a negative or non-finite radius is refused and the old one kept", "[k
     }
     TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
 }
+
+TEST_CASE("a clip on a node that is no group is refused", "[kstage_node]")
+{
+    kstage_t *const s      = stage_fresh();
+    const uint32_t  group  = add(s, KSTAGE_NODE_GROUP, KSTAGE_NODE_NONE);
+    const uint32_t  r      = rect(s, 0.0f, 0.0f, 4.0f, 4.0f);
+    const uint32_t  sprite = add(s, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
+    const uint32_t  line   = add(s, KSTAGE_NODE_LINE, KSTAGE_NODE_NONE);
+
+    /* A node is made with no clip. */
+    TEST_ASSERT_FALSE(kstage_node_get(s, group)->clip);
+
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_clip(s, group, true));
+    TEST_ASSERT_TRUE(kstage_node_get(s, group)->clip);
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_clip(s, group, true));
+    TEST_ASSERT_FALSE(kstage_changed(s));
+
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_clip(s, r, true));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_clip(s, sprite, true));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_clip(s, line, true));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_clip(NULL, group, true));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_clip(s, KSTAGE_NODE_NONE, true));
+    TEST_ASSERT_FALSE(kstage_node_get(s, r)->clip);
+    TEST_ASSERT_FALSE(kstage_changed(s));
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_clip(s, group, false));
+    TEST_ASSERT_FALSE(kstage_node_get(s, group)->clip);
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a group takes a size; a negative size is refused", "[kstage_node]")
+{
+    kstage_t *const s     = stage_fresh();
+    const uint32_t  group = add(s, KSTAGE_NODE_GROUP, KSTAGE_NODE_NONE);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, group, 10.0f, 12.0f));
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, group, 30.0f, 20.0f));
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    TEST_ASSERT_EQUAL_FLOAT(30.0f, kstage_node_get(s, group)->w);
+    TEST_ASSERT_EQUAL_FLOAT(20.0f, kstage_node_get(s, group)->h);
+
+    /* Its box still covers nothing: the size is its clip box alone. */
+    box_is(s, group, 10.0f, 12.0f, 0.0f, 0.0f);
+
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_size(s, group, -1.0f, 20.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_size(s, group, 30.0f, -0.5f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_size(s, group, NAN, 20.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_size(s, group, 30.0f, INFINITY));
+    TEST_ASSERT_EQUAL_FLOAT(30.0f, kstage_node_get(s, group)->w);
+    TEST_ASSERT_EQUAL_FLOAT(20.0f, kstage_node_get(s, group)->h);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, group, 0.0f, 0.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("touch on a stale handle is refused", "[kstage_node]")
+{
+    kstage_t *const s = stage_fresh();
+    const uint32_t  r = rect(s, 0.0f, 0.0f, 4.0f, 4.0f);
+
+    /* A node is made taking a touch; the flag draws nothing. */
+    TEST_ASSERT_TRUE(kstage_node_get(s, r)->touch);
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_touch(s, r, false));
+    TEST_ASSERT_FALSE(kstage_node_get(s, r)->touch);
+    TEST_ASSERT_FALSE(kstage_changed(s));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_touch(s, r, true));
+    TEST_ASSERT_TRUE(kstage_node_get(s, r)->touch);
+
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_touch(NULL, r, false));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_remove(s, &s_tex, r));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_touch(s, r, false));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_touch(s, KSTAGE_NODE_NONE, false));
+
+    /* A node made after it takes a touch, whatever the removed one said. */
+    const uint32_t again = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
+    TEST_ASSERT_TRUE(kstage_node_get(s, again)->touch);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}

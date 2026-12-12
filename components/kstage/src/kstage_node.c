@@ -202,8 +202,9 @@ kstage_t *kstage_create(uint32_t w, uint32_t h)
             s->w       = w;
             s->h       = h;
             s->bg_rgb  = KSTAGE_RGB_BLACK;
-            s->bg_tex  = KSTAGE_TEX_NONE;
-            s->changed = true;
+            s->bg_tex   = KSTAGE_TEX_NONE;
+            s->bg_shown = true;
+            s->changed  = true;
             for ( uint32_t at = 0U; at < KSTAGE_NODES_MAX; at++ )
             {
                 s->free_q[at] = (uint16_t)at;
@@ -317,6 +318,22 @@ kode_status_t kstage_set_bg_tex(kstage_t *s, kstage_tex_table_t *tex, uint32_t i
     return st;
 }
 
+kode_status_t kstage_set_bg_shown(kstage_t *s, bool shown)
+{
+    kode_status_t st = KODE_DENIED;
+
+    if ( NULL != s )
+    {
+        if ( s->bg_shown != shown )
+        {
+            s->bg_shown = shown;
+            s->changed  = true;
+        }
+        st = KODE_OK;
+    }
+    return st;
+}
+
 bool kstage_changed(const kstage_t *s)
 {
     return (NULL != s) && s->changed;
@@ -363,6 +380,7 @@ kode_status_t kstage_node_add(kstage_t *s, kstage_kind_t kind, uint32_t parent, 
             n->kind    = kind;
             n->used    = true;
             n->visible = true;
+            n->touch   = true;
             n->opacity = (uint8_t)KSTAGE_OPAQUE;
             n->gen     = gen;
             n->made    = s->made;
@@ -674,7 +692,8 @@ kode_status_t kstage_node_set_size(kstage_t *s, uint32_t node, float w, float h)
     if ( ok )
     {
         ok = (KSTAGE_NODE_LINE == n->kind) ||
-             ((KSTAGE_NODE_RECT == n->kind) && (0.0f <= w) && (0.0f <= h));
+             (((KSTAGE_NODE_RECT == n->kind) || (KSTAGE_NODE_GROUP == n->kind)) && (0.0f <= w) &&
+              (0.0f <= h));
     }
     if ( ok )
     {
@@ -685,6 +704,36 @@ kode_status_t kstage_node_set_size(kstage_t *s, uint32_t node, float w, float h)
             s->changed = true;
         }
         st = KODE_OK;
+    }
+    return st;
+}
+
+kode_status_t kstage_node_set_clip(kstage_t *s, uint32_t node, bool clip)
+{
+    kode_status_t        st = KODE_DENIED;
+    kstage_node_t *const n  = live(s, node);
+
+    if ( (NULL != n) && (KSTAGE_NODE_GROUP == n->kind) )
+    {
+        if ( n->clip != clip )
+        {
+            n->clip    = clip;
+            s->changed = true;
+        }
+        st = KODE_OK;
+    }
+    return st;
+}
+
+kode_status_t kstage_node_set_touch(kstage_t *s, uint32_t node, bool takes)
+{
+    kode_status_t        st = KODE_DENIED;
+    kstage_node_t *const n  = live(s, node);
+
+    if ( NULL != n )
+    {
+        n->touch = takes;
+        st       = KODE_OK;
     }
     return st;
 }

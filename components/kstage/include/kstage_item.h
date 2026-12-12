@@ -6,10 +6,11 @@
  *
  * The walk decides the order, what shows, every box and its clipping; a
  * consumer only draws what it is handed. It hands the background's colour
- * first, then its texture, then every shown node in draw order. A node is
- * left out when it is hidden (itself or a parent), at opacity 0, a group,
- * with nothing to draw (no texture, no pixels, no area, a line of no length),
- * outside the drawing window or wholly off the stage.
+ * first, then its texture, while the stage paints its background, then every
+ * shown node in draw order. A node is left out when it is hidden (itself or a
+ * parent), at opacity 0, a group, with nothing to draw (no texture, no pixels,
+ * no area, a line of no length), outside the drawing window, wholly off the
+ * stage or wholly outside a clipping group above it.
  *
  * A node is drawn only inside a window of KSTAGE_DRAW_LIMIT pixels around
  * the stage's corner, which keeps every 16.16 coordinate, every pass's
@@ -76,7 +77,8 @@ typedef struct {
                                      kstage_node_box() gives it; a rectangle's cut to the window. */
     kstage_ends_t      ends;    /**< A line's ends on the stage. */
     kstage_px_rect_t   to;      /**< The stage pixels it lands on, whole, not clipped. */
-    kstage_px_rect_t   clip;    /**< @c to cut to the stage; never empty. */
+    kstage_px_rect_t   clip;    /**< @c to cut to the stage and to every clipping group's box above
+                                     it, each box in whole pixels as a rectangle's; never empty. */
     kstage_px_rect_t   from;    /**< With @c plain, the source pixels @c clip shows; else the whole source. */
     float              deg;     /**< The node's turn, degrees clockwise. */
     float              sx;      /**< The node's scale across its own axes; 1 for the background. */
@@ -111,10 +113,12 @@ bool kstage_item_next(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t
  * the stage, the pixel that holds the point. A node at opacity 0 is found
  * where the walk would land it: it is the way to make an invisible touch
  * area. Any other node the walk leaves out (hidden, with nothing to draw,
- * outside the drawing window) is never found, and a sprite or a label turned
- * by an angle that is no quarter turn is found in its turned picture's
- * bounding box. A line is never found, as a group never is: a line's pixels
- * are a thin trail across its box.
+ * outside the drawing window, outside a clipping group above it) is never
+ * found, and a sprite or a label turned by an angle that is no quarter turn
+ * is found in its turned picture's bounding box. A line is never found, as a
+ * group never is: a line's pixels are a thin trail across its box. A node
+ * that takes no touch (kstage_node_set_touch()) is passed over, to what lies
+ * under it.
  *
  * @param s   The stage.
  * @param tex The table its textures belong to.

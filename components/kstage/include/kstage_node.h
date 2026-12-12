@@ -28,7 +28,10 @@
  * quarter turn; the walk (kstage_item.h) hands a sprite's or a label's angle
  * itself as well. A child's position counts
  * from its parent's, and it is shown only while every parent is: it follows
- * neither their scale, turn, mirror nor opacity.
+ * neither their scale, turn, mirror nor opacity. A group that clips cuts every
+ * node under it to its clip box: its @c w x @c h from its position on the
+ * stage, its parents' positions summed, in stage pixels and unscaled. Clips
+ * nest: a node is cut by every clipping group above it.
  *
  * A sprite and a label each hold one reference to a texture of a
  * kstage_tex_table_t, which the stage never keeps a pointer to: every call
@@ -64,7 +67,8 @@ typedef enum {
     KSTAGE_NODE_LINE,       /**< A line one pixel wide in one colour; its position is its first end. */
     KSTAGE_NODE_LABEL,      /**< An A8 mask texture drawn in the node's colour. */
     KSTAGE_NODE_CANVAS,     /**< RGB565 pixels its owner holds, read under the owner's lock. */
-    KSTAGE_NODE_GROUP,      /**< Draws nothing: a parent that moves and hides its children. */
+    KSTAGE_NODE_GROUP,      /**< Draws nothing: a parent that moves and hides its children, and
+                                 cuts them to its box when it clips. */
     KSTAGE_NODE_KIND_COUNT  /**< How many kinds there are; not a kind. */
 } kstage_kind_t;
 
@@ -108,6 +112,8 @@ typedef struct {
     bool            visible; /**< Its own visibility; parents may still hide it. */
     bool            across;  /**< Mirrored left for right. */
     bool            down;    /**< Mirrored top for bottom. */
+    bool            clip;    /**< A group that cuts every node under it to its box; false when made. */
+    bool            touch;   /**< kstage_hit() may find it; true when made. */
     uint8_t         opacity; /**< 0 (nothing drawn) to KSTAGE_OPAQUE. */
     uint32_t        gen;     /**< The place's generation: an old handle stops naming it. */
     int32_t         layer;   /**< Higher is in front. */
@@ -115,8 +121,8 @@ typedef struct {
     uint32_t        parent;  /**< The parent's handle, or KSTAGE_NODE_NONE. */
     float           x;       /**< Position's column, from the parent's position. */
     float           y;       /**< Position's row, from the parent's position. */
-    float           w;       /**< Width; a line's other end lies @c w across from its first. */
-    float           h;       /**< Height; a line's other end lies @c h down from its first. */
+    float           w;       /**< Width; a line's other end lies @c w across from its first; a group's clip box's. */
+    float           h;       /**< Height; a line's other end lies @c h down from its first; a group's clip box's. */
     float           r;       /**< A circle's radius, or a rectangle's corners' as asked: the walk clamps it. */
     float           sx;      /**< Scale across its own axes: 1 is its own width; 0 or less draws nothing. */
     float           sy;      /**< Scale down its own axes: 1 is its own height; 0 or less draws nothing. */
@@ -134,6 +140,7 @@ typedef struct {
     uint32_t      h;                       /**< Height in pixels. */
     uint32_t      bg_rgb;                  /**< The background's colour, 0xRRGGBB. */
     uint32_t      bg_tex;                  /**< A background texture over it, one reference held; KSTAGE_TEX_NONE for none. */
+    bool          bg_shown;                /**< The background, colour and texture, is painted; true when made. */
     bool          changed;                 /**< Something drawn changed since kstage_changed_clear(). */
     uint32_t      count;                   /**< Nodes held. */
     uint32_t      made;                    /**< The next node's order of making. */
@@ -144,7 +151,7 @@ typedef struct {
 } kstage_t;
 
 /**
- * @brief Make an empty stage with a black background, changed.
+ * @brief Make an empty stage with a black background it paints, changed.
  * @param w Width in pixels, 1 to KSTAGE_SIDE_MAX.
  * @param h Height in pixels, 1 to KSTAGE_SIDE_MAX.
  * @return The stage, a block of PSRAM; NULL for a size out of range or no PSRAM.
@@ -195,6 +202,19 @@ kode_status_t kstage_set_bg_rgb(kstage_t *s, uint32_t rgb);
 kode_status_t kstage_set_bg_tex(kstage_t *s, kstage_tex_table_t *tex, uint32_t id);
 
 /**
+ * @brief Whether the stage paints its background: a stage drawn over another
+ *        paints none. A new stage paints it.
+ *
+ * Shown, the walk hands the background's colour and texture first; hidden, it
+ * hands neither. Raises the changed flag when it differs.
+ *
+ * @param s     The stage.
+ * @param shown true to paint the background.
+ * @return KODE_OK; KODE_DENIED for a NULL stage.
+ */
+kode_status_t kstage_set_bg_shown(kstage_t *s, bool shown);
+
+/**
  * @brief Whether anything drawn changed since the flag was cleared.
  * @param s The stage.
  * @return true when the stage must be drawn again; false for a NULL stage.
@@ -211,7 +231,7 @@ void kstage_changed_clear(kstage_t *s);
  * @brief Add a node in front of every other node of layer 0.
  *
  * A new node is visible, at (0, 0), of size 0, scales 1, no turn, no mirror,
- * opaque, white, with no texture and no pixels.
+ * opaque, white, with no texture and no pixels, no clip, and takes a touch.
  *
  * @param s      The stage.
  * @param kind   What it is.
@@ -347,16 +367,50 @@ kode_status_t kstage_node_set_opacity(kstage_t *s, uint32_t node, uint8_t opacit
 kode_status_t kstage_node_set_rgb(kstage_t *s, uint32_t node, uint32_t rgb);
 
 /**
- * @brief Set a rectangle's size, or where a line's other end lies from its first.
+ * @brief Set a rectangle's size, a group's clip box, or where a line's other
+ *        end lies from its first.
+ *
+ * A group's @p w x @p h from its position is its clip box, cut by while it
+ * clips (kstage_node_set_clip()); its box (kstage_node_box()) still covers
+ * nothing.
+ *
  * @param s    The stage.
- * @param node A rectangle or a line.
- * @param w    A rectangle's width, 0 or more; a line's run across, either sign.
- * @param h    A rectangle's height, 0 or more; a line's run down, either sign.
+ * @param node A rectangle, a group or a line.
+ * @param w    A rectangle's or a group's width, 0 or more; a line's run across, either sign.
+ * @param h    A rectangle's or a group's height, 0 or more; a line's run down, either sign.
  * @return KODE_OK; KODE_DENIED for a NULL stage, a handle that names no
- *         rectangle or line, a value that is not finite or a rectangle's
- *         side under 0.
+ *         rectangle, group or line, a value that is not finite or a
+ *         rectangle's or a group's side under 0.
  */
 kode_status_t kstage_node_set_size(kstage_t *s, uint32_t node, float w, float h);
+
+/**
+ * @brief Make a group cut its children to its own box.
+ *
+ * The box is the group's @c w x @c h (kstage_node_set_size()) from its
+ * position on the stage, unscaled. The walk cuts each item under it to the
+ * box and leaves out one cut to nothing; kstage_hit() finds no node outside
+ * it. Raises the changed flag when it differs.
+ *
+ * @param s    The stage.
+ * @param node A group.
+ * @param clip true to cut, false to let them draw anywhere.
+ * @return KODE_OK; KODE_DENIED for a NULL stage or a node that is not a group.
+ */
+kode_status_t kstage_node_set_clip(kstage_t *s, uint32_t node, bool clip);
+
+/**
+ * @brief Say whether a node takes a touch; a node made takes one.
+ *
+ * kstage_hit() passes over a node that takes none, to what lies under it. It
+ * draws as before: the changed flag stays as it is.
+ *
+ * @param s     The stage.
+ * @param node  The node.
+ * @param takes false to let a touch through to what lies under it.
+ * @return KODE_OK; KODE_DENIED for a NULL stage or a handle that names no node.
+ */
+kode_status_t kstage_node_set_touch(kstage_t *s, uint32_t node, bool takes);
 
 /**
  * @brief Set a circle's radius, or a rectangle's corners'.
