@@ -19,12 +19,14 @@ files:
 ## one kgui names; the solver intersects the two, so they stay in step.
 ## khal is for kui_mem.c, LVGL's allocator hooks on the PSRAM heap, and for
 ## the inflate the Kody player starts an animation with; klog is the log the
-## player reports a refusal through. cJSON reads Kody's pack manifest and
+## player reports a refusal through. kdefs is kode_status_t, what the text
+## layout answers. cJSON reads Kody's pack manifest and
 ## checks a Lottie before it plays: kui_pack.c, and nothing else.
 dependencies:
   idf: ">=6.1"
   lvgl/lvgl: "9.6.0~1"
   kodediy/kbsp: {version: "==0.1.6", override_path: "../kbsp"}
+  kodediy/kdefs: {version: "==0.1.6", override_path: "../kdefs"}
   kodediy/khal: {version: "==0.1.6", override_path: "../khal"}
   kodediy/klog: {version: "==0.1.6", override_path: "../klog"}
   espressif/cjson: "^1.7.19"

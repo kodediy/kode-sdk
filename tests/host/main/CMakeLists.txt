@@ -264,6 +264,7 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kui/kody/src/kui_kody_anchor.c"
     "${SDK_DIR}/components/kui/multitap/src/kui_multitap.c"
     "${SDK_DIR}/components/kui/pack/src/kui_pack.c"
+    "${SDK_DIR}/components/kui/text/src/kui_text_lay.c"
 )
 
 # No CONFIGURE_DEPENDS: ESP-IDF evaluates this file a second time in CMake's
@@ -357,6 +358,7 @@ idf_component_register(
                  "${SDK_DIR}/components/kui/multitap/include"
                  "${SDK_DIR}/components/kui/pack/include"
                  "${SDK_DIR}/components/kui/panel/include"
+                 "${SDK_DIR}/components/kui/text/include"
                  "${SDK_DIR}/components/kui/core/src"
                  "${SDK_DIR}/components/kaos/core/include"
                  "${SDK_DIR}/components/kode_sys/include"
