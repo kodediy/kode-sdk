@@ -315,7 +315,7 @@ kode_status_t kui_text_lay(const char *text, size_t len, int32_t width, uint32_t
         uint32_t limit = lines;
         size_t   s     = 0U;
         bool     open  = (0U < len);
-        bool     full  = false;
+        bool     done  = false;
 
         if ( (0U == limit) || (KUI_TEXT_LINES_MAX < limit) )
         {
@@ -323,7 +323,7 @@ kode_status_t kui_text_lay(const char *text, size_t len, int32_t width, uint32_t
         }
         out->count = 0U;
         out->w     = 0;
-        while ( open && (!full) )
+        while ( open && (!done) )
         {
             if ( limit == out->count )
             {
@@ -333,7 +333,7 @@ kode_status_t kui_text_lay(const char *text, size_t len, int32_t width, uint32_t
                 {
                     line_dot(text, &out->line[out->count - 1U], width, adv, ctx);
                 }
-                full = true;
+                done = true;
             }
             else
             {
