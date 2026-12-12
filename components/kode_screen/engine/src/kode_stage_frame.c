@@ -41,7 +41,7 @@
 _Static_assert(KODE_STAGE_NODE_PASSES == (SCRATCH_SPLIT * SCRATCH_SPLIT * COPY_AND_BLEND),
                "a node's most: four parts, each a copy and a blend");
 _Static_assert(KODE_STAGE_PRESENT_PASSES == (ROOM_SIDES + 1U), "a present: the room on four sides, then the copy");
-_Static_assert((KODE_STAGE_BG_PASSES + (COPY_AND_BLEND * KODE_STAGE_NODES_MAX)) <= KDRV_COMPOSE_FRAME_MAX,
+_Static_assert((KODE_STAGE_BG_PASSES + (COPY_AND_BLEND * KSTAGE_NODES_MAX)) <= KDRV_COMPOSE_FRAME_MAX,
                "two passes a node fit a frame on the glass");
 _Static_assert(KODE_STAGE_PASSES_MOST <= UINT16_MAX, "the most passes a stage asks for fit a frame's count");
 
@@ -1267,7 +1267,7 @@ kode_status_t kode_stage_frame(kode_stage_t *s, const kode_stage_dst_t *dst,
     {
         b.why = KODE_STAGE_WHY_ARGS;
     }
-    else if ( !kstage_changed(s->stage) && !s->force )
+    else if ( !kode_stage_owed(s) )
     {
         b.why      = KODE_STAGE_WHY_SAME;
         out->count = 0U;

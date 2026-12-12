@@ -7,19 +7,23 @@
 # draw, read PNG files, guide the compass and keep the stage's nodes.
 # kode_screen.c runs on the standard layer's Active Object, drives kscreen and
 # is the only file that calls LVGL; kode_look.c holds what it decides about a
-# screen's look, and kode_stage.c a screen's stage and kode_stage_frame.c its
-# frame of accelerator passes, all with no LVGL, so the host suite can run them. They meet
-# kode through kode_internal.h, the table the Active Object takes, the post
-# it offers and the call prologue.
+# screen's look, with no LVGL, so the host suite can run it. They meet kode
+# through kode_internal.h, the table the Active Object takes, the post it
+# offers and the call prologue.
+#
+# engine/ is the frame builder: kode_stage.c a screen's stage and
+# kode_stage_frame.c its frame of accelerator passes, with no LVGL and no
+# header of src/ or kode.h. engine/include holds its one header; engine/src
+# keeps kode_stage_int.h for its own two sources.
 #
 # kode is public because an app that names this component writes against
 # kode.h. kscreen and kui are private: the screen is built with them, and an
 # app that draws through kode.h never names an LVGL type.
 idf_component_register(
     SRCS "src/kode_widget.c" "src/kode_canvas.c" "src/kode_png.c" "src/kode_compass.c" "src/kode_look.c"
-         "src/kode_stage.c" "src/kode_stage_frame.c" "src/kode_stage_screen.c" "src/kode_screen_stage.c"
+         "engine/src/kode_stage.c" "engine/src/kode_stage_frame.c" "src/kode_stage_screen.c" "src/kode_screen_stage.c"
          "src/kode_stage_app.c" "src/kode_stage_nodes.c" "src/kode_screen.c"
-    PRIV_INCLUDE_DIRS "src"
+    PRIV_INCLUDE_DIRS "src" "engine/include"
     REQUIRES kode
     PRIV_REQUIRES kscreen kstage kui kbsp kdrv khal klog kqp
 )

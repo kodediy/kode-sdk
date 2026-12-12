@@ -11,12 +11,14 @@
 #include "kdrv_compose.h"
 #include "khal_system.h"
 #include "kode_screen_priv.h"
-#include "kode_stage_int.h"
 #include "kstage_fit.h"
+#include "kstage_item.h"
 #include "kstage_px.h"
 
 #define HOLD_ALIGN 8U /**< Alignment asked for a holder's block. */
 
+_Static_assert(KODE_STAGE_NODES_MAX == KSTAGE_NODES_MAX, "a screen holds the nodes one stage holds");
+_Static_assert(KSTAGE_TEX_KEY_MAX >= KODE_FILE_PATH_MAX, "a texture's key holds any path the file layer takes");
 _Static_assert(KODE_STAGE_REFUSED_GLASS > (uint32_t)KODE_STAGE_WHY_MEMORY, "a refusal of the screen's is no frame's reason");
 _Static_assert(KODE_STAGE_REFUSED_LAYER <= KODE_STAGE_REFUSAL_WHY_MASK, "every reason fits its bits");
 
@@ -314,7 +316,7 @@ bool kode_stage_screen_owed(const kode_stage_screen_t *s)
 
     if ( (NULL != s) && (NULL != s->stage) )
     {
-        owed = s->stage->force || kstage_changed(s->stage->stage);
+        owed = kode_stage_owed(s->stage);
     }
     return owed;
 }
@@ -1030,7 +1032,7 @@ kode_status_t kode_stage_screen_frame(kode_stage_screen_t *s, const kdrv_compose
  */
 static uint32_t hit_at(const kode_stage_screen_t *s, float x, float y)
 {
-    const uint32_t hit   = kstage_hit(kode_stage_read(s->stage), &s->stage->e->tex, x, y);
+    const uint32_t hit   = kstage_hit(kode_stage_read(s->stage), kode_stages_tex(s->e), x, y);
     uint32_t       found = 0U;
 
     for ( uint32_t i = 0U; (KSTAGE_NODE_NONE != hit) && (0U == found) && (i < KSTAGE_NODES_MAX); i++ )

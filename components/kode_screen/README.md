@@ -23,6 +23,8 @@ The frame. kode_screen_wait_frame() returns once per refresh, 59.4 a second, wit
 
 Widgets. Text, value, button, switch, slider, progress bar, list (rows added with kode_widget_add_row(), up to KODE_LIST_ROWS_MAX), icon (a glyph by name), image, and the canvas an app draws on.
 
+The frame builder. engine/ holds what turns a stage into the accelerator's passes (engine/include/kode_stage.h, engine/src/): it includes no header of src/ and not kode.h.
+
 Depends on: kode
 
 Docs: https://docs.kode.diy/sdk/kode

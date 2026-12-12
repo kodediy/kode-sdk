@@ -2,7 +2,7 @@
 /**
  * @file kode_stage_int.h
  * @brief What kode_stage.c and kode_stage_frame.c share: the engine, a stage,
- *        a node's block and its lifetime. Private to kode_screen.
+ *        a node's block and its lifetime. Private to the engine's folder.
  */
 #ifndef KODE_STAGE_INT_H_
 #define KODE_STAGE_INT_H_

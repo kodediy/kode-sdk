@@ -13,16 +13,13 @@
 
 #include "kdrv_compose.h"
 #include "khal_system.h"
-#include "kode.h"
 #include "kode_stage_int.h"
 
 #define STAGE_ALIGN 8U /**< Alignment asked for the engine's and a stage's own block. */
 #define BLOCK_ALIGN 4U /**< Alignment asked for a node's block: a BGRA8888 pixel. The accelerator
                             reads a source at any address; only a picture it writes is aligned. */
 
-_Static_assert(KODE_STAGE_NODES_MAX == KSTAGE_NODES_MAX, "a screen holds the nodes one stage holds");
 _Static_assert(KDRV_COMPOSE_NODES == KSTAGE_NODES_MAX, "a frame counts its passes for every node a stage holds");
-_Static_assert(KSTAGE_TEX_KEY_MAX >= KODE_FILE_PATH_MAX, "a texture's key holds any path the file layer takes");
 _Static_assert(KSTAGE_DRAW_LIMIT < (float)INT16_MAX, "a landing inside the drawing window is a pass's int16_t");
 
 /* ---- What the accelerator takes ---- */
@@ -291,6 +288,17 @@ void kode_stage_redraw_all(kode_stage_t *s)
     {
         s->force = true;
     }
+}
+
+bool kode_stage_owed(const kode_stage_t *s)
+{
+    bool owed = false;
+
+    if ( NULL != s )
+    {
+        owed = kstage_changed(s->stage) || s->force;
+    }
+    return owed;
 }
 
 /* ---- The setters: kstage's, with the engine's table ---- */

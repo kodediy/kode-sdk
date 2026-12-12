@@ -43,7 +43,6 @@
 #include <stdint.h>
 
 #include "kdrv_compose_frame.h"
-#include "kode.h"
 #include "kode_defs.h"
 #include "kstage_node.h"
 #include "kstage_tex.h"
@@ -76,7 +75,7 @@ extern "C" {
  * four parts eight; a smaller stage adds up to five for its present.
  */
 #define KODE_STAGE_PASSES_MOST \
-    (KODE_STAGE_BG_PASSES + (KODE_STAGE_NODE_PASSES * KODE_STAGE_NODES_MAX) + KODE_STAGE_PRESENT_PASSES)
+    (KODE_STAGE_BG_PASSES + (KODE_STAGE_NODE_PASSES * KSTAGE_NODES_MAX) + KODE_STAGE_PRESENT_PASSES)
 
 /** @brief Why no frame was made. */
 typedef enum {
@@ -193,6 +192,14 @@ const kstage_t *kode_stage_read(const kode_stage_t *s);
  * @param s The stage; NULL does nothing.
  */
 void kode_stage_redraw_all(kode_stage_t *s);
+
+/**
+ * @brief Whether the next frame has something to make: the stage changed
+ *        since the last frame, or kode_stage_redraw_all() asked for one.
+ * @param s The stage.
+ * @return true when a frame is owed; false for a NULL stage.
+ */
+bool kode_stage_owed(const kode_stage_t *s);
 
 /** @brief As kstage_set_size(). @param s The stage. @param w Width. @param h Height. @return As kstage_set_size(). */
 kode_status_t kode_stage_set_size(kode_stage_t *s, uint32_t w, uint32_t h);

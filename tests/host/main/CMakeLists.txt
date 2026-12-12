@@ -127,8 +127,8 @@ set(SOURCES_UNDER_TEST
     # no LVGL; the LVGL side (kode_screen.c) is test_kode_screen.c's fake.
     "${SDK_DIR}/components/kode_screen/src/kode_widget.c"
     "${SDK_DIR}/components/kode_screen/src/kode_look.c"
-    "${SDK_DIR}/components/kode_screen/src/kode_stage.c"
-    "${SDK_DIR}/components/kode_screen/src/kode_stage_frame.c"
+    "${SDK_DIR}/components/kode_screen/engine/src/kode_stage.c"
+    "${SDK_DIR}/components/kode_screen/engine/src/kode_stage_frame.c"
     "${SDK_DIR}/components/kode_screen/src/kode_stage_screen.c"
     "${SDK_DIR}/components/kode_screen/src/kode_stage_app.c"
     "${SDK_DIR}/components/kode_screen/src/kode_stage_nodes.c"
@@ -367,6 +367,9 @@ idf_component_register(
                  "${SDK_DIR}/components/kode/internal/include"
                  # kode_screen_priv.h is private to the component
                  "${SDK_DIR}/components/kode_screen/src"
+                 "${SDK_DIR}/components/kode_screen/engine/include"
+                 # kode_stage_int.h is private to the engine's folder
+                 "${SDK_DIR}/components/kode_screen/engine/src"
                  # kode_banner.h and kode_sys_priv.h are private to the component
                  "${SDK_DIR}/components/kode_sys/src"
                  # console_fs.h is private to the component

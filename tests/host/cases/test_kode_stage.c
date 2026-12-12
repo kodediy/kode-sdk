@@ -872,7 +872,7 @@ TEST_CASE("a scene of more passes than the frame holds is refused whole", "[kode
     kode_stage_why_t       why = KODE_STAGE_WHY_NONE;
 
     /* Every node scaled: two passes each, 512, and the background: 513. */
-    for ( uint32_t i = 0U; i < KODE_STAGE_NODES_MAX; i++ )
+    for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
     {
         if ( 0U != i )
         {
@@ -884,7 +884,7 @@ TEST_CASE("a scene of more passes than the frame holds is refused whole", "[kode
         TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.5f, 1.5f));
     }
     frame_ok(s, &d);
-    TEST_ASSERT_EQUAL_UINT16((2U * KODE_STAGE_NODES_MAX) + 1U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT16((2U * KSTAGE_NODES_MAX) + 1U, s_frame.count);
 
     /* Two left free for the caller's own: 511 is too few. */
     d.spare = 2U;
