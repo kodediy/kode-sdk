@@ -31,6 +31,25 @@
 #define LINES_OVER (KUI_TEXT_LINES_MAX + 1U)
 /** The dots' width with this advance. */
 #define DOTS_PX (3 * CHAR_PX)
+/** A width narrower than the dots. */
+#define NARROW_20 20
+/** A line 41 px wide: an odd room left over in a 100 px box. */
+#define LINE_41 41
+/** Where a 41 px line sits in a 100 px box, centred: half of 59, rounded down. */
+#define CENTRE_41_AT 29
+/** A line 120 px wide, wider than a 100 px box. */
+#define LINE_120 120
+/** Pairs the recording advance keeps at most. */
+#define REC_MAX 64U
+/** The dot's code point. */
+#define CP_DOT 0x2EU
+
+/** @brief The pairs the advance was handed, in order. */
+typedef struct {
+    uint32_t cp[REC_MAX]; /**< Each call's character. */
+    uint32_t nx[REC_MAX]; /**< Each call's next character. */
+    uint32_t n;           /**< How many calls. */
+} rec_t;
 
 /**
  * @brief The test's advance: 10 px a character, 4 px a space, no kerning.
@@ -55,6 +74,69 @@ static int32_t adv(void *ctx, uint32_t cp, uint32_t next_cp)
         a = SPACE_PX;
     }
     return a;
+}
+
+/**
+ * @brief An advance like adv() that records each pair it is handed.
+ *
+ * @param ctx     The rec_t.
+ * @param cp      The character.
+ * @param next_cp The one after it.
+ * @return Its advance in px.
+ */
+static int32_t rec_adv(void *ctx, uint32_t cp, uint32_t next_cp)
+{
+    rec_t *r = (rec_t *)ctx;
+
+    TEST_ASSERT_TRUE(r->n < REC_MAX);
+    r->cp[r->n] = cp;
+    r->nx[r->n] = next_cp;
+    r->n++;
+    return adv(NULL, cp, next_cp);
+}
+
+/**
+ * @brief Whether the advance was handed a pair.
+ *
+ * @param r  The record.
+ * @param cp The character.
+ * @param nx The next character.
+ * @return true when some call had both.
+ */
+static bool rec_has(const rec_t *r, uint32_t cp, uint32_t nx)
+{
+    bool has = false;
+
+    for ( uint32_t k = 0U; k < r->n; k++ )
+    {
+        if ( (r->cp[k] == cp) && (r->nx[k] == nx) )
+        {
+            has = true;
+        }
+    }
+    return has;
+}
+
+/**
+ * @brief Whether every call that handed a character handed it one next.
+ *
+ * @param r  The record.
+ * @param cp The character.
+ * @param nx The only next character it may have been handed with.
+ * @return true when every call with cp had nx.
+ */
+static bool rec_only(const rec_t *r, uint32_t cp, uint32_t nx)
+{
+    bool only = true;
+
+    for ( uint32_t k = 0U; k < r->n; k++ )
+    {
+        if ( (r->cp[k] == cp) && (r->nx[k] != nx) )
+        {
+            only = false;
+        }
+    }
+    return only;
 }
 
 /**
@@ -133,7 +215,7 @@ TEST_CASE("a word wider than the width breaks between characters", "[kui_text]")
     TEST_ASSERT_EQUAL_INT32(BOX_100, out.w);
 }
 
-TEST_CASE("a character wider than the width still takes a line of its own", "[kui_text]")
+TEST_CASE("a character wider than the width takes a line alone", "[kui_text]")
 {
     const char *t = "ab";
     kui_text_lay_t out;
@@ -262,13 +344,119 @@ TEST_CASE("a malformed byte is laid as one character", "[kui_text]")
 {
     const char t[] = { 'a', (char)0x80, 'b' };
     kui_text_lay_t out;
-    uint32_t calls = 0U;
+    rec_t r = { { 0U }, { 0U }, 0U };
 
-    TEST_ASSERT_EQUAL(KODE_OK, kui_text_lay(t, sizeof t, 0, 0U, adv, &calls, &out));
+    TEST_ASSERT_EQUAL(KODE_OK, kui_text_lay(t, sizeof t, 0, 0U, rec_adv, &r, &out));
     TEST_ASSERT_EQUAL_UINT32(1U, out.count);
     TEST_ASSERT_EQUAL_size_t(3U, out.line[0].len);
     TEST_ASSERT_EQUAL_INT32(3 * CHAR_PX, out.line[0].w);
-    TEST_ASSERT_TRUE(calls > 0U);
+    TEST_ASSERT_TRUE(rec_only(&r, 'a', KUI_TEXT_BAD_CP));
+    TEST_ASSERT_TRUE(rec_only(&r, KUI_TEXT_BAD_CP, 'b'));
+    TEST_ASSERT_TRUE(rec_only(&r, 'b', 0U));
+}
+
+TEST_CASE("the advance is handed each character with the next on its line, the last kept one with the first dot", "[kui_text]")
+{
+    const char *t = "ab\ncd";
+    kui_text_lay_t out;
+    rec_t r = { { 0U }, { 0U }, 0U };
+
+    TEST_ASSERT_EQUAL(KODE_OK, kui_text_lay(t, strlen(t), 0, 1U, rec_adv, &r, &out));
+    TEST_ASSERT_EQUAL_UINT32(1U, out.count);
+    TEST_ASSERT_TRUE(out.line[0].dots);
+    TEST_ASSERT_TRUE(rec_only(&r, 'a', 'b'));
+    TEST_ASSERT_TRUE(rec_has(&r, 'b', CP_DOT));
+    /* A new-line is never a partner, and the line's last stands alone while it is laid. */
+    TEST_ASSERT_FALSE(rec_has(&r, 'b', '\n'));
+    TEST_ASSERT_TRUE(rec_has(&r, 'b', 0U));
+    /* The dots: two kerned with a dot, the last with none. */
+    TEST_ASSERT_TRUE(rec_has(&r, CP_DOT, CP_DOT));
+    TEST_ASSERT_TRUE(rec_has(&r, CP_DOT, 0U));
+    /* The line past the cut is never measured. */
+    TEST_ASSERT_FALSE(rec_has(&r, 'c', 'd'));
+}
+
+TEST_CASE("dots wider than the width leave the line no character and the dots' width", "[kui_text]")
+{
+    const char *t = "aaa\nb";
+    kui_text_lay_t out;
+
+    TEST_ASSERT_EQUAL(KODE_OK, lay(t, NARROW_20, 1U, &out));
+    TEST_ASSERT_EQUAL_UINT32(1U, out.count);
+    TEST_ASSERT_TRUE(out.line[0].dots);
+    TEST_ASSERT_EQUAL_size_t(0U, out.line[0].len);
+    TEST_ASSERT_EQUAL_INT32(DOTS_PX, out.line[0].w);
+}
+
+TEST_CASE("a multibyte character wraps by its px, and a line counts its bytes", "[kui_text]")
+{
+    /* Three e-acutes, two bytes and 10 px each. */
+    const char *t = "\xC3\xA9\xC3\xA9\xC3\xA9";
+    kui_text_lay_t out;
+
+    TEST_ASSERT_EQUAL(KODE_OK, lay(t, NARROW_20, 0U, &out));
+    TEST_ASSERT_EQUAL_UINT32(2U, out.count);
+    TEST_ASSERT_EQUAL_size_t(0U, out.line[0].at);
+    TEST_ASSERT_EQUAL_size_t(4U, out.line[0].len);
+    TEST_ASSERT_EQUAL_INT32(NARROW_20, out.line[0].w);
+    TEST_ASSERT_EQUAL_size_t(4U, out.line[1].at);
+    TEST_ASSERT_EQUAL_size_t(2U, out.line[1].len);
+    TEST_ASSERT_EQUAL_INT32(CHAR_PX, out.line[1].w);
+}
+
+TEST_CASE("one line asked of a text that wraps ends in dots", "[kui_text]")
+{
+    const char *t = "aaa bbb cccc";
+    kui_text_lay_t out;
+
+    TEST_ASSERT_EQUAL(KODE_OK, lay(t, BOX_100, 1U, &out));
+    TEST_ASSERT_EQUAL_UINT32(1U, out.count);
+    line_is(t, &out.line[0], "aaa bbb");
+    TEST_ASSERT_TRUE(out.line[0].dots);
+    TEST_ASSERT_EQUAL_INT32(64 + DOTS_PX, out.line[0].w);
+}
+
+TEST_CASE("a trailing new-line hides no text, so one line asked of a word and a new-line has no dots", "[kui_text]")
+{
+    kui_text_lay_t out;
+
+    TEST_ASSERT_EQUAL(KODE_OK, lay("Hello\n", BOX_100, 1U, &out));
+    TEST_ASSERT_EQUAL_UINT32(1U, out.count);
+    TEST_ASSERT_EQUAL_size_t(5U, out.line[0].len);
+    TEST_ASSERT_FALSE(out.line[0].dots);
+    TEST_ASSERT_EQUAL_INT32(5 * CHAR_PX, out.w);
+
+    TEST_ASSERT_EQUAL(KODE_OK, lay("Hello\nWorld", BOX_100, 1U, &out));
+    TEST_ASSERT_EQUAL_UINT32(1U, out.count);
+    TEST_ASSERT_TRUE(out.line[0].dots);
+
+    /* With room for it, the empty line a trailing new-line makes is kept. */
+    TEST_ASSERT_EQUAL(KODE_OK, lay("Hello\n", BOX_100, 2U, &out));
+    TEST_ASSERT_EQUAL_UINT32(2U, out.count);
+    TEST_ASSERT_EQUAL_size_t(0U, out.line[1].len);
+    TEST_ASSERT_FALSE(out.line[0].dots);
+    TEST_ASSERT_FALSE(out.line[1].dots);
+}
+
+TEST_CASE("overlong forms, surrogates and code points past U+10FFFF read as U+FFFD and move on one byte", "[kui_text]")
+{
+    const char c0_8a[] = { (char)0xC0, (char)0x8A };
+    const char c0_80[] = { (char)0xC0, (char)0x80 };
+    const char ed_a0[] = { (char)0xED, (char)0xA0, (char)0x80 };
+    const char f5[]    = { (char)0xF5, (char)0x80, (char)0x80, (char)0x80 };
+    size_t i = 0U;
+
+    TEST_ASSERT_EQUAL_HEX32(KUI_TEXT_BAD_CP, kui_text_utf8_next(c0_8a, sizeof c0_8a, &i));
+    TEST_ASSERT_EQUAL_size_t(1U, i);
+    i = 0U;
+    TEST_ASSERT_EQUAL_HEX32(KUI_TEXT_BAD_CP, kui_text_utf8_next(c0_80, sizeof c0_80, &i));
+    TEST_ASSERT_EQUAL_size_t(1U, i);
+    i = 0U;
+    TEST_ASSERT_EQUAL_HEX32(KUI_TEXT_BAD_CP, kui_text_utf8_next(ed_a0, sizeof ed_a0, &i));
+    TEST_ASSERT_EQUAL_size_t(1U, i);
+    i = 0U;
+    TEST_ASSERT_EQUAL_HEX32(KUI_TEXT_BAD_CP, kui_text_utf8_next(f5, sizeof f5, &i));
+    TEST_ASSERT_EQUAL_size_t(1U, i);
 }
 
 TEST_CASE("a mark that crosses a break gives one span on each line", "[kui_text]")
@@ -315,6 +503,17 @@ TEST_CASE("left, centre and right place a 40 px line in a 100 px box at 0, 30 an
     TEST_ASSERT_EQUAL_INT32(CENTRE_AT, kui_text_line_x(&l, BOX_100, KUI_TEXT_CENTRE));
     TEST_ASSERT_EQUAL_INT32(RIGHT_AT, kui_text_line_x(&l, BOX_100, KUI_TEXT_RIGHT));
     TEST_ASSERT_EQUAL_INT32(0, kui_text_line_x(NULL, BOX_100, KUI_TEXT_RIGHT));
+}
+
+TEST_CASE("an odd room left over centres rounded down, and a line wider than its box starts left of it", "[kui_text]")
+{
+    kui_text_line_t odd  = { 0U, 5U, LINE_41, false };
+    kui_text_line_t wide = { 0U, 12U, LINE_120, false };
+
+    TEST_ASSERT_EQUAL_INT32(CENTRE_41_AT, kui_text_line_x(&odd, BOX_100, KUI_TEXT_CENTRE));
+    TEST_ASSERT_EQUAL_INT32(0, kui_text_line_x(&wide, BOX_100, KUI_TEXT_LEFT));
+    TEST_ASSERT_EQUAL_INT32(-10, kui_text_line_x(&wide, BOX_100, KUI_TEXT_CENTRE));
+    TEST_ASSERT_EQUAL_INT32(BOX_100 - LINE_120, kui_text_line_x(&wide, BOX_100, KUI_TEXT_RIGHT));
 }
 
 TEST_CASE("the 64 px number face falls back to the title face, no other face falls back", "[kui_text]")

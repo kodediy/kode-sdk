@@ -25,6 +25,12 @@
 #define UTF8_CONT_BITS  0x80U /**< Their value in a continuation byte. */
 #define UTF8_DATA_MASK  0x3FU /**< A continuation byte's data bits. */
 #define UTF8_DATA_BITS  6U    /**< How many there are. */
+#define UTF8_MIN2       0x80U    /**< The least code point a two-byte form may carry. */
+#define UTF8_MIN3       0x800U   /**< The least code point a three-byte form may carry. */
+#define UTF8_MIN4       0x10000U /**< The least code point a four-byte form may carry. */
+#define UTF8_SURR_LO    0xD800U  /**< The first surrogate: no character. */
+#define UTF8_SURR_HI    0xDFFFU  /**< The last surrogate. */
+#define UTF8_CP_MAX     0x10FFFFU /**< The last code point. */
 
 #define TEXT_NEWLINE 0x0AU /**< The new-line: it always breaks. */
 #define TEXT_SPACE   0x20U /**< The space: a line wraps at one. */
@@ -49,6 +55,7 @@ uint32_t kui_text_utf8_next(const char *t, size_t end, size_t *i)
             const size_t   start = *i;
             const uint32_t b0    = (uint8_t)t[start];
             uint32_t       extra = 0U;
+            uint32_t       least = 0U;
             bool           ok    = true;
             size_t         at    = start + 1U;
             uint32_t       n     = 0U;
@@ -61,16 +68,19 @@ uint32_t kui_text_utf8_next(const char *t, size_t end, size_t *i)
             {
                 cp    = b0 & UTF8_LEAD2_DATA;
                 extra = 1U;
+                least = UTF8_MIN2;
             }
             else if ( (b0 & UTF8_LEAD3_MASK) == UTF8_LEAD3_MARK )
             {
                 cp    = b0 & UTF8_LEAD3_DATA;
                 extra = 2U;
+                least = UTF8_MIN3;
             }
             else if ( (b0 & UTF8_LEAD4_MASK) == UTF8_LEAD4_MARK )
             {
                 cp    = b0 & UTF8_LEAD4_DATA;
                 extra = 3U;
+                least = UTF8_MIN4;
             }
             else
             {
@@ -92,6 +102,14 @@ uint32_t kui_text_utf8_next(const char *t, size_t end, size_t *i)
                     at++;
                     n++;
                 }
+            }
+            if ( ok && ((cp < least) || (cp > UTF8_CP_MAX)) )
+            {
+                ok = false;
+            }
+            if ( ok && (cp >= UTF8_SURR_LO) && (cp <= UTF8_SURR_HI) )
+            {
+                ok = false;
             }
             if ( ok )
             {
@@ -297,7 +315,7 @@ kode_status_t kui_text_lay(const char *text, size_t len, int32_t width, uint32_t
         uint32_t limit = lines;
         size_t   s     = 0U;
         bool     open  = (0U < len);
-        bool     cut   = false;
+        bool     full  = false;
 
         if ( (0U == limit) || (KUI_TEXT_LINES_MAX < limit) )
         {
@@ -305,12 +323,17 @@ kode_status_t kui_text_lay(const char *text, size_t len, int32_t width, uint32_t
         }
         out->count = 0U;
         out->w     = 0;
-        while ( open && (!cut) )
+        while ( open && (!full) )
         {
             if ( limit == out->count )
             {
-                line_dot(text, &out->line[out->count - 1U], width, adv, ctx);
-                cut = true;
+                /* Past the last line only the empty one a trailing new-line
+                 * makes is no text: dropping it is no cut. */
+                if ( s < len )
+                {
+                    line_dot(text, &out->line[out->count - 1U], width, adv, ctx);
+                }
+                full = true;
             }
             else
             {

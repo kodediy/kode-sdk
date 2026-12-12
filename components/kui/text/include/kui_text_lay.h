@@ -70,8 +70,9 @@ typedef int32_t (*kui_text_advance_t)(void *ctx, uint32_t cp, uint32_t next_cp);
 /**
  * @brief Reads the character at a byte of a UTF-8 text.
  *
- * A byte that starts no character, or a character the text's end or a
- * wrong byte cuts short, reads as KUI_TEXT_BAD_CP and moves on one byte.
+ * A byte that starts no character, a character the text's end or a wrong
+ * byte cuts short, an overlong form, a surrogate or a code point past
+ * U+10FFFF reads as KUI_TEXT_BAD_CP and moves on one byte.
  *
  * @param t   The text.
  * @param end Where it ends: the byte after the last.
@@ -94,7 +95,7 @@ kui_text_face_t kui_text_face_next(kui_text_face_t face);
  * @brief Lays a text in lines.
  *
  * A new-line always breaks, and a text that ends in one ends in an empty
- * line. With width 0 each stretch between new-lines is one line. With a
+ * line, kept only while the lines allow it: dropping it is no cut. With width 0 each stretch between new-lines is one line. With a
  * width over 0 a line breaks at the last space that fits, and the space
  * belongs to no line; a word wider than the width breaks between
  * characters, and a character wider than the width takes a line alone.
