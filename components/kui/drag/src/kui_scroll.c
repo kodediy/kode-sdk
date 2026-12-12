@@ -5,10 +5,9 @@
  */
 #include "kui_scroll.h"
 
+#include <float.h>
 #include <math.h>
 #include <stddef.h>
-
-#include "kbsp_board.h"
 
 #define SCROLL_US_PER_MS 1000U   /**< Microseconds in a millisecond. */
 #define SCROLL_MS_PER_S  1000.0F /**< Milliseconds in a second. */
@@ -17,14 +16,14 @@
 /**
  * @brief A max as the axis keeps it.
  *
- * The test is written so that a NaN fails it and is 0, like a negative.
+ * The test is written so that a NaN fails it and is 0, like a negative or an infinity.
  *
  * @param max The farthest asked for, in pixels.
  * @return max, or 0.
  */
 static float scroll_max(float max)
 {
-    if ( !(max > 0.0F) )
+    if ( !((max > 0.0F) && (max <= FLT_MAX)) )
     {
         return 0.0F;
     }
@@ -99,7 +98,7 @@ static float scroll_clamp(const kui_scroll_t *s, float pos)
  *
  * @param s    The axis.
  * @param v    The speed it starts with, in pixels per millisecond.
- * @param t_ms The clock now.
+ * @param t_ms The clock the spring starts at.
  */
 static void scroll_settle(kui_scroll_t *s, float v, uint32_t t_ms)
 {
@@ -110,6 +109,9 @@ static void scroll_settle(kui_scroll_t *s, float v, uint32_t t_ms)
 
 /**
  * @brief Applies every refresh of a throw due by t_ms.
+ *
+ * The refresh that takes it past an end starts the spring at its own time,
+ * the throw's start plus the refreshes applied, not at t_ms.
  *
  * @param s    The axis, thrown.
  * @param t_ms The clock now.
@@ -138,7 +140,9 @@ static void scroll_throw_to(kui_scroll_t *s, uint32_t t_ms)
             s->pos += d;
             if ( (s->pos < 0.0F) || (s->pos > s->max) )
             {
-                scroll_settle(s, v, t_ms);
+                uint64_t const at_us = (uint64_t)s->frames * (uint64_t)KBSP_LCD_FRAME_US;
+
+                scroll_settle(s, v, s->throw_t0 + (uint32_t)(at_us / (uint64_t)SCROLL_US_PER_MS));
             }
         }
     }
@@ -153,13 +157,12 @@ static void scroll_throw_to(kui_scroll_t *s, uint32_t t_ms)
 static void scroll_settle_to(kui_scroll_t *s, uint32_t t_ms)
 {
     float pos = 0.0F;
-    bool landed;
+    bool const late = (kui_age_ms(s->spring.t0, t_ms) >= KUI_DRAG_LAND_MAX_MS);
+    bool const rested = kui_spring_rested(&s->spring, t_ms, KUI_DRAG_REST_PX, KUI_DRAG_REST_SPEED_PX_MS);
 
     kui_spring_at(&s->spring, t_ms, &pos, NULL);
     s->pos = pos;
-    landed = (kui_age_ms(s->spring.t0, t_ms) >= KUI_DRAG_LAND_MAX_MS)
-             || kui_spring_rested(&s->spring, t_ms, KUI_DRAG_REST_PX, KUI_DRAG_REST_SPEED_PX_MS);
-    if ( landed )
+    if ( late || rested )
     {
         s->pos = s->spring.target;
         s->phase = KUI_SCROLL_IDLE;
@@ -198,9 +201,6 @@ void kui_scroll_init(kui_scroll_t *s, float max)
 
 void kui_scroll_set_max(kui_scroll_t *s, float max, uint32_t t_ms)
 {
-    float pos = 0.0F;
-    float v = 0.0F;
-
     if ( NULL == s )
     {
         return;
@@ -208,14 +208,16 @@ void kui_scroll_set_max(kui_scroll_t *s, float max, uint32_t t_ms)
     s->max = scroll_max(max);
     if ( KUI_SCROLL_SETTLE == s->phase )
     {
-        kui_spring_at(&s->spring, t_ms, &pos, &v);
-        s->pos = scroll_clamp(s, pos);
-        scroll_settle(s, v, t_ms);
+        kui_spring_at(&s->spring, t_ms, &s->pos, NULL);
+        s->vel = 0.0F;
+        s->phase = KUI_SCROLL_IDLE;
     }
-    else
+    if ( (KUI_SCROLL_THROW == s->phase) && (s->max <= 0.0F) )
     {
-        s->pos = scroll_clamp(s, s->pos);
+        s->vel = 0.0F;
+        s->phase = KUI_SCROLL_IDLE;
     }
+    s->pos = scroll_clamp(s, s->pos);
     if ( KUI_SCROLL_FOLLOW == s->phase )
     {
         scroll_anchor(s);
@@ -280,6 +282,14 @@ void kui_scroll_release(kui_scroll_t *s, uint32_t t_ms)
     {
         /* A finger going up, its y falling, moves the content toward the far end. */
         s->vel = -(float)speed / SCROLL_MS_PER_S;
+        if ( s->vel > KUI_SCROLL_THROW_MAX_PX_MS )
+        {
+            s->vel = KUI_SCROLL_THROW_MAX_PX_MS;
+        }
+        if ( s->vel < -KUI_SCROLL_THROW_MAX_PX_MS )
+        {
+            s->vel = -KUI_SCROLL_THROW_MAX_PX_MS;
+        }
         s->throw_t0 = t_ms;
         s->frames = 0U;
         s->phase = KUI_SCROLL_THROW;
@@ -300,6 +310,10 @@ bool kui_scroll_step(kui_scroll_t *s, uint32_t t_ms)
     if ( KUI_SCROLL_THROW == s->phase )
     {
         scroll_throw_to(s, t_ms);
+        if ( KUI_SCROLL_SETTLE == s->phase )
+        {
+            scroll_settle_to(s, t_ms);
+        }
         return true;
     }
     if ( KUI_SCROLL_SETTLE == s->phase )

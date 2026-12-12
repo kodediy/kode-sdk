@@ -5,7 +5,7 @@
  *
  * What LVGL 9.6's scroller does with the defaults a list leaves
  * (src/indev/lv_indev_scroll.c), on floats and with no LVGL: past an end the
- * content moves a quarter of the finger's travel, a throw loses a fixed share
+ * content moves the finger's travel over KUI_SCROLL_ELASTIC_DIV, a throw loses a fixed share
  * of its speed each refresh of the panel, and the content springs back to the
  * end it passed. The finger's speed is what kui_drag measures.
  */
@@ -15,6 +15,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "kbsp_board.h"
 #include "kui_drag.h"
 #include "kui_spring.h"
 
@@ -25,6 +26,7 @@ extern "C" {
 #define KUI_SCROLL_THROW_PCT 10U /**< Of a throw's speed lost each refresh: LVGL's default scroll throw. */
 #define KUI_SCROLL_ELASTIC_DIV 4 /**< Past an end the content moves the finger's travel over this: LVGL's default scroll elastic factor. */
 #define KUI_SCROLL_THROW_STOP_PX 1.0F /**< A throw stops on the refresh that would move it less than this, in pixels: LVGL moves whole pixels. */
+#define KUI_SCROLL_THROW_MAX_PX_MS ((float)KBSP_LCD_V_RES / (float)KUI_DRAG_VEL_WINDOW_MS) /**< The fastest throw, px per ms: the glass's height inside one speed window; LVGL has no bound, a faster speed is a noisy sample pair. */
 
 /** What the axis is doing. */
 typedef enum {
@@ -53,7 +55,7 @@ typedef struct {
  * @brief Makes an axis at the top, at rest.
  *
  * @param s   The axis; NULL is ignored.
- * @param max The farthest it goes, in pixels; below 0, or not a number, is 0.
+ * @param max The farthest it goes, in pixels; 0 or below, not a number or infinite is 0.
  */
 void kui_scroll_init(kui_scroll_t *s, float max);
 
@@ -61,12 +63,13 @@ void kui_scroll_init(kui_scroll_t *s, float max);
  * @brief Changes how far the axis goes, keeping its place.
  *
  * The position is kept between 0 and the new max. A finger that follows goes
- * on from where the content is; a throw goes on against the new ends; a
- * spring starts again from where it is at t_ms, kept between the new ends,
- * with the speed it has there, toward the nearest point between them.
+ * on from where the content is, and a throw goes on against the new ends. A
+ * settling axis rests (IDLE) where the spring has it at t_ms, kept between the
+ * new ends. A max of 0 leaves a throw at rest at 0 (IDLE): content that fits
+ * does not move.
  *
  * @param s    The axis; NULL is ignored.
- * @param max  The farthest it goes, in pixels; below 0, or not a number, is 0.
+ * @param max  The farthest it goes, in pixels; 0 or below, not a number or infinite is 0.
  * @param t_ms The clock now.
  */
 void kui_scroll_set_max(kui_scroll_t *s, float max, uint32_t t_ms);
@@ -87,8 +90,8 @@ void kui_scroll_grab(kui_scroll_t *s, int32_t y, uint32_t t_ms);
  * @brief Feeds the finger's position while it follows.
  *
  * The content moves against the finger (a finger going up scrolls toward the
- * far end), one to one between the ends and a quarter as far past one
- * (KUI_SCROLL_ELASTIC_DIV). An axis with a max of 0 stays at 0. Ignored
+ * far end), one to one between the ends and the travel over
+ * KUI_SCROLL_ELASTIC_DIV past one. An axis with a max of 0 stays at 0. Ignored
  * unless the phase is FOLLOW.
  *
  * @param s    The axis; NULL is ignored.
@@ -102,7 +105,8 @@ void kui_scroll_follow(kui_scroll_t *s, int32_t y, uint32_t t_ms);
  *
  * Past an end the spring brings the content back to it, from rest (SETTLE).
  * Between the ends it is thrown at the finger's speed over its last
- * KUI_DRAG_VEL_WINDOW_MS, as kui_drag_speed_px_s() measures it (THROW); a
+ * KUI_DRAG_VEL_WINDOW_MS, as kui_drag_speed_px_s() measures it, at most
+ * KUI_SCROLL_THROW_MAX_PX_MS either way (THROW); a
  * finger at rest, or an axis with a max of 0, leaves it at rest (IDLE).
  * Ignored unless the phase is FOLLOW.
  *
@@ -118,7 +122,9 @@ void kui_scroll_release(kui_scroll_t *s, uint32_t t_ms);
  * since it started: each keeps (100 - KUI_SCROLL_THROW_PCT) % of the speed and
  * moves the content by it. It stops, IDLE, on the refresh that would move it
  * less than KUI_SCROLL_THROW_STOP_PX; on the refresh that takes it past an
- * end, the spring takes it from there at its speed (SETTLE). The spring
+ * end, the spring takes it from there at its speed (SETTLE), started at that
+ * refresh's time, so one step after a long gap lands where steps at every
+ * refresh would. The spring
  * lands, exactly on its end and IDLE, when it has run KUI_DRAG_LAND_MAX_MS or
  * is at rest within KUI_DRAG_REST_PX and KUI_DRAG_REST_SPEED_PX_MS.
  *
