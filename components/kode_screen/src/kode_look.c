@@ -7,6 +7,22 @@
 
 #include <string.h>
 
+#include "kode_screen_priv.h"
+
+/** @brief Halves of a length: what centring splits the room left over in. */
+#define LOOK_HALVES ((int32_t)2)
+
+#define LOOK_RED_SHIFT   16U     /**< Where red sits in 0xRRGGBB.   */
+#define LOOK_GREEN_SHIFT 8U      /**< Where green sits in 0xRRGGBB. */
+#define LOOK_BYTE_MASK   0xFFU   /**< One channel of 0xRRGGBB.      */
+#define LOOK_LUM_RED     77U     /**< Red's weight in LVGL 9.6's own luminance.  */
+#define LOOK_LUM_GREEN   151U    /**< Green's weight in it.                              */
+#define LOOK_LUM_BLUE    28U     /**< Blue's weight in it.                               */
+#define LOOK_LUM_SHIFT   8U      /**< The weights add up to 256: the sum's shift back to a byte. */
+
+_Static_assert((LOOK_LUM_RED + LOOK_LUM_GREEN + LOOK_LUM_BLUE) == ((uint32_t)1U << LOOK_LUM_SHIFT),
+               "white's luminance is 255");
+
 #define LOOK_COLON ':'  /**< Ends a name, and stands between a clock's digits. */
 #define LOOK_SPACE ' '  /**< Follows a name's colon, and parts a number from its unit. */
 #define LOOK_MINUS '-'  /**< A number's sign. */
@@ -841,4 +857,97 @@ int32_t kode_look_list_shown(int32_t chosen, uint32_t rows, bool *dim)
         /* no rows: nothing to show */
     }
     return shown;
+}
+
+void kode_look_column(kode_look_mode_t mode, const int32_t *h, uint32_t count, kode_look_column_t *out)
+{
+    uint32_t n   = count;
+    int32_t  gap = (int32_t)KODE_SCREEN_GAP_H;
+    int32_t  sum = 0;
+    int32_t  top = (int32_t)KODE_LOOK_BODY_Y;
+
+    if ( KODE_WIDGETS_MAX < n )
+    {
+        n = KODE_WIDGETS_MAX;
+    }
+    if ( KODE_LOOK_MANY == mode )
+    {
+        gap = (int32_t)KODE_LOOK_ROW_GAP;
+    }
+    for ( uint32_t i = 0U; i < n; i++ )
+    {
+        if ( 0U < i )
+        {
+            sum += gap;
+        }
+        sum += h[i];
+    }
+    out->content_h = sum;
+    out->overflows = (sum > (int32_t)KODE_LOOK_BODY_H);
+    if ( !out->overflows )
+    {
+        top += ((int32_t)KODE_LOOK_BODY_H - sum) / LOOK_HALVES;
+    }
+    for ( uint32_t i = 0U; i < n; i++ )
+    {
+        out->y[i] = top;
+        top      += h[i] + gap;
+    }
+}
+
+void kode_look_value_place(kode_look_fit_t fit, int32_t box_w, int32_t num_w, int32_t num_h,
+                           int32_t num_base, int32_t unit_w, int32_t unit_base, kode_look_value_at_t *out)
+{
+    if ( !fit.beside )
+    {
+        out->num_x  = (box_w - num_w) / LOOK_HALVES;
+        out->num_y  = 0;
+        out->unit_x = (box_w - unit_w) / LOOK_HALVES;
+        out->unit_y = num_h;
+    }
+    else if ( 0 == unit_w )
+    {
+        out->num_x  = (box_w - num_w) / LOOK_HALVES;
+        out->num_y  = 0;
+        out->unit_x = out->num_x + num_w;
+        out->unit_y = 0;
+    }
+    else
+    {
+        const int32_t gap = (int32_t)KODE_LOOK_UNIT_GAP;
+
+        out->num_x  = (box_w - (num_w + gap + unit_w)) / LOOK_HALVES;
+        out->unit_x = out->num_x + num_w + gap;
+        out->num_y  = 0;
+        if ( unit_base > num_base )
+        {
+            out->num_y = unit_base - num_base;
+        }
+        out->unit_y = (out->num_y + num_base) - unit_base;
+    }
+}
+
+int32_t kode_look_list_half(int32_t row_x, int32_t row_w, int32_t x)
+{
+    int32_t dir = KODE_LOOK_LIST_STEP_ON;
+
+    if ( x < (row_x + (row_w / LOOK_HALVES)) )
+    {
+        dir = KODE_LOOK_LIST_STEP_BACK;
+    }
+    return dir;
+}
+
+uint8_t kode_look_luminance(uint32_t rgb)
+{
+    const uint32_t r = (rgb >> LOOK_RED_SHIFT) & LOOK_BYTE_MASK;
+    const uint32_t g = (rgb >> LOOK_GREEN_SHIFT) & LOOK_BYTE_MASK;
+    const uint32_t b = rgb & LOOK_BYTE_MASK;
+
+    return (uint8_t)(((LOOK_LUM_RED * r) + (LOOK_LUM_GREEN * g) + (LOOK_LUM_BLUE * b)) >> LOOK_LUM_SHIFT);
+}
+
+bool kode_look_ink_dark(uint32_t fill_rgb)
+{
+    return ((uint32_t)kode_look_luminance(fill_rgb) >= KODE_LOOK_FILL_LIGHT);
 }

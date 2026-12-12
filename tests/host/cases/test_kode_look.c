@@ -11,6 +11,7 @@
 #include "unity.h"
 
 #include "kode_look.h"
+#include "kode_screen_priv.h"
 #include "kui_glyph_names.h"
 
 /** @brief Bytes of the marked text a case asks for. */
@@ -871,4 +872,175 @@ TEST_CASE("a stepping list shows its chosen row, its first one dimmed before any
     /* A chosen row past the last, as a row removed would leave it, shows the first dimmed. */
     TEST_ASSERT_EQUAL_INT32(0, kode_look_list_shown(7, 4, &dim));
     TEST_ASSERT_TRUE(dim);
+}
+
+/** @brief The column cases' widget heights, px: a value, a button and a text. */
+#define COL_VALUE_H  48
+#define COL_BUTTON_H 76
+#define COL_TEXT_H   34
+
+/** @brief The tall column case: rows of a list, each this tall, and how many. */
+#define COL_ROW_H  64
+#define COL_ROWS   8U
+
+TEST_CASE("three widgets that fit are centred in the body with the FEW gap", "[kode_look]")
+{
+    const int32_t      h[3]  = { COL_VALUE_H, COL_BUTTON_H, COL_TEXT_H };
+    const int32_t      gap   = (int32_t)KODE_SCREEN_GAP_H;
+    const int32_t      tall  = COL_VALUE_H + COL_BUTTON_H + COL_TEXT_H + (2 * gap);
+    const int32_t      top   = (int32_t)KODE_LOOK_BODY_Y + (((int32_t)KODE_LOOK_BODY_H - tall) / 2);
+    kode_look_column_t col;
+
+    kode_look_column(KODE_LOOK_FEW, h, 3U, &col);
+    TEST_ASSERT_EQUAL_INT32(tall, col.content_h);
+    TEST_ASSERT_FALSE(col.overflows);
+    TEST_ASSERT_EQUAL_INT32(top, col.y[0]);
+    TEST_ASSERT_EQUAL_INT32(top + COL_VALUE_H + gap, col.y[1]);
+    TEST_ASSERT_EQUAL_INT32(top + COL_VALUE_H + COL_BUTTON_H + (2 * gap), col.y[2]);
+    /* 382 less 182 is 200: 100 above. */
+    TEST_ASSERT_EQUAL_INT32(180, col.y[0]);
+
+    /* An odd pixel left over goes under. */
+    const int32_t odd[1] = { (int32_t)KODE_LOOK_BODY_H - 1 };
+
+    kode_look_column(KODE_LOOK_ONE, odd, 1U, &col);
+    TEST_ASSERT_EQUAL_INT32((int32_t)KODE_LOOK_BODY_Y, col.y[0]);
+    TEST_ASSERT_FALSE(col.overflows);
+
+    /* Nothing in it: nothing tall, nothing over. */
+    kode_look_column(KODE_LOOK_FEW, NULL, 0U, &col);
+    TEST_ASSERT_EQUAL_INT32(0, col.content_h);
+    TEST_ASSERT_FALSE(col.overflows);
+}
+
+TEST_CASE("a column taller than the body starts at the body's top and overflows by the difference", "[kode_look]")
+{
+    int32_t            h[COL_ROWS];
+    const int32_t      gap  = (int32_t)KODE_LOOK_ROW_GAP;
+    const int32_t      tall = ((int32_t)COL_ROWS * COL_ROW_H) + (((int32_t)COL_ROWS - 1) * gap);
+    kode_look_column_t col;
+
+    for ( uint32_t n = 0U; n < COL_ROWS; n++ )
+    {
+        h[n] = COL_ROW_H;
+    }
+    kode_look_column(KODE_LOOK_MANY, h, COL_ROWS, &col);
+    TEST_ASSERT_TRUE(col.overflows);
+    TEST_ASSERT_EQUAL_INT32(tall, col.content_h);
+    TEST_ASSERT_EQUAL_INT32(186, col.content_h - (int32_t)KODE_LOOK_BODY_H);
+    for ( uint32_t n = 0U; n < COL_ROWS; n++ )
+    {
+        TEST_ASSERT_EQUAL_INT32((int32_t)KODE_LOOK_BODY_Y + ((int32_t)n * (COL_ROW_H + gap)), col.y[n]);
+    }
+
+    /* Exactly the body: it fits, at the top. */
+    const int32_t whole[1] = { (int32_t)KODE_LOOK_BODY_H };
+
+    kode_look_column(KODE_LOOK_ONE, whole, 1U, &col);
+    TEST_ASSERT_FALSE(col.overflows);
+    TEST_ASSERT_EQUAL_INT32((int32_t)KODE_LOOK_BODY_Y, col.y[0]);
+}
+
+/** @brief The value cases' box: the body's width, px. */
+#define VAL_BOX_W 346
+
+/** @brief The beside case: the number in the 160 px face and a unit in a smaller one, px. */
+#define VAL_NUM_W     200
+#define VAL_NUM_H     117
+#define VAL_NUM_BASE  100
+#define VAL_UNIT_W    40
+#define VAL_UNIT_BASE 26
+
+/** @brief The under case: the number in the 64 px face and the unit under it, px. */
+#define VAL64_NUM_W    150
+#define VAL64_NUM_H    49
+#define VAL64_NUM_BASE 40
+#define VAL64_UNIT_W   61
+#define VAL64_UNIT_BASE 26
+
+TEST_CASE("the unit beside the number sits on its baseline", "[kode_look]")
+{
+    const kode_look_fit_t fit   = { KODE_LOOK_FACE_160, true };
+    const int32_t         gap   = (int32_t)KODE_LOOK_UNIT_GAP;
+    const int32_t         left  = (VAL_BOX_W - (VAL_NUM_W + gap + VAL_UNIT_W)) / 2;
+    kode_look_value_at_t  at;
+
+    kode_look_value_place(fit, VAL_BOX_W, VAL_NUM_W, VAL_NUM_H, VAL_NUM_BASE, VAL_UNIT_W, VAL_UNIT_BASE, &at);
+    TEST_ASSERT_EQUAL_INT32(left, at.num_x);
+    TEST_ASSERT_EQUAL_INT32(0, at.num_y);
+    TEST_ASSERT_EQUAL_INT32(left + VAL_NUM_W + gap, at.unit_x);
+    TEST_ASSERT_EQUAL_INT32(at.num_y + VAL_NUM_BASE, at.unit_y + VAL_UNIT_BASE);
+
+    /* No unit: the number is centred alone. */
+    kode_look_value_place(fit, VAL_BOX_W, VAL_NUM_W, VAL_NUM_H, VAL_NUM_BASE, 0, VAL_UNIT_BASE, &at);
+    TEST_ASSERT_EQUAL_INT32((VAL_BOX_W - VAL_NUM_W) / 2, at.num_x);
+    TEST_ASSERT_EQUAL_INT32(0, at.num_y);
+
+    /* A unit whose baseline is lower than the number's stands at the top, the number under it. */
+    kode_look_value_place(fit, VAL_BOX_W, VAL_NUM_W, VAL_NUM_H, VAL_UNIT_BASE, VAL_UNIT_W, VAL_NUM_BASE, &at);
+    TEST_ASSERT_EQUAL_INT32(0, at.unit_y);
+    TEST_ASSERT_EQUAL_INT32(VAL_NUM_BASE - VAL_UNIT_BASE, at.num_y);
+}
+
+TEST_CASE("the unit under, in the 64 px face, is centred under the number", "[kode_look]")
+{
+    const kode_look_fit_t fit = { KODE_LOOK_FACE_64, false };
+    kode_look_value_at_t  at;
+
+    kode_look_value_place(fit, VAL_BOX_W, VAL64_NUM_W, VAL64_NUM_H, VAL64_NUM_BASE, VAL64_UNIT_W, VAL64_UNIT_BASE,
+                          &at);
+    TEST_ASSERT_EQUAL_INT32((VAL_BOX_W - VAL64_NUM_W) / 2, at.num_x);
+    TEST_ASSERT_EQUAL_INT32(0, at.num_y);
+    TEST_ASSERT_EQUAL_INT32((VAL_BOX_W - VAL64_UNIT_W) / 2, at.unit_x);
+    TEST_ASSERT_EQUAL_INT32(VAL64_NUM_H, at.unit_y);
+    /* 346 less 61 is 285: the odd pixel goes right. */
+    TEST_ASSERT_EQUAL_INT32(142, at.unit_x);
+}
+
+/** @brief The stepper cases' row: the body's left edge and width, px. */
+#define STEP_ROW_X 32
+#define STEP_ROW_W 346
+
+TEST_CASE("a tap on the left half of a stepper steps back, on the right steps on, on the middle pixel steps on", "[kode_look]")
+{
+    const int32_t mid = STEP_ROW_X + (STEP_ROW_W / 2);
+
+    TEST_ASSERT_EQUAL_INT32(KODE_LOOK_LIST_STEP_BACK, kode_look_list_half(STEP_ROW_X, STEP_ROW_W, STEP_ROW_X));
+    TEST_ASSERT_EQUAL_INT32(KODE_LOOK_LIST_STEP_BACK, kode_look_list_half(STEP_ROW_X, STEP_ROW_W, mid - 1));
+    TEST_ASSERT_EQUAL_INT32(KODE_LOOK_LIST_STEP_ON, kode_look_list_half(STEP_ROW_X, STEP_ROW_W, mid));
+    TEST_ASSERT_EQUAL_INT32(KODE_LOOK_LIST_STEP_ON,
+                            kode_look_list_half(STEP_ROW_X, STEP_ROW_W, (STEP_ROW_X + STEP_ROW_W) - 1));
+    /* An odd width: the middle pixel is half of it rounded down. */
+    TEST_ASSERT_EQUAL_INT32(KODE_LOOK_LIST_STEP_ON,
+                            kode_look_list_half(STEP_ROW_X, STEP_ROW_W - 1, STEP_ROW_X + ((STEP_ROW_W - 1) / 2)));
+    TEST_ASSERT_EQUAL_INT32(KODE_LOOK_LIST_STEP_BACK,
+                            kode_look_list_half(STEP_ROW_X, STEP_ROW_W - 1, (STEP_ROW_X + ((STEP_ROW_W - 1) / 2)) - 1));
+}
+
+/** @brief Colours the luminance cases read: black, white, the kit's Bold Yellow and a dark blue. */
+#define LUM_BLACK     0x000000U
+#define LUM_WHITE     0xFFFFFFU
+#define LUM_YELLOW    0xFFAC00U
+#define LUM_DARK_BLUE 0x000080U
+
+/** @brief lv_color_luminance() of those, LVGL 9.6: (77 r + 151 g + 28 b) >> 8. */
+#define LUM_OF_BLACK  0U
+#define LUM_OF_WHITE  255U
+#define LUM_OF_YELLOW 178U
+
+TEST_CASE("luminance of black, white and the kit's yellow matches LVGL's", "[kode_look]")
+{
+    TEST_ASSERT_EQUAL_UINT8(LUM_OF_BLACK, kode_look_luminance(LUM_BLACK));
+    TEST_ASSERT_EQUAL_UINT8(LUM_OF_WHITE, kode_look_luminance(LUM_WHITE));
+    TEST_ASSERT_EQUAL_UINT8(LUM_OF_YELLOW, kode_look_luminance(LUM_YELLOW));
+    /* The top byte is not read. */
+    TEST_ASSERT_EQUAL_UINT8(LUM_OF_YELLOW, kode_look_luminance(0xFF000000U | LUM_YELLOW));
+}
+
+TEST_CASE("a yellow fill takes dark ink, a dark blue light ink", "[kode_look]")
+{
+    TEST_ASSERT_TRUE(kode_look_ink_dark(LUM_YELLOW));
+    TEST_ASSERT_TRUE(kode_look_ink_dark(LUM_WHITE));
+    TEST_ASSERT_FALSE(kode_look_ink_dark(LUM_DARK_BLUE));
+    TEST_ASSERT_FALSE(kode_look_ink_dark(LUM_BLACK));
 }

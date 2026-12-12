@@ -13,6 +13,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "kode.h"
+
 /** @brief The most widgets a screen holds and still draws each as a big line. */
 #define KODE_LOOK_FEW_MAX 3U
 
@@ -394,7 +396,8 @@ void kode_look_list(kode_look_mode_t mode, int32_t room, kode_look_list_t *out);
  * @brief The row a list's chevron steps to.
  * @param chosen The chosen row, -1 for none.
  * @param rows   The list's rows.
- * @param dir    1 for the next row, -1 for the one before.
+ * @param dir    KODE_LOOK_LIST_STEP_ON for the next row, KODE_LOOK_LIST_STEP_BACK
+ *               for the one before.
  * @return The row stepped to, held among the rows; the first when none was
  *         chosen; -1 for a list with no rows.
  */
@@ -521,5 +524,97 @@ uint32_t kode_look_pace_note(kode_look_pace_t *p, uint32_t cost_us, uint32_t per
  * @return @p period times the refreshes a frame takes.
  */
 uint32_t kode_look_pace_period(const kode_look_pace_t *p, uint32_t period);
+
+/* ---- What a layout engine decided: the column, a value, a stepper's halves, a fill's ink ---- */
+
+/** @brief Where a column's widgets stand, from the glass's top, and how tall they are together. */
+typedef struct {
+    int32_t y[KODE_WIDGETS_MAX];  /**< Each widget's top, glass pixels, in the column's order.            */
+    int32_t content_h;            /**< The widgets and the gaps between them, px.                         */
+    bool    overflows;            /**< true when content_h is more than the body: it scrolls from its top. */
+} kode_look_column_t;
+
+/**
+ * @brief Stack a column's widgets in the body under a title.
+ *
+ * The widgets stand from KODE_LOOK_BODY_Y one under another, the mode's gap
+ * between two (KODE_LOOK_ROW_GAP among many, KODE_SCREEN_GAP_H otherwise).
+ * A column that fits KODE_LOOK_BODY_H is centred in it, the room left over
+ * split above and under, an odd pixel under; one taller starts at the body's
+ * top and overflows by content_h less KODE_LOOK_BODY_H.
+ *
+ * @param mode  The screen's mode.
+ * @param h     Each widget's height, px, in the column's order; NULL only
+ *              with @p count 0.
+ * @param count The widgets; past KODE_WIDGETS_MAX only the first
+ *              KODE_WIDGETS_MAX are stacked.
+ * @param out   The places; y past @p count is left alone.
+ */
+void kode_look_column(kode_look_mode_t mode, const int32_t *h, uint32_t count, kode_look_column_t *out);
+
+/** @brief Where a value's number and unit stand in its box, from the box's top left, px. */
+typedef struct {
+    int32_t num_x;   /**< The number's left.  */
+    int32_t num_y;   /**< The number's top.   */
+    int32_t unit_x;  /**< The unit's left.    */
+    int32_t unit_y;  /**< The unit's top.     */
+} kode_look_value_at_t;
+
+/**
+ * @brief Place a value's number and its unit in their box.
+ *
+ * Beside (@p fit .beside): the number and the unit, KODE_LOOK_UNIT_GAP
+ * apart, are centred across the box together, and the unit sits on the
+ * number's baseline; the one whose baseline is lower stands at the top.
+ * A unit 0 px wide is none: the number is centred alone. Under: the number
+ * stands at the top, centred across, and the unit right under it, centred
+ * too. A box narrower than what it holds puts a left edge below 0, as a
+ * centred flex row does.
+ *
+ * @param fit       How the value is drawn, from kode_look_fit().
+ * @param box_w     The box's width.
+ * @param num_w     The number's width.
+ * @param num_h     The number's line height.
+ * @param num_base  The number's baseline from its top.
+ * @param unit_w    The unit's width; 0 for none.
+ * @param unit_base The unit's baseline from its top.
+ * @param out       The places.
+ */
+void kode_look_value_place(kode_look_fit_t fit, int32_t box_w, int32_t num_w, int32_t num_h,
+                           int32_t num_base, int32_t unit_w, int32_t unit_base, kode_look_value_at_t *out);
+
+/** @brief A step back along a list's rows, for kode_look_list_step(). */
+#define KODE_LOOK_LIST_STEP_BACK (-1)
+
+/** @brief A step on along a list's rows, for kode_look_list_step(). */
+#define KODE_LOOK_LIST_STEP_ON 1
+
+/**
+ * @brief Which way a tap on a stepping list's row steps.
+ * @param row_x The row's left edge.
+ * @param row_w The row's width.
+ * @param x     The tap's x, in the same pixels.
+ * @return KODE_LOOK_LIST_STEP_BACK left of the row's middle pixel
+ *         (@p row_x plus half of @p row_w, rounded down),
+ *         KODE_LOOK_LIST_STEP_ON on it and right of it.
+ */
+int32_t kode_look_list_half(int32_t row_x, int32_t row_w, int32_t x);
+
+/** @brief A fill at least this light, by kode_look_luminance(), takes dark ink. */
+#define KODE_LOOK_FILL_LIGHT 128U
+
+/**
+ * @brief How light a colour is, as LVGL 9.6 counts it for a colour.
+ * @param rgb The colour, 0xRRGGBB; the top byte is not read.
+ * @return (77 red + 151 green + 28 blue) / 256, 0 to 255.
+ */
+uint8_t kode_look_luminance(uint32_t rgb);
+
+/**
+ * @brief Whether a fill takes dark ink.
+ * @param fill_rgb The fill, 0xRRGGBB.
+ * @return true when its luminance is KODE_LOOK_FILL_LIGHT or more.
+ */
+bool kode_look_ink_dark(uint32_t fill_rgb);
 
 #endif /* KODE_LOOK_H_ */
