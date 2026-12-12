@@ -761,20 +761,95 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r)
     return st;
 }
 
+/**
+ * @brief Take a label's held mask off, raising its generation and the changed
+ *        flag; a node that holds none keeps its generation.
+ * @param s The stage.
+ * @param n The node, held.
+ */
+static void mask_drop(kstage_t *s, kstage_node_t *n)
+{
+    if ( NULL != n->mask.a8 )
+    {
+        (void)memset(&n->mask, 0, sizeof(n->mask));
+        n->mask_gen++;
+        s->changed = true;
+    }
+}
+
+/**
+ * @brief Whether a mask is one a label may hold.
+ * @param m The mask.
+ * @return true for coverage, sides of 1 to KSTAGE_SIDE_MAX and a stride of its width or more.
+ */
+static bool mask_ok(const kstage_mask_t *m)
+{
+    return (NULL != m->a8) && side_ok(m->w) && side_ok(m->h) && (m->stride >= m->w);
+}
+
+kode_status_t kstage_node_set_mask(kstage_t *s, uint32_t node, const kstage_mask_t *m, int32_t ox, int32_t oy)
+{
+    kode_status_t        st = KODE_DENIED;
+    kstage_node_t *const n  = live(s, node);
+    bool                 ok = (NULL != n);
+
+    if ( ok )
+    {
+        ok = (KSTAGE_NODE_LABEL == n->kind) && (KSTAGE_TEX_NONE == n->tex);
+    }
+    if ( ok && (NULL != m) )
+    {
+        ok = mask_ok(m);
+    }
+    if ( ok )
+    {
+        if ( NULL != m )
+        {
+            n->mask = *m;
+            n->w    = (float)m->w;
+            n->h    = (float)m->h;
+            n->ox   = ox;
+            n->oy   = oy;
+        }
+        else
+        {
+            (void)memset(&n->mask, 0, sizeof(n->mask));
+            n->w  = 0.0f;
+            n->h  = 0.0f;
+            n->ox = 0;
+            n->oy = 0;
+        }
+        n->mask_gen++;
+        s->changed = true;
+        st         = KODE_OK;
+    }
+    return st;
+}
+
 kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint32_t node,
                                       uint32_t id, int32_t ox, int32_t oy)
 {
-    kode_status_t             st = KODE_DENIED;
-    kstage_node_t *const      n  = live(s, node);
-    const kstage_tex_t *const t  = kstage_tex_get(tex, id);
-    bool                      ok = (NULL != n) && (NULL != t);
+    kode_status_t             st   = KODE_DENIED;
+    kstage_node_t *const      n    = live(s, node);
+    const kstage_tex_t *const t    = kstage_tex_get(tex, id);
+    bool                      ok   = (NULL != n) && (NULL != t);
+    bool                      none = (NULL != n) && (NULL != tex) && (KSTAGE_TEX_NONE == id);
 
     if ( ok )
     {
         ok = (KSTAGE_NODE_SPRITE == n->kind) ||
              ((KSTAGE_NODE_LABEL == n->kind) && (KSTAGE_FMT_A8 == t->fmt));
     }
-    if ( (NULL != n) && (NULL != tex) && (KSTAGE_TEX_NONE == id) && (KSTAGE_NODE_LABEL == n->kind) )
+    if ( none )
+    {
+        none = (KSTAGE_NODE_LABEL == n->kind);
+    }
+    if ( ok || none )
+    {
+        /* A label holds a texture or a mask, never both. */
+        mask_drop(s, n);
+    }
+    if ( none )
     {
         /* A label with no mask: an empty text. */
         if ( tex_hold(&n->tex, tex, id) )
@@ -817,6 +892,7 @@ kode_status_t kstage_node_set_canvas(kstage_t *s, uint32_t node, const kstage_ca
 
     ok = ok && (KSTAGE_NODE_CANVAS == n->kind) && (NULL != c->px);
     ok = ok && side_ok(c->w) && side_ok(c->h) && (c->stride >= c->w) && (KSTAGE_SIDE_MAX >= c->stride);
+    ok = ok && ((KSTAGE_FMT_RGB565 == c->fmt) || (KSTAGE_FMT_BGRA8888 == c->fmt));
     if ( ok )
     {
         n->canvas  = *c;

@@ -849,7 +849,7 @@ kode_status_t kode_stage_screen_canvas(kode_stage_screen_t *s, uint32_t place, s
          && (NULL == s->place[place].canvas) )
     {
         const kode_raster_t   r = kode_canvasbuf_view(b);
-        const kstage_canvas_t c = { r.px, r.w, r.h, r.w, &kode_canvasbuf_hold, b };
+        const kstage_canvas_t c = { r.px, r.w, r.h, r.w, KSTAGE_FMT_RGB565, &kode_canvasbuf_hold, b };
 
         st = kode_stage_set_canvas(s->stage, s->place[place].node, &c);
         if ( KODE_OK == st )

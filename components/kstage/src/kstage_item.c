@@ -360,24 +360,43 @@ static bool rect_item(kstage_item_t *item, const kstage_node_t *n)
 }
 
 /**
- * @brief A sprite or a label: its texture into its box.
+ * @brief A sprite or a label: its texture, or a label's held mask, into its box.
  * @param item The item, its box set.
  * @param n    The node.
  * @param tex  The table.
- * @return false with no texture or a box outside the window.
+ * @return false with neither texture nor mask, or a box outside the window.
  */
 static bool tex_item(kstage_item_t *item, const kstage_node_t *n, const kstage_tex_table_t *tex)
 {
-    const kstage_tex_t *const t  = kstage_tex_get(tex, n->tex);
-    bool                      ok = (NULL != t) && box_drawable(&item->box);
+    const kstage_tex_t *const t    = kstage_tex_get(tex, n->tex);
+    bool const                held = (NULL != n->mask.a8);
+    bool                      ok   = held || (NULL != t);
 
     if ( ok )
     {
-        item->kind  = KSTAGE_ITEM_TEX;
-        item->tex   = n->tex;
-        item->src_w = t->w;
-        item->src_h = t->h;
-        item->free  = is_free(n->turn);
+        ok = box_drawable(&item->box);
+    }
+    if ( ok )
+    {
+        item->kind = KSTAGE_ITEM_TEX;
+        if ( held )
+        {
+            /* A label's held mask: no texture, its view and its generation instead. */
+            item->tex      = KSTAGE_TEX_NONE;
+            item->mask     = n->mask;
+            item->mask_gen = n->mask_gen;
+            item->fmt      = KSTAGE_FMT_A8;
+            item->src_w    = n->mask.w;
+            item->src_h    = n->mask.h;
+        }
+        else
+        {
+            item->tex   = n->tex;
+            item->fmt   = t->fmt;
+            item->src_w = t->w;
+            item->src_h = t->h;
+        }
+        item->free = is_free(n->turn);
         if ( item->free )
         {
             ok = land_free(item, n);
@@ -403,6 +422,7 @@ static bool canvas_item(kstage_item_t *item, const kstage_node_t *n)
     if ( ok )
     {
         item->kind  = KSTAGE_ITEM_CANVAS;
+        item->fmt   = n->canvas.fmt;
         item->src_w = n->canvas.w;
         item->src_h = n->canvas.h;
         whole(&item->box, &item->to);
@@ -575,6 +595,7 @@ static bool bg_tex(const kstage_t *s, const kstage_tex_table_t *tex, kstage_item
     {
         item->kind  = KSTAGE_ITEM_TEX;
         item->tex   = s->bg_tex;
+        item->fmt   = t->fmt;
         item->src_w = t->w;
         item->src_h = t->h;
         item->box.w = (float)t->w;

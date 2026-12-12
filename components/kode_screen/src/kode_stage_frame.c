@@ -967,8 +967,10 @@ static void draw_canvas(build_t *b, const kstage_item_t *item)
             if ( fresh || nb->stale )
             {
                 const kstage_canvas_t *const c   = &n->canvas;
-                /* cppcheck-suppress misra-c2012-11.5 ; a block's pixels are untyped, and a canvas's are RGB565 */
-                uint16_t *const              row = (uint16_t *)nb->px;
+                /* cppcheck-suppress misra-c2012-11.5 ; a block's pixels are untyped, written here as bytes */
+                uint8_t *const               row = (uint8_t *)nb->px;
+                /* cppcheck-suppress misra-c2012-11.5 ; a canvas's pixels are untyped, read here as bytes */
+                const uint8_t *const         src = (const uint8_t *)c->px;
 
                 if ( NULL != c->lock )
                 {
@@ -976,7 +978,8 @@ static void draw_canvas(build_t *b, const kstage_item_t *item)
                 }
                 for ( uint32_t y = 0U; y < key.h; y++ )
                 {
-                    (void)memcpy(&row[(size_t)y * key.w], &c->px[(size_t)y * c->stride],
+                    (void)memcpy(&row[(size_t)y * key.w * KSTAGE_RGB565_BYTES],
+                                 &src[(size_t)y * c->stride * KSTAGE_RGB565_BYTES],
                                  (size_t)key.w * KSTAGE_RGB565_BYTES);
                 }
                 if ( NULL != c->lock )

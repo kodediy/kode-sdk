@@ -327,7 +327,7 @@ TEST_CASE("a node's kind decides which sizes and textures it takes", "[kstage_no
     const uint32_t  canvas = add(s, KSTAGE_NODE_CANVAS, KSTAGE_NODE_NONE);
     const uint32_t  r      = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
     uint16_t        px[TEX_W * TEX_H] = { 0U };
-    kstage_canvas_t c = { px, TEX_W, TEX_H, TEX_W, NULL, NULL };
+    kstage_canvas_t c = { px, TEX_W, TEX_H, TEX_W, KSTAGE_FMT_RGB565, NULL, NULL };
 
     /* A sprite takes its texture's size; a label only a mask. */
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sprite, texture(KSTAGE_FMT_RGB565), 0, 0));
@@ -1019,5 +1019,214 @@ TEST_CASE("touch on a stale handle is refused", "[kstage_node]")
     /* A node made after it takes a touch, whatever the removed one said. */
     const uint32_t again = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
     TEST_ASSERT_TRUE(kstage_node_get(s, again)->touch);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+#define MASK_W      5U    /**< A held mask's width. */
+#define MASK_H      3U    /**< A held mask's height. */
+#define MASK_STRIDE 8U    /**< A held mask's bytes from a row to the next, past its width. */
+#define MASK_OX     (-3)  /**< A held mask's left edge from its label's position. */
+#define MASK_OY     2     /**< A held mask's top edge from its label's position. */
+
+/** @brief Coverage a held mask points at. */
+static uint8_t s_cover[MASK_STRIDE * MASK_H];
+
+/** @brief A mask over s_cover. */
+static kstage_mask_t mask_of(void)
+{
+    kstage_mask_t const m = { s_cover, MASK_W, MASK_H, MASK_STRIDE };
+
+    return m;
+}
+
+TEST_CASE("a label takes a mask; each call raises its generation, the same mask given twice included", "[kstage_node]")
+{
+    kstage_t *const     s     = stage_fresh();
+    const uint32_t      label = add(s, KSTAGE_NODE_LABEL, KSTAGE_NODE_NONE);
+    kstage_mask_t const m     = mask_of();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, label, 10.0f, 20.0f));
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s, label, &m, MASK_OX, MASK_OY));
+    TEST_ASSERT_TRUE(kstage_changed(s));
+
+    const kstage_node_t *const n   = kstage_node_get(s, label);
+    uint32_t const             gen = n->mask_gen;
+
+    TEST_ASSERT_EQUAL_PTR(s_cover, n->mask.a8);
+    TEST_ASSERT_EQUAL_UINT32(MASK_W, n->mask.w);
+    TEST_ASSERT_EQUAL_UINT32(MASK_H, n->mask.h);
+    TEST_ASSERT_EQUAL_UINT32(MASK_STRIDE, n->mask.stride);
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_TEX_NONE, n->tex);
+    box_is(s, label, 10.0f + (float)MASK_OX, 20.0f + (float)MASK_OY, (float)MASK_W, (float)MASK_H);
+
+    /* The same pointer again is a new text: a new generation, drawn again. */
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s, label, &m, MASK_OX, MASK_OY));
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    TEST_ASSERT_EQUAL_UINT32(gen + 1U, n->mask_gen);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s, label, &m, 0, 0));
+    TEST_ASSERT_EQUAL_UINT32(gen + 2U, n->mask_gen);
+    box_is(s, label, 10.0f, 20.0f, (float)MASK_W, (float)MASK_H);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("NULL takes a label's mask off: 0 x 0, no item", "[kstage_node]")
+{
+    kstage_t *const     s     = stage_fresh();
+    const uint32_t      label = add(s, KSTAGE_NODE_LABEL, KSTAGE_NODE_NONE);
+    kstage_mask_t const m     = mask_of();
+    uint32_t            at    = KSTAGE_ITEM_START;
+    kstage_item_t       item;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s, label, &m, MASK_OX, MASK_OY));
+    TEST_ASSERT_TRUE(kstage_item_next(s, &s_tex, &at, &item));   /* the background */
+    TEST_ASSERT_TRUE(kstage_item_next(s, &s_tex, &at, &item));   /* the label */
+    TEST_ASSERT_EQUAL_UINT32(label, item.node);
+
+    uint32_t const gen = kstage_node_get(s, label)->mask_gen;
+
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s, label, NULL, MASK_OX, MASK_OY));
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    TEST_ASSERT_NULL(kstage_node_get(s, label)->mask.a8);
+    TEST_ASSERT_EQUAL_UINT32(gen + 1U, kstage_node_get(s, label)->mask_gen);
+    box_is(s, label, 0.0f, 0.0f, 0.0f, 0.0f);
+    at = KSTAGE_ITEM_START;
+    TEST_ASSERT_TRUE(kstage_item_next(s, &s_tex, &at, &item));   /* the background alone */
+    TEST_ASSERT_FALSE(kstage_item_next(s, &s_tex, &at, &item));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a mask with no pixels, a side past 4096, a stride under its width are refused and the old mask kept", "[kstage_node]")
+{
+    kstage_t *const     s     = stage_fresh();
+    const uint32_t      label = add(s, KSTAGE_NODE_LABEL, KSTAGE_NODE_NONE);
+    kstage_mask_t const good  = mask_of();
+    kstage_mask_t       bad   = mask_of();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s, label, &good, MASK_OX, MASK_OY));
+
+    const kstage_node_t *const n   = kstage_node_get(s, label);
+    uint32_t const             gen = n->mask_gen;
+
+    kstage_changed_clear(s);
+    bad.a8 = NULL;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mask(s, label, &bad, 0, 0));
+    bad    = good;
+    bad.w  = KSTAGE_SIDE_MAX + 1U;
+    bad.stride = KSTAGE_SIDE_MAX + 1U;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mask(s, label, &bad, 0, 0));
+    bad    = good;
+    bad.h  = KSTAGE_SIDE_MAX + 1U;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mask(s, label, &bad, 0, 0));
+    bad    = good;
+    bad.w  = 0U;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mask(s, label, &bad, 0, 0));
+    bad    = good;
+    bad.h  = 0U;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mask(s, label, &bad, 0, 0));
+    bad        = good;
+    bad.stride = MASK_W - 1U;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mask(s, label, &bad, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mask(NULL, label, &good, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mask(s, KSTAGE_NODE_NONE, &good, 0, 0));
+
+    /* Every refusal keeps the mask, its offset and its generation, and draws nothing new. */
+    TEST_ASSERT_FALSE(kstage_changed(s));
+    TEST_ASSERT_EQUAL_PTR(s_cover, n->mask.a8);
+    TEST_ASSERT_EQUAL_UINT32(MASK_W, n->mask.w);
+    TEST_ASSERT_EQUAL_UINT32(MASK_STRIDE, n->mask.stride);
+    TEST_ASSERT_EQUAL_UINT32(gen, n->mask_gen);
+    box_is(s, label, (float)MASK_OX, (float)MASK_OY, (float)MASK_W, (float)MASK_H);
+
+    /* The longest side a mask takes is the stage's own. */
+    bad        = good;
+    bad.w      = KSTAGE_SIDE_MAX;
+    bad.stride = KSTAGE_SIDE_MAX;
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s, label, &bad, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a sprite refuses a mask, as every node but a label does", "[kstage_node]")
+{
+    kstage_t *const     s = stage_fresh();
+    kstage_mask_t const m = mask_of();
+
+    for ( uint32_t k = 0U; k < (uint32_t)KSTAGE_NODE_KIND_COUNT; k++ )
+    {
+        const uint32_t n = add(s, (kstage_kind_t)k, KSTAGE_NODE_NONE);
+
+        if ( KSTAGE_NODE_LABEL == (kstage_kind_t)k )
+        {
+            TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s, n, &m, 0, 0));
+        }
+        else
+        {
+            TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mask(s, n, &m, 0, 0));
+            TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mask(s, n, NULL, 0, 0));
+            TEST_ASSERT_NULL(kstage_node_get(s, n)->mask.a8);
+        }
+    }
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a label holds a texture or a mask, never both: a mask waits for its texture to go, a texture takes its mask off", "[kstage_node]")
+{
+    kstage_t *const     s     = stage_fresh();
+    const uint32_t      label = add(s, KSTAGE_NODE_LABEL, KSTAGE_NODE_NONE);
+    kstage_mask_t const m     = mask_of();
+    const uint32_t      id    = texture(KSTAGE_FMT_A8);
+
+    /* A label that holds a texture refuses a mask: the stage holds no table to give its reference back to. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, label, id, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mask(s, label, &m, 0, 0));
+    TEST_ASSERT_EQUAL_UINT32(id, kstage_node_get(s, label)->tex);
+    TEST_ASSERT_EQUAL_UINT32(1U, kstage_tex_get(&s_tex, id)->refs);
+    TEST_ASSERT_NULL(kstage_node_get(s, label)->mask.a8);
+
+    /* Its texture given back, it takes the mask. */
+    const unsigned freed = fake_psram_free_count();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, label, KSTAGE_TEX_NONE, 0, 0));
+    TEST_ASSERT_EQUAL_UINT(freed + 1U, fake_psram_free_count());
+    TEST_ASSERT_NULL(kstage_tex_get(&s_tex, id));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s, label, &m, 0, 0));
+
+    /* A texture given to a masked label takes the mask off, and a new generation with it. */
+    uint32_t const gen = kstage_node_get(s, label)->mask_gen;
+    const uint32_t id2 = texture(KSTAGE_FMT_A8);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, label, id2, 0, 0));
+    TEST_ASSERT_NULL(kstage_node_get(s, label)->mask.a8);
+    TEST_ASSERT_EQUAL_UINT32(gen + 1U, kstage_node_get(s, label)->mask_gen);
+    box_is(s, label, 0.0f, 0.0f, (float)TEX_W, (float)TEX_H);
+
+    /* So does KSTAGE_TEX_NONE: the label is 0 x 0. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, label, KSTAGE_TEX_NONE, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s, label, &m, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, label, KSTAGE_TEX_NONE, 0, 0));
+    TEST_ASSERT_NULL(kstage_node_get(s, label)->mask.a8);
+    box_is(s, label, 0.0f, 0.0f, 0.0f, 0.0f);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a canvas takes RGB565 or BGRA8888 pixels and refuses any other format", "[kstage_node]")
+{
+    kstage_t *const s      = stage_fresh();
+    const uint32_t  canvas = add(s, KSTAGE_NODE_CANVAS, KSTAGE_NODE_NONE);
+    static uint32_t px[TEX_W * TEX_H];
+    kstage_canvas_t c      = { px, TEX_W, TEX_H, TEX_W, KSTAGE_FMT_BGRA8888, NULL, NULL };
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_canvas(s, canvas, &c));
+    TEST_ASSERT_EQUAL(KSTAGE_FMT_BGRA8888, kstage_node_get(s, canvas)->canvas.fmt);
+    c.fmt = KSTAGE_FMT_A8;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_canvas(s, canvas, &c));
+    c.fmt = KSTAGE_FMT_COUNT;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_canvas(s, canvas, &c));
+    TEST_ASSERT_EQUAL(KSTAGE_FMT_BGRA8888, kstage_node_get(s, canvas)->canvas.fmt);
+    c.fmt = KSTAGE_FMT_RGB565;
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_canvas(s, canvas, &c));
+    TEST_ASSERT_EQUAL(KSTAGE_FMT_RGB565, kstage_node_get(s, canvas)->canvas.fmt);
     TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
 }

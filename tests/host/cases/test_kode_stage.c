@@ -686,7 +686,7 @@ TEST_CASE("a label and a see-through rectangle blend masks in their colours; a c
     uint32_t const      can   = node(s, KSTAGE_NODE_CANVAS, 60.0f, 70.0f);
     uint32_t            id    = KSTAGE_TEX_NONE;
     void *const         px    = khal_alloc_psram(TEX_ALIGN, (size_t)SIDE * SIDE);
-    kstage_canvas_t     c     = { pixels, 4U, 3U, 4U, canvas_lock, NULL };
+    kstage_canvas_t     c     = { pixels, 4U, 3U, 4U, KSTAGE_FMT_RGB565, canvas_lock, NULL };
     kode_stage_dst_t const d  = dst_glass();
 
     TEST_ASSERT_NOT_NULL(px);

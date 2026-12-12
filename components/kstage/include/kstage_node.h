@@ -35,7 +35,9 @@
  *
  * A sprite and a label each hold one reference to a texture of a
  * kstage_tex_table_t, which the stage never keeps a pointer to: every call
- * that may give a reference back takes the table.
+ * that may give a reference back takes the table. A label draws either a
+ * texture or a mask its owner holds (kstage_node_set_mask()), never both: a
+ * held mask costs no texture, and a canvas draws pixels its owner holds.
  */
 #ifndef KSTAGE_NODE_H_
 #define KSTAGE_NODE_H_
@@ -65,8 +67,9 @@ typedef enum {
     KSTAGE_NODE_CIRCLE,     /**< A filled circle in one colour, an ellipse when its scales differ;
                                  its position is its centre. */
     KSTAGE_NODE_LINE,       /**< A line one pixel wide in one colour; its position is its first end. */
-    KSTAGE_NODE_LABEL,      /**< An A8 mask texture drawn in the node's colour. */
-    KSTAGE_NODE_CANVAS,     /**< RGB565 pixels its owner holds, read under the owner's lock. */
+    KSTAGE_NODE_LABEL,      /**< A8 coverage drawn in the node's colour: a mask its owner holds,
+                                 or a mask texture. */
+    KSTAGE_NODE_CANVAS,     /**< RGB565 or BGRA8888 pixels its owner holds, read under the owner's lock. */
     KSTAGE_NODE_GROUP,      /**< Draws nothing: a parent that moves and hides its children, and
                                  cuts them to its box when it clips. */
     KSTAGE_NODE_KIND_COUNT  /**< How many kinds there are; not a kind. */
@@ -81,13 +84,22 @@ typedef void (*kstage_lock_fn_t)(void *ctx, bool hold);
 
 /** @brief The pixels a canvas node draws; its owner keeps them alive while the node shows them. */
 typedef struct {
-    const uint16_t  *px;     /**< RGB565 pixels, row after row. */
+    const void      *px;     /**< Pixels in @c fmt, row after row. */
     uint32_t         w;      /**< Width in pixels, 1 to KSTAGE_SIDE_MAX. */
     uint32_t         h;      /**< Height in pixels, 1 to KSTAGE_SIDE_MAX. */
     uint32_t         stride; /**< Pixels from a row to the next, @c w to KSTAGE_SIDE_MAX. */
+    kstage_fmt_t     fmt;    /**< KSTAGE_FMT_RGB565 or KSTAGE_FMT_BGRA8888. */
     kstage_lock_fn_t lock;   /**< Called around every read of @c px; NULL for none. */
     void            *ctx;    /**< Handed to @c lock. */
 } kstage_canvas_t;
+
+/** @brief The coverage a label draws; its owner keeps it alive while the node shows it. */
+typedef struct {
+    const uint8_t *a8;     /**< Coverage, row after row, in PSRAM. */
+    uint32_t       w;      /**< Width in pixels, 1 to KSTAGE_SIDE_MAX. */
+    uint32_t       h;      /**< Height in pixels, 1 to KSTAGE_SIDE_MAX. */
+    uint32_t       stride; /**< Bytes from a row to the next, @c w or more. */
+} kstage_mask_t;
 
 /** @brief A box on the stage, in stage pixels. */
 typedef struct {
@@ -132,6 +144,8 @@ typedef struct {
     int32_t         ox;      /**< Where the texture's left edge lies from the position, in pixels. */
     int32_t         oy;      /**< Where the texture's top edge lies from the position, in pixels. */
     kstage_canvas_t canvas;  /**< A canvas node's pixels. */
+    kstage_mask_t   mask;    /**< A label's mask by reference; @c a8 NULL for none. */
+    uint32_t        mask_gen; /**< Raised by every kstage_node_set_mask() and by a texture that takes the mask off. */
 } kstage_node_t;
 
 /** @brief A stage. Its own PSRAM block: read through the calls, written by them alone. */
@@ -442,8 +456,9 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r);
  * The node takes over one reference the caller holds, on every outcome: a
  * refused one is given back here, except with a NULL @p tex, which gives
  * nothing back. The reference to the texture it replaces is given back.
- * KSTAGE_TEX_NONE takes a label's mask off: the label is 0 x 0 and draws
- * nothing.
+ * KSTAGE_TEX_NONE takes a label's mask texture off: the label is 0 x 0 and
+ * draws nothing. Accepted for a label, it also takes off the mask it holds
+ * (kstage_node_set_mask()) and raises the mask's generation.
  *
  * @param s    The stage.
  * @param tex  The table the texture belongs to.
@@ -459,12 +474,41 @@ kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint
                                       uint32_t id, int32_t ox, int32_t oy);
 
 /**
+ * @brief Give a label the coverage it draws in its colour; a new mask is a new generation.
+ *
+ * The mask is drawn with its top-left corner at the position plus
+ * (@p ox, @p oy), as a texture is (kstage_node_set_texture()); the label's
+ * size becomes the mask's. The stage keeps the struct, not the coverage: its
+ * owner keeps @c a8 alive while the node shows it. Every call accepted raises
+ * the node's mask generation and the changed flag, the same mask given again
+ * included, so a consumer that keeps what it drew from a mask by its
+ * generation draws a changed text again. NULL takes the mask off: the label
+ * is 0 x 0 and draws nothing.
+ *
+ * A label holds a texture or a mask, never both: one that holds a texture is
+ * refused until kstage_node_set_texture() takes it off with KSTAGE_TEX_NONE,
+ * since this call takes no table to give its reference back to.
+ *
+ * @param s    The stage.
+ * @param node A label.
+ * @param m    The coverage, by reference; NULL for none.
+ * @param ox   Columns from the position to the mask's left edge.
+ * @param oy   Rows from the position to the mask's top edge.
+ * @return KODE_OK; KODE_DENIED, with the mask, its offset and its generation
+ *         kept, for a NULL stage, a handle that names no label, a label that
+ *         holds a texture, a mask with a NULL @c a8, a side of 0 or past
+ *         KSTAGE_SIDE_MAX, or a stride under its width.
+ */
+kode_status_t kstage_node_set_mask(kstage_t *s, uint32_t node, const kstage_mask_t *m, int32_t ox, int32_t oy);
+
+/**
  * @brief Give a canvas node its owner's pixels; its size becomes theirs.
  * @param s    The stage.
  * @param node A canvas.
  * @param c    The pixels, copied: the struct, not the pixels it points to.
  * @return KODE_OK; KODE_DENIED for a NULL argument, a handle that names no
- *         canvas, NULL pixels or a side or stride out of range.
+ *         canvas, NULL pixels, a side or stride out of range, or a format
+ *         that is neither KSTAGE_FMT_RGB565 nor KSTAGE_FMT_BGRA8888.
  */
 kode_status_t kstage_node_set_canvas(kstage_t *s, uint32_t node, const kstage_canvas_t *c);
 

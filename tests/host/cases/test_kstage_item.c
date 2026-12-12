@@ -785,3 +785,95 @@ TEST_CASE("a node at opacity 0 is found, a line and a group never are", "[kstage
     TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 20.0f, 20.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
 }
+
+#define HELD_W      6U   /**< A held mask's width in the walk's cases. */
+#define HELD_H      4U   /**< Its height. */
+#define HELD_STRIDE 9U   /**< Its bytes from a row to the next. */
+#define HELD_OX     (-2) /**< Its left edge from its label's position. */
+#define HELD_OY     (-1) /**< Its top edge from its label's position. */
+
+/** @brief The coverage the held mask points at. */
+static uint8_t s_held[HELD_STRIDE * HELD_H];
+
+TEST_CASE("a masked label's item names no texture and carries the view, the generation and the box at the offset", "[kstage_item]")
+{
+    kstage_t *const     s     = stage_fresh();
+    uint32_t const      label = node(s, KSTAGE_NODE_LABEL, 10.0f, 8.0f);
+    kstage_mask_t const m     = { s_held, HELD_W, HELD_H, HELD_STRIDE };
+    kstage_item_t       it[4];
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_rgb(s, label, RED));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s, label, &m, HELD_OX, HELD_OY));
+
+    uint32_t const gen = kstage_node_get(s, label)->mask_gen;
+
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 4U));
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_TEX, it[1].kind);
+    TEST_ASSERT_EQUAL_UINT32(label, it[1].node);
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_TEX_NONE, it[1].tex);
+    TEST_ASSERT_EQUAL(KSTAGE_FMT_A8, it[1].fmt);
+    TEST_ASSERT_EQUAL_PTR(s_held, it[1].mask.a8);
+    TEST_ASSERT_EQUAL_UINT32(HELD_W, it[1].mask.w);
+    TEST_ASSERT_EQUAL_UINT32(HELD_H, it[1].mask.h);
+    TEST_ASSERT_EQUAL_UINT32(HELD_STRIDE, it[1].mask.stride);
+    TEST_ASSERT_EQUAL_UINT32(gen, it[1].mask_gen);
+    TEST_ASSERT_EQUAL_HEX32(RED, it[1].rgb);
+    TEST_ASSERT_EQUAL_UINT32(HELD_W, it[1].src_w);
+    TEST_ASSERT_EQUAL_UINT32(HELD_H, it[1].src_h);
+    TEST_ASSERT_EQUAL_INT(10 + HELD_OX, it[1].to.x);
+    TEST_ASSERT_EQUAL_INT(8 + HELD_OY, it[1].to.y);
+    TEST_ASSERT_EQUAL_INT((int32_t)HELD_W, it[1].to.w);
+    TEST_ASSERT_EQUAL_INT((int32_t)HELD_H, it[1].to.h);
+    TEST_ASSERT_TRUE(it[1].plain);
+    TEST_ASSERT_EQUAL_INT((int32_t)HELD_W, it[1].from.w);
+
+    /* Given again, the item carries the new generation. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s, label, &m, HELD_OX, HELD_OY));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 4U));
+    TEST_ASSERT_EQUAL_UINT32(gen + 1U, it[1].mask_gen);
+
+    /* Turned by an angle that is no quarter turn, it lands as a texture of its size does. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_turn(s, label, 30.0f));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 4U));
+    TEST_ASSERT_TRUE(it[1].free);
+    TEST_ASSERT_FALSE(it[1].plain);
+    TEST_ASSERT_EQUAL_PTR(s_held, it[1].mask.a8);
+
+    /* A point in its box at the offset finds it. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_turn(s, label, 0.0f));
+    TEST_ASSERT_EQUAL_UINT32(label, kstage_hit(s, &s_tex, 8.5f, 7.5f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 14.5f, 7.5f));
+
+    /* A label with a texture carries the texture and no mask. */
+    uint32_t const sp = sprite(s, 3U, 2U, 0.0f, 0.0f);
+
+    TEST_ASSERT_EQUAL_UINT(3U, walk(s, it, 4U));
+    TEST_ASSERT_EQUAL_UINT32(sp, it[2].node);
+    TEST_ASSERT_NOT_EQUAL(KSTAGE_TEX_NONE, it[2].tex);
+    TEST_ASSERT_EQUAL(KSTAGE_FMT_BGRA8888, it[2].fmt);
+    TEST_ASSERT_NULL(it[2].mask.a8);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a BGRA canvas is accepted, an A8 one refused; its item carries the format", "[kstage_item]")
+{
+    kstage_t *const s   = stage_fresh();
+    uint32_t const  can = node(s, KSTAGE_NODE_CANVAS, 2.0f, 3.0f);
+    static uint32_t px[4U * 3U];
+    kstage_canvas_t c   = { px, 4U, 3U, 4U, KSTAGE_FMT_A8, NULL, NULL };
+    kstage_item_t   it[4];
+
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_canvas(s, can, &c));
+    TEST_ASSERT_EQUAL_UINT(1U, walk(s, it, 4U));
+    c.fmt = KSTAGE_FMT_BGRA8888;
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_canvas(s, can, &c));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 4U));
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_CANVAS, it[1].kind);
+    TEST_ASSERT_EQUAL(KSTAGE_FMT_BGRA8888, it[1].fmt);
+    TEST_ASSERT_EQUAL_UINT32(4U, it[1].src_w);
+    c.fmt = KSTAGE_FMT_RGB565;
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_canvas(s, can, &c));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 4U));
+    TEST_ASSERT_EQUAL(KSTAGE_FMT_RGB565, it[1].fmt);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}

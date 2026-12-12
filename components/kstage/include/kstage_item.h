@@ -42,8 +42,9 @@ extern "C" {
 /** @brief What a draw item draws. */
 typedef enum {
     KSTAGE_ITEM_FILL = 0,  /**< A box in one colour: the background's colour, or a rectangle. */
-    KSTAGE_ITEM_TEX,       /**< A texture: the background's, a sprite's, or a label's mask in a colour. */
-    KSTAGE_ITEM_CANVAS,    /**< A canvas node's RGB565 pixels, read under its owner's lock. */
+    KSTAGE_ITEM_TEX,       /**< A texture: the background's, a sprite's, or a label's mask in a colour,
+                                from the table or, with @c mask, held by its owner. */
+    KSTAGE_ITEM_CANVAS,    /**< A canvas node's pixels, RGB565 or BGRA8888, read under its owner's lock. */
     KSTAGE_ITEM_CIRCLE,    /**< A circle in one colour. */
     KSTAGE_ITEM_LINE,      /**< A line one pixel wide in one colour. */
     KSTAGE_ITEM_KIND_COUNT /**< How many kinds there are; not a kind. */
@@ -70,7 +71,10 @@ typedef struct {
                                      KSTAGE_ITEM_BG_PLACE for both of the background's items, of
                                      which only the texture is a key: the colour is drawn from
                                      @c rgb alone and keeps nothing. */
-    uint32_t           tex;     /**< A texture item's texture. */
+    uint32_t           tex;     /**< A texture item's texture; KSTAGE_TEX_NONE for a label's held mask. */
+    kstage_mask_t      mask;    /**< A label's mask by reference; a8 NULL for none. */
+    uint32_t           mask_gen; /**< The label's mask generation while @c mask names one: a key for what a consumer keeps of it. */
+    kstage_fmt_t       fmt;     /**< A texture's or a canvas's pixels' format; KSTAGE_FMT_A8 for a held mask. */
     uint32_t           src_w;   /**< A texture's or a canvas's width in pixels. */
     uint32_t           src_h;   /**< Its height. */
     kstage_box_t       box;     /**< Its box on the stage at the nearest quarter turn, as
