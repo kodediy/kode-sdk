@@ -461,3 +461,88 @@ TEST_CASE("a picture turns by any angle into its turned box, mirrored first", "[
     kstage_px_turn(&dot, &dot_at, &src, false, false, 0.0f, 1.0f, 1.0f);
     TEST_ASSERT_EQUAL_UINT8(0U, bgra[KSTAGE_BGRA_A]);
 }
+
+/** @brief The item of a rectangle w x h at (x, y), its radius r and its scales sx, sy. */
+static void rounded_item(float w, float h, float r, float sx, float sy, kstage_item_t *out)
+{
+    kstage_t *const s = stage_fresh();
+    uint32_t const  n = node(s, KSTAGE_NODE_RECT, 0.0f, 0.0f);
+    kstage_item_t   it[2];
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, n, w, h));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_radius(s, n, r));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, n, sx, sy));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 2U));
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_FILL, it[1].kind);
+    *out = it[1];
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a rectangle's item carries its radius scaled by its smaller scale and clamped to half its landing's shorter side",
+          "[kstage_item]")
+{
+    kstage_item_t it;
+
+    /* 20 x 10 twice across: 40 x 10, radius 3 at the smaller scale 1. */
+    rounded_item(20.0f, 10.0f, 3.0f, 2.0f, 1.0f, &it);
+    TEST_ASSERT_EQUAL_INT(40, it.to.w);
+    TEST_ASSERT_EQUAL_INT(10, it.to.h);
+    TEST_ASSERT_EQUAL_UINT32(3U, it.radius);
+
+    /* Half down: radius 4 at 0.5 is 2. */
+    rounded_item(20.0f, 20.0f, 4.0f, 1.0f, 0.5f, &it);
+    TEST_ASSERT_EQUAL_UINT32(2U, it.radius);
+
+    /* Rounded to nearest: 2.5 is 3, 2.4 is 2. */
+    rounded_item(20.0f, 20.0f, 2.5f, 1.0f, 1.0f, &it);
+    TEST_ASSERT_EQUAL_UINT32(3U, it.radius);
+    rounded_item(20.0f, 20.0f, 2.4f, 1.0f, 1.0f, &it);
+    TEST_ASSERT_EQUAL_UINT32(2U, it.radius);
+
+    /* Clamped to half the shorter side of the landing: 40 x 10 holds 5; 15 x 9 holds 4. */
+    rounded_item(20.0f, 10.0f, 30.0f, 2.0f, 1.0f, &it);
+    TEST_ASSERT_EQUAL_UINT32(5U, it.radius);
+    rounded_item(15.0f, 9.0f, 30.0f, 1.0f, 1.0f, &it);
+    TEST_ASSERT_EQUAL_UINT32(4U, it.radius);
+    rounded_item(15.0f, 9.0f, 1.0e30f, 1.0f, 1.0f, &it);
+    TEST_ASSERT_EQUAL_UINT32(4U, it.radius);
+
+    /* A quarter turn swaps the landing's sides, not the clamp's. */
+    {
+        kstage_t *const s = stage_fresh();
+        uint32_t const  n = node(s, KSTAGE_NODE_RECT, 0.0f, 0.0f);
+        kstage_item_t   two[2];
+
+        TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, n, 20.0f, 6.0f));
+        TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_radius(s, n, 10.0f));
+        TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_turn(s, n, 90.0f));
+        TEST_ASSERT_EQUAL_UINT(2U, walk(s, two, 2U));
+        TEST_ASSERT_EQUAL_INT(6, two[1].to.w);
+        TEST_ASSERT_EQUAL_UINT32(3U, two[1].radius);
+        TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+    }
+}
+
+TEST_CASE("radius 0 leaves the item a plain fill", "[kstage_item]")
+{
+    kstage_t *const s      = stage_fresh();
+    uint32_t const  n      = node(s, KSTAGE_NODE_RECT, 2.0f, 2.0f);
+    uint32_t const  circle = node(s, KSTAGE_NODE_CIRCLE, 20.0f, 15.0f);
+    kstage_item_t   it[3];
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_size(s, n, 10.0f, 10.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_radius(s, circle, 4.0f));
+    TEST_ASSERT_EQUAL_UINT(3U, walk(s, it, 3U));
+    /* The background's colour, the rectangle and the circle carry none. */
+    TEST_ASSERT_EQUAL_UINT32(0U, it[0].radius);
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_FILL, it[1].kind);
+    TEST_ASSERT_EQUAL_UINT32(0U, it[1].radius);
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_CIRCLE, it[2].kind);
+    TEST_ASSERT_EQUAL_UINT32(0U, it[2].radius);
+
+    /* A radius rounded to 0 is a plain fill too. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_radius(s, n, 0.4f));
+    TEST_ASSERT_EQUAL_UINT(3U, walk(s, it, 3U));
+    TEST_ASSERT_EQUAL_UINT32(0U, it[1].radius);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}

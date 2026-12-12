@@ -345,7 +345,7 @@ TEST_CASE("a node's kind decides which sizes and textures it takes", "[kstage_no
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_size(s, circle, 1.0f, 1.0f));
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_size(s, r, -1.0f, 1.0f));
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_size(s, r, NAN, 1.0f));
-    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(s, r, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(s, sprite, 1.0f));
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(s, circle, -1.0f));
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(s, circle, INFINITY));
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_pos(s, r, INFINITY, 0.0f));
@@ -879,4 +879,62 @@ TEST_CASE("a stage is not deleted without its table, nor given a mask as backgro
 
     TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
     TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}
+
+TEST_CASE("a rectangle and a circle take a radius; a sprite, a label, a line, a canvas and a group refuse it",
+          "[kstage_node]")
+{
+    kstage_t *const s      = stage_fresh();
+    const uint32_t  r      = rect(s, 10.0f, 10.0f, 20.0f, 8.0f);
+    const uint32_t  circle = add(s, KSTAGE_NODE_CIRCLE, KSTAGE_NODE_NONE);
+    const uint32_t  sprite = add(s, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
+    const uint32_t  label  = add(s, KSTAGE_NODE_LABEL, KSTAGE_NODE_NONE);
+    const uint32_t  line   = add(s, KSTAGE_NODE_LINE, KSTAGE_NODE_NONE);
+    const uint32_t  canvas = add(s, KSTAGE_NODE_CANVAS, KSTAGE_NODE_NONE);
+    const uint32_t  group  = add(s, KSTAGE_NODE_GROUP, KSTAGE_NODE_NONE);
+
+    /* A rectangle keeps its radius as asked, past half its shorter side too:
+     * the walk clamps it. Its box does not move. */
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_radius(s, r, 100.0f));
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    TEST_ASSERT_EQUAL_FLOAT(100.0f, kstage_node_get(s, r)->r);
+    box_is(s, r, 10.0f, 10.0f, 20.0f, 8.0f);
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_radius(s, r, 100.0f));
+    TEST_ASSERT_FALSE(kstage_changed(s));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_radius(s, r, 0.0f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kstage_node_get(s, r)->r);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_radius(s, circle, 3.0f));
+    TEST_ASSERT_EQUAL_FLOAT(3.0f, kstage_node_get(s, circle)->r);
+
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(s, sprite, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(s, label, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(s, line, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(s, canvas, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(s, group, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(NULL, r, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}
+
+TEST_CASE("a negative or non-finite radius is refused and the old one kept", "[kstage_node]")
+{
+    kstage_t *const s      = stage_fresh();
+    const uint32_t  r      = rect(s, 0.0f, 0.0f, 20.0f, 8.0f);
+    const uint32_t  circle = add(s, KSTAGE_NODE_CIRCLE, KSTAGE_NODE_NONE);
+    const uint32_t  both[] = { r, circle };
+
+    for ( uint32_t i = 0U; i < 2U; i++ )
+    {
+        TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_radius(s, both[i], 5.0f));
+        kstage_changed_clear(s);
+        TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(s, both[i], -1.0f));
+        TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(s, both[i], NAN));
+        TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(s, both[i], INFINITY));
+        TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_radius(s, both[i], -INFINITY));
+        TEST_ASSERT_EQUAL_FLOAT(5.0f, kstage_node_get(s, both[i])->r);
+        TEST_ASSERT_FALSE(kstage_changed(s));
+    }
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
 }

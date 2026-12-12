@@ -117,7 +117,7 @@ typedef struct {
     float           y;       /**< Position's row, from the parent's position. */
     float           w;       /**< Width; a line's other end lies @c w across from its first. */
     float           h;       /**< Height; a line's other end lies @c h down from its first. */
-    float           r;       /**< A circle's radius. */
+    float           r;       /**< A circle's radius, or a rectangle's corners' as asked: the walk clamps it. */
     float           sx;      /**< Scale across its own axes: 1 is its own width; 0 or less draws nothing. */
     float           sy;      /**< Scale down its own axes: 1 is its own height; 0 or less draws nothing. */
     float           turn;    /**< Degrees clockwise; its box takes the nearest quarter turn. */
@@ -359,12 +359,18 @@ kode_status_t kstage_node_set_rgb(kstage_t *s, uint32_t node, uint32_t rgb);
 kode_status_t kstage_node_set_size(kstage_t *s, uint32_t node, float w, float h);
 
 /**
- * @brief Set a circle's radius.
+ * @brief Set a circle's radius, or a rectangle's corners'.
+ *
+ * A rectangle keeps the radius as asked; the walk scales it and clamps it to
+ * half the shorter side of where the rectangle lands (kstage_item_t's
+ * @c radius). 0 is a plain fill.
+ *
  * @param s    The stage.
- * @param node A circle.
+ * @param node A circle or a rectangle.
  * @param r    The radius, finite, 0 or more.
- * @return KODE_OK; KODE_DENIED for a NULL stage, a handle that names no
- *         circle or a radius that is not finite or under 0.
+ * @return KODE_OK; KODE_DENIED, with the radius kept, for a NULL stage, a
+ *         handle that names no circle or rectangle, or a radius that is not
+ *         finite or under 0.
  */
 kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r);
 

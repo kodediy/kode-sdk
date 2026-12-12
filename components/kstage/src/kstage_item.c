@@ -21,6 +21,7 @@
 #define ITEM_SCALE_ONE 1.0f /**< The background's scales: its own size. */
 #define ITEM_RADII     2    /**< A circle's landing spans its radius on each side of its centre. */
 #define ITEM_ENDS_PX   1    /**< A line's landing holds the pixels of both its ends: its span plus one. */
+#define ITEM_HALVES    2    /**< A rectangle's corners reach at most its landing's shorter side over this. */
 
 /**
  * @brief Whether a coordinate lies inside the drawing window.
@@ -193,11 +194,42 @@ static bool land_free(kstage_item_t *item, const kstage_node_t *n)
 }
 
 /**
- * @brief A rectangle: its box cut to the drawing window.
+ * @brief A rectangle's corners where it lands: its radius times its smaller
+ *        scale, rounded, clamped to half the shorter side of its landing.
+ * @param item The item, its @c to set; its @c radius is set.
+ * @param n    The node.
+ */
+static void rect_radius(kstage_item_t *item, const kstage_node_t *n)
+{
+    int32_t     shorter = item->to.w;
+    float const scaled  = n->r * fminf(n->sx, n->sy);
+    int32_t     limit   = 0;
+    int32_t     r       = 0;
+
+    if ( item->to.h < shorter )
+    {
+        shorter = item->to.h;
+    }
+    limit = shorter / ITEM_HALVES;
+    /* Compared before it is made whole: a radius far past the landing stays a number. */
+    if ( scaled >= (float)limit )
+    {
+        r = limit;
+    }
+    else
+    {
+        r = side_px(scaled);
+    }
+    item->radius = (uint32_t)r;
+}
+
+/**
+ * @brief A rectangle: its box cut to the drawing window, its corners' radius set.
  * @param item The item, its box set; the box is cut.
+ * @param n    The node.
  * @return false for a box with no area once cut, or edges that are no number.
  */
-static bool rect_item(kstage_item_t *item)
+static bool rect_item(kstage_item_t *item, const kstage_node_t *n)
 {
     kstage_box_t *const b      = &item->box;
     float const         right  = b->x + b->w;
@@ -218,6 +250,7 @@ static bool rect_item(kstage_item_t *item)
         b->h = y1 - y0;
         whole(b, &item->to);
         item->kind = KSTAGE_ITEM_FILL;
+        rect_radius(item, n);
     }
     return ok;
 }
@@ -374,7 +407,7 @@ static bool node_item(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t
         switch ( n->kind )
         {
             case KSTAGE_NODE_RECT:
-                ok = rect_item(item);
+                ok = rect_item(item, n);
                 break;
             case KSTAGE_NODE_SPRITE:
             case KSTAGE_NODE_LABEL:

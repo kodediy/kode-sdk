@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kstage_px.h
- * @brief The stage's pixel loops: an ellipse and a line marked in a mask, and
- *        a picture stretched and turned by any angle into a texture's block.
+ * @brief The stage's pixel loops: an ellipse and a line marked in a mask, a
+ *        rounded rectangle's coverage, and a picture stretched and turned by
+ *        any angle into a texture's block.
  *
  * Positions on a mask are 16.16 fixed point (KSTAGE_FX_ONE is one pixel). A
  * mask's pixel is marked when its centre lies inside the shape. Scaling is
@@ -16,6 +17,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "kode_defs.h"
 #include "kstage_tex.h"
 
 #ifdef __cplusplus
@@ -87,6 +89,23 @@ void kstage_px_ellipse_mask(const kstage_px_pic_t *mask, int32_t cx, int32_t cy,
  * @param y1   Last end's row, 16.16.
  */
 void kstage_px_line_mask(const kstage_px_pic_t *mask, int32_t x0, int32_t y0, int32_t x1, int32_t y1);
+
+/**
+ * @brief Write a rounded rectangle's coverage: KSTAGE_OPAQUE in the pixels
+ *        whose centres lie inside it, 0 in the rest.
+ *
+ * Each corner is a quarter of the circle kstage_px_ellipse_mask() marks with
+ * the same radius about the point @p r in from both of the corner's edges,
+ * so the edge matches the engine's circles; a radius of 0 is a whole mask.
+ *
+ * @param a8 Out: @p h rows of @p w bytes, 0 outside, KSTAGE_OPAQUE inside.
+ * @param w  Width in pixels, 1 to KSTAGE_SIDE_MAX.
+ * @param h  Height in pixels, 1 to KSTAGE_SIDE_MAX.
+ * @param r  Radius in pixels, 0 to half the shorter side, rounded down.
+ * @return KODE_OK; KODE_DENIED, with nothing written, for a NULL mask, a size
+ *         out of range or a radius past half the shorter side.
+ */
+kode_status_t kstage_px_rrect_mask(uint8_t *a8, uint32_t w, uint32_t h, uint32_t r);
 
 /**
  * @brief The size of a picture stretched in its own axes, then turned by any

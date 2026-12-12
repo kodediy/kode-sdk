@@ -694,7 +694,13 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r)
     kode_status_t        st = KODE_DENIED;
     kstage_node_t *const n  = live(s, node);
 
-    if ( (NULL != n) && (KSTAGE_NODE_CIRCLE == n->kind) && kstage_is_number(r) && (0.0f <= r) )
+    bool                 ok = (NULL != n) && kstage_is_number(r) && (0.0f <= r);
+
+    if ( ok )
+    {
+        ok = (KSTAGE_NODE_CIRCLE == n->kind) || (KSTAGE_NODE_RECT == n->kind);
+    }
+    if ( ok )
     {
         if ( n->r != r )
         {

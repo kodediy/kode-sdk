@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kstage_px.c
- * @brief The stage's pixel loops: an ellipse and a line marked in a mask, and
- *        a picture turned by any angle into a texture's block.
+ * @brief The stage's pixel loops: an ellipse and a line marked in a mask, a
+ *        rounded rectangle's coverage, and a picture turned by any angle into
+ *        a texture's block.
  *
  * Built at -O2 on the target whatever the app is built for: these loops bake
  * the textures a frame draws.
@@ -16,6 +17,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "kstage_node.h"
 #include "kstage_num.h"
 
 #define PX_R_SHIFT   11U    /**< Red's place in an RGB565 pixel. */
@@ -38,6 +40,7 @@
 #define CLOSED_STEP  1      /**< One 16.16 step past a span's length: a centre on its far edge is inside. */
 #define ROUND_DIV    2      /**< Half the divisor, added first, rounds a division to nearest. */
 #define ERR_WEIGHT   2      /**< Bresenham's error is weighed doubled against each step. */
+#define RRECT_HALVES 2U     /**< A rounded rectangle's radius reaches at most its shorter side over this. */
 
 #define TURN_WHOLE_DEG 360.0f        /**< Degrees of a whole turn. */
 #define TURN_HALF_DEG  180.0f        /**< Degrees of a half turn: pi radians. */
@@ -283,6 +286,70 @@ void kstage_px_ellipse_mask(const kstage_px_pic_t *mask, int32_t cx, int32_t cy,
             ellipse_into(&k, cx, cy, rx, ry);
         }
     }
+}
+
+/**
+ * @brief The half width, 16.16, of a circle's span on a row: the circle of
+ *        radius @p r whose centre lies @p dy from the row's centre.
+ * @param r  The radius, 16.16, at most half of KSTAGE_SIDE_MAX pixels.
+ * @param dy The row's centre from the circle's, 16.16, at most @p r either way.
+ * @return floor(sqrt(r^2 - dy^2)), as ellipse_into() takes it for equal radii.
+ */
+static int64_t circle_half(int64_t r, int64_t dy)
+{
+    int64_t const d2 = (r * r) - (dy * dy);
+
+    return (int64_t)isqrt64((uint64_t)d2);
+}
+
+kode_status_t kstage_px_rrect_mask(uint8_t *a8, uint32_t w, uint32_t h, uint32_t r)
+{
+    kode_status_t st      = KODE_DENIED;
+    uint32_t      shorter = w;
+
+    if ( h < shorter )
+    {
+        shorter = h;
+    }
+    if ( (NULL != a8) && (0U != w) && (0U != h) && (KSTAGE_SIDE_MAX >= w) && (KSTAGE_SIDE_MAX >= h) &&
+         ((shorter / RRECT_HALVES) >= r) )
+    {
+        int64_t const rf    = (int64_t)r * KSTAGE_FX_ONE;
+        int64_t const inner = ((int64_t)w - ((int64_t)r * RADII)) * KSTAGE_FX_ONE;
+        int32_t const below = (int32_t)h - (int32_t)r;
+
+        (void)memset(a8, 0, (size_t)w * h);
+        for ( int32_t y = 0; y < (int32_t)h; y++ )
+        {
+            uint8_t *const row  = &a8[(size_t)(uint32_t)y * w];
+            int64_t        half = rf;
+            int32_t        xa   = 0;
+            int32_t        xb   = 0;
+
+            /* A corner's row: the span of the circle about the corner's centre,
+             * that many pixels in from the edge, with the straight run between. */
+            if ( (int32_t)r > y )
+            {
+                half = circle_half(rf, (((int64_t)y * KSTAGE_FX_ONE) + FX_HALF) - rf);
+            }
+            else if ( below <= y )
+            {
+                half = circle_half(rf, (((int64_t)y - below) * KSTAGE_FX_ONE) + FX_HALF);
+            }
+            else
+            {
+                /* A row between the corners is whole. */
+            }
+            if ( span(rf - half, inner + (half * RADII) + CLOSED_STEP, 0, (int32_t)w, &xa, &xb) )
+            {
+                int32_t const n = xb - xa;
+
+                (void)memset(&row[xa], (int32_t)KSTAGE_OPAQUE, (size_t)(uint32_t)n);
+            }
+        }
+        st = KODE_OK;
+    }
+    return st;
 }
 
 /**

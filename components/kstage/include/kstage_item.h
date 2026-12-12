@@ -55,7 +55,8 @@ typedef enum {
  * fill it. With @c free it is stretched by @c sx and @c sy in its own axes,
  * then turned by @c deg itself, and @c to holds its turned bounding box;
  * without, it is turned by @c turns and @c to, from the box, already holds
- * each axis's own scale. A circle lands centred in @c to, twice each radius
+ * each axis's own scale. A rectangle fills @c to, its corners rounded by
+ * @c radius. A circle lands centred in @c to, twice each radius
  * rounded up: a square, or an ellipse's box when its scales differ, at the
  * nearest quarter turn; a line fills @c to from the pixel of one end to the
  * pixel of the other.
@@ -88,6 +89,7 @@ typedef struct {
                                      @c from lands on @c clip pixel for pixel. */
     uint8_t            opacity; /**< 1 to KSTAGE_OPAQUE. */
     uint32_t           rgb;     /**< 0xRRGGBB: a fill's, a shape's or a mask's colour. */
+    uint32_t           radius;  /**< A rectangle's corners on the stage, whole pixels: its radius times its smaller scale, rounded, clamped to half the shorter side of @c to; 0 for a plain fill. */
 } kstage_item_t;
 
 /**
