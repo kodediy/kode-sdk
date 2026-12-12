@@ -999,7 +999,11 @@ kode_status_t kode_stage_screen_frame(kode_stage_screen_t *s, const kdrv_compose
     }
     else
     {
-        st = kode_stage_frame(s->stage, &dst, out, why);
+        kode_stage_part_t app;
+
+        app.stage  = s->stage;
+        app.budget = (uint16_t)KODE_STAGE_APP_PASSES;
+        st         = kode_stage_frame(&app, 1U, &dst, out, why);
     }
     if ( (KODE_OK == st) && (KODE_STAGE_WHY_NONE == *why) && (NULL != layer) )
     {

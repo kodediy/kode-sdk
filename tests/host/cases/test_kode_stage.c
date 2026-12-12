@@ -36,6 +36,8 @@
 #define GRID_ROW  20U        /**< Sprites in a row of the full scene. */
 #define GRID_STEP 20.0f      /**< Pixels between them. */
 #define GRID_AT   10.0f      /**< The first one's corner: every one wholly on the glass. */
+#define WIDGET_NODES  228U   /**< The densest widget stage's nodes. */
+#define WIDGET_PASSES 196U   /**< The passes they ask: one for each shown. */
 
 /** @brief The frame, off the stack: it is tens of kilobytes. */
 static kdrv_compose_frame_t s_frame;
@@ -90,19 +92,27 @@ static kode_stage_dst_t dst_glass(void)
     return d;
 }
 
+/** @brief A frame of the app's part alone, with the app's budget. */
+static kode_status_t frame_one(kode_stage_t *s, const kode_stage_dst_t *d, kode_stage_why_t *why)
+{
+    kode_stage_part_t const app = { s, (uint16_t)KODE_STAGE_APP_PASSES };
+
+    return kode_stage_frame(&app, 1U, d, &s_frame, why);
+}
+
 /**
- * @brief A frame that must be made, and that the accelerator's owner takes
- *        whole: its destination, every scratch picture, every pass and the
- *        picture each one's @c into names.
+ * @brief A frame of parts that must be made, and that the accelerator's
+ *        owner takes whole: its destination, every scratch picture, every
+ *        pass and the picture each one's @c into names.
  */
-static void frame_ok(kode_stage_t *s, const kode_stage_dst_t *d)
+static void frame_parts_ok(const kode_stage_part_t parts[], uint32_t n, const kode_stage_dst_t *d)
 {
     kode_stage_why_t   why  = KODE_STAGE_WHY_ARGS;
     kdrv_compose_why_t kwhy = KDRV_COMPOSE_WHY_NONE;
     uint16_t           bad  = (uint16_t)KDRV_COMPOSE_NO_PASS;
     kdrv_compose_pic_t written = s_frame.dst;
 
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_frame(s, d, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_frame(parts, n, d, &s_frame, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
     written = s_frame.dst;
     if ( KDRV_COMPOSE_TO_BACK == s_frame.to )
@@ -112,6 +122,14 @@ static void frame_ok(kode_stage_t *s, const kode_stage_dst_t *d)
     TEST_ASSERT_EQUAL_MESSAGE(KODE_OK, kdrv_compose_frame_check(&s_frame, &written, NULL, &bad, &kwhy),
                               "the frame passes the accelerator's check");
     TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_NONE, kwhy);
+}
+
+/** @brief A frame of the app's part alone that must be made, as frame_parts_ok(). */
+static void frame_ok(kode_stage_t *s, const kode_stage_dst_t *d)
+{
+    kode_stage_part_t const app = { s, (uint16_t)KODE_STAGE_APP_PASSES };
+
+    frame_parts_ok(&app, 1U, d);
 }
 
 /** @brief A texture of a size and a format in an engine's table, whole, one reference held. */
@@ -850,7 +868,7 @@ TEST_CASE("nothing changed since the last frame asks for none", "[kode_stage]")
 
     (void)sprite(s, texture(e, NULL), 10.0f, 10.0f);
     frame_ok(s, &d);
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_frame(s, &d, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_OK, frame_one(s, &d, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SAME, why);
     TEST_ASSERT_EQUAL_UINT16(0U, s_frame.count);
 
@@ -858,20 +876,23 @@ TEST_CASE("nothing changed since the last frame asks for none", "[kode_stage]")
     kode_stage_redraw_all(s);
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_frame(s, &d, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_OK, frame_one(s, &d, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SAME, why);
     done(e, s);
 }
 
-TEST_CASE("a scene of more passes than the frame holds is refused whole", "[kode_stage]")
+/**
+ * @brief A full app stage: the background's colour, a texture as its
+ *        background, and every node a sprite scaled, two passes each -
+ *        KODE_STAGE_APP_PASSES in all.
+ * @return The first sprite.
+ */
+static uint32_t app_full(kode_stages_t *e, kode_stage_t *s)
 {
-    kode_stages_t     *e   = NULL;
-    kode_stage_t *const s  = fresh(&e);
-    uint32_t const      id = texture(e, NULL);
-    kode_stage_dst_t       d   = dst_glass();
-    kode_stage_why_t       why = KODE_STAGE_WHY_NONE;
+    uint32_t const id    = texture(e, NULL);
+    uint32_t       first = KSTAGE_NODE_NONE;
 
-    /* Every node scaled: two passes each, 512, and the background: 513. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_tex(s, texture(e, NULL)));
     for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
     {
         if ( 0U != i )
@@ -882,22 +903,248 @@ TEST_CASE("a scene of more passes than the frame holds is refused whole", "[kode
                                   GRID_AT + ((float)(i / GRID_ROW) * GRID_STEP));
 
         TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.5f, 1.5f));
+        if ( 0U == i )
+        {
+            first = n;
+        }
     }
-    frame_ok(s, &d);
-    TEST_ASSERT_EQUAL_UINT16((2U * KSTAGE_NODES_MAX) + 1U, s_frame.count);
+    return first;
+}
 
-    /* Two left free for the caller's own: 511 is too few. */
-    d.spare = 2U;
-    kode_stage_redraw_all(s);
-    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_frame(s, &d, &s_frame, &why));
+TEST_CASE("the app's part past 514 passes is refused with PASSES as before", "[kode_stage]")
+{
+    kode_stages_t     *e     = NULL;
+    kode_stage_t *const s    = fresh(&e);
+    uint32_t const      first = app_full(e, s);
+    kode_stage_dst_t    d    = dst_glass();
+    kode_stage_why_t    why  = KODE_STAGE_WHY_NONE;
+
+    /* Its whole budget, in a frame with room to spare. */
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(KODE_STAGE_APP_PASSES, s_frame.count);
+
+    /* The first sprite drawn in two parts takes four: 516, past its budget. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, first, texture_wh(e, 100U, 128U, KSTAGE_FMT_BGRA8888),
+                                                      0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, first, 155.0f, 187.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, first, 4.0f, 4.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, frame_one(s, &d, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_PASSES, why);
     TEST_ASSERT_EQUAL_UINT16(0U, s_frame.count);
     TEST_ASSERT_EQUAL_UINT8(0U, s_frame.scratches);
+    TEST_ASSERT_FALSE(s_frame.flip);
+
+    /* At two passes it is 514, but a frame that leaves the app only 513 is refused. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, first, 1.5f, 1.5f));
+    d.spare = (uint16_t)(KDRV_COMPOSE_FRAME_MAX - (KODE_STAGE_APP_PASSES - 1U));
+    TEST_ASSERT_EQUAL(KODE_DENIED, frame_one(s, &d, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_PASSES, why);
+    TEST_ASSERT_EQUAL_UINT16(0U, s_frame.count);
 
     /* A refused frame keeps the stage changed: the next ask makes it. */
     d.spare = 0U;
     frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(KODE_STAGE_APP_PASSES, s_frame.count);
     done(e, s);
+}
+
+/** @brief Free two stages and their engine. */
+static void done_two(kode_stages_t *e, kode_stage_t *s, kode_stage_t *w)
+{
+    kode_stage_free(w);
+    done(e, s);
+}
+
+TEST_CASE("two parts: the second's passes follow the first's present and it paints no background",
+          "[kode_stage]")
+{
+    kode_stages_t     *e = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_t *const w = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_dst_t    d = dst_glass();
+
+    TEST_ASSERT_NOT_NULL(w);
+    d.to   = (uint8_t)KDRV_COMPOSE_TO_BACK;
+    d.flip = true;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_size(s, SMALL, SMALL));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(s, GREY));
+    (void)sprite(s, texture(e, NULL), 10.0f, 10.0f);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(w, RED));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_tex(w, texture(e, NULL)));
+    uint32_t const scaled = sprite(w, texture(e, NULL), 40.0f, 40.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(w, scaled, 2.0f, 2.0f));
+    (void)sprite(w, texture(e, NULL), 100.0f, 100.0f);
+
+    kode_stage_part_t const parts[2] = { { s, (uint16_t)KODE_STAGE_APP_PASSES },
+                                         { w, (uint16_t)KODE_STAGE_APP_PASSES } };
+
+    frame_parts_ok(parts, 2U, &d);
+
+    /* The app's: its background and sprite into its picture, four fills of
+     * room and the present; then the widgets': a copy into the shared
+     * scratch picture and its blend, and a blend - no background. */
+    TEST_ASSERT_EQUAL_UINT16(2U + 4U + 1U + 3U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(1U, s_frame.pass[1].into);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[6].kind);
+    TEST_ASSERT_EQUAL_PTR(s_frame.scratch[0].px, s_frame.pass[6].src.px);
+    TEST_ASSERT_EQUAL_UINT8(2U, s_frame.scratches);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[7].kind);
+    TEST_ASSERT_EQUAL_UINT8(2U, s_frame.pass[7].into);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[8].kind);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_INTO_DST, s_frame.pass[8].into);
+    TEST_ASSERT_EQUAL_PTR(s_frame.scratch[1].px, s_frame.pass[8].src.px);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[9].kind);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_INTO_DST, s_frame.pass[9].into);
+    TEST_ASSERT_EQUAL_INT16(100, s_frame.pass[9].x);
+    for ( uint32_t i = 7U; i < (uint32_t)s_frame.count; i++ )
+    {
+        TEST_ASSERT_NOT_EQUAL(KDRV_COMPOSE_PASS_FILL, s_frame.pass[i].kind);
+    }
+    TEST_ASSERT_FALSE(kode_stage_read(w)->bg_shown);
+    TEST_ASSERT_TRUE(s_frame.flip);
+    done_two(e, s, w);
+}
+
+/** @brief A widget stage of 228 nodes: 196 sprites, one pass each, and 32 hidden. */
+static void widgets_dense(kode_stages_t *e, kode_stage_t *w)
+{
+    uint32_t const id = texture(e, NULL);
+
+    for ( uint32_t i = 0U; i < WIDGET_NODES; i++ )
+    {
+        if ( 0U != i )
+        {
+            TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_ref(kode_stages_tex(e), id));
+        }
+        uint32_t const n = sprite(w, id, GRID_AT + ((float)(i % GRID_ROW) * GRID_STEP),
+                                  GRID_AT + ((float)((i / GRID_ROW) % GRID_ROW) * GRID_STEP));
+
+        if ( WIDGET_PASSES <= i )
+        {
+            TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_visible(w, n, false));
+        }
+    }
+}
+
+TEST_CASE("a full app stage (514) and a widget stage of 228 nodes asking 196 passes ride one frame",
+          "[kode_stage]")
+{
+    kode_stages_t     *e = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_t *const w = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_dst_t    d = dst_glass();
+
+    TEST_ASSERT_NOT_NULL(w);
+    d.to    = (uint8_t)KDRV_COMPOSE_TO_BACK;
+    d.flip  = true;
+    d.spare = 1U;
+    (void)app_full(e, s);
+    widgets_dense(e, w);
+
+    kode_stage_part_t const parts[2] = {
+        { s, (uint16_t)KODE_STAGE_APP_PASSES },
+        { w, (uint16_t)(KDRV_COMPOSE_FRAME_MAX - KODE_STAGE_APP_PASSES - 1U) } };
+
+    frame_parts_ok(parts, 2U, &d);
+    TEST_ASSERT_EQUAL_UINT16(KODE_STAGE_APP_PASSES + WIDGET_PASSES, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_INTO_DST, s_frame.pass[KODE_STAGE_APP_PASSES].into);
+    TEST_ASSERT_FALSE(kode_stage_owed(s));
+    TEST_ASSERT_FALSE(kode_stage_owed(w));
+
+    /* The widgets' own budget is theirs: one pass short refuses the frame. */
+    kode_stage_part_t const tight[2] = { { s, (uint16_t)KODE_STAGE_APP_PASSES },
+                                         { w, (uint16_t)(WIDGET_PASSES - 1U) } };
+    kode_stage_why_t        why      = KODE_STAGE_WHY_NONE;
+
+    kode_stage_redraw_all(w);
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_frame(tight, 2U, &d, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_PASSES, why);
+    TEST_ASSERT_EQUAL_UINT16(0U, s_frame.count);
+    TEST_ASSERT_TRUE(kode_stage_owed(w));
+    done_two(e, s, w);
+}
+
+TEST_CASE("nothing changed in any part: SAME, no passes; one part changed: every part drawn", "[kode_stage]")
+{
+    kode_stages_t     *e = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_t *const w = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_dst_t    d = dst_glass();
+    kode_stage_why_t    why = KODE_STAGE_WHY_NONE;
+
+    TEST_ASSERT_NOT_NULL(w);
+    (void)sprite(s, texture(e, NULL), 10.0f, 10.0f);
+    uint32_t const n = sprite(w, texture(e, NULL), 50.0f, 50.0f);
+
+    kode_stage_part_t const parts[2] = { { s, (uint16_t)KODE_STAGE_APP_PASSES },
+                                         { w, (uint16_t)KODE_STAGE_APP_PASSES } };
+
+    frame_parts_ok(parts, 2U, &d);
+    TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_frame(parts, 2U, &d, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SAME, why);
+    TEST_ASSERT_EQUAL_UINT16(0U, s_frame.count);
+
+    /* The widgets' sprite moves: the app's stage is drawn whole under it. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(w, n, 60.0f, 50.0f));
+    frame_parts_ok(parts, 2U, &d);
+    TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_FILL, s_frame.pass[0].kind);
+    TEST_ASSERT_EQUAL_INT16(10, s_frame.pass[1].x);
+    TEST_ASSERT_EQUAL_INT16(60, s_frame.pass[2].x);
+
+    /* The app's stage asks for a frame: the widgets' are drawn too. */
+    kode_stage_redraw_all(s);
+    frame_parts_ok(parts, 2U, &d);
+    TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
+    done_two(e, s, w);
+}
+
+TEST_CASE("a later part not of the glass's size is refused with SIDE; bad parts with ARGS", "[kode_stage]")
+{
+    kode_stages_t     *e = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_t *const w = kode_stage_make(e, SMALL, SMALL);
+    kode_stage_dst_t    d = dst_glass();
+    kode_stage_why_t    why = KODE_STAGE_WHY_NONE;
+
+    TEST_ASSERT_NOT_NULL(w);
+    (void)sprite(s, texture(e, NULL), 10.0f, 10.0f);
+
+    kode_stage_part_t parts[4] = { { s, (uint16_t)KODE_STAGE_APP_PASSES },
+                                   { w, (uint16_t)KODE_STAGE_APP_PASSES },
+                                   { w, (uint16_t)KODE_STAGE_APP_PASSES },
+                                   { w, (uint16_t)KODE_STAGE_APP_PASSES } };
+
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_frame(parts, 2U, &d, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SIDE, why);
+    TEST_ASSERT_EQUAL_UINT16(0U, s_frame.count);
+    TEST_ASSERT_TRUE(kode_stage_owed(s));
+
+    /* No part, more than three, a part with no stage, a part of another engine. */
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_frame(parts, 0U, &d, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_ARGS, why);
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_frame(parts, KODE_STAGE_FRAME_PARTS + 1U, &d, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_ARGS, why);
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_frame(NULL, 1U, &d, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_ARGS, why);
+    parts[1].stage = NULL;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_frame(parts, 2U, &d, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_ARGS, why);
+
+    kode_stages_t *const other_e = kode_stages_create();
+
+    TEST_ASSERT_NOT_NULL(other_e);
+    kode_stage_t *const other = kode_stage_make(other_e, GLASS_W, GLASS_H);
+
+    TEST_ASSERT_NOT_NULL(other);
+    parts[1].stage = other;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_frame(parts, 2U, &d, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_ARGS, why);
+    kode_stage_free(other);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(other_e));
+    done_two(e, s, w);
 }
 
 TEST_CASE("a scale past the accelerator's, or a stage it cannot read, is refused", "[kode_stage]")
@@ -909,16 +1156,16 @@ TEST_CASE("a scale past the accelerator's, or a stage it cannot read, is refused
     kode_stage_why_t       why = KODE_STAGE_WHY_NONE;
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 20.0f, 20.0f));
-    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_frame(s, &d, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_DENIED, frame_one(s, &d, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SCALE, why);
     TEST_ASSERT_EQUAL_UINT16(0U, s_frame.count);
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.0f, 1.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_size(s, KDRV_COMPOSE_SIDE_MAX + 1U, SMALL));
-    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_frame(s, &d, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_DENIED, frame_one(s, &d, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SIDE, why);
 
-    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_frame(s, NULL, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_DENIED, frame_one(s, NULL, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_ARGS, why);
     done(e, s);
 }
@@ -1530,6 +1777,35 @@ TEST_CASE("radius 0 is the table's whole mask, made once", "[kode_stage]")
     done(e, s);
 }
 
+TEST_CASE("a see-through rectangle on a smaller app stage and on the widgets' share one whole mask",
+          "[kode_stage]")
+{
+    kode_stages_t     *e = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_t *const w = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_dst_t    d = dst_glass();
+
+    TEST_ASSERT_NOT_NULL(w);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_size(s, SMALL, SMALL));
+    uint32_t const a = rrect(s, 0.0f, 0.0f, (float)SMALL, (float)SMALL, 0.0f);
+    uint32_t const b = rrect(w, 0.0f, 0.0f, (float)GLASS_W, (float)GLASS_H, 0.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_opacity(s, a, (uint8_t)HALF_OPA));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_opacity(w, b, (uint8_t)HALF_OPA));
+
+    kode_stage_part_t const parts[2] = { { s, (uint16_t)KODE_STAGE_APP_PASSES },
+                                         { w, (uint16_t)KODE_STAGE_APP_PASSES } };
+
+    /* The app's part names it first, at the glass's size: the widgets' whole
+     * rectangle reads the same mask, and every byte of it is in. */
+    frame_parts_ok(parts, 2U, &d);
+    TEST_ASSERT_EQUAL_UINT(1U, stage_support_shapes(e, KODE_STAGE_SHAPE_RRECT));
+    TEST_ASSERT_EQUAL_PTR(s_frame.pass[1].src.px, s_frame.pass[s_frame.count - 1U].src.px);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_W, s_frame.pass[s_frame.count - 1U].from.w);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, s_frame.pass[1].src.px[(GLASS_W * GLASS_H) - 1U]);
+    done_two(e, s, w);
+}
+
 TEST_CASE("a frame of 257 distinct rounded rectangles is refused with MEMORY and nothing is written over",
           "[kode_stage]")
 {
@@ -1549,21 +1825,30 @@ TEST_CASE("a frame of 257 distinct rounded rectangles is refused with MEMORY and
         }
     }
 
-    /* One more stage of one, its frame held in the frame the table was filled in. */
-    kode_stage_t *const    other = kode_stage_make(e, GLASS_W, GLASS_H);
-    kode_stage_dst_t const d     = dst_glass();
-    kode_stage_why_t       why   = KODE_STAGE_WHY_NONE;
+    /* A second part of one more: the first part names every entry, so
+     * the frame has none to take for it. */
+    kode_stage_t *const     other    = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_dst_t const  d        = dst_glass();
+    kode_stage_why_t        why      = KODE_STAGE_WHY_NONE;
+    uint32_t const          frame_no = e->frame_no;
 
     TEST_ASSERT_NOT_NULL(other);
     (void)rrect(other, 0.0f, 0.0f, (float)ROW_WIDE, (float)ROW_H, (float)ROW_R);
-    e->frame_no--;
-    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, kode_stage_frame(other, &d, &s_frame, &why));
+
+    kode_stage_part_t const parts[2] = { { s, (uint16_t)KODE_STAGE_APP_PASSES },
+                                         { other, (uint16_t)KODE_STAGE_APP_PASSES } };
+
+    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, kode_stage_frame(parts, 2U, &d, &s_frame, &why));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(frame_no + 1U, e->frame_no, "one frame number for both parts");
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_MEMORY, why);
     TEST_ASSERT_EQUAL_UINT16(0U, s_frame.count);
-    TEST_ASSERT_EQUAL_MEMORY(before, e->shape, sizeof(before));
     for ( uint32_t i = 0U; i < KODE_STAGE_SHAPES_MAX; i++ )
     {
         uint32_t sum = 0U;
+
+        /* Each entry as it was, but the frame that last named it. */
+        before[i].named = e->shape[i].named;
+        TEST_ASSERT_EQUAL_MEMORY(&before[i], &e->shape[i], sizeof(before[i]));
 
         for ( uint32_t j = 0U; j < (e->shape[i].w * e->shape[i].h); j++ )
         {
@@ -1572,9 +1857,13 @@ TEST_CASE("a frame of 257 distinct rounded rectangles is refused with MEMORY and
         TEST_ASSERT_EQUAL_UINT32(sums[i], sum);
     }
 
-    /* In a frame of its own it takes the entry named longest ago. */
+    /* The refused frame leaves the part that asked for it owed; in a frame
+     * of its own it takes the entry named longest ago. A later part paints
+     * no background, so its rectangle is the frame's first pass. */
+    TEST_ASSERT_TRUE(kode_stage_owed(other));
     frame_ok(other, &d);
-    TEST_ASSERT_TRUE(rrect_is(s_frame.pass[1].src.px, ROW_WIDE, ROW_H, ROW_R));
+    TEST_ASSERT_EQUAL_UINT16(1U, s_frame.count);
+    TEST_ASSERT_TRUE(rrect_is(s_frame.pass[0].src.px, ROW_WIDE, ROW_H, ROW_R));
     kode_stage_free(other);
     done(e, s);
 }
@@ -1654,7 +1943,7 @@ TEST_CASE("a rounded rectangle taller than the accelerator reads blends the rows
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, n, 600.0f, RR_H));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, 10.0f, 10.0f));
-    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_frame(s, &d, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_DENIED, frame_one(s, &d, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SIDE, why);
     done(e, s);
 }

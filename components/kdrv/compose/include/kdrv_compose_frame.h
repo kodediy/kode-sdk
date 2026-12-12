@@ -16,16 +16,14 @@
 extern "C" {
 #endif
 
-/** Passes a frame gives each of a stage's nodes: a copy into a scratch picture, then a blend of it. */
-#define KDRV_COMPOSE_NODE_PASSES   2U
 /** The nodes of a stage a frame draws, kstage's most. */
 #define KDRV_COMPOSE_NODES         256U
 /**
- * The most passes a frame holds: a background, two passes for each of a
- * stage's 256 nodes and a widget layer, 1 + 512 + 1. A present's strips and
- * scale are far fewer.
+ * The most passes a frame holds, 1088: up to two for each of the app stage's
+ * 256 nodes, one for each of the widget stage's and the system stage's, and
+ * 64 for the backgrounds, a smaller stage's present and one bake.
  */
-#define KDRV_COMPOSE_FRAME_MAX     (1U + (KDRV_COMPOSE_NODE_PASSES * KDRV_COMPOSE_NODES) + 1U)
+#define KDRV_COMPOSE_FRAME_MAX ((4U * KDRV_COMPOSE_NODES) + 64U)
 /** The most scratch pictures a frame names. */
 #define KDRV_COMPOSE_SCRATCH_MAX   8U
 

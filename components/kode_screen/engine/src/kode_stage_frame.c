@@ -41,15 +41,19 @@
 _Static_assert(KODE_STAGE_NODE_PASSES == (SCRATCH_SPLIT * SCRATCH_SPLIT * COPY_AND_BLEND),
                "a node's most: four parts, each a copy and a blend");
 _Static_assert(KODE_STAGE_PRESENT_PASSES == (ROOM_SIDES + 1U), "a present: the room on four sides, then the copy");
-_Static_assert((KODE_STAGE_BG_PASSES + (COPY_AND_BLEND * KSTAGE_NODES_MAX)) <= KDRV_COMPOSE_FRAME_MAX,
-               "two passes a node fit a frame on the glass");
+_Static_assert(KODE_STAGE_APP_PASSES == (KODE_STAGE_BG_PASSES + (COPY_AND_BLEND * KSTAGE_NODES_MAX)),
+               "the app's budget: its background and two passes a node");
+_Static_assert(KODE_STAGE_APP_PASSES <= KDRV_COMPOSE_FRAME_MAX, "the app's budget fits a frame");
+_Static_assert(KDRV_COMPOSE_FRAME_MAX <= UINT16_MAX, "a part's budget and a frame's count are uint16_t");
 _Static_assert(KODE_STAGE_PASSES_MOST <= UINT16_MAX, "the most passes a stage asks for fit a frame's count");
 
 /** @brief A frame being built. */
 typedef struct {
-    kode_stage_t         *s;                /**< The stage. */
+    kode_stage_t         *s;                /**< The stage of the part being drawn. */
     kdrv_compose_frame_t *f;                /**< The frame. */
-    uint32_t              limit;            /**< Passes it may hold. */
+    uint32_t              limit;            /**< Passes it may hold by the end of the part being drawn. */
+    uint32_t              whole_w;          /**< The whole mask's width: of the largest of the glass and the parts. */
+    uint32_t              whole_h;          /**< Its height. */
     uint8_t               into;             /**< Where the stage is drawn. */
     uint8_t               sc_into;          /**< The scratch picture's @c into. */
     uint32_t              sc_w;             /**< The scratch picture's width: the widest block through it. */
@@ -1088,7 +1092,8 @@ static const uint8_t *shape_rrect(build_t *b, uint32_t w, uint32_t h, uint32_t r
         else if ( e->frame_no == e->shape[at].named )
         {
             /* The whole mask, too small and named by a pass of this frame: it
-             * stays. Unreachable: one frame draws one stage. */
+             * stays. Unreachable: every part asks it at the frame's largest
+             * size, the glass's or a part's. */
             at = KODE_STAGE_SHAPES_MAX;
         }
         else
@@ -1170,7 +1175,7 @@ static void draw_fill(build_t *b, const kstage_item_t *item)
     }
     else
     {
-        const uint8_t *const px = shape_rrect(b, b->s->stage->w, b->s->stage->h, 0U);
+        const uint8_t *const px = shape_rrect(b, b->whole_w, b->whole_h, 0U);
 
         if ( NULL != px )
         {
@@ -1342,14 +1347,30 @@ static bool build_begin(build_t *b, const kode_stage_dst_t *dst, kstage_fit_t *f
 }
 
 /**
- * @brief End a frame: the present, the scratch picture, or the refusal.
- * @param b     The frame being built.
- * @param small The stage is drawn into its own picture.
+ * @brief Draw one part of a frame: its items, then for the first part of
+ *        another size than the glass its present.
+ * @param b     The frame being built, @c s the part's stage and @c into where it draws.
+ * @param part  The part.
+ * @param most  Passes the whole frame may hold.
+ * @param small The part is drawn into the stage's picture.
  * @param fit   Its fit on the glass, when it is.
  * @param dst   Where the frame draws.
  */
-static void frame_end(build_t *b, bool small, const kstage_fit_t *fit, const kode_stage_dst_t *dst)
+static void part_draw(build_t *b, const kode_stage_part_t *part, uint32_t most, bool small,
+                      const kstage_fit_t *fit, const kode_stage_dst_t *dst)
 {
+    uint32_t      at = KSTAGE_ITEM_START;
+    kstage_item_t item;
+
+    b->limit = (uint32_t)b->f->count + (uint32_t)part->budget;
+    if ( b->limit > most )
+    {
+        b->limit = most;
+    }
+    while ( (KODE_STAGE_WHY_NONE == b->why) && kstage_item_next(b->s->stage, &b->s->e->tex, &at, &item) )
+    {
+        draw_item(b, &item);
+    }
     if ( small && (KODE_STAGE_WHY_NONE == b->why) )
     {
         present(b, fit, dst->pic.w, dst->pic.h);
@@ -1358,6 +1379,14 @@ static void frame_end(build_t *b, bool small, const kstage_fit_t *fit, const kod
     {
         refuse(b, KODE_STAGE_WHY_PASSES);
     }
+}
+
+/**
+ * @brief End a frame: the scratch picture, or the refusal.
+ * @param b The frame being built.
+ */
+static void frame_end(build_t *b)
+{
     if ( (KODE_STAGE_WHY_NONE == b->why) && (0U != b->sc_w) )
     {
         if ( kode_stage_pic_hold(&b->s->e->scratch, b->sc_w * b->sc_h * KDRV_COMPOSE_PX32_BYTES) )
@@ -1403,47 +1432,132 @@ static kode_status_t status_of(kode_stage_why_t why)
     return st;
 }
 
-kode_status_t kode_stage_frame(kode_stage_t *s, const kode_stage_dst_t *dst,
+/**
+ * @brief Whether a frame's arguments are sound: one to KODE_STAGE_FRAME_PARTS
+ *        parts, each with a stage, all of one engine, and a destination of a
+ *        size and a kind.
+ * @param parts The parts.
+ * @param n     How many.
+ * @param dst   Where the frame draws.
+ * @param out   The frame.
+ * @return true when they are.
+ */
+static bool frame_args_ok(const kode_stage_part_t parts[], uint32_t n, const kode_stage_dst_t *dst,
+                          const kdrv_compose_frame_t *out)
+{
+    bool ok = (NULL != parts) && (0U != n) && (KODE_STAGE_FRAME_PARTS >= n) && (NULL != dst) &&
+              (NULL != out);
+
+    if ( ok )
+    {
+        ok = (0U != dst->pic.w) && (0U != dst->pic.h) && (KDRV_COMPOSE_TO_BACK >= dst->to) &&
+             ((uint32_t)dst->spare <= KDRV_COMPOSE_FRAME_MAX) && (NULL != parts[0].stage);
+    }
+    for ( uint32_t i = 1U; ok && (i < n); i++ )
+    {
+        ok = (NULL != parts[i].stage) && (parts[0].stage->e == parts[i].stage->e);
+    }
+    return ok;
+}
+
+/**
+ * @brief Whether any part of a frame owes one.
+ * @param parts The parts, each with a stage.
+ * @param n     How many.
+ * @return true when one does.
+ */
+static bool parts_owed(const kode_stage_part_t parts[], uint32_t n)
+{
+    bool owed = false;
+
+    for ( uint32_t i = 0U; i < n; i++ )
+    {
+        if ( kode_stage_owed(parts[i].stage) )
+        {
+            owed = true;
+        }
+    }
+    return owed;
+}
+
+/**
+ * @brief The whole mask's size for a frame: the largest of the glass and
+ *        every part, so no part of the frame asks it larger than an earlier
+ *        part named it.
+ * @param b     The frame being built.
+ * @param parts The parts, each with a stage.
+ * @param n     How many.
+ * @param dst   Where the frame draws.
+ */
+static void whole_size(build_t *b, const kode_stage_part_t parts[], uint32_t n, const kode_stage_dst_t *dst)
+{
+    b->whole_w = (uint32_t)dst->pic.w;
+    b->whole_h = (uint32_t)dst->pic.h;
+    for ( uint32_t i = 0U; i < n; i++ )
+    {
+        const kstage_t *const k = parts[i].stage->stage;
+
+        if ( (k->w * k->h) > (b->whole_w * b->whole_h) )
+        {
+            b->whole_w = k->w;
+            b->whole_h = k->h;
+        }
+    }
+}
+
+kode_status_t kode_stage_frame(const kode_stage_part_t parts[], uint32_t n, const kode_stage_dst_t *dst,
                                kdrv_compose_frame_t *out, kode_stage_why_t *why)
 {
     build_t b;
 
     (void)memset(&b, 0, sizeof(b));
-    b.s = s;
     b.f = out;
-    if ( (NULL == s) || (NULL == dst) || (NULL == out) || (0U == dst->pic.w) ||
-         (0U == dst->pic.h) || (KDRV_COMPOSE_TO_BACK < dst->to) ||
-         ((uint32_t)dst->spare > KDRV_COMPOSE_FRAME_MAX) )
+    if ( !frame_args_ok(parts, n, dst, out) )
     {
         b.why = KODE_STAGE_WHY_ARGS;
     }
-    else if ( !kode_stage_owed(s) )
+    else if ( !parts_owed(parts, n) )
     {
         b.why      = KODE_STAGE_WHY_SAME;
         out->count = 0U;
     }
     else
     {
-        kstage_fit_t  fit;
-        uint32_t      at = KSTAGE_ITEM_START;
-        kstage_item_t item;
+        kstage_fit_t   fit;
+        uint32_t const most = KDRV_COMPOSE_FRAME_MAX - (uint32_t)dst->spare;
 
         (void)memset(&fit, 0, sizeof(fit));
-        b.limit = KDRV_COMPOSE_FRAME_MAX - (uint32_t)dst->spare;
-        /* A shared mask this frame names is not written over until the next one. */
-        s->e->frame_no++;
+        b.s = parts[0].stage;
+        whole_size(&b, parts, n, dst);
+        /* Once a frame, never a part: a shared mask any part of this frame
+         * names is not written over until the next one. */
+        b.s->e->frame_no++;
 
         bool const small = build_begin(&b, dst, &fit);
 
-        while ( (KODE_STAGE_WHY_NONE == b.why) && kstage_item_next(s->stage, &s->e->tex, &at, &item) )
+        part_draw(&b, &parts[0], most, small, &fit, dst);
+        for ( uint32_t i = 1U; (i < n) && (KODE_STAGE_WHY_NONE == b.why); i++ )
         {
-            draw_item(&b, &item);
+            const kstage_t *const k = parts[i].stage->stage;
+
+            b.s    = parts[i].stage;
+            b.into = (uint8_t)KDRV_COMPOSE_INTO_DST;
+            if ( (k->w != (uint32_t)dst->pic.w) || (k->h != (uint32_t)dst->pic.h) )
+            {
+                refuse(&b, KODE_STAGE_WHY_SIDE);
+            }
+            else
+            {
+                /* Drawn over the parts before it: no background of its own. */
+                (void)kstage_set_bg_shown(b.s->stage, false);
+                part_draw(&b, &parts[i], most, false, &fit, dst);
+            }
         }
-        frame_end(&b, small, &fit, dst);
-        if ( KODE_STAGE_WHY_NONE == b.why )
+        frame_end(&b);
+        for ( uint32_t i = 0U; (i < n) && (KODE_STAGE_WHY_NONE == b.why); i++ )
         {
-            kstage_changed_clear(s->stage);
-            s->force = false;
+            kstage_changed_clear(parts[i].stage->stage);
+            parts[i].stage->force = false;
         }
     }
     if ( NULL != why )

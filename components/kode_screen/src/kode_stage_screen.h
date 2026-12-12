@@ -479,6 +479,10 @@ bool kode_stage_screen_touch(const kode_stage_screen_t *s, TouchEvt const *t, co
 /**
  * @brief The stage's frame into the panel's back framebuffer, with its flip,
  *        and the widget layer blended whole over it in the frame's last pass.
+ *
+ * The stage is the frame's one part, the app's, with KODE_STAGE_APP_PASSES
+ * passes at most.
+ *
  * @param s      The holder.
  * @param layer  The widget layer: BGRA8888 of the glass's size; NULL for none.
  * @param glass_w The glass's width.

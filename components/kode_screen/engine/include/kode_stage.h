@@ -74,17 +74,22 @@ extern "C" {
 /** A smaller stage's present at most: the room on four sides, then the scaled copy. */
 #define KODE_STAGE_PRESENT_PASSES 5U
 /**
- * The most passes one frame of a stage can ask for, 2055: the background's
+ * The most passes one stage can ask of a frame, 2055: the background's
  * colour and texture, eight for each of 256 nodes, and a smaller stage's
- * present. A frame holds KDRV_COMPOSE_FRAME_MAX, 514, less the spare passes
- * its caller keeps; past that it is refused with KODE_STAGE_WHY_PASSES. Two
- * passes a node fit: on the glass, 2 + 2 x 256 = 514. A node through the
- * scratch picture takes two, one in two parts four (on the glass, a node
- * scaled taller than it and cut at both ends), and on a smaller stage one in
- * four parts eight; a smaller stage adds up to five for its present.
+ * present. Each stage of a frame takes passes up to its part's budget, all
+ * of them together up to KDRV_COMPOSE_FRAME_MAX less the spare passes the
+ * caller keeps; past either the frame is refused with KODE_STAGE_WHY_PASSES.
+ * Two passes a node fit the app's budget: on the glass, 2 + 2 x 256 =
+ * KODE_STAGE_APP_PASSES. A node through the scratch picture takes two, one in
+ * two parts four (on the glass, a node scaled taller than it and cut at both
+ * ends), and on a smaller stage one in four parts eight; a smaller stage adds
+ * up to five for its present.
  */
 #define KODE_STAGE_PASSES_MOST \
     (KODE_STAGE_BG_PASSES + (KODE_STAGE_NODE_PASSES * KSTAGE_NODES_MAX) + KODE_STAGE_PRESENT_PASSES)
+
+#define KODE_STAGE_APP_PASSES 514U /**< The app's stage's passes in one frame: its background and two for each of its 256 nodes. */
+#define KODE_STAGE_FRAME_PARTS 3U  /**< Stages one frame draws: the app's, the widgets', the system's. */
 
 #define KODE_STAGE_GLYPHS_MAX 224U /**< Glyph images the engine copies at most: the kit's 36 glyphs at 6 sizes and its two chevrons. */
 #define KODE_STAGE_SHAPES_MAX (KSTAGE_NODES_MAX + KODE_STAGE_GLYPHS_MAX) /**< Shared masks: every rounded rectangle one frame names, and the glyphs. */
@@ -93,13 +98,16 @@ extern "C" {
 typedef enum {
     KODE_STAGE_WHY_NONE = 0, /**< A frame was made. */
     KODE_STAGE_WHY_SAME,     /**< Nothing changed since the last frame: none is needed. */
-    KODE_STAGE_WHY_ARGS,     /**< A NULL argument, or a destination of no size or of no kind. */
+    KODE_STAGE_WHY_ARGS,     /**< A NULL argument, no part or too many, parts of two engines, or a
+                                  destination of no size or of no kind. */
     KODE_STAGE_WHY_SIDE,     /**< The stage, or a canvas, is wider or taller than the accelerator
                                   reads (KDRV_COMPOSE_SIDE_MAX); a rounded rectangle lands wider
-                                  than it, or taller than KSTAGE_SIDE_MAX. */
+                                  than it, or taller than KSTAGE_SIDE_MAX; a part after the
+                                  first is not of the glass's size. */
     KODE_STAGE_WHY_FIT,      /**< A stage the glass cannot show at one sixteenth. */
     KODE_STAGE_WHY_SCALE,    /**< A node scaled past what one pass scales (KDRV_COMPOSE_SCALE_MAX). */
-    KODE_STAGE_WHY_PASSES,   /**< More passes than the frame holds, its spare ones left. */
+    KODE_STAGE_WHY_PASSES,   /**< More passes than a part's budget, or than the frame holds, its
+                                  spare ones left. */
     KODE_STAGE_WHY_MEMORY    /**< No PSRAM for a node's block, a shared mask, the stage's picture
                                   or the scratch one, or no entry of the shared mask table to take. */
 } kode_stage_why_t;
@@ -335,10 +343,17 @@ kode_status_t kode_stage_redraw(kode_stage_t *s, uint32_t node);
 kode_status_t kode_stage_glyph(kode_stages_t *e, const void *key, const uint8_t *a8, uint32_t w,
                                uint32_t h, uint32_t stride, kstage_mask_t *out);
 
+/** @brief One stage of a frame and the passes it may take. */
+typedef struct {
+    kode_stage_t *stage;  /**< The stage; the first part is the app's and may be of any size. */
+    uint16_t      budget; /**< Its passes at most; past them the frame is refused with KODE_STAGE_WHY_PASSES. */
+} kode_stage_part_t;
+
 /**
- * @brief The stage's frame: its passes, or why there is none.
+ * @brief A frame of up to KODE_STAGE_FRAME_PARTS stages: their passes, or why there is none.
  *
- * The background is filled, then every draw item lands as one pass or a few:
+ * Each part's stage is drawn in turn. Its background is filled, then every
+ * draw item lands as one pass or a few:
  * a fill; a blend of a shared mask for a rectangle that is rounded or not
  * opaque; a blend of a texture, a label's held mask, a node's block or a
  * canvas's copy, RGB565 or BGRA8888 with its own alpha; or a copy
@@ -350,22 +365,32 @@ kode_status_t kode_stage_glyph(kode_stages_t *e, const void *key, const uint8_t 
  * is no whole number, on a side longer than KDRV_COMPOSE_SIDE_MAX that the
  * stage's edge cuts at its near end, the part shown may stop a pixel short
  * of its far end and the scaled pixels inside it may shift by a pixel as the
- * node moves. A stage of the glass's size is drawn
- * into the destination; any other into the stage's picture, which a last copy
+ * node moves.
+ *
+ * The first part, the app's, of the glass's size is drawn into the
+ * destination; of any other size into the stage's picture, which a last copy
  * scales onto the glass by kstage_fit(), the room round it filled with the
- * background's colour.
+ * background's colour. Every later part is of the glass's size, paints no
+ * background (kstage_set_bg_shown() is lowered on it) and is drawn into the
+ * destination after the first part's present. One scratch picture serves
+ * every part. When any part changed, or kode_stage_redraw_all() asked, every
+ * part is drawn whole.
  *
- * A refused frame holds no pass. A frame made lowers the stage's changed flag.
+ * A refused frame holds no pass. A frame made lowers every part's changed flag.
  *
- * @param s   The stage.
- * @param dst Where the frame draws.
- * @param out The frame, filled in: its destination, flip, scratch pictures and passes.
- * @param why Receives what happened.
+ * @param parts The parts, the app's first; all of one engine.
+ * @param n     How many, 1 to KODE_STAGE_FRAME_PARTS.
+ * @param dst   Where the frame draws.
+ * @param out   The frame, filled in: its destination, flip, scratch pictures and passes.
+ * @param why   Receives what happened: KODE_STAGE_WHY_SAME when no part
+ *              changed; KODE_STAGE_WHY_SIDE also for a later part not of the
+ *              glass's size; KODE_STAGE_WHY_PASSES for a part past its budget
+ *              or a frame past KDRV_COMPOSE_FRAME_MAX less the spare passes.
  * @return KODE_OK with a frame, or with KODE_STAGE_WHY_SAME and none;
  *         KODE_NO_RESOURCES with KODE_STAGE_WHY_MEMORY; KODE_DENIED for the
  *         other reasons.
  */
-kode_status_t kode_stage_frame(kode_stage_t *s, const kode_stage_dst_t *dst,
+kode_status_t kode_stage_frame(const kode_stage_part_t parts[], uint32_t n, const kode_stage_dst_t *dst,
                                kdrv_compose_frame_t *out, kode_stage_why_t *why);
 
 #ifdef __cplusplus
