@@ -268,7 +268,8 @@ TEST_CASE("no side of a picture is longer than the glass's longer one", "[kdrv_c
     static uint8_t            room[8U * KDRV_COMPOSE_ALIGN * 32U]
         __attribute__((aligned(KDRV_COMPOSE_ALIGN)));
     kdrv_compose_pic_t        wide = { room, (uint32_t)sizeof(room),
-                                       (uint16_t)KDRV_COMPOSE_SIDE_MAX, 2U };
+                                       (uint16_t)KDRV_COMPOSE_SIDE_MAX, 2U,
+                                       (uint8_t)KDRV_COMPOSE_FMT_RGB565 };
     kdrv_compose_rect_t const one  = { 0U, 0U, 1U, 1U };
 
     TEST_ASSERT_EQUAL(KODE_OK, check_fill(&wide, &one));
