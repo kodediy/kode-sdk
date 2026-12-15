@@ -1830,8 +1830,8 @@ static uint32_t ws_button_rgb(const kode_wdesc_t *d, uint32_t i, bool down)
  * @brief Make a button show its label on its pill: the pill KODE_LOOK_BUTTON_H
  *        tall, KODE_SCREEN_BUTTON_H on a screen with a canvas or an image,
  *        across its room, its corners half its height; the label one line in
- *        the name face, centred between KODE_LOOK_BUTTON_PAD_H at each side
- *        and cut with dots. The kit's yellow takes dark ink; an app's colour
+ *        the name face, centred in the room kode_look_button_room() gives it
+ *        and cut with dots there. The kit's yellow takes dark ink; an app's colour
  *        takes the ink kode_look_ink_dark() picks. Placed with no size, it is
  *        as wide as its label and its sides.
  * @param w    The widget stage.
@@ -1844,6 +1844,7 @@ static void ws_button_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
 {
     const size_t  len   = ws_text_len(d->text[i], KODE_SCREEN_TEXT_MAX);
     const int32_t sides = WSTAGE_HALVES * (int32_t)KODE_LOOK_BUTTON_PAD_H;
+    const int32_t need  = ws_text_width(KUI_TEXT_FACE_NAME, d->text[i], len);
     int32_t       bw    = room->w;
     int32_t       bh    = (int32_t)KODE_LOOK_BUTTON_H;
     uint32_t      ink   = KODE_WSTAGE_RGB_ON_ACCENT;
@@ -1858,7 +1859,7 @@ static void ws_button_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
     }
     if ( 0 >= bw )
     {
-        bw = ws_text_width(KUI_TEXT_FACE_NAME, d->text[i], len) + sides;
+        bw = need + sides;
     }
     if ( (KODE_WIDGET_COLOR_KIT != d->color[i]) && kode_look_ink_dark(d->color[i]) )
     {
@@ -1873,11 +1874,11 @@ static void ws_button_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
         /* the kit's ink on its yellow */
     }
 
-    const int32_t inner = ws_one_or_more(bw - sides);
+    const int32_t inner = kode_look_button_room(bw, bh, need);
     const wbox_t  shape = { 0, 0, bw, bh };
     wjob_t        job   = { d->text[i], len, KUI_TEXT_FACE_NAME, inner, WSTAGE_CONTROL_LINES, KUI_TEXT_CENTRE,
                             inner, false, 0, 0 };
-    const wput_t  at    = { WSTAGE_LABEL_NAME, KODE_WSTAGE_PART_NAME, ink, (int32_t)KODE_LOOK_BUTTON_PAD_H, 0, bh, 0, bh };
+    const wput_t  at    = { WSTAGE_LABEL_NAME, KODE_WSTAGE_PART_NAME, ink, (bw - inner) / WSTAGE_HALVES, 0, bh, 0, bh };
 
     ws_rect_dress(w, wd->node[KODE_WSTAGE_PART_PILL], &shape, bh / WSTAGE_HALVES, ws_button_rgb(d, i, wd->down), true);
     ws_text_put(w, wd, &job, &at);

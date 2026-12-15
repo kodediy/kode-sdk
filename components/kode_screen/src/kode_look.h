@@ -243,6 +243,21 @@ void kode_look_switch(kode_look_mode_t mode, kode_look_switch_t *out);
 #define KODE_LOOK_BUTTON_H     76U   /**< A button, on a screen with no canvas and no image.             */
 #define KODE_LOOK_BUTTON_PAD_H 24U   /**< At a button's sides: a long label ends in dots inside it.      */
 
+/**
+ * @brief The room a button's name is laid in, px, centred across the button.
+ *
+ * The name has the button's width less KODE_LOOK_BUTTON_PAD_H at each side
+ * when it fits there. When it does not, it has the wider of that and the
+ * button's width less its height: the straight run between the halves of
+ * its two round ends. A name wider than that room too is cut with dots in it.
+ *
+ * @param bw   The button's width.
+ * @param bh   Its height.
+ * @param need The name's width on one line.
+ * @return The room, at least 1.
+ */
+int32_t kode_look_button_room(int32_t bw, int32_t bh, int32_t need);
+
 /* ---- A slider, px ---- */
 
 #define KODE_LOOK_LEVEL_TRACK        12   /**< A level's track among few and in a row: the kit's KUI_LEVEL_H.        */

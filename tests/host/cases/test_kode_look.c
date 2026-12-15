@@ -1222,3 +1222,48 @@ TEST_CASE("a yellow fill takes dark ink, a dark blue light ink", "[kode_look]")
     TEST_ASSERT_FALSE(kode_look_ink_dark(LUM_DARK_BLUE));
     TEST_ASSERT_FALSE(kode_look_ink_dark(LUM_BLACK));
 }
+
+#define BTN_W     90   /**< The button the glass showed "..." on: its width. */
+#define BTN_H     44   /**< Its height. */
+#define BTN_WIDE  300  /**< A button wide enough for any short name. */
+#define BTN_SIDES 2    /**< A button's sides, each padded. */
+
+/* The name face's widths, px: Outfit Bold at 28 px, each glyph's advance and
+ * kerning rounded as LVGL 9.6 rounds them (kui_font_name.c). The host's text
+ * is a fake of 10 px a character, so the cases take the face's own numbers. */
+#define NAME_W_OK   43   /**< "OK": O 23, K 20. */
+#define NAME_W_UP   37   /**< "Up": U 20, p 17. */
+#define NAME_W_OFF  46   /**< "Off": O 23, f 11 kerned, f 12. */
+#define NAME_W_LONG 262  /**< "Start the countdown". */
+
+TEST_CASE("a short name too wide for a button's padding takes the run between its round ends", "[kode_look]")
+{
+    int32_t const padded = BTN_W - (BTN_SIDES * (int32_t)KODE_LOOK_BUTTON_PAD_H);
+
+    /* "OK" and "Off" are past the padding's 42 px, which cut them on the glass:
+     * between the ends they have 46 px, and are whole. */
+    TEST_ASSERT_TRUE(NAME_W_OK > padded);
+    TEST_ASSERT_TRUE(NAME_W_OFF > padded);
+    TEST_ASSERT_EQUAL_INT32(BTN_W - BTN_H, kode_look_button_room(BTN_W, BTN_H, NAME_W_OK));
+    TEST_ASSERT_EQUAL_INT32(BTN_W - BTN_H, kode_look_button_room(BTN_W, BTN_H, NAME_W_OFF));
+    TEST_ASSERT_TRUE(NAME_W_OK <= kode_look_button_room(BTN_W, BTN_H, NAME_W_OK));
+    TEST_ASSERT_TRUE(NAME_W_OFF <= kode_look_button_room(BTN_W, BTN_H, NAME_W_OFF));
+    /* "Up" fits its padding, which stays. */
+    TEST_ASSERT_EQUAL_INT32(padded, kode_look_button_room(BTN_W, BTN_H, NAME_W_UP));
+}
+
+TEST_CASE("a long name is still cut, and a wide or tall button keeps its padding", "[kode_look]")
+{
+    int32_t const padded = BTN_W - (BTN_SIDES * (int32_t)KODE_LOOK_BUTTON_PAD_H);
+
+    /* Too wide for both rooms: the wider of them, where it is cut with dots. */
+    TEST_ASSERT_EQUAL_INT32(BTN_W - BTN_H, kode_look_button_room(BTN_W, BTN_H, NAME_W_LONG));
+    TEST_ASSERT_TRUE(NAME_W_LONG > (BTN_W - BTN_H));
+    /* A wide button: the name fits its padding's room, which stays. */
+    TEST_ASSERT_EQUAL_INT32(BTN_WIDE - (BTN_SIDES * (int32_t)KODE_LOOK_BUTTON_PAD_H),
+                            kode_look_button_room(BTN_WIDE, BTN_H, NAME_W_OK));
+    /* A button taller than its two paddings: its ends leave less, the padding stays. */
+    TEST_ASSERT_EQUAL_INT32(padded, kode_look_button_room(BTN_W, (int32_t)KODE_LOOK_BUTTON_H, NAME_W_LONG));
+    /* Never under one pixel. */
+    TEST_ASSERT_EQUAL_INT32(1, kode_look_button_room(10, BTN_H, NAME_W_LONG));
+}

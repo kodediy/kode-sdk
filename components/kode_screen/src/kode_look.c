@@ -686,6 +686,21 @@ void kode_look_body(kode_look_mode_t mode, kode_look_body_t *out)
     out->w   = KODE_LOOK_BODY_W + (2 * sl.overhang);
 }
 
+int32_t kode_look_button_room(int32_t bw, int32_t bh, int32_t need)
+{
+    int32_t room = bw - (LOOK_HALVES * (int32_t)KODE_LOOK_BUTTON_PAD_H);
+
+    if ( (need > room) && ((bw - bh) > room) )
+    {
+        room = bw - bh;
+    }
+    if ( 1 > room )
+    {
+        room = 1;
+    }
+    return room;
+}
+
 int32_t kode_look_value_clamp(int32_t min, int32_t max, int32_t v)
 {
     int32_t held = v;
