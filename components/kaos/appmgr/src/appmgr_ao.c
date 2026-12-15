@@ -6527,8 +6527,9 @@ static bool put_owed_answer(AppMgr * const me, AppFilesPutRspEvt const * const r
  * @brief End the install over its files, with nothing committed.
  *
  * The image's extent was never put in the directory, so its room is free
- * again; the apps its write never reached come back. A mailbox package is
- * consumed; any other install ends as flash_fail() ends it.
+ * again; the apps its write never reached come back. A mailbox package is left
+ * for the next boot when AO_Storage was busy, and consumed otherwise; any other
+ * install ends as flash_fail() ends it.
  *
  * @param me     The AO.
  * @param why    The install record's cause; the glass is told files_reason()
@@ -6543,9 +6544,17 @@ static void put_fail(AppMgr * const me, appmgr_inst_why_t why, const char *phras
     appmgr_inst_why(why);
     if ( (uint8_t)TIDY_AFTER_ADOPT == me->put_after )
     {
-        KLOG_E(TAG, "adoption failed: %s; mailbox discarded (nothing installed)",
-               phrase);
-        (void)kdrv_apps_pending_consume();
+        if ( APPMGR_WHY_BUSY == why )
+        {
+            KLOG_E(TAG, "adoption failed: %s; mailbox left intact (nothing "
+                        "installed)", phrase);
+        }
+        else
+        {
+            KLOG_E(TAG, "adoption failed: %s; mailbox discarded (nothing "
+                        "installed)", phrase);
+            (void)kdrv_apps_pending_consume();
+        }
         appmgr_inst_failed((uint32_t)progress_pct(me));
         me->os_target = false;
         undo_restore(me);

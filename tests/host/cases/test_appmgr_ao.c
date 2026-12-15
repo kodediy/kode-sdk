@@ -15975,8 +15975,9 @@ TEST_CASE("a busy answer to the put ends the install as busy", "[appmgr_ao][file
     files_end();
 }
 
-/* The boot adopts the mailbox once: a busy put spends it too. */
-TEST_CASE("a busy answer to a mailbox package's put consumes the mailbox",
+/* AO_Storage had no turn, so the package is not at fault: the next boot tries
+ * it again, as after a busy answer about where its files go. */
+TEST_CASE("a busy answer to a mailbox package's put leaves the mailbox",
           "[appmgr_ao][files]")
 {
     files_begin();
@@ -15991,7 +15992,9 @@ TEST_CASE("a busy answer to a mailbox package's put consumes the mailbox",
     fput_rsp("mailbusy", KODE_DENIED, 0U, "", true, false);
     run_ticks(8U);
     TEST_ASSERT_FALSE(named_installed("mailbusy"));
-    TEST_ASSERT_FALSE(kdrv_apps_pending_present(NULL, NULL));
+    TEST_ASSERT_TRUE_MESSAGE(kdrv_apps_pending_present(NULL, NULL),
+        "a busy AO_Storage cost the package");
+    TEST_ASSERT_TRUE(klog_has("mailbox left intact (nothing installed)"));
     files_end();
 }
 
