@@ -8,6 +8,7 @@
  * kui_text is the fake: every character 10 px wide, every line 34 px tall,
  * its baseline at the line's foot, every glyph image a 24 px square.
  */
+#include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -964,4 +965,203 @@ TEST_CASE("32 sliders, 32 switches, 32 buttons and 32 bars in rows fit the stage
     TEST_ASSERT_EQUAL_UINT32(4U + (CONTROLS_MAX * 3U), n);
     dense(KODE_WIDGET_KIND_PROGRESS, &n, &p);
     TEST_ASSERT_EQUAL_UINT32(4U + (CONTROLS_MAX * 6U), n);
+}
+
+/* ---- Fix round: the slider's row gap, short fills, the knob, the read ---- */
+
+#define NAME_15      "aaaaaaaaaaaaaaa" /**< One word of 15 characters, 150 px in the fake. */
+#define SLIDER_ROOM  350               /**< A placed slider's width where the two gaps wrap its name apart. */
+#define BAR_ROOM     252               /**< A placed bar's width where they would too. */
+#define INSIDE_EPS   0.001f            /**< What a float sum may stray by. */
+#define FEW_PCT_MOST 10                /**< The per cents a bar's short fills are tried at. */
+
+/** @brief A rounded rectangle's corners as LVGL and kstage draw them: held to half its shorter side. */
+static float held_r(const kstage_node_t *n)
+{
+    return fminf(n->r, fminf(n->w, n->h) * 0.5f);
+}
+
+/** @brief How far point (@p px, @p py) lies from the rectangle (@p x0, @p y0)-(@p x1, @p y1); 0 inside it. */
+static float off_rect(float px, float py, float x0, float y0, float x1, float y1)
+{
+    const float dx = fmaxf(fmaxf(x0 - px, 0.0f), px - x1);
+    const float dy = fmaxf(fmaxf(y0 - py, 0.0f), py - y1);
+
+    return sqrtf((dx * dx) + (dy * dy));
+}
+
+/** @brief Assert that no part of @p fill's rounded shape lies outside @p track's, both in one parent. */
+static void assert_inside(const kstage_node_t *track, const kstage_node_t *fill)
+{
+    const float rt = held_r(track);
+    const float rf = held_r(fill);
+    const float cx[2] = { fill->x + rf, (fill->x + fill->w) - rf };
+    const float cy[2] = { fill->y + rf, (fill->y + fill->h) - rf };
+
+    TEST_ASSERT_TRUE(fill->x >= (track->x - INSIDE_EPS));
+    TEST_ASSERT_TRUE(fill->y >= (track->y - INSIDE_EPS));
+    TEST_ASSERT_TRUE((fill->x + fill->w) <= (track->x + track->w + INSIDE_EPS));
+    TEST_ASSERT_TRUE((fill->y + fill->h) <= (track->y + track->h + INSIDE_EPS));
+    for ( uint32_t a = 0U; a < 2U; a++ )
+    {
+        for ( uint32_t b = 0U; b < 2U; b++ )
+        {
+            const float off = off_rect(cx[a], cy[b], track->x + rt, track->y + rt, (track->x + track->w) - rt,
+                                       (track->y + track->h) - rt);
+
+            TEST_ASSERT_TRUE((off + rf) <= (rt + INSIDE_EPS));
+        }
+    }
+}
+
+TEST_CASE("a slider's name in a row leaves LVGL's one flex gap before its number; a bar's keeps the row gap", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t s = add_ranged(KODE_WIDGET_KIND_SLIDER, NAME_15, 0, SLIDE_HI, 3);
+    const uint32_t b = add_ranged(KODE_WIDGET_KIND_PROGRESS, NAME_15, 0, SLIDE_HI, 3);
+
+    place(s, 0, 0, SLIDER_ROOM, KODE_LOOK_LINE_ROW_H);
+    place(b, 0, 200, BAR_ROOM, KODE_LOOK_LINE_ROW_H);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    /* 350 - 20 - 120 - 14 - 26 = 170 for the line; less "3" and 14 leaves 146: the word breaks at 14. */
+    TEST_ASSERT_EQUAL_UINT32(14U * (uint32_t)CHAR_W, part_of(s, KODE_WSTAGE_PART_NAME)->mask.w);
+    /* 252 - 52 = 200; less "30 %" and 8 leaves 152: the word stands whole. */
+    TEST_ASSERT_EQUAL_UINT32(15U * (uint32_t)CHAR_W, part_of(b, KODE_WSTAGE_PART_NAME)->mask.w);
+    done();
+}
+
+/** @brief Build sliders in the mode @p count of them make and try the last one's fill at short widths. */
+static void short_slider_fills(uint32_t count)
+{
+    kode_look_slider_t look;
+
+    fresh();
+    for ( uint32_t k = 0U; k < count; k++ )
+    {
+        (void)add_ranged(KODE_WIDGET_KIND_SLIDER, "s", 0, 1, 0);
+    }
+    kode_look_slider(s_d.mode, &look);
+
+    const uint32_t i      = count - 1U;
+    const int32_t  long_w = look.track_w + look.level_w;
+    const int32_t  h      = look.track;
+    const int32_t  ws[5]  = { 1, 4, h / 2, h - 1, h };
+
+    s_d.hi[i] = long_w;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    for ( uint32_t k = 0U; k < 5U; k++ )
+    {
+        s_d.value[i] = ws[k];
+        TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+
+        const kstage_node_t *const fill = part_of(i, KODE_WSTAGE_PART_FILL);
+
+        TEST_ASSERT_EQUAL_FLOAT((float)ws[k], fill->w);
+        assert_inside(part_of(i, KODE_WSTAGE_PART_TRACK), fill);
+    }
+    done();
+}
+
+TEST_CASE("a slider's fill shorter than its track is high is a dot inside the track", "[kode_wstage]")
+{
+    short_slider_fills(1U);
+    short_slider_fills(2U);
+    short_slider_fills(5U);
+}
+
+TEST_CASE("a bar's fill shorter than its bar is high is a dot inside the bar", "[kode_wstage]")
+{
+    const uint32_t counts[3] = { 1U, 2U, 5U };
+
+    for ( uint32_t c = 0U; c < 3U; c++ )
+    {
+        fresh();
+        for ( uint32_t k = 0U; k < counts[c]; k++ )
+        {
+            (void)add_ranged(KODE_WIDGET_KIND_PROGRESS, "p", 0, 100, 0);
+        }
+
+        const uint32_t i = counts[c] - 1U;
+
+        TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+        for ( int32_t pct = 1; pct <= FEW_PCT_MOST; pct++ )
+        {
+            s_d.value[i] = pct;
+            TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+            assert_inside(part_of(i, KODE_WSTAGE_PART_TRACK), part_of(i, KODE_WSTAGE_PART_FILL));
+        }
+        done();
+    }
+}
+
+/** @brief Assert that slider @p i's knob lies whole inside the column's clip. */
+static void assert_knob_whole(uint32_t i)
+{
+    const kstage_node_t *const clip = part_of(KODE_WSTAGE_COLUMN, KODE_WSTAGE_PART_GROUP);
+    kstage_box_t               box;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_box(nodes(), part_node(i, KODE_WSTAGE_PART_KNOB), &box));
+    TEST_ASSERT_TRUE(box.x >= clip->x);
+    TEST_ASSERT_TRUE(box.y >= clip->y);
+    TEST_ASSERT_TRUE((box.x + box.w) <= (clip->x + clip->w));
+    TEST_ASSERT_TRUE((box.y + box.h) <= (clip->y + clip->h));
+}
+
+TEST_CASE("a stacked slider's knob is whole at both ends, the column scrolled to its end included", "[kode_wstage]")
+{
+    char long_text[KODE_SCREEN_TEXT_MAX];
+
+    for ( uint32_t c = 1U; c <= 3U; c++ )
+    {
+        fresh();
+        (void)strcpy(s_d.title, "Level");
+        for ( uint32_t k = 0U; k < c; k++ )
+        {
+            (void)add_ranged(KODE_WIDGET_KIND_SLIDER, "s", 0, SLIDE_HI, 0);
+        }
+        TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+        for ( uint32_t k = 0U; k < c; k++ )
+        {
+            assert_knob_whole(k);
+            s_d.value[k] = SLIDE_HI;
+            TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, k));
+            assert_knob_whole(k);
+        }
+        done();
+    }
+
+    /* Among few, a text of many lines that overflows the body, the slider last. */
+    fresh();
+    (void)strcpy(s_d.title, "Level");
+    for ( uint32_t k = 0U; k < (KODE_SCREEN_TEXT_MAX - 1U); k++ )
+    {
+        long_text[k] = 'a';
+        if ( (k % 2U) == 1U )
+        {
+            long_text[k] = '\n';
+        }
+    }
+    long_text[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
+    (void)add(KODE_WIDGET_KIND_TEXT, long_text);
+
+    const uint32_t s = add_ranged(KODE_WIDGET_KIND_SLIDER, "s", 0, SLIDE_HI, 0);
+
+    TEST_ASSERT_EQUAL(KODE_LOOK_FEW, s_d.mode);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_TRUE(0.0f < kode_wstage_scroll_max(s_w, KODE_WSTAGE_COLUMN));
+    kode_wstage_scroll_to(s_w, KODE_WSTAGE_COLUMN, kode_wstage_scroll_max(s_w, KODE_WSTAGE_COLUMN));
+    assert_knob_whole(s);
+    done();
+}
+
+TEST_CASE("slider_value reads a point anywhere along the whole int32 range without overflow", "[kode_wstage]")
+{
+    fresh();
+    (void)strcpy(s_d.title, "Level");
+    const uint32_t i = add_ranged(KODE_WIDGET_KIND_SLIDER, "Gain", INT32_MIN, INT32_MAX, 0);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_EQUAL_INT32(INT32_MIN, kode_wstage_slider_value(s_w, &s_d, i, INT32_MIN));
+    TEST_ASSERT_EQUAL_INT32(INT32_MAX, kode_wstage_slider_value(s_w, &s_d, i, INT32_MAX));
+    done();
 }

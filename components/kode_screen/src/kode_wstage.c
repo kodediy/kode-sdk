@@ -12,6 +12,7 @@
 #include "kode_wstage.h"
 
 #include <inttypes.h>
+#include <math.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -84,6 +85,9 @@ _Static_assert(KODE_WSTAGE_PASSES_MOST <= KODE_GLASS_WIDGET_PASSES, "the densest
 #define WSTAGE_CONTROL_LINES 1U   /**< A button's label, and a ranged control's name alone: one line, cut with dots. */
 #define WSTAGE_PERCENT_UNIT  "%"  /**< A progress bar's unit. */
 #define WSTAGE_PERCENT_AFTER " " WSTAGE_PERCENT_UNIT /**< What follows its number in a line. */
+#define WSTAGE_FILL_HALF     0.5f /**< Half: a dot's radius of its length, its slack each side of the track's height. */
+#define WSTAGE_PX_HALF       0.5f /**< Half a pixel: how kstage rounds a box onto whole pixels. */
+#define WSTAGE_READ_W_MIN    1    /**< The narrowest track, px, a point is read along. */
 
 /** @brief What a label writes: a text and how. */
 typedef struct {
@@ -896,9 +900,9 @@ static void ws_node_dress(kode_wstage_t *w, uint32_t node, uint32_t rgb, bool ta
 
 /**
  * @brief Give a rounded rectangle its box, its corners and its look. The
- *        corners are held to half its shorter side, as LVGL draws a radius
- *        too large for its box; its mask is the engine's, shared by size and
- *        radius.
+ *        engine holds the corners to half its shorter side, as LVGL draws a
+ *        radius too large for its box; its mask is the engine's, shared by
+ *        size and radius.
  * @param w     The widget stage.
  * @param node  The rectangle; KSTAGE_NODE_NONE does nothing.
  * @param b     Its box in its parent, px.
@@ -908,25 +912,11 @@ static void ws_node_dress(kode_wstage_t *w, uint32_t node, uint32_t rgb, bool ta
  */
 static void ws_rect_dress(kode_wstage_t *w, uint32_t node, const wbox_t *b, int32_t r, uint32_t rgb, bool takes)
 {
-    int32_t held = r;
-
-    if ( held > (b->w / WSTAGE_HALVES) )
-    {
-        held = b->w / WSTAGE_HALVES;
-    }
-    if ( held > (b->h / WSTAGE_HALVES) )
-    {
-        held = b->h / WSTAGE_HALVES;
-    }
-    if ( 0 > held )
-    {
-        held = 0;
-    }
     if ( KSTAGE_NODE_NONE != node )
     {
         (void)kode_stage_set_pos(w->stage, node, (float)b->x, (float)b->y);
         (void)kode_stage_set_shape(w->stage, node, (float)b->w, (float)b->h);
-        (void)kode_stage_set_radius(w->stage, node, (float)held);
+        (void)kode_stage_set_radius(w->stage, node, (float)r);
         ws_node_dress(w, node, rgb, takes);
     }
 }
@@ -1666,6 +1656,60 @@ static int32_t ws_along(int32_t len, int32_t lo, int32_t hi, int32_t v)
 }
 
 /**
+ * @brief Give a track's fill its box and look, from the track's left end. As
+ *        long as the track is high or longer, it is the track's height, its
+ *        ends round; shorter, it is a dot as high as it is long, centred on
+ *        the track's height, so it lies inside the track's rounded end at
+ *        every length. Its mask is the engine's: each new length takes one
+ *        from the table shared by size and radius.
+ * @param w     The widget stage.
+ * @param node  The fill.
+ * @param track The track's box in the widget.
+ * @param len   The fill's length, px, 0 to the track's.
+ */
+static void ws_fill_dress(kode_wstage_t *w, uint32_t node, const wbox_t *track, int32_t len)
+{
+    float high = (float)track->h;
+    float top  = (float)track->y;
+
+    if ( len < track->h )
+    {
+        high = (float)len;
+        top  = (float)track->y + (((float)track->h - high) * WSTAGE_FILL_HALF);
+    }
+    (void)kode_stage_set_pos(w->stage, node, (float)track->x, top);
+    (void)kode_stage_set_shape(w->stage, node, (float)len, high);
+    (void)kode_stage_set_radius(w->stage, node, high * WSTAGE_FILL_HALF);
+    ws_node_dress(w, node, KODE_WSTAGE_RGB_LEVEL, true);
+}
+
+/**
+ * @brief How far a stacked slider's knob stands below the room it takes in
+ *        the column: its pad below the track, which LVGL's box cuts and this
+ *        stage draws whole.
+ * @param w The widget stage.
+ * @param i The widget's place.
+ * @return The pad, px; 0 for any other widget.
+ */
+static int32_t ws_knob_foot(const kode_wstage_t *w, uint32_t i)
+{
+    const wwidget_t *const wd   = &w->widget[i];
+    int32_t                foot = 0;
+
+    if ( wd->made && ((uint8_t)KODE_WIDGET_KIND_SLIDER == wd->form.kind) )
+    {
+        kode_look_slider_t look;
+
+        kode_look_slider(wd->form.mode, &look);
+        if ( look.stacked )
+        {
+            foot = look.knob_pad;
+        }
+    }
+    return foot;
+}
+
+/**
  * @brief The width a slider, a switch or a progress bar is laid across: its
  *        room, or the body's for one placed with no size, as widget_stand()
  *        gives its row.
@@ -1865,17 +1909,18 @@ static void ws_switch_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
  * @param number The number's text.
  * @param box    The line's box in the widget.
  * @param clip   The box that cuts them.
+ * @param gap    Between the name and the number, px.
  * @param rgb    The name's colour.
  */
 static void ws_ranged_line(kode_wstage_t *w, wwidget_t *wd, wjob_t *name, const char *number, const wbox_t *box,
-                           const wbox_t *clip, uint32_t rgb)
+                           const wbox_t *clip, int32_t gap, uint32_t rgb)
 {
     wjob_t  num = { number, ws_text_len(number, WSTAGE_NUMBER_BYTES), name->face, 0, 0U, KUI_TEXT_LEFT, 0, false, 0, 0 };
     int32_t nw  = 0;
     int32_t nh  = 0;
 
     ws_text_size(&num, &nw, &nh);
-    name->wrap = ws_one_or_more(box->w - nw - (int32_t)KODE_LOOK_ROW_GAP);
+    name->wrap = ws_one_or_more(box->w - nw - gap);
 
     const wput_t name_at = { WSTAGE_LABEL_NAME, KODE_WSTAGE_PART_NAME, rgb, box->x, box->y, box->h, clip->y, clip->h };
     const wput_t num_at  = { WSTAGE_LABEL_NUMBER, KODE_WSTAGE_PART_NUMBER, KODE_WSTAGE_RGB_ACTION,
@@ -1963,7 +2008,7 @@ static void ws_slider_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
         {
             const wbox_t line = { 0, 0, bw, look.number_h };
 
-            ws_ranged_line(w, wd, &name, words, &line, &line, KODE_WSTAGE_RGB_TEXT_ON_BG);
+            ws_ranged_line(w, wd, &name, words, &line, &line, (int32_t)KODE_LOOK_ROW_GAP, KODE_WSTAGE_RGB_TEXT_ON_BG);
         }
         track.x = 0;
         track.y = head + look.gap;
@@ -1993,7 +2038,8 @@ static void ws_slider_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
 
         name.face = KUI_TEXT_FACE_NAME;
         ws_row_dress(w, wd->node[KODE_WSTAGE_PART_ROW], bw, bh, true);
-        ws_ranged_line(w, wd, &name, words, &line, &clip, rgb);
+        /* LVGL's row is one flex row: the same gap stands between the name, the number and the level. */
+        ws_ranged_line(w, wd, &name, words, &line, &clip, look.gap, rgb);
         track.x = right;
         track.y = (int32_t)KODE_LOOK_ROW_PAD_V + ((inside - look.track) / WSTAGE_HALVES);
         track.w = look.level_w;
@@ -2002,11 +2048,10 @@ static void ws_slider_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
     }
 
     const int32_t fill_w = ws_along(track.w, d->lo[i], d->hi[i], v);
-    const wbox_t  lit    = { track.x, track.y, fill_w, track.h };
     const int32_t half   = track.h / WSTAGE_HALVES;
 
     ws_rect_dress(w, wd->node[KODE_WSTAGE_PART_TRACK], &track, half, KODE_WSTAGE_RGB_REST, true);
-    ws_rect_dress(w, wd->node[KODE_WSTAGE_PART_FILL], &lit, half, KODE_WSTAGE_RGB_LEVEL, true);
+    ws_fill_dress(w, wd->node[KODE_WSTAGE_PART_FILL], &track, fill_w);
     ws_circle_dress(w, wd->node[KODE_WSTAGE_PART_KNOB], track.x + fill_w, track.y + half, half + look.knob_pad,
                     KODE_WSTAGE_RGB_TEXT_ON_BG);
 }
@@ -2078,7 +2123,7 @@ static void ws_progress_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i,
 
             name.face = KUI_TEXT_FACE_NAME;
             ws_row_dress(w, wd->node[KODE_WSTAGE_PART_ROW], bw, bh, true);
-            ws_ranged_line(w, wd, &name, words, &line, &line, rgb);
+            ws_ranged_line(w, wd, &name, words, &line, &line, (int32_t)KODE_LOOK_ROW_GAP, rgb);
             bar.x = line.x;
             bar.w = line.w;
             wd->h = bh;
@@ -2087,7 +2132,7 @@ static void ws_progress_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i,
         {
             const wbox_t line = { 0, 0, bw, pr.number_h };
 
-            ws_ranged_line(w, wd, &name, words, &line, &line, KODE_WSTAGE_RGB_TEXT_ON_BG);
+            ws_ranged_line(w, wd, &name, words, &line, &line, (int32_t)KODE_LOOK_ROW_GAP, KODE_WSTAGE_RGB_TEXT_ON_BG);
             bar.x = 0;
             bar.w = bw;
             wd->h = pr.number_h + pr.gap + pr.bar;
@@ -2096,10 +2141,9 @@ static void ws_progress_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i,
     }
     bar.h = pr.bar;
 
-    const wbox_t lit = { bar.x, bar.y, ws_along(bar.w, 0, KODE_LOOK_PERCENT_FULL, (int32_t)pct), bar.h };
-
     ws_rect_dress(w, wd->node[KODE_WSTAGE_PART_TRACK], &bar, bar.h / WSTAGE_HALVES, KODE_WSTAGE_RGB_REST, true);
-    ws_rect_dress(w, wd->node[KODE_WSTAGE_PART_FILL], &lit, bar.h / WSTAGE_HALVES, KODE_WSTAGE_RGB_LEVEL, true);
+    ws_fill_dress(w, wd->node[KODE_WSTAGE_PART_FILL], &bar,
+                  ws_along(bar.w, 0, KODE_LOOK_PERCENT_FULL, (int32_t)pct));
 }
 
 /* ---- The controls' parts ---- */
@@ -2530,9 +2574,15 @@ static void ws_column_lay(kode_wstage_t *w, const kode_wdesc_t *d, bool hold)
         ws_move(w, w->widget[stacked[j]].node[KODE_WSTAGE_PART_GROUP], w->pad, places.y[j] - w->top);
     }
     w->over = 0;
-    if ( places.overflows )
+    if ( 0U < m )
     {
-        w->over = places.content_h - w->body_h;
+        /* From the body's top to the lowest drawn point: the last widget's foot, a stacked slider's knob below it. */
+        const int32_t low = (places.y[m - 1U] - w->top) + hs[m - 1U] + ws_knob_foot(w, stacked[m - 1U]);
+
+        if ( low > w->body_h )
+        {
+            w->over = low - w->body_h;
+        }
     }
     if ( hold && (w->pos > (float)w->over) )
     {
@@ -2834,28 +2884,30 @@ int32_t kode_wstage_slider_value(const kode_wstage_t *w, const kode_wdesc_t *d, 
     {
         kstage_box_t box = { 0.0f, 0.0f, 0.0f, 0.0f };
 
-        if ( (KODE_OK == kstage_node_box(kode_stage_read(w->stage), w->widget[i].node[KODE_WSTAGE_PART_TRACK], &box))
-             && (1.0f <= box.w) )
+        const kode_status_t st =
+            kstage_node_box(kode_stage_read(w->stage), w->widget[i].node[KODE_WSTAGE_PART_TRACK], &box);
+        /* The track's edges in whole pixels, as the drawn item lands them. */
+        const int64_t left   = (int64_t)ceilf(box.x - WSTAGE_PX_HALF);
+        const int64_t across = (int64_t)floorf(box.w + WSTAGE_PX_HALF);
+
+        if ( (KODE_OK == st) && ((int64_t)WSTAGE_READ_W_MIN <= across) )
         {
             /* As LVGL's slider reads a point: from the track's left edge, rounded to the nearest step. */
-            const int64_t across = (int64_t)box.w;
-            const int64_t range  = (int64_t)d->hi[i] - (int64_t)d->lo[i];
-            const int64_t along  = (int64_t)x - (int64_t)box.x;
-            int64_t       got    = (((along * range) + (across / (int64_t)WSTAGE_HALVES)) / across) + (int64_t)d->lo[i];
+            const int64_t range = (int64_t)d->hi[i] - (int64_t)d->lo[i];
+            int64_t       along = (int64_t)x - left;
 
-            /* A point far past an end is held to what an int32_t holds; the clamp holds it to the slider's ends. */
-            const int64_t least = INT32_MIN;
-            const int64_t most  = INT32_MAX;
+            if ( 0 > along )
+            {
+                along = 0;
+            }
+            if ( across < along )
+            {
+                along = across;
+            }
 
-            if ( got < least )
-            {
-                got = least;
-            }
-            if ( got > most )
-            {
-                got = most;
-            }
-            v = kode_look_value_clamp(d->lo[i], d->hi[i], (int32_t)got);
+            const int64_t got = (((along * range) + (across / (int64_t)WSTAGE_HALVES)) / across) + (int64_t)d->lo[i];
+
+            v = (int32_t)got;
         }
     }
     return v;
