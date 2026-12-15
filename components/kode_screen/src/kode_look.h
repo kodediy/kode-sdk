@@ -27,6 +27,9 @@
 /** @brief What marking one number adds to a text: '#', six hex digits, a space, and the '#' that closes it. */
 #define KODE_LOOK_MARK_BYTES 9U
 
+/** @brief Bytes of a text with its numbers marked: every other character a number of its own. */
+#define KODE_LOOK_MARKED_MAX (KODE_SCREEN_TEXT_MAX + ((KODE_SCREEN_TEXT_MAX / 2U) * KODE_LOOK_MARK_BYTES))
+
 /** @brief How big a screen's widgets are drawn. */
 typedef enum {
     KODE_LOOK_PLAIN = 0,  /**< It holds a canvas or an image: each widget in the room kode.h counts for it. */

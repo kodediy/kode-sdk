@@ -449,3 +449,130 @@ TEST_CASE("widget_of maps every node of a widget to it and its part, and the tit
     TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, part_node(1U, KODE_WSTAGE_PART_GROUP));
     done();
 }
+
+/** @brief Put widget @p i by hand at (@p x, @p y), @p w by @p h (0 by 0 for its own size). */
+static void place(uint32_t i, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    s_d.flag[i]   |= (uint8_t)KODE_LOOK_WIDGET_PLACED;
+    s_d.place_x[i] = x;
+    s_d.place_y[i] = y;
+    s_d.size_w[i]  = w;
+    s_d.size_h[i]  = h;
+    s_d.mode       = kode_look_mode_of(s_d.flag, s_d.count);
+}
+
+TEST_CASE("a placed text or value taller than its size is cut to it; one of its own size is not cut", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t t     = add(KODE_WIDGET_KIND_TEXT, "hello there world");
+    const uint32_t v     = add(KODE_WIDGET_KIND_VALUE, "21");
+    const uint32_t loose = add(KODE_WIDGET_KIND_TEXT, "free");
+
+    place(t, 20, 30, 60, LINE_H);
+    place(v, 20, 100, 80, 10);
+    place(loose, 20, 200, 0, 0);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const kstage_node_t *const g = part_of(t, KODE_WSTAGE_PART_GROUP);
+
+    TEST_ASSERT_TRUE(g->clip);
+    TEST_ASSERT_EQUAL_FLOAT(20.0f, g->x);
+    TEST_ASSERT_EQUAL_FLOAT(30.0f, g->y);
+    TEST_ASSERT_EQUAL_FLOAT(60.0f, g->w);
+    TEST_ASSERT_EQUAL_FLOAT((float)LINE_H, g->h);
+    /* Wrapped at 60 px: three lines, more than the box holds. */
+    TEST_ASSERT_EQUAL_UINT32(3U * (uint32_t)LINE_H, part_of(t, KODE_WSTAGE_PART_INK)->mask.h);
+
+    TEST_ASSERT_TRUE(part_of(v, KODE_WSTAGE_PART_GROUP)->clip);
+    TEST_ASSERT_EQUAL_FLOAT(80.0f, part_of(v, KODE_WSTAGE_PART_GROUP)->w);
+    TEST_ASSERT_EQUAL_FLOAT(10.0f, part_of(v, KODE_WSTAGE_PART_GROUP)->h);
+
+    TEST_ASSERT_FALSE(part_of(loose, KODE_WSTAGE_PART_GROUP)->clip);
+    TEST_ASSERT_EQUAL_UINT32(4U * (uint32_t)CHAR_W, part_of(loose, KODE_WSTAGE_PART_INK)->mask.w);
+    done();
+}
+
+TEST_CASE("a sized picture is centred in its box and cut to it, as lv_image aligns its source", "[kode_wstage]")
+{
+    fresh();
+    kode_canvasbuf_screen_changed(0U, 1U);
+
+    const uint32_t pic  = add(KODE_WIDGET_KIND_IMAGE, "");
+    uint8_t *const argb = (uint8_t *)khal_alloc_psram(KODE_CANVAS_ALIGN, PIC_W * PIC_H * ARGB_BYTES);
+
+    TEST_ASSERT_NOT_NULL(argb);
+    s_d.buf[pic]  = kode_canvasbuf_adopt(kode_node_make(0U, 1U, pic), argb, PIC_W, PIC_H);
+    s_d.flag[pic] = (uint8_t)KODE_LOOK_WIDGET_PIXELS;
+    place(pic, 50, 60, 101, 21);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const kstage_node_t *const g  = part_of(pic, KODE_WSTAGE_PART_GROUP);
+    const kstage_node_t *const px = part_of(pic, KODE_WSTAGE_PART_PIXELS);
+
+    TEST_ASSERT_TRUE(g->clip);
+    TEST_ASSERT_EQUAL_FLOAT(101.0f, g->w);
+    TEST_ASSERT_EQUAL_FLOAT(21.0f, g->h);
+    /* lv_area_align's centre: the box's half less the picture's half, each cut to whole pixels. */
+    TEST_ASSERT_EQUAL_FLOAT((float)((101 / 2) - ((int32_t)PIC_W / 2)), px->x);
+    TEST_ASSERT_EQUAL_FLOAT((float)((21 / 2) - ((int32_t)PIC_H / 2)), px->y);
+    done();
+    kode_canvasbuf_retire(0U, 1U);
+}
+
+TEST_CASE("a placed whole-glass canvas takes its place; a canvas with no pixels takes no slot", "[kode_wstage]")
+{
+    fresh();
+    kode_canvasbuf_screen_changed(0U, 1U);
+
+    const uint32_t a     = add(KODE_WIDGET_KIND_TEXT, "one");
+    const uint32_t empty = add(KODE_WIDGET_KIND_CANVAS, "");
+    const uint32_t b     = add(KODE_WIDGET_KIND_TEXT, "two");
+    const uint32_t whole = add(KODE_WIDGET_KIND_CANVAS, "");
+
+    s_d.buf[whole] = kode_canvasbuf_open(kode_node_make(0U, 1U, whole), KODE_CANVAS_WIDTH_MAX,
+                                         KODE_CANVAS_HEIGHT_MAX, NULL);
+    TEST_ASSERT_NOT_NULL(s_d.buf[whole]);
+    place(whole, 7, 9, 0, 0);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    TEST_ASSERT_EQUAL_FLOAT(7.0f, part_of(whole, KODE_WSTAGE_PART_GROUP)->x);
+    TEST_ASSERT_EQUAL_FLOAT(9.0f, part_of(whole, KODE_WSTAGE_PART_GROUP)->y);
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, part_node(empty, KODE_WSTAGE_PART_GROUP));
+    TEST_ASSERT_EQUAL_FLOAT((float)(LINE_H + (int32_t)KODE_SCREEN_GAP_H),
+                            part_of(b, KODE_WSTAGE_PART_GROUP)->y - part_of(a, KODE_WSTAGE_PART_GROUP)->y);
+    done();
+    kode_canvasbuf_retire(0U, 1U);
+}
+
+TEST_CASE("an icon with no glyph it can be drawn at says so", "[kode_wstage]")
+{
+    static const void *const none[KUI_GLYPH_SIZE_COUNT] = { NULL, NULL, NULL, NULL, NULL, NULL };
+
+    fresh();
+    const uint32_t i = add(KODE_WIDGET_KIND_ICON, "");
+
+    s_d.icon[i] = (const void *)none;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_NULL(part_of(i, KODE_WSTAGE_PART_GLYPH)->mask.a8);
+    TEST_ASSERT_NOT_NULL(fake_klog_last());
+    TEST_ASSERT_NOT_NULL(strstr(fake_klog_last(), "names no glyph"));
+    done();
+}
+
+TEST_CASE("a widget said keeps the column where a pull past its end left it; a build holds it in", "[kode_wstage]")
+{
+    fresh();
+    (void)strcpy(s_d.title, "List");
+    for ( uint32_t i = 0U; i < ROWS_OVER; i++ )
+    {
+        (void)add(KODE_WIDGET_KIND_TEXT, "row");
+    }
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    kode_wstage_scroll_to(s_w, KODE_WSTAGE_COLUMN, -SCROLL_TO);
+    (void)strcpy(s_d.text[0], "row 1");
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, 0U));
+    TEST_ASSERT_EQUAL_FLOAT(SCROLL_TO, part_of(KODE_WSTAGE_COLUMN, KODE_WSTAGE_PART_CONTENT)->y);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, part_of(KODE_WSTAGE_COLUMN, KODE_WSTAGE_PART_CONTENT)->y);
+    done();
+}

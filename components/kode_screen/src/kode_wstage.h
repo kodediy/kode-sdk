@@ -11,8 +11,11 @@
  * size and place, as it does for the LVGL page. The column is a group that
  * clips to the body (kode_look_body()) holding a group that scrolls when the
  * column is taller than the body. A widget placed by hand, and a canvas or a
- * picture of the glass's own size, hang from the stage's root over the
- * column, each in front of the ones before it in kode_look_order()'s order.
+ * picture of the glass's own size that is not, hang from the stage's root
+ * over the column, each in front of the ones before it in kode_look_order()'s
+ * order. A placed widget given a width and a height is laid in that box and
+ * cut to it, as an LVGL object of that size cuts what it holds. A canvas or
+ * a picture with no pixels has no nodes and takes no room.
  *
  * A node maps back to its widget and its part by a table kept by place.
  *
@@ -46,7 +49,6 @@
 #define KODE_WSTAGE_PASSES_MOST 196U             /**< Passes it asks. */
 
 _Static_assert(KODE_WSTAGE_NODES_MOST <= KSTAGE_NODES_MAX, "the densest screen fits one stage");
-_Static_assert(KODE_WSTAGE_PASSES_MOST <= KODE_STAGE_PASSES_MOST, "the densest screen's passes fit what one stage may ask");
 
 /* ---- A widget's parts, as kode_wstage_widget_of() names them ---- */
 

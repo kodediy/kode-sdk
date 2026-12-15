@@ -69,9 +69,6 @@ _Static_assert(KODE_LOOK_BODY_H >= KODE_CANVAS_BODY_H_TITLE, "a canvas fits the 
 /** @brief The parts the room left over a column is split in: above its widgets and below. */
 #define LOOK_HALVES ((int32_t)2)
 
-/** @brief Bytes of a text with its numbers marked: every other character a number of its own. */
-#define LOOK_MARKED_MAX (KODE_SCREEN_TEXT_MAX + ((KODE_SCREEN_TEXT_MAX / 2U) * KODE_LOOK_MARK_BYTES))
-
 /** @brief A step back or forward along a list's rows. */
 #define LIST_STEP_BACK (-1)
 #define LIST_STEP_ON   1
@@ -154,7 +151,7 @@ typedef struct {
     screen_t *block[KODE_SCREENS_MAX];                       /**< Each slot's screen memory, from khal_alloc_psram() in prepare(); never freed. */
     screen_t *kept[KODE_SCREENS_MAX];                        /**< The kept screens by slot, each its slot's block; NULL for none. */
     uint32_t  shown;                                         /**< The slot on the glass, KODE_SLOT_NONE before the first. */
-    char      marked[LOOK_MARKED_MAX];                       /**< A text with its numbers marked, on its way to a label. */
+    char      marked[KODE_LOOK_MARKED_MAX];                       /**< A text with its numbers marked, on its way to a label. */
     char      part[KODE_SCREEN_TEXT_MAX];                    /**< A name or a number cut out of a text, likewise. */
     compass_t compass;                                       /**< The calibration's page.       */
     QTimeEvt  frame;                                         /**< One-shot: a frame is due to its waiters. */

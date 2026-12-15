@@ -16,6 +16,7 @@
 
 #include "kdrv_compose.h"
 #include "khal_system.h"
+#include "kode_glass.h"
 #include "kode_log.h"
 #include "kode_look.h"
 #include "kode_screen_priv.h"
@@ -42,6 +43,7 @@
 _Static_assert(KODE_WSTAGE_COLUMN < WSTAGE_BYTE_NONE, "the column and every widget fit a byte of the table");
 _Static_assert(KODE_WSTAGE_PARTS < WSTAGE_BYTE_NONE, "every part fits a byte of the table");
 _Static_assert(0U == KSTAGE_NODE_NONE, "a zeroed handle names no node");
+_Static_assert(KODE_WSTAGE_PASSES_MOST <= KODE_GLASS_WIDGET_PASSES, "the densest screen's passes fit the widgets' share of a frame");
 
 /* ---- A widget's labels: one key and its masks each ---- */
 
@@ -65,7 +67,6 @@ _Static_assert(0U == KSTAGE_NODE_NONE, "a zeroed handle names no node");
 
 #define WSTAGE_MARK_CHAR  ((char)0x23)                 /**< What opens and closes a marked number: '#'. */
 #define WSTAGE_MARK_OPEN  (KODE_LOOK_MARK_BYTES - 1U)  /**< Bytes that open one: '#', six hex digits and a space. */
-#define WSTAGE_MARKED_MAX (KODE_SCREEN_TEXT_MAX + ((KODE_SCREEN_TEXT_MAX / 2U) * KODE_LOOK_MARK_BYTES)) /**< A text with every other byte a number. */
 #define WSTAGE_SPANS_MAX  (KODE_SCREEN_TEXT_MAX / 2U)  /**< Numbers a text holds at most. */
 #define WSTAGE_SPACE      ' '                          /**< What parts two words. */
 #define WSTAGE_NEWLINE    '\n'                         /**< What ends a line and parts two words. */
@@ -103,8 +104,14 @@ typedef struct {
     kode_look_mode_t  mode;   /**< The mode it is drawn in: plain when placed by hand. */
     kode_look_shape_t shape;  /**< A text's shape as drawn. */
     bool              placed; /**< Placed by hand: it hangs from the root, at its place. */
-    bool              whole;  /**< A canvas or a picture of the glass's size: from the root, at (0, 0). */
+    bool              whole;  /**< A canvas or a picture of the glass's size, not placed: from the root, at (0, 0). */
 } wform_t;
+
+/** @brief The box a widget is laid in, px: a width of 0 for its own, a height of 0 for its own. */
+typedef struct {
+    int32_t w; /**< Across: the column's width, a placed widget's size, or 0. */
+    int32_t h; /**< Down: a placed widget's size, or 0. */
+} wroom_t;
 
 /** @brief One widget's nodes. */
 typedef struct {
@@ -114,6 +121,7 @@ typedef struct {
     wlabel_t                label[WSTAGE_LABELS];      /**< Its labels' texts and masks. */
     const void             *glyph;                     /**< The glyph image its label shows; NULL for none. */
     const kode_canvasbuf_t *buf;                       /**< The pixels its canvas shows; NULL for none. */
+    bool                    told;                      /**< An icon that names no glyph was said. */
     int32_t                 h;                         /**< Its height, px. */
 } wwidget_t;
 
@@ -146,7 +154,7 @@ struct kode_wstage {
     float            pos;                            /**< How far it is scrolled. */
     uint8_t          widget_of[KSTAGE_NODES_MAX];    /**< By place: the widget a node is part of; WSTAGE_BYTE_NONE for none. */
     uint8_t          part_of[KSTAGE_NODES_MAX];      /**< By place: its part. */
-    char             marked[WSTAGE_MARKED_MAX];      /**< A text with its numbers marked, read for where they stand. */
+    char             marked[KODE_LOOK_MARKED_MAX];      /**< A text with its numbers marked, read for where they stand. */
     size_t           span_at[WSTAGE_SPANS_MAX];      /**< Where each number of a text starts. */
     size_t           span_len[WSTAGE_SPANS_MAX];     /**< Its bytes. */
     bool             nodes_told;                     /**< A widget left out for want of nodes was said. */
@@ -769,128 +777,6 @@ static void ws_widget_drop(kode_wstage_t *w, wwidget_t *wd)
 }
 
 /**
- * @brief The parts a widget is drawn with, back to front, the group first.
- * @param f     What it is drawn as.
- * @param parts Out: KODE_WSTAGE_PART_* of each, room for KODE_WSTAGE_PARTS.
- * @param kinds Out: the node kind of each.
- * @return How many; 0 for a kind this stage draws none of.
- */
-static uint32_t ws_widget_parts(const wform_t *f, uint32_t *parts, kstage_kind_t *kinds)
-{
-    uint32_t  n   = 0U;
-    const bool row = (KODE_LOOK_MANY == f->mode);
-
-    parts[n] = KODE_WSTAGE_PART_GROUP;
-    kinds[n] = KSTAGE_NODE_GROUP;
-    n++;
-    if ( ((uint8_t)KODE_WIDGET_KIND_TEXT == f->kind) && (KODE_LOOK_SENTENCE == f->shape) )
-    {
-        if ( row )
-        {
-            parts[n] = KODE_WSTAGE_PART_ROW;
-            kinds[n] = KSTAGE_NODE_RECT;
-            n++;
-        }
-        parts[n]      = KODE_WSTAGE_PART_INK;
-        kinds[n]      = KSTAGE_NODE_LABEL;
-        parts[n + 1U] = KODE_WSTAGE_PART_MARK;
-        kinds[n + 1U] = KSTAGE_NODE_LABEL;
-        n += 2U;
-    }
-    else if ( ((uint8_t)KODE_WIDGET_KIND_TEXT == f->kind) || ((uint8_t)KODE_WIDGET_KIND_VALUE == f->kind) )
-    {
-        if ( KODE_LOOK_NAMED == f->shape )
-        {
-            parts[n] = KODE_WSTAGE_PART_NAME;
-            kinds[n] = KSTAGE_NODE_LABEL;
-            n++;
-        }
-        else if ( row && ((uint8_t)KODE_WIDGET_KIND_VALUE == f->kind) )
-        {
-            parts[n] = KODE_WSTAGE_PART_ROW;
-            kinds[n] = KSTAGE_NODE_RECT;
-            n++;
-        }
-        else
-        {
-            /* a number alone, or a value off a row */
-        }
-        parts[n]      = KODE_WSTAGE_PART_NUMBER;
-        kinds[n]      = KSTAGE_NODE_LABEL;
-        parts[n + 1U] = KODE_WSTAGE_PART_UNIT;
-        kinds[n + 1U] = KSTAGE_NODE_LABEL;
-        n += 2U;
-    }
-    else if ( (uint8_t)KODE_WIDGET_KIND_ICON == f->kind )
-    {
-        parts[n] = KODE_WSTAGE_PART_GLYPH;
-        kinds[n] = KSTAGE_NODE_LABEL;
-        n++;
-    }
-    else if ( ((uint8_t)KODE_WIDGET_KIND_CANVAS == f->kind) || ((uint8_t)KODE_WIDGET_KIND_IMAGE == f->kind) )
-    {
-        parts[n] = KODE_WSTAGE_PART_PIXELS;
-        kinds[n] = KSTAGE_NODE_CANVAS;
-        n++;
-    }
-    else
-    {
-        n = 0U;
-    }
-    return n;
-}
-
-/**
- * @brief Make a widget's nodes: its group, from the column or the root, and
- *        its parts under it. With no room for all of them it has none, and
- *        that is said once.
- * @param w  The widget stage.
- * @param i  The widget's place.
- * @param f  What it is drawn as.
- */
-static void ws_widget_make(kode_wstage_t *w, uint32_t i, const wform_t *f)
-{
-    wwidget_t *const wd = &w->widget[i];
-    uint32_t         parts[KODE_WSTAGE_PARTS];
-    kstage_kind_t    kinds[KODE_WSTAGE_PARTS];
-    const uint32_t   n      = ws_widget_parts(f, parts, kinds);
-    uint32_t         parent = w->content;
-    kode_status_t    st     = KODE_OK;
-
-    ws_widget_clear(wd);
-    if ( f->placed || f->whole )
-    {
-        parent = KSTAGE_NODE_NONE;
-    }
-    for ( uint32_t p = 0U; (p < n) && (KODE_OK == st); p++ )
-    {
-        uint32_t node = KSTAGE_NODE_NONE;
-
-        st = ws_node_add(w, kinds[p], parent, i, parts[p], &node);
-        if ( KODE_OK == st )
-        {
-            wd->node[parts[p]] = node;
-            parent             = wd->node[KODE_WSTAGE_PART_GROUP];
-        }
-    }
-    if ( 0U < n )
-    {
-        wd->made = true;
-        wd->form = *f;
-    }
-    if ( KODE_OK != st )
-    {
-        if ( !w->nodes_told )
-        {
-            KLOG_W(TAG, "the widget stage has no room for widget %" PRIu32 "'s nodes (%" PRIu32 " held): it is left out",
-                   i, kstage_count(kode_stage_read(w->stage)));
-            w->nodes_told = true;
-        }
-        ws_widget_drop(w, wd);
-    }
-}
-
-/**
  * @brief Whether a canvas or a picture is the glass's size.
  * @param b Its pixels; NULL for none.
  * @return true when it is.
@@ -915,49 +801,6 @@ static bool ws_pixels_whole(const kode_canvasbuf_t *b)
         whole = (KODE_CANVAS_WIDTH_MAX == w) && (KODE_CANVAS_HEIGHT_MAX == h);
     }
     return whole;
-}
-
-/**
- * @brief What widget @p i is drawn as in a mode.
- * @param d    The description.
- * @param i    The widget's place.
- * @param mode The screen's mode.
- * @param f    Out: its form.
- */
-static void ws_form_of(const kode_wdesc_t *d, uint32_t i, kode_look_mode_t mode, wform_t *f)
-{
-    (void)memset(f, 0, sizeof(*f));
-    f->kind   = d->kind[i];
-    f->mode   = mode;
-    f->shape  = KODE_LOOK_SENTENCE;
-    f->placed = (0U != (d->flag[i] & KODE_LOOK_WIDGET_PLACED));
-    if ( f->placed )
-    {
-        f->mode = KODE_LOOK_PLAIN;
-    }
-    if ( ((uint8_t)KODE_WIDGET_KIND_CANVAS == f->kind) || ((uint8_t)KODE_WIDGET_KIND_IMAGE == f->kind) )
-    {
-        f->whole = ws_pixels_whole(d->buf[i]);
-    }
-    if ( (uint8_t)KODE_WIDGET_KIND_TEXT == f->kind )
-    {
-        kode_look_text_t t;
-
-        ws_text_drawn(d->text[i], f->mode, &t);
-        f->shape = t.shape;
-    }
-}
-
-/**
- * @brief Whether two forms are the same.
- * @param a One.
- * @param b The other.
- * @return true when nodes made for one draw the other.
- */
-static bool ws_form_same(const wform_t *a, const wform_t *b)
-{
-    return (a->kind == b->kind) && (a->mode == b->mode) && (a->shape == b->shape) && (a->placed == b->placed)
-           && (a->whole == b->whole);
 }
 
 /**
@@ -1090,10 +933,11 @@ static int32_t ws_value_dress(kode_wstage_t *w, wwidget_t *wd, const wvalue_t *v
  *        unless the app gave it a colour.
  * @param w  The widget stage.
  * @param d  The description.
- * @param i  The text's place.
- * @param wd Its nodes.
+ * @param i    The text's place.
+ * @param wd   Its nodes.
+ * @param room Its box.
  */
-static void ws_line_dress(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd)
+static void ws_line_dress(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room)
 {
     const kode_look_mode_t mode    = wd->form.mode;
     const size_t           len     = ws_text_len(d->text[i], KODE_SCREEN_TEXT_MAX);
@@ -1123,20 +967,11 @@ static void ws_line_dress(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
     {
         job.face = ws_sentence_face(d->text[i], len, w->body_h);
     }
-    else if ( wd->form.placed )
-    {
-        /* Placed, a text is as wide as it is, or as the size it was given. */
-        job.wrap  = 0;
-        job.box_w = 0;
-        if ( 0 < d->size_w[i] )
-        {
-            job.wrap  = d->size_w[i];
-            job.box_w = d->size_w[i];
-        }
-    }
     else
     {
-        /* plain, in the column: the body face, centred */
+        /* Plain: the body face, centred, wrapped across its room; with none, as wide as it is. */
+        job.wrap  = room->w;
+        job.box_w = room->w;
     }
     if ( painted )
     {
@@ -1152,10 +987,6 @@ static void ws_line_dress(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
     {
         wd->h += WSTAGE_HALVES * (int32_t)KODE_LOOK_ROW_PAD_V;
         ws_row_dress(w, wd->node[KODE_WSTAGE_PART_ROW], wd->h, KODE_LOOK_SENTENCE != read.shape);
-    }
-    if ( wd->form.placed && (0 < d->size_h[i]) )
-    {
-        wd->h = d->size_h[i];
     }
 }
 
@@ -1206,12 +1037,15 @@ static void ws_stack_dress(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, 
  * @brief Make a value say its number and unit: in the biggest face that
  *        fits, the unit beside it on its baseline or under it; in a row's
  *        pill among many.
- * @param w  The widget stage.
- * @param d  The description.
- * @param i  The value's place.
- * @param wd Its nodes.
+ *        A box taller or shorter than the value holds it in its middle, as
+ *        the flex row's centred track does.
+ * @param w    The widget stage.
+ * @param d    The description.
+ * @param i    The value's place.
+ * @param wd   Its nodes.
+ * @param room Its box.
  */
-static void ws_value_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd)
+static void ws_value_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room)
 {
     wvalue_t v;
 
@@ -1221,7 +1055,7 @@ static void ws_value_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, ww
     v.num_len  = ws_text_len(d->text[i], KODE_SCREEN_TEXT_MAX);
     v.unit     = d->unit[i];
     v.unit_len = ws_text_len(d->unit[i], KODE_VALUE_UNIT_MAX);
-    v.box_w    = (int32_t)KODE_LOOK_BODY_W;
+    v.box_w    = room->w;
     v.row      = (KODE_LOOK_MANY == wd->form.mode);
     v.num_rgb  = KODE_WSTAGE_RGB_TEXT_ON_BG;
     v.unit_rgb = KODE_WSTAGE_RGB_ACTION;
@@ -1229,18 +1063,15 @@ static void ws_value_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, ww
     {
         v.num_rgb = d->color[i];
     }
-    if ( wd->form.placed )
-    {
-        v.box_w = d->size_w[i];
-    }
     wd->h = ws_value_dress(w, wd, &v);
     if ( v.row )
     {
         ws_row_dress(w, wd->node[KODE_WSTAGE_PART_ROW], wd->h, true);
     }
-    if ( wd->form.placed && (0 < d->size_h[i]) )
+    if ( 0 < room->h )
     {
-        wd->h = d->size_h[i];
+        v.top = (room->h - wd->h) / WSTAGE_HALVES;
+        wd->h = ws_value_dress(w, wd, &v);
     }
 }
 
@@ -1248,12 +1079,14 @@ static void ws_value_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, ww
  * @brief Make an icon show its glyph: light grey, centred in the room its
  *        mode gives it, at the largest size the kit draws it up to that room.
  *        The glyph is the engine's shared copy.
- * @param w  The widget stage.
- * @param d  The description.
- * @param i  The icon's place.
- * @param wd Its nodes.
+ *        A kit row with no size it can pick is said once, until one shows.
+ * @param w    The widget stage.
+ * @param d    The description.
+ * @param i    The icon's place.
+ * @param wd   Its nodes.
+ * @param room Its box: its glyph stands in its middle.
  */
-static void ws_icon_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd)
+static void ws_icon_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room)
 {
     const uint32_t   node  = wd->node[KODE_WSTAGE_PART_GLYPH];
     const void      *glyph = NULL;
@@ -1281,6 +1114,18 @@ static void ws_icon_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwi
             glyph = row[at];
         }
     }
+    if ( NULL == glyph )
+    {
+        if ( !wd->told )
+        {
+            KLOG_W(TAG, "icon %" PRIu32 " names no glyph; it stays empty", i);
+            wd->told = true;
+        }
+    }
+    else
+    {
+        wd->told = false;
+    }
     if ( glyph != wd->glyph )
     {
         const uint8_t *a8     = NULL;
@@ -1293,7 +1138,7 @@ static void ws_icon_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwi
         wd->glyph = NULL;
         if ( NULL == glyph )
         {
-            KLOG_W(TAG, "icon %" PRIu32 " names no glyph; it stays empty", i);
+            /* said above */
         }
         else if ( (KODE_OK == kui_text_glyph(glyph, &a8, &gw, &gh, &stride))
                   && (KODE_OK == kode_stage_glyph(w->e, glyph, a8, gw, gh, stride, &m)) )
@@ -1310,25 +1155,21 @@ static void ws_icon_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwi
     const kstage_node_t *const k  = kstage_node_get(kode_stage_read(w->stage), node);
     int32_t                    gw = 0;
     int32_t                    gh = 0;
-    int32_t                    bw = (int32_t)KODE_LOOK_BODY_W;
+    int32_t                    bw = room->w;
 
     if ( NULL != k )
     {
         gw = (int32_t)k->w;
         gh = (int32_t)k->h;
     }
-    wd->h = ic.h;
-    if ( wd->form.placed )
+    if ( 0 >= bw )
     {
         bw = gw;
-        if ( 0 < d->size_w[i] )
-        {
-            bw = d->size_w[i];
-        }
-        if ( 0 < d->size_h[i] )
-        {
-            wd->h = d->size_h[i];
-        }
+    }
+    wd->h = ic.h;
+    if ( 0 < room->h )
+    {
+        wd->h = room->h;
     }
     ws_move(w, node, (bw / WSTAGE_HALVES) - (gw / WSTAGE_HALVES), (wd->h / WSTAGE_HALVES) - (gh / WSTAGE_HALVES));
     ws_node_dress(w, node, KODE_WSTAGE_RGB_TEXT_ON_BG, false);
@@ -1336,13 +1177,22 @@ static void ws_icon_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwi
 
 /**
  * @brief Make a canvas or a picture show its pixels, at their own size:
- *        RGB565 for a canvas, BGRA8888 for a picture, centred in the column.
- * @param w  The widget stage.
- * @param d  The description.
- * @param i  The widget's place.
- * @param wd Its nodes.
+ *        RGB565 for a canvas, BGRA8888 for a picture.
+ *
+ * In the column it is centred across, as the flex column's centred cross
+ * axis puts it. Placed and given a size, it is centred in that box the way
+ * lv_image aligns its source by default, LV_IMAGE_ALIGN_CENTER: the box's
+ * half less the picture's half, each cut to whole pixels (lv_area_align()).
+ * Placed with no size, and of the glass's size, it starts at its box's
+ * corner.
+ *
+ * @param w    The widget stage.
+ * @param d    The description.
+ * @param i    The widget's place.
+ * @param wd   Its nodes.
+ * @param room Its box.
  */
-static void ws_pixels_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd)
+static void ws_pixels_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room)
 {
     const uint32_t node = wd->node[KODE_WSTAGE_PART_PIXELS];
     kstage_canvas_t c;
@@ -1373,15 +1223,342 @@ static void ws_pixels_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
         }
     }
     wd->h = (int32_t)c.h;
-    if ( wd->form.placed || wd->form.whole )
+    if ( !wd->form.placed && (0 < room->w) )
     {
-        (void)kode_stage_set_pos(w->stage, node, 0.0f, 0.0f);
+        ws_move(w, node, (room->w - (int32_t)c.w) / WSTAGE_HALVES, 0);
+    }
+    else if ( (0 < room->w) && (0 < room->h) )
+    {
+        ws_move(w, node, (room->w / WSTAGE_HALVES) - ((int32_t)c.w / WSTAGE_HALVES),
+                (room->h / WSTAGE_HALVES) - ((int32_t)c.h / WSTAGE_HALVES));
     }
     else
     {
-        ws_move(w, node, ((int32_t)KODE_LOOK_BODY_W - (int32_t)c.w) / WSTAGE_HALVES, 0);
+        ws_move(w, node, 0, 0);
     }
     (void)kode_stage_set_touch(w->stage, node, false);
+}
+
+/**
+ * @brief Make a text say what it holds: a line, or a number alone on its
+ *        screen with its name over it.
+ * @param w    The widget stage.
+ * @param d    The description.
+ * @param i    The text's place.
+ * @param wd   Its nodes.
+ * @param room Its box.
+ */
+static void ws_text_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room)
+{
+    if ( KODE_LOOK_SENTENCE == wd->form.shape )
+    {
+        ws_line_dress(w, d, i, wd, room);
+    }
+    else
+    {
+        ws_stack_dress(w, d, i, wd);
+    }
+}
+
+/* ---- Each kind: what its form reads, its parts, what it says ---- */
+
+/**
+ * @brief Note one part a widget is drawn with.
+ * @param n     Parts noted so far.
+ * @param part  KODE_WSTAGE_PART_*.
+ * @param kind  Its node's kind.
+ * @param parts The parts.
+ * @param kinds Their kinds.
+ * @return Parts noted.
+ */
+static uint32_t ws_part(uint32_t n, uint32_t part, kstage_kind_t kind, uint32_t *parts, kstage_kind_t *kinds)
+{
+    parts[n] = part;
+    kinds[n] = kind;
+    return n + 1U;
+}
+
+/**
+ * @brief A text's form: the shape it is drawn as.
+ * @param d The description.
+ * @param i The text's place.
+ * @param f Its form, its mode set.
+ */
+static void ws_text_form(const kode_wdesc_t *d, uint32_t i, wform_t *f)
+{
+    kode_look_text_t t;
+
+    ws_text_drawn(d->text[i], f->mode, &t);
+    f->shape = t.shape;
+}
+
+/**
+ * @brief The form of a kind whose nodes do not depend on what it holds.
+ * @param d Unused.
+ * @param i Unused.
+ * @param f Unused.
+ */
+static void ws_plain_form(const kode_wdesc_t *d, uint32_t i, wform_t *f)
+{
+    (void)d;
+    (void)i;
+    (void)f;
+}
+
+/**
+ * @brief A canvas's or a picture's form: whether, not placed, it is the
+ *        glass's size and stands at (0, 0) over the column.
+ * @param d The description.
+ * @param i The widget's place.
+ * @param f Its form, placed set.
+ */
+static void ws_pixels_form(const kode_wdesc_t *d, uint32_t i, wform_t *f)
+{
+    f->whole = !f->placed && ws_pixels_whole(d->buf[i]);
+}
+
+/**
+ * @brief A text's parts: a line's ink and mark, in a row among many; or a
+ *        number alone, with its name when it has one, and its unit.
+ * @param f     Its form.
+ * @param parts Out: the parts.
+ * @param kinds Out: their kinds.
+ * @return How many.
+ */
+static uint32_t ws_text_parts(const wform_t *f, uint32_t *parts, kstage_kind_t *kinds)
+{
+    uint32_t n = 0U;
+
+    if ( KODE_LOOK_SENTENCE == f->shape )
+    {
+        if ( KODE_LOOK_MANY == f->mode )
+        {
+            n = ws_part(n, KODE_WSTAGE_PART_ROW, KSTAGE_NODE_RECT, parts, kinds);
+        }
+        n = ws_part(n, KODE_WSTAGE_PART_INK, KSTAGE_NODE_LABEL, parts, kinds);
+        n = ws_part(n, KODE_WSTAGE_PART_MARK, KSTAGE_NODE_LABEL, parts, kinds);
+    }
+    else
+    {
+        if ( KODE_LOOK_NAMED == f->shape )
+        {
+            n = ws_part(n, KODE_WSTAGE_PART_NAME, KSTAGE_NODE_LABEL, parts, kinds);
+        }
+        n = ws_part(n, KODE_WSTAGE_PART_NUMBER, KSTAGE_NODE_LABEL, parts, kinds);
+        n = ws_part(n, KODE_WSTAGE_PART_UNIT, KSTAGE_NODE_LABEL, parts, kinds);
+    }
+    return n;
+}
+
+/**
+ * @brief A value's parts: its number and unit, in a row among many.
+ * @param f     Its form.
+ * @param parts Out: the parts.
+ * @param kinds Out: their kinds.
+ * @return How many.
+ */
+static uint32_t ws_value_parts(const wform_t *f, uint32_t *parts, kstage_kind_t *kinds)
+{
+    uint32_t n = 0U;
+
+    if ( KODE_LOOK_MANY == f->mode )
+    {
+        n = ws_part(n, KODE_WSTAGE_PART_ROW, KSTAGE_NODE_RECT, parts, kinds);
+    }
+    n = ws_part(n, KODE_WSTAGE_PART_NUMBER, KSTAGE_NODE_LABEL, parts, kinds);
+    return ws_part(n, KODE_WSTAGE_PART_UNIT, KSTAGE_NODE_LABEL, parts, kinds);
+}
+
+/**
+ * @brief An icon's parts: its glyph.
+ * @param f     Unused.
+ * @param parts Out: the parts.
+ * @param kinds Out: their kinds.
+ * @return How many.
+ */
+static uint32_t ws_icon_parts(const wform_t *f, uint32_t *parts, kstage_kind_t *kinds)
+{
+    (void)f;
+    return ws_part(0U, KODE_WSTAGE_PART_GLYPH, KSTAGE_NODE_LABEL, parts, kinds);
+}
+
+/**
+ * @brief A canvas's or a picture's parts: its pixels.
+ * @param f     Unused.
+ * @param parts Out: the parts.
+ * @param kinds Out: their kinds.
+ * @return How many.
+ */
+static uint32_t ws_pixels_parts(const wform_t *f, uint32_t *parts, kstage_kind_t *kinds)
+{
+    (void)f;
+    return ws_part(0U, KODE_WSTAGE_PART_PIXELS, KSTAGE_NODE_CANVAS, parts, kinds);
+}
+
+/** @brief One kind of widget this stage draws. */
+typedef struct {
+    uint8_t kind;   /**< KODE_WIDGET_KIND_*. */
+    bool    pixels; /**< Drawn from a buffer: with none it has no nodes and no slot, as LVGL makes no object. */
+    void (*form)(const kode_wdesc_t *d, uint32_t i, wform_t *f);                /**< Fills what its nodes depend on. */
+    uint32_t (*parts)(const wform_t *f, uint32_t *parts, kstage_kind_t *kinds); /**< Its parts under its group. */
+    void (*say)(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room); /**< Says what it holds. */
+} wkind_t;
+
+#define WSTAGE_KIND_COUNT 5U /**< Kinds this stage draws: the rows of ws_kind_of()'s table. */
+
+/**
+ * @brief A kind's row in the table of the kinds this stage draws, one row
+ *        each: a kind more is a row and its three functions.
+ * @param kind KODE_WIDGET_KIND_*.
+ * @return Its row; NULL for a kind this stage draws none of.
+ */
+static const wkind_t *ws_kind_of(uint8_t kind)
+{
+    static const wkind_t WSTAGE_KINDS[WSTAGE_KIND_COUNT] = {
+        { (uint8_t)KODE_WIDGET_KIND_TEXT, false, &ws_text_form, &ws_text_parts, &ws_text_say },
+        { (uint8_t)KODE_WIDGET_KIND_VALUE, false, &ws_plain_form, &ws_value_parts, &ws_value_say },
+        { (uint8_t)KODE_WIDGET_KIND_ICON, false, &ws_plain_form, &ws_icon_parts, &ws_icon_say },
+        { (uint8_t)KODE_WIDGET_KIND_IMAGE, true, &ws_pixels_form, &ws_pixels_parts, &ws_pixels_say },
+        { (uint8_t)KODE_WIDGET_KIND_CANVAS, true, &ws_pixels_form, &ws_pixels_parts, &ws_pixels_say },
+    };
+    const wkind_t *k = NULL;
+
+    for ( uint32_t r = 0U; (NULL == k) && (r < WSTAGE_KIND_COUNT); r++ )
+    {
+        if ( kind == WSTAGE_KINDS[r].kind )
+        {
+            k = &WSTAGE_KINDS[r];
+        }
+    }
+    return k;
+}
+
+/**
+ * @brief Whether widget @p i has nodes to show: a kind this stage draws,
+ *        with its pixels when it is drawn from them.
+ * @param d The description.
+ * @param i The widget's place.
+ * @return true when it does.
+ */
+static bool ws_widget_shows(const kode_wdesc_t *d, uint32_t i)
+{
+    const wkind_t *const k = ws_kind_of(d->kind[i]);
+
+    return (NULL != k) && (!k->pixels || (NULL != d->buf[i]));
+}
+
+/**
+ * @brief What widget @p i is drawn as in a mode.
+ * @param d    The description.
+ * @param i    The widget's place; ws_widget_shows() holds for it.
+ * @param mode The screen's mode.
+ * @param f    Out: its form.
+ */
+static void ws_form_of(const kode_wdesc_t *d, uint32_t i, kode_look_mode_t mode, wform_t *f)
+{
+    const wkind_t *const k = ws_kind_of(d->kind[i]);
+
+    (void)memset(f, 0, sizeof(*f));
+    f->kind   = d->kind[i];
+    f->mode   = mode;
+    f->shape  = KODE_LOOK_SENTENCE;
+    f->placed = (0U != (d->flag[i] & KODE_LOOK_WIDGET_PLACED));
+    if ( f->placed )
+    {
+        f->mode = KODE_LOOK_PLAIN;
+    }
+    if ( NULL != k )
+    {
+        k->form(d, i, f);
+    }
+}
+
+/**
+ * @brief Whether two forms are the same.
+ * @param a One.
+ * @param b The other.
+ * @return true when nodes made for one draw the other.
+ */
+static bool ws_form_same(const wform_t *a, const wform_t *b)
+{
+    return (a->kind == b->kind) && (a->mode == b->mode) && (a->shape == b->shape) && (a->placed == b->placed)
+           && (a->whole == b->whole);
+}
+
+/**
+ * @brief Make a widget's nodes: its group, from the column or the root, and
+ *        its kind's parts under it. With no room for all of them it has
+ *        none, and that is said once.
+ * @param w The widget stage.
+ * @param i The widget's place.
+ * @param f What it is drawn as; its kind has a row.
+ */
+static void ws_widget_make(kode_wstage_t *w, uint32_t i, const wform_t *f)
+{
+    wwidget_t *const     wd = &w->widget[i];
+    const wkind_t *const k  = ws_kind_of(f->kind);
+    uint32_t             parts[KODE_WSTAGE_PARTS];
+    kstage_kind_t        kinds[KODE_WSTAGE_PARTS];
+    uint32_t             n      = ws_part(0U, KODE_WSTAGE_PART_GROUP, KSTAGE_NODE_GROUP, parts, kinds);
+    uint32_t             parent = w->content;
+    kode_status_t        st     = KODE_OK;
+
+    ws_widget_clear(wd);
+    if ( NULL != k )
+    {
+        n += k->parts(f, &parts[n], &kinds[n]);
+        if ( f->placed || f->whole )
+        {
+            parent = KSTAGE_NODE_NONE;
+        }
+        for ( uint32_t p = 0U; (p < n) && (KODE_OK == st); p++ )
+        {
+            uint32_t node = KSTAGE_NODE_NONE;
+
+            st = ws_node_add(w, kinds[p], parent, i, parts[p], &node);
+            if ( KODE_OK == st )
+            {
+                wd->node[parts[p]] = node;
+                parent             = wd->node[KODE_WSTAGE_PART_GROUP];
+            }
+        }
+        wd->made = true;
+        wd->form = *f;
+    }
+    if ( KODE_OK != st )
+    {
+        if ( !w->nodes_told )
+        {
+            KLOG_W(TAG, "the widget stage has no room for widget %" PRIu32 "'s nodes (%" PRIu32 " held): it is left out",
+                   i, kstage_count(kode_stage_read(w->stage)));
+            w->nodes_told = true;
+        }
+        ws_widget_drop(w, wd);
+    }
+}
+
+/**
+ * @brief The box widget @p i is laid in: the column's width; placed, the
+ *        size it was given when it was given both sides (as widget_stand()
+ *        sizes an LVGL object), else its own; of the glass's size, its own.
+ * @param d    The description.
+ * @param i    The widget's place.
+ * @param f    Its form.
+ * @param room Out: its box.
+ */
+static void ws_room_of(const kode_wdesc_t *d, uint32_t i, const wform_t *f, wroom_t *room)
+{
+    room->w = (int32_t)KODE_LOOK_BODY_W;
+    room->h = 0;
+    if ( f->placed || f->whole )
+    {
+        room->w = 0;
+        if ( f->placed && (0 < d->size_w[i]) && (0 < d->size_h[i]) )
+        {
+            room->w = d->size_w[i];
+            room->h = d->size_h[i];
+        }
+    }
 }
 
 /**
@@ -1392,30 +1569,14 @@ static void ws_pixels_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
  */
 static void ws_widget_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i)
 {
-    wwidget_t *const wd = &w->widget[i];
+    wwidget_t *const     wd = &w->widget[i];
+    const wkind_t *const k  = ws_kind_of(wd->form.kind);
+    wroom_t              room;
 
-    if ( (uint8_t)KODE_WIDGET_KIND_TEXT == wd->form.kind )
+    ws_room_of(d, i, &wd->form, &room);
+    if ( NULL != k )
     {
-        if ( KODE_LOOK_SENTENCE == wd->form.shape )
-        {
-            ws_line_dress(w, d, i, wd);
-        }
-        else
-        {
-            ws_stack_dress(w, d, i, wd);
-        }
-    }
-    else if ( (uint8_t)KODE_WIDGET_KIND_VALUE == wd->form.kind )
-    {
-        ws_value_say(w, d, i, wd);
-    }
-    else if ( (uint8_t)KODE_WIDGET_KIND_ICON == wd->form.kind )
-    {
-        ws_icon_say(w, d, i, wd);
-    }
-    else
-    {
-        ws_pixels_say(w, d, i, wd);
+        k->say(w, d, i, wd, &room);
     }
 }
 
@@ -1470,8 +1631,10 @@ static void ws_title_say(kode_wstage_t *w, const kode_wdesc_t *d)
 }
 
 /**
- * @brief Stand a widget that hangs from the root: at its place, or a canvas
- *        of the glass's size at (0, 0), each of its nodes on its layer.
+ * @brief Stand a widget that hangs from the root, one way for every kind:
+ *        at its place, or a canvas of the glass's size at (0, 0); given a
+ *        size, its group is that box and cuts what it holds to it, as an
+ *        LVGL object cuts its content; each of its nodes on its layer.
  * @param w     The widget stage.
  * @param d     The description.
  * @param i     The widget's place.
@@ -1479,16 +1642,24 @@ static void ws_title_say(kode_wstage_t *w, const kode_wdesc_t *d)
  */
 static void ws_root_stand(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, int32_t layer)
 {
-    const wwidget_t *const wd = &w->widget[i];
-    float            x  = 0.0f;
-    float            y  = 0.0f;
+    const wwidget_t *const wd    = &w->widget[i];
+    const uint32_t         group = wd->node[KODE_WSTAGE_PART_GROUP];
+    wroom_t                room;
 
-    if ( !wd->form.whole )
+    ws_room_of(d, i, &wd->form, &room);
+    if ( wd->form.whole )
     {
-        x = (float)d->place_x[i];
-        y = (float)d->place_y[i];
+        ws_move(w, group, 0, 0);
     }
-    (void)kode_stage_set_pos(w->stage, wd->node[KODE_WSTAGE_PART_GROUP], x, y);
+    else
+    {
+        ws_move(w, group, d->place_x[i], d->place_y[i]);
+    }
+    if ( 0 < room.h )
+    {
+        (void)kode_stage_set_shape(w->stage, group, (float)room.w, (float)room.h);
+    }
+    (void)kode_stage_set_clip(w->stage, group, 0 < room.h);
     for ( uint32_t p = 0U; p < KODE_WSTAGE_PARTS; p++ )
     {
         if ( KSTAGE_NODE_NONE != wd->node[p] )
@@ -1504,12 +1675,15 @@ static void ws_root_stand(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, i
  * The widgets that are seen, in kode_look_order()'s order: one that hangs
  * from the root goes over the column, in front of the ones before it; the
  * rest are stacked by kode_look_column(). The column keeps how far it is
- * scrolled, held within its overflow.
+ * scrolled; @p hold holds that within its overflow, which a build does and a
+ * property said does not, so a pull past an end stays where the finger has
+ * it.
  *
- * @param w The widget stage.
- * @param d The description.
+ * @param w    The widget stage.
+ * @param d    The description.
+ * @param hold Hold the scroll within the overflow.
  */
-static void ws_column_lay(kode_wstage_t *w, const kode_wdesc_t *d)
+static void ws_column_lay(kode_wstage_t *w, const kode_wdesc_t *d, bool hold)
 {
     uint8_t            order[KODE_WIDGETS_MAX];
     uint8_t            stacked[KODE_WIDGETS_MAX];
@@ -1521,7 +1695,6 @@ static void ws_column_lay(kode_wstage_t *w, const kode_wdesc_t *d)
     (void)memset(order, 0, sizeof(order));
     (void)memset(stacked, 0, sizeof(stacked));
     (void)memset(hs, 0, sizeof(hs));
-
     if ( KODE_WIDGETS_MAX < count )
     {
         count = KODE_WIDGETS_MAX;
@@ -1535,7 +1708,7 @@ static void ws_column_lay(kode_wstage_t *w, const kode_wdesc_t *d)
 
         if ( !wd->made )
         {
-            /* a kind this stage draws none of, or one left out: no room */
+            /* a kind this stage draws none of, a picture with no pixels, or one left out: no room */
         }
         else if ( wd->form.placed || wd->form.whole )
         {
@@ -1558,11 +1731,11 @@ static void ws_column_lay(kode_wstage_t *w, const kode_wdesc_t *d)
     {
         w->over = places.content_h - w->body_h;
     }
-    if ( w->pos > (float)w->over )
+    if ( hold && (w->pos > (float)w->over) )
     {
         w->pos = (float)w->over;
     }
-    if ( w->pos < 0.0f )
+    if ( hold && (w->pos < 0.0f) )
     {
         w->pos = 0.0f;
     }
@@ -1578,9 +1751,14 @@ static void ws_column_lay(kode_wstage_t *w, const kode_wdesc_t *d)
  */
 static void ws_widget_keep(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i)
 {
-    wwidget_t *const wd = &w->widget[i];
+    wwidget_t *const wd    = &w->widget[i];
+    bool             shows = false;
 
-    if ( (i >= d->count) || (0U != (d->flag[i] & KODE_LOOK_WIDGET_GONE)) )
+    if ( (i < d->count) && (0U == (d->flag[i] & KODE_LOOK_WIDGET_GONE)) )
+    {
+        shows = ws_widget_shows(d, i);
+    }
+    if ( !shows )
     {
         ws_widget_drop(w, wd);
     }
@@ -1720,7 +1898,7 @@ kode_status_t kode_wstage_build(kode_wstage_t *w, const kode_wdesc_t *d)
         {
             ws_widget_keep(w, d, i);
         }
-        ws_column_lay(w, d);
+        ws_column_lay(w, d, true);
         st = KODE_OK;
     }
     return st;
@@ -1743,7 +1921,7 @@ kode_status_t kode_wstage_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t 
             if ( ws_form_same(&w->widget[i].form, &f) )
             {
                 ws_widget_say(w, d, i);
-                ws_column_lay(w, d);
+                ws_column_lay(w, d, false);
             }
             else
             {
