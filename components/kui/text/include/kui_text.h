@@ -54,7 +54,9 @@ typedef struct {
  *        plain bitmaps this unit unpacks; called at the screen's start.
  *
  * A face that fails, or whose fallback face fails, is said in the log once
- * and writes nothing. Later calls give the first call's answer.
+ * and writes nothing. Later calls give the first call's answer. One caller
+ * at a time: the first call fills a table with no lock, which the screen's
+ * start, one thread, does before any text is written.
  *
  * @return true when every face passes.
  */

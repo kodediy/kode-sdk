@@ -359,6 +359,16 @@ TEST_CASE("a malformed byte reads as U+FFFD and moves on one byte", "[kui_text]"
     TEST_ASSERT_EQUAL_size_t(1U, i);
 }
 
+TEST_CASE("a peek reads the character at a byte and moves nothing", "[kui_text]")
+{
+    const char good[] = { 'a', (char)0xC3, (char)0xA9 };
+
+    TEST_ASSERT_EQUAL_HEX32('a', kui_text_utf8_peek(good, sizeof good, 0U));
+    TEST_ASSERT_EQUAL_HEX32(0xE9U, kui_text_utf8_peek(good, sizeof good, 1U));
+    TEST_ASSERT_EQUAL_HEX32(KUI_TEXT_NO_CP, kui_text_utf8_peek(good, sizeof good, sizeof good));
+    TEST_ASSERT_EQUAL_HEX32(KUI_TEXT_NO_CP, kui_text_utf8_peek(NULL, sizeof good, 0U));
+}
+
 TEST_CASE("a malformed byte is laid as one character", "[kui_text]")
 {
     const char t[] = { 'a', (char)0x80, 'b' };

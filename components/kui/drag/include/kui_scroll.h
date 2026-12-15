@@ -24,9 +24,15 @@ extern "C" {
 #endif
 
 #define KUI_SCROLL_THROW_PCT 10U /**< Of a throw's speed lost each refresh: LVGL's default scroll throw. */
-#define KUI_SCROLL_ELASTIC_DIV 4 /**< Past an end the content moves the finger's travel over this: LVGL's default scroll elastic factor. */
-#define KUI_SCROLL_THROW_STOP_PX 1.0F /**< A throw stops on the refresh that would move it less than this, in pixels: LVGL moves whole pixels. */
-#define KUI_SCROLL_THROW_MAX_PX_MS ((float)KBSP_LCD_V_RES / (float)KUI_DRAG_VEL_WINDOW_MS) /**< The fastest throw, px per ms: the glass's height inside one speed window; LVGL has no bound, a faster speed is a noisy sample pair. */
+/** Past an end the content moves the finger's travel over this: LVGL's default scroll elastic factor. */
+#define KUI_SCROLL_ELASTIC_DIV 4
+/** A throw stops on the refresh that would move it less than this, in pixels: LVGL moves whole pixels. */
+#define KUI_SCROLL_THROW_STOP_PX 1.0F
+/**
+ * The fastest throw, px per ms: the glass's height inside one speed window.
+ * LVGL has no bound; a faster speed is a noisy sample pair.
+ */
+#define KUI_SCROLL_THROW_MAX_PX_MS ((float)KBSP_LCD_V_RES / (float)KUI_DRAG_VEL_WINDOW_MS)
 
 /** What the axis is doing. */
 typedef enum {

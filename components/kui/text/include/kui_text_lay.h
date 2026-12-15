@@ -21,6 +21,7 @@ extern "C" {
 #define KUI_TEXT_LINES_MAX 32U     /**< Lines a text is laid in at most; past them it is cut with dots. */
 #define KUI_TEXT_DOTS      "..."   /**< What a cut line ends in. */
 #define KUI_TEXT_BAD_CP    0xFFFDU /**< A byte that starts no character reads as the replacement character. */
+#define KUI_TEXT_NO_CP     0U      /**< The character a last one is kerned with when none follows. */
 
 /** @brief Where a text's lines sit across its box. */
 typedef enum {
@@ -84,6 +85,18 @@ typedef int32_t (*kui_text_advance_t)(void *ctx, uint32_t cp, uint32_t next_cp);
 uint32_t kui_text_utf8_next(const char *t, size_t end, size_t *i);
 
 /**
+ * @brief Reads the character at a byte without moving past it: the one a
+ *        character before it is kerned with.
+ *
+ * @param t   The text.
+ * @param end Where it ends: the byte after the last.
+ * @param i   Where the character starts.
+ * @return The code point, as kui_text_utf8_next() reads it; KUI_TEXT_NO_CP
+ *         with t NULL or i at or past end.
+ */
+uint32_t kui_text_utf8_peek(const char *t, size_t end, size_t i);
+
+/**
  * @brief The face a face falls back to for a character it lacks.
  *
  * @param face The face.
@@ -96,7 +109,8 @@ kui_text_face_t kui_text_face_next(kui_text_face_t face);
  * @brief Lays a text in lines.
  *
  * A new-line always breaks, and a text that ends in one ends in an empty
- * line, kept only while the lines allow it: dropping it is no cut. With width 0 each stretch between new-lines is one line. With a
+ * line, kept only while the lines allow it: dropping it is no cut. With
+ * width 0 each stretch between new-lines is one line. With a
  * width over 0 a line breaks at the last space that fits, and the space
  * belongs to no line; a word wider than the width breaks between
  * characters, and a character wider than the width takes a line alone.

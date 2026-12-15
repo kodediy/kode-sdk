@@ -7,7 +7,6 @@
  */
 #include "kui_text.h"
 
-#include <inttypes.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -24,7 +23,6 @@
 #define TEXT_BPP_2     2U   /**< Two bits a pixel. */
 #define TEXT_BPP_4     4U   /**< Four bits a pixel. */
 #define TEXT_BPP_8     8U   /**< A byte a pixel. */
-#define TEXT_NO_CP     0U   /**< The next character a line's last is kerned with: none. */
 
 /** @brief Each face's font, in kui_text_face_t's order. */
 static const lv_font_t *const FACES[KUI_TEXT_FACE_COUNT] = {
@@ -70,7 +68,7 @@ static bool font_plain(const lv_font_t *font)
 
     for ( const lv_font_t *f = font; (NULL != f) && ok; f = f->fallback )
     {
-        /* cppcheck-suppress misra-c2012-11.5 ; a font whose bitmaps are lv_font_get_bitmap_fmt_txt()'s keeps an lv_font_fmt_txt_dsc_t */
+        /* cppcheck-suppress misra-c2012-11.5 ; such a font's dsc is an lv_font_fmt_txt_dsc_t */
         const lv_font_fmt_txt_dsc_t *const d = (const lv_font_fmt_txt_dsc_t *)f->dsc;
 
         ok = (0U != f->static_bitmap) && (f->get_glyph_bitmap == &lv_font_get_bitmap_fmt_txt)
@@ -83,7 +81,7 @@ static bool font_plain(const lv_font_t *font)
  * @brief Finds a character's glyph in a face, then in the faces it falls back to.
  * @param face The face.
  * @param cp   The character.
- * @param next The character after it on its line, for the kerning; TEXT_NO_CP for none.
+ * @param next The character after it on its line, for the kerning; KUI_TEXT_NO_CP for none.
  * @param g    Out: the glyph.
  * @return true when a face holds it.
  */
@@ -257,20 +255,11 @@ static void ink_take(text_ink_t *k, int32_t x0, int32_t y0, int32_t x1, int32_t 
 static uint32_t line_next_cp(const char *text, const kui_text_line_t *l, size_t i)
 {
     const size_t end  = l->at + l->len;
-    uint32_t     next = TEXT_NO_CP;
+    uint32_t     next = kui_text_utf8_peek(text, end, i);
 
-    if ( i < end )
-    {
-        size_t peek = i;
-        next = kui_text_utf8_next(text, end, &peek);
-    }
-    else if ( l->dots )
+    if ( (i >= end) && l->dots )
     {
         next = (uint8_t)KUI_TEXT_DOTS[0];
-    }
-    else
-    {
-        /* the line's last character */
     }
     return next;
 }
@@ -280,7 +269,7 @@ static uint32_t line_next_cp(const char *text, const kui_text_line_t *l, size_t 
  * @param o      Where it goes.
  * @param face   The face the text is written in.
  * @param cp     The character.
- * @param next   The character after it on its line; TEXT_NO_CP for none.
+ * @param next   The character after it on its line; KUI_TEXT_NO_CP for none.
  * @param x      Column of its advance's start.
  * @param top    Row of its line's top.
  * @param marked It is one of the mark's bytes.
@@ -355,7 +344,7 @@ static void line_glyphs(const char *text, const kui_text_line_t *l, const kui_te
     while ( l->dots && (d < n) )
     {
         const uint32_t cp = kui_text_utf8_next(dots, n, &d);
-        uint32_t       nx = TEXT_NO_CP;
+        uint32_t       nx = KUI_TEXT_NO_CP;
 
         if ( d < n )
         {
@@ -368,6 +357,10 @@ static void line_glyphs(const char *text, const kui_text_line_t *l, const kui_te
 bool kui_text_prepare(void)
 {
     static bool checked; /* kui_text_prepare() has run. */
+    /* Each face's name for the log, in kui_text_face_t's order. */
+    static const char *const FACE_NAMES[KUI_TEXT_FACE_COUNT] = {
+        "body", "name", "title", "display_40", "number_64", "number_80", "number_160", "caption"
+    };
     bool        every = true;
 
     if ( !checked )
@@ -386,7 +379,7 @@ bool kui_text_prepare(void)
             }
             if ( !s_plain[f] )
             {
-                KLOG_E(TAG, "face %" PRIu32 " is not plain bitmaps; text in it is not written", f);
+                KLOG_E(TAG, "face %s is not plain bitmaps; text in it is not written", FACE_NAMES[f]);
             }
         }
         checked = true;

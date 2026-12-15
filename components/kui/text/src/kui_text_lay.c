@@ -34,7 +34,6 @@
 
 #define TEXT_NEWLINE 0x0AU /**< The new-line: it always breaks. */
 #define TEXT_SPACE   0x20U /**< The space: a line wraps at one. */
-#define TEXT_NO_CP   0U    /**< The next character the advance is given after a line's last. */
 #define TEXT_HALVES  2     /**< Centring splits the room left over in two. */
 
 /** @brief Where one line of a text ends and the next starts. */
@@ -125,6 +124,19 @@ uint32_t kui_text_utf8_next(const char *t, size_t end, size_t *i)
     return cp;
 }
 
+uint32_t kui_text_utf8_peek(const char *t, size_t end, size_t i)
+{
+    uint32_t cp = KUI_TEXT_NO_CP;
+
+    if ( (NULL != t) && (i < end) )
+    {
+        size_t at = i;
+
+        cp = kui_text_utf8_next(t, end, &at);
+    }
+    return cp;
+}
+
 kui_text_face_t kui_text_face_next(kui_text_face_t face)
 {
     kui_text_face_t next = KUI_TEXT_FACE_COUNT;
@@ -139,10 +151,14 @@ kui_text_face_t kui_text_face_next(kui_text_face_t face)
 /**
  * @brief The width of a stretch of text, each character kerned with the next.
  *
+ * The width is a sum of int32_t advances: it holds while the stretch's
+ * bytes times the widest advance stay under INT32_MAX, which every text the
+ * kit writes does (a face's advance is a few hundred px at most).
+ *
  * @param t    The text.
  * @param at   The stretch's first byte.
  * @param len  Its bytes.
- * @param tail The character the last one is kerned with; TEXT_NO_CP for none.
+ * @param tail The character the last one is kerned with; KUI_TEXT_NO_CP for none.
  * @param adv  The advance.
  * @param ctx  Handed to adv.
  * @return Its width, px.
@@ -161,8 +177,7 @@ static int32_t span_w(const char *t, size_t at, size_t len, uint32_t tail,
 
         if ( i < end )
         {
-            size_t peek = i;
-            nx = kui_text_utf8_next(t, end, &peek);
+            nx = kui_text_utf8_peek(t, end, i);
         }
         w += adv(ctx, cp, nx);
     }
@@ -204,17 +219,12 @@ static text_break_t line_break(const char *t, size_t s, size_t len, int32_t widt
         }
         else
         {
-            uint32_t nx = TEXT_NO_CP;
+            uint32_t nx = kui_text_utf8_peek(t, len, i);
             int32_t  a  = 0;
 
-            if ( i < len )
+            if ( TEXT_NEWLINE == nx )
             {
-                size_t peek = i;
-                nx = kui_text_utf8_next(t, len, &peek);
-                if ( TEXT_NEWLINE == nx )
-                {
-                    nx = TEXT_NO_CP;
-                }
+                nx = KUI_TEXT_NO_CP;
             }
             a = adv(ctx, cp, nx);
             if ( (0 < width) && ((acc + a) > width) )
@@ -259,6 +269,10 @@ static text_break_t line_break(const char *t, size_t s, size_t len, int32_t widt
  * @brief Ends a line in the dots, dropping characters before them until
  *        the line and the dots fit the width.
  *
+ * Each kept character measures the line again from its start, so the cost
+ * grows with the square of the line's characters; a line is cut only once
+ * for a text, at its last line, and its bytes are the text's.
+ *
  * @param t     The text.
  * @param l     The line.
  * @param width The width, px; 0 keeps every character.
@@ -269,7 +283,7 @@ static void line_dot(const char *t, kui_text_line_t *l, int32_t width,
                      kui_text_advance_t adv, void *ctx)
 {
     const uint32_t first = (uint8_t)KUI_TEXT_DOTS[0];
-    const int32_t  dots  = span_w(KUI_TEXT_DOTS, 0U, (sizeof KUI_TEXT_DOTS) - 1U, TEXT_NO_CP, adv, ctx);
+    const int32_t  dots  = span_w(KUI_TEXT_DOTS, 0U, (sizeof KUI_TEXT_DOTS) - 1U, KUI_TEXT_NO_CP, adv, ctx);
     const size_t   end   = l->at + l->len;
     size_t         keep  = l->len;
 
@@ -342,7 +356,7 @@ kode_status_t kui_text_lay(const char *text, size_t len, int32_t width, uint32_t
 
                 l->at   = s;
                 l->len  = b.len;
-                l->w    = span_w(text, s, b.len, TEXT_NO_CP, adv, ctx);
+                l->w    = span_w(text, s, b.len, KUI_TEXT_NO_CP, adv, ctx);
                 l->dots = false;
                 out->count++;
                 s    = b.next;
