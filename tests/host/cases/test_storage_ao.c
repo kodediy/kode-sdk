@@ -5297,6 +5297,69 @@ TEST_CASE("a file already there under the same name is replaced",
     assert_put_bufs_freed();
     assert_fp_file("a.txt", FP_A, sizeof(FP_A));
     TEST_ASSERT_FALSE(fp_there("a.txt.tmp"));
+    TEST_ASSERT_FALSE_MESSAGE(fp_there("a.txt.bak"), "the old file stayed aside");
+}
+
+/* What a power cut between the two renames leaves: the old bytes aside, the
+ * new ones in the temporary and nothing on the name. */
+TEST_CASE("a put after one cut at its renames leaves the file alone in place",
+          "[storage_ao][appfiles][put]")
+{
+    FpFile const f[] = { { "a.txt", FP_A, sizeof(FP_A), false } };
+
+    storage_fresh();
+    fake_psram_reset();
+    fake_media_put_fs_path(".kode/appsfiles/demo/a.txt.bak", FP_OLD, sizeof(FP_OLD));
+    fake_media_put_fs_path(".kode/appsfiles/demo/a.txt.tmp", FP_B, sizeof(FP_B));
+
+    post_files_put("demo", f, 1U, APPDATA_MEDIUM_FS);
+    drain_write();
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_files_put()->rc);
+    assert_put_bufs_freed();
+    assert_fp_file("a.txt", FP_A, sizeof(FP_A));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, fp_entries(), "a leftover stayed");
+}
+
+/* A folder with something in it on the name the old file is moved to: the move
+ * fails, and the old file has not been touched. */
+TEST_CASE("a put that cannot move the old file aside leaves it as it was",
+          "[storage_ao][appfiles][put]")
+{
+    FpFile const f[] = { { "a.txt", FP_A, sizeof(FP_A), false } };
+
+    storage_fresh();
+    fake_psram_reset();
+    fake_media_put_fs_path(".kode/appsfiles/demo/a.txt", FP_OLD, sizeof(FP_OLD));
+    fake_media_put_fs_path(".kode/appsfiles/demo/a.txt.bak/in", FP_B, sizeof(FP_B));
+
+    post_files_put("demo", f, 1U, APPDATA_MEDIUM_FS);
+    drain_write();
+
+    const AppFilesPutRspEvt *r = take_files_put();
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_STRING("a.txt", r->failed);
+    assert_put_bufs_freed();
+    assert_fp_file("a.txt", FP_OLD, sizeof(FP_OLD));
+    TEST_ASSERT_FALSE_MESSAGE(fp_there("a.txt.tmp"), "the temporary stayed");
+}
+
+TEST_CASE("a put onto a name a folder has fails and the folder stays",
+          "[storage_ao][appfiles][put]")
+{
+    FpFile const f[] = { { "a.txt", FP_A, sizeof(FP_A), false } };
+
+    storage_fresh();
+    fake_psram_reset();
+    fake_media_put_fs_path(".kode/appsfiles/demo/a.txt/in", FP_OLD, sizeof(FP_OLD));
+
+    post_files_put("demo", f, 1U, APPDATA_MEDIUM_FS);
+    drain_write();
+
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, take_files_put()->rc);
+    assert_put_bufs_freed();
+    assert_fp_file("a.txt/in", FP_OLD, sizeof(FP_OLD));
+    TEST_ASSERT_FALSE(fp_there("a.txt.bak"));
 }
 
 TEST_CASE("a file the app wrote is still there after the put",

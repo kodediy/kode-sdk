@@ -62,6 +62,8 @@ Q_DEFINE_THIS_MODULE("storage_ao")
 #define STORAGE_FS_ROOT     "/storage"  /**< The internal partition's volume, as a virtual path. */
 #define STORAGE_SD_ROOT     "/sdcard"   /**< The card's volume, as a virtual path. */
 
+#define STORAGE_REPLACE_BAK   ".bak"       /**< What a replacement adds to the name of the file it moves aside. */
+
 /* kdrv_kfw.h holds a files block's names to lengths it counts from this
  * layer's strings; each assert ties one of its numbers to the string it means. */
 /* The volume root it counts is the longer of the two. */
@@ -85,6 +87,9 @@ _Static_assert((sizeof(APPDATA_TMP_SUFFIX) - 1U) == KFW_FL_TMP_LEN,
 /* A path it allows is one the driver takes. */
 _Static_assert(KFW_FL_PATH_MAX <= KODE_PATH_MAX,
                "KFW_FL_PATH_MAX does not exceed KODE_PATH_MAX");
+/* A path that holds a file's temporary holds the old file moved aside. */
+_Static_assert((sizeof(STORAGE_REPLACE_BAK) - 1U) <= KFW_FL_TMP_LEN,
+               "a files block's path has room for STORAGE_REPLACE_BAK");
 
 /* ---- What a files folder's directories take ----------------------------------
  * A FAT directory is a file of 32-byte entries: a name takes one short entry
@@ -207,7 +212,6 @@ _Static_assert(KODE_APP_BUILD_LEN == KAPP_BUILD_LEN,
                "KODE_APP_BUILD_LEN twins KAPP_BUILD_LEN");
 
 /* ---- What a cut copy of an app leaves on the card ---------------------------- */
-#define STORAGE_REPLACE_BAK   ".bak"       /**< What a replacement adds to the name of the file it moves aside. */
 #define STORAGE_SWEEP_TMP     KODE_CARD_APP_SUFFIX KODE_CARD_APP_TMP     /**< The end of the name of a copy being written. */
 #define STORAGE_SWEEP_BAK     KODE_CARD_APP_SUFFIX STORAGE_REPLACE_BAK   /**< The end of the name of a copy moved aside. */
 #define STORAGE_SWEEP_BATCH   8U           /**< Leftovers one pass over the root sees to; a pass that fills it is followed by another. */
@@ -5418,11 +5422,71 @@ static kode_status_t appfiles_put_open(Storage * const me, const char *folder,
 }
 
 /**
- * @brief Close the written temporary, check its CRC, and put it in the old
- *        file's place.
+ * @brief Put a file's written temporary in the old file's place, the old one
+ *        kept until it is.
  *
- * FAT never renames onto a name that is there, so the old file goes first and
- * is kept nowhere.
+ * FAT never renames onto a name that is there, so the old file is moved aside
+ * to its name and STORAGE_REPLACE_BAK, the temporary takes the name, and the
+ * old file goes last. A rename that fails puts the old file back. A power cut
+ * between the two renames leaves the old bytes under that name and the new
+ * ones in the temporary; the next put of the file takes both away. A file
+ * already under that name is removed.
+ *
+ * @param folder The folder's path.
+ * @param name   The file's name.
+ * @return KODE_OK with the new file in place; KODE_ERROR when a path would not
+ *         fit or a folder is on the name; what the medium said otherwise.
+ */
+static kode_status_t appfiles_put_swap(const char *folder, const char *name)
+{
+    char          path[KFW_FL_PATH_MAX];
+    char          tmp[KFW_FL_PATH_MAX];
+    char          bak[KFW_FL_PATH_MAX];
+    kdrv_stat_t   st    = { .exists = false, .is_dir = false, .size = 0U };
+    kode_status_t rc    = KODE_OK;
+    bool          aside = false;
+
+    if ( !appfiles_path(path, folder, name, false)
+        || !appfiles_path(tmp, folder, name, true)
+        || (snprintf(bak, sizeof(bak), "%s" STORAGE_REPLACE_BAK, path)
+            >= (int)sizeof(bak)) )
+    {
+        return KODE_ERROR;
+    }
+    if ( (kdrv_storage_stat(path, &st) == KODE_OK) && st.exists )
+    {
+        if ( st.is_dir )
+        {
+            KLOG_W(TAG, "a folder is on the name '%s'", path);
+            return KODE_ERROR;
+        }
+        (void)kdrv_storage_unlink(bak);   /* not there is as good as gone */
+        rc    = kdrv_storage_rename(path, bak);
+        aside = (KODE_OK == rc);
+    }
+    if ( KODE_OK == rc )
+    {
+        rc = kdrv_storage_rename(tmp, path);
+        if ( KODE_OK == rc )
+        {
+            (void)kdrv_storage_unlink(bak);
+        }
+        else if ( aside && (kdrv_storage_rename(bak, path) != KODE_OK) )
+        {
+            KLOG_E(TAG, "the old '%s' would not go back: it stays as '%s'",
+                   path, bak);
+        }
+        else
+        {
+            /* the old file is back, or there was none */
+        }
+    }
+    return rc;
+}
+
+/**
+ * @brief Close the written temporary, check its CRC, and put it in the old
+ *        file's place (appfiles_put_swap()).
  *
  * @param me     The AO.
  * @param folder The folder's path.
@@ -5449,19 +5513,7 @@ static kode_status_t appfiles_put_place(Storage * const me, const char *folder,
     }
     if ( KODE_OK == rc )
     {
-        char path[KFW_FL_PATH_MAX];
-        char tmp[KFW_FL_PATH_MAX];
-
-        if ( appfiles_path(path, folder, e->name, false)
-            && appfiles_path(tmp, folder, e->name, true) )
-        {
-            (void)kdrv_storage_unlink(path);   /* not there is as good as gone */
-            rc = kdrv_storage_rename(tmp, path);
-        }
-        else
-        {
-            rc = KODE_ERROR;
-        }
+        rc = appfiles_put_swap(folder, e->name);
     }
     return rc;
 }

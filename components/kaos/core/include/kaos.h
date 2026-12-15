@@ -4635,8 +4635,10 @@ typedef struct {
  * first. Makes `/.kode`, `/.kode/appsfiles`, the folder and each subfolder a
  * name has. Each file, in table order, is written one 32 KB chunk a step
  * under its name and ".tmp", its CRC32 checked against the table, then put in
- * the old file's place: the old file is removed and the temporary renamed, and
- * a removed old file is kept nowhere. A file the put does not bring is never
+ * the old file's place: the old file is moved aside under its name and ".bak",
+ * the temporary renamed, and the old file removed; a rename that fails puts the
+ * old file back. A file the app keeps under the name of one the put brings and
+ * ".bak" or ".tmp" is lost; every other file the put does not bring is never
  * touched: what the app wrote in the folder stays. On a failure the put stops
  * at that file: its temporary is removed, a subfolder made for it alone is
  * removed, and a folder the put made is removed with everything in it, one
