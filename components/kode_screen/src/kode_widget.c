@@ -727,18 +727,29 @@ static bool screen_stage_hold(uint32_t slot, kode_stage_screen_t **h, kode_wstag
 {
     kode_stages_t *const e = kode_screen_engine();
 
-    *h  = kode_stage_screen_make(e, slot, (uint32_t)KBSP_LCD_H_RES, (uint32_t)KBSP_LCD_V_RES);
+    *h  = NULL;
     *ws = NULL;
-    if ( NULL == *h )
+    if ( NULL == e )
     {
-        kode_err_set("no memory for the screen's stage");
+        /* prepare() was refused the engine every screen's stage belongs to. */
+        kode_err_set("no memory for the screen's stage (%" PRIu32 " bytes)", kode_stages_bytes());
     }
     else
+    {
+        *h = kode_stage_screen_make(e, slot, (uint32_t)KBSP_LCD_H_RES, (uint32_t)KBSP_LCD_V_RES);
+        if ( NULL == *h )
+        {
+            kode_err_set("no memory for the screen's stage (%" PRIu32 " bytes)",
+                         (uint32_t)sizeof(kode_stage_screen_t));
+        }
+    }
+    if ( NULL != *h )
     {
         *ws = kode_wstage_hold(e);
         if ( NULL == *ws )
         {
-            kode_err_set("no memory for the screen's widgets");
+            kode_err_set("no memory for the screen's widgets (%" PRIu32 " bytes)", kode_wstage_bytes());
+            /* Fresh: no stage, picture or mask yet, and the engine's table is the Active Object's. */
             khal_free(*h);
             *h = NULL;
         }
@@ -868,8 +879,12 @@ static bool screen_renew(const char *t)
 bool kode_screen_new(const char *title)
 {
     const char *t  = "";
-    bool        ok = screen_enter("kode_screen_new") && title_take(title, &t);
+    bool        ok = screen_enter("kode_screen_new");
 
+    if ( ok )
+    {
+        ok = title_take(title, &t);
+    }
     if ( ok )
     {
         khal_mutex_lock(s_screen_lock);
@@ -883,18 +898,28 @@ kode_screen_t kode_screen_make(const char *title)
 {
     kode_screen_t screen = 0U;
     const char   *t      = "";
+    bool          ok     = screen_enter("kode_screen_make");
 
-    if ( screen_enter("kode_screen_make") && title_take(title, &t) )
+    if ( ok )
+    {
+        ok = title_take(title, &t);
+    }
+    if ( ok )
     {
         uint32_t slot = KODE_SLOT_NONE;
 
         khal_mutex_lock(s_screen_lock);
         kept_t *const k = kept_slot_take(&slot);
 
-        kode_stage_screen_t *h  = NULL;
-        kode_wstage_t       *ws = NULL;
+        kode_stage_screen_t *h    = NULL;
+        kode_wstage_t       *ws   = NULL;
+        bool                 held = false;
 
-        if ( (NULL != k) && screen_stage_hold(slot, &h, &ws) )
+        if ( NULL != k )
+        {
+            held = screen_stage_hold(slot, &h, &ws);
+        }
+        if ( held )
         {
             const uint32_t gen = gen_next();
             send_t         s   = { KODE_SCREEN_OP_MAKE, slot, 0U, { (int32_t)gen, 0, 0, 0 }, t, NULL, NULL, NULL, NULL, h, ws };

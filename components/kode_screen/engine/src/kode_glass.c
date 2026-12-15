@@ -127,6 +127,15 @@ static kode_status_t glass_run(kode_glass_t *g, kode_stage_t *app, kode_stage_t 
         }
         kode_glass_after(g, app, rc, owed, glass_now());
     }
+    else if ( (KODE_STAGE_WHY_NONE != *why) && (KODE_STAGE_WHY_SAME != *why) )
+    {
+        /* Refused by its build: tried again after the back-off a refused display has. */
+        kode_glass_after(g, app, KODE_NO_RESOURCES, false, glass_now());
+    }
+    else
+    {
+        /* nothing changed: the glass shows it already */
+    }
     return rc;
 }
 

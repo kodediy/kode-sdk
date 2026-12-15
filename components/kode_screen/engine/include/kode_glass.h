@@ -127,6 +127,8 @@ bool kode_glass_waits(kode_glass_t *g, uint32_t now_us);
  * @param up    The panel came up.
  * @param back  It offers a back framebuffer.
  * @param front It offers a front framebuffer.
+ * A panel up again after it was down owes a whole frame.
+ *
  * @return true when the glass is to say, once for the boot, why it cannot
  *         draw: no panel, or not both framebuffers.
  */
@@ -159,8 +161,9 @@ bool kode_glass_owed(const kode_glass_t *g, const kode_stage_t *app, const kode_
                      const kode_stage_t *system);
 
 /**
- * @brief A stage is about to be freed: the glass forgets it framed it, so a
- *        stage made later at the same address is drawn whole.
+ * @brief A stage is about to be freed: the glass forgets it framed it and
+ *        owes a whole frame, so the glass stops showing it and a stage made
+ *        later at the same address is drawn whole.
  * @param g The glass.
  * @param s The stage; NULL does nothing.
  */
@@ -263,8 +266,9 @@ bool kode_glass_open(kode_glass_t *g, DisplayStateEvt const *d);
  * @return KODE_OK once the flip is posted, or with KODE_STAGE_WHY_SAME;
  *         KODE_DENIED with KODE_STAGE_WHY_NONE when the glass may not draw
  *         now or a back-off holds: no frame was asked for; the stage's
- *         refusal; KODE_NO_RESOURCES with no frame block; else AO_Display's
- *         answer (kode_glass_after()).
+ *         refusal, which backs off as a refused display does
+ *         (kode_glass_after()); KODE_NO_RESOURCES with no frame block; else
+ *         AO_Display's answer (kode_glass_after()).
  */
 kode_status_t kode_glass_frame(kode_glass_t *g, kode_stage_t *app, kode_stage_t *widgets, kode_stage_t *system,
                                kode_stage_why_t *why);

@@ -3421,12 +3421,20 @@ kode_wstage_t *kode_wstage_create(kode_stages_t *e)
 {
     kode_wstage_t *w = kode_wstage_hold(e);
 
-    if ( (NULL != w) && (KODE_OK != ws_start(w)) )
+    if ( NULL != w )
     {
-        khal_free(w);
-        w = NULL;
+        if ( KODE_OK != ws_start(w) )
+        {
+            khal_free(w);
+            w = NULL;
+        }
     }
     return w;
+}
+
+uint32_t kode_wstage_bytes(void)
+{
+    return (uint32_t)sizeof(kode_wstage_t);
 }
 
 void kode_wstage_free(kode_wstage_t *w)

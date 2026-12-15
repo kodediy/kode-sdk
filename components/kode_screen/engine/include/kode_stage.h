@@ -179,6 +179,12 @@ bool kode_stage_tex_ok(uint32_t w, uint32_t h);
 kode_stages_t *kode_stages_create(void);
 
 /**
+ * @brief The bytes kode_stages_create() asks of PSRAM.
+ * @return Bytes.
+ */
+uint32_t kode_stages_bytes(void);
+
+/**
  * @brief Free an engine, its pictures and its shared masks, the glyphs' copies included.
  *
  * The host cases' seam: the firmware keeps its one engine for the boot.
@@ -219,6 +225,13 @@ kstage_tex_table_t *kode_stages_tex(kode_stages_t *e);
  * @return The stage, a PSRAM block; NULL for a NULL engine, a size out of range or no PSRAM.
  */
 kode_stage_t *kode_stage_make(kode_stages_t *e, uint32_t w, uint32_t h);
+
+/**
+ * @brief The bytes kode_stage_make() asks of PSRAM for a stage of any size:
+ *        its block and its nodes' table; its pictures and masks ask more.
+ * @return Bytes.
+ */
+uint32_t kode_stage_bytes(void);
 
 /**
  * @brief Free a stage: its nodes' blocks, its texture references, the stage.

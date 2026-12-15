@@ -56,6 +56,9 @@
 /** @brief Credits one sleep of the caller hands the gated fake. */
 #define CREDITS_PER_SLEEP 4U
 
+/** @brief Room for an error's words in a case. */
+#define ERR_WORDS_MAX 96U
+
 /** @brief set_text calls of the long loop. */
 #define LOOP_CALLS 2000U
 
@@ -5402,6 +5405,13 @@ TEST_CASE("a background picture is the stage's background texture, held by its p
 TEST_CASE("a screen PSRAM has no room for the stage holder of is refused whole, and the next is made", "[kode_screen]")
 {
     screens_case();
+    char stage_words[ERR_WORDS_MAX];
+    char widget_words[ERR_WORDS_MAX];
+
+    (void)snprintf(stage_words, sizeof(stage_words), "no memory for the screen's stage (%u bytes)",
+                   (unsigned)sizeof(kode_stage_screen_t));
+    (void)snprintf(widget_words, sizeof(widget_words), "no memory for the screen's widgets (%u bytes)",
+                   (unsigned)kode_wstage_bytes());
     const uint32_t allocs = (uint32_t)fake_psram_alloc_count();
     const uint32_t frees  = (uint32_t)fake_psram_free_count();
     const uint32_t before = atomic_load(&s_req_n);
@@ -5409,13 +5419,33 @@ TEST_CASE("a screen PSRAM has no room for the stage holder of is refused whole, 
     /* The screen's memory is given, its holder refused: both go back, nothing is posted. */
     fake_psram_refuse_after(1U, 1U);
     TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_make("Short"));
-    TEST_ASSERT_EQUAL_STRING("no memory for the screen's stage", kode_error());
+    TEST_ASSERT_EQUAL_STRING(stage_words, kode_error());
     TEST_ASSERT_EQUAL_UINT32((uint32_t)fake_psram_alloc_count() - allocs, (uint32_t)fake_psram_free_count() - frees);
     TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
     /* The screen kode_screen_new() made is started over: only its holder is new, and refused. */
     fake_psram_refuse(1U);
     TEST_ASSERT_FALSE(kode_screen_new("Short"));
-    TEST_ASSERT_EQUAL_STRING("no memory for the screen's stage", kode_error());
+    TEST_ASSERT_EQUAL_STRING(stage_words, kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+
+    /* The holder given and the widgets' block refused: the holder goes back, the words name the block's bytes. */
+    fake_psram_refuse_after(2U, 1U);
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_make("Short"));
+    TEST_ASSERT_EQUAL_STRING(widget_words, kode_error());
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)fake_psram_alloc_count() - allocs, (uint32_t)fake_psram_free_count() - frees);
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+
+    /* An engine prepare() was refused: every screen is, in the words of the screen's stage, with the engine's bytes. */
+    kode_stages_t *const kept = s_fake_engine;
+    char                 engine_words[ERR_WORDS_MAX];
+
+    (void)snprintf(engine_words, sizeof(engine_words), "no memory for the screen's stage (%u bytes)",
+                   (unsigned)kode_stages_bytes());
+    s_fake_engine = NULL;
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_make("Short"));
+    TEST_ASSERT_EQUAL_STRING(engine_words, kode_error());
+    s_fake_engine = kept;
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)fake_psram_alloc_count() - allocs, (uint32_t)fake_psram_free_count() - frees);
     TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
 
     /* Made again with room: its first sprite carries its pixels, none counted held before. */

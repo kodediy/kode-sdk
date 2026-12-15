@@ -74,8 +74,14 @@ _Static_assert(KODE_LOOK_LEVEL_KNOB_PAD == KUI_LEVEL_KNOB_PAD, "a slider among f
 /** @brief One QP tick, us: a frame's wait in the timer's terms. */
 #define FRAME_US_PER_TICK (1000000U / KQP_TICKS_PER_SEC)
 
-/** @brief The most ticks the frame's one-shot is armed for: one refresh, rounded up. */
-#define FRAME_TICKS_MAX ((KBSP_LCD_FRAME_US + FRAME_US_PER_TICK - 1U) / FRAME_US_PER_TICK)
+/** @brief The glass's back-off, us: a refused frame, system stage or widget stage is tried again after it. */
+#define GLASS_RETRY_US (KODE_GLASS_RETRY_MS * KODE_GLASS_US_PER_MS)
+
+/** @brief The most ticks the frame's one-shot is armed for: the back-off, rounded up, the longest wait it has. */
+#define FRAME_TICKS_MAX ((GLASS_RETRY_US + FRAME_US_PER_TICK - 1U) / FRAME_US_PER_TICK)
+
+/** @brief Half the clock's range: a time less than this past another is after it. */
+#define CLOCK_HALF 0x80000000UL
 
 /** @brief One kept screen: what the requests describe, its stage holder, its widget stage and its scrollers. */
 typedef struct {
@@ -84,7 +90,9 @@ typedef struct {
     kode_wdesc_t         d;     /**< What the screen holds.                                                  */
     kode_stage_screen_t *stage; /**< Its stage holder, made by the app's side with the screen.               */
     kode_wstage_t       *ws;    /**< Its widget stage, held by the app's side with the screen; its stage made here. */
-    bool                 built; /**< Its widget stage is laid out: the screen was shown on an open glass.    */
+    bool                 built; /**< Its widget stage is laid out.                                            */
+    bool                 glassed; /**< It was shown on an open glass: its widget stage is laid out, or tried again. */
+    bool                 refused; /**< Its widget stage's stage was refused, said once until it is laid out. */
     kui_scroll_t         scroll[KODE_PRESS_SCROLLS]; /**< Its scrollers by widget place, the column's at KODE_WSTAGE_COLUMN. */
 } screen_t;
 
@@ -102,9 +110,12 @@ typedef struct {
     kode_stages_t       *e;                      /**< The stages' engine, made by prepare(). */
     kode_stage_t        *black;                  /**< An empty black stage, under the system stage with no screen shown; NULL when none could be made. */
     kode_press_t         press;                  /**< The one contact of the touch feed. */
-    kode_system_t       *sys;                    /**< The system stage; NULL while neither the notice nor the page shows. */
-    bool                 notice;                 /**< The critical battery notice is up.                     */
-    compass_t            compass;                /**< The compass page.                                      */
+    kode_system_t       *sys;                    /**< The system stage; NULL while nothing of it is asked. */
+    bool                 asked_notice;           /**< The critical battery notice is asked for; kode_system_notice_up() says whether it shows. */
+    compass_t            compass;                /**< The compass page as asked; kode_system_compass_up() says whether it shows. */
+    bool                 said_sys;               /**< A refusal of the system stage was said; said again once all that is asked showed. */
+    bool                 retry_armed;            /**< Something refused waits for retry_at to be asked again. */
+    uint32_t             retry_at;               /**< When, khal_time_us() cut to 32 bits. */
     screen_t            *block[KODE_SCREENS_MAX]; /**< Each slot's screen memory, from khal_alloc_psram() in prepare(); never freed. */
     screen_t            *kept[KODE_SCREENS_MAX];  /**< The kept screens by slot, each its slot's block; NULL for none. */
     uint32_t             shown;                  /**< The slot on the glass, KODE_SLOT_NONE before the first. */
@@ -205,9 +216,9 @@ static kode_look_mode_t screen_mode(const screen_t *s)
 }
 
 /**
- * @brief Give a screen's scrollers how far its widget stage scrolls now: each
- *        keeps its place within the new overflow, as the widget stage keeps
- *        its content's.
+ * @brief Give a screen's scrollers how far its widget stage scrolls now, and
+ *        the widget stage each scroller's place: one pulled past an end that
+ *        is held within the new overflow takes its content with it.
  * @param s The screen, laid out.
  */
 static void scrollers_fit(screen_t *s)
@@ -217,13 +228,16 @@ static void scrollers_fit(screen_t *s)
     for ( uint32_t i = 0U; i < KODE_PRESS_SCROLLS; i++ )
     {
         kui_scroll_set_max(&s->scroll[i], kode_wstage_scroll_max(s->ws, i), now);
+        kode_wstage_scroll_to(s->ws, i, kui_scroll_pos(&s->scroll[i]));
     }
 }
 
 /**
  * @brief Lay a screen's widgets out on its widget stage, in the mode what it
  *        holds now gives it: a widget made, removed, hidden or shown. A
- *        button a finger is down on keeps the look of it.
+ *        button a finger is down on keeps the look of it. A widget stage
+ *        whose stage PSRAM refuses is refused as a node is, and laid out
+ *        again at the screen's next change or the glass's retry.
  * @param s The screen.
  */
 static void screen_lay(screen_t *s)
@@ -234,6 +248,17 @@ static void screen_lay(screen_t *s)
     {
         s->d.mode = screen_mode(s);
         s->built  = (KODE_OK == kode_wstage_build(s->ws, &s->d));
+        if ( (!s->built) && (!s->refused) )
+        {
+            KLOG_W(TAG, "no memory for the widgets' stage of screen %" PRIu32 " (%" PRIu32
+                   " bytes and its masks); laid out again at its next change and each second", s->slot,
+                   kode_stage_bytes());
+        }
+        if ( !s->built )
+        {
+            glass_refuse(s_glass, KODE_STAGE_REFUSED_NODE);
+        }
+        s->refused = !s->built;
     }
     if ( s->built )
     {
@@ -247,7 +272,8 @@ static void screen_lay(screen_t *s)
 
 /**
  * @brief Say what widget @p i holds on a screen laid out: its text, colour,
- *        value or rows. A screen never shown says it when it is laid out.
+ *        value or rows. A screen never shown says it when it is laid out; one
+ *        shown whose widget stage was refused is laid out again.
  * @param s The screen.
  * @param i The widget's place.
  */
@@ -257,6 +283,14 @@ static void widget_changed(screen_t *s, uint32_t i)
     {
         (void)kode_wstage_say(s->ws, &s->d, i);
         scrollers_fit(s);
+    }
+    else if ( s->glassed )
+    {
+        screen_lay(s);
+    }
+    else
+    {
+        /* said when it is laid out */
     }
 }
 
@@ -361,7 +395,7 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
         s->d.size_w[i] = 0;
         s->d.size_h[i] = 0;
         s->d.count++;
-        if ( s->built )
+        if ( s->glassed )
         {
             screen_lay(s);
         }
@@ -396,7 +430,7 @@ static void canvas_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
         s->d.size_w[i] = 0;
         s->d.size_h[i] = 0;
         s->d.count++;
-        if ( s->built )
+        if ( s->glassed )
         {
             screen_lay(s);
         }
@@ -698,90 +732,98 @@ static void screen_stages_free(glass_t *g, screen_t *s)
     kode_wstage_free(s->ws);
     s->ws = NULL;
     kode_stage_screen_free(s->stage);
-    s->stage = NULL;
-    s->built = false;
+    s->stage   = NULL;
+    s->built   = false;
+    s->glassed = false;
+    s->refused = false;
 }
 
 /* ---- What the system shows over the screens ---- */
 
 /**
- * @brief Whether the compass page is up.
+ * @brief Whether the compass page is asked for.
  * @param g The glass.
- * @return true while it is.
+ * @return true while its last request had a line.
  */
-static bool compass_up(const glass_t *g)
+static bool compass_asked(const glass_t *g)
 {
     return '\0' != g->compass.line[0];
 }
 
 /**
- * @brief Put the critical battery notice up or down on the system stage.
- * @param sys The system stage.
- * @param up  true for up.
+ * @brief Whether something asked of the system stage does not show: it, or
+ *        a part of the notice or the page, was refused.
+ * @param g The glass.
+ * @return true when the glass's retry is to ask again.
  */
-static void notice_say(kode_system_t *sys, bool up)
+static bool system_short(const glass_t *g)
 {
-    if ( KODE_OK != kode_system_critical(sys, up) )
-    {
-        KLOG_W(TAG, "the critical battery notice could not be drawn");
-    }
+    const bool notice = g->asked_notice && (!kode_system_notice_up(g->sys));
+    const bool page   = compass_asked(g) && (!kode_system_compass_up(g->sys));
+
+    return notice || page;
 }
 
 /**
- * @brief Make the system stage when the notice or the compass page is up
- *        and it is not made yet, and show on it what is up.
- *
- * Refused, it is said in the log with the bytes asked, and nothing of the
- * system shows.
- *
- * @param g The glass.
- * @return true when it was made now, showing what is up.
+ * @brief The one place the system stage follows what is asked: made when
+ *        the notice or the compass page is asked and it is not made, the
+ *        notice raised or taken down, the page raised, said on or taken
+ *        down, and the stage freed once nothing is asked. What is refused is
+ *        said, and asked again at the glass's retry.
+ * @param g    The glass.
+ * @param page true when the page's line or progress changed: it is said again.
  */
-static bool system_make(glass_t *g)
+static void system_apply(glass_t *g, bool page)
 {
-    const bool page = compass_up(g);
-    bool       made = false;
+    const bool asked = g->asked_notice || compass_asked(g);
 
-    if ( (g->notice || page) && (NULL == g->sys) )
+    if ( asked && (NULL == g->sys) )
     {
         g->sys = kode_system_create(g->e);
-        if ( NULL == g->sys )
+    }
+    if ( NULL != g->sys )
+    {
+        if ( g->asked_notice != kode_system_notice_up(g->sys) )
         {
-            KLOG_E(TAG, "no memory for the system stage (%" PRIu32 " bytes and its stage); no notice, no compass page",
-                   kode_system_bytes());
+            (void)kode_system_critical(g->sys, g->asked_notice);
+        }
+        if ( compass_asked(g) && (page || (!kode_system_compass_up(g->sys))) )
+        {
+            (void)kode_system_compass(g->sys, g->compass.line, g->compass.pct, true);
+        }
+        else if ( (!compass_asked(g)) && kode_system_compass_up(g->sys) )
+        {
+            (void)kode_system_compass(g->sys, g->compass.line, 0U, false);
         }
         else
         {
-            made = true;
-            if ( g->notice )
-            {
-                notice_say(g->sys, true);
-            }
-            if ( page )
-            {
-                (void)kode_system_compass(g->sys, g->compass.line, g->compass.pct, true);
-            }
+            /* the page as asked */
         }
     }
-    return made;
-}
-
-/**
- * @brief Free the system stage once neither the notice nor the compass page is up.
- * @param g The glass.
- */
-static void system_drop(glass_t *g)
-{
-    if ( (NULL != g->sys) && (!g->notice) && (!compass_up(g)) )
+    if ( (NULL != g->sys) && (!asked) )
     {
         kode_glass_forget(&g->glass, kode_system_stage(g->sys));
         kode_system_free(g->sys);
         g->sys = NULL;
     }
+    if ( system_short(g) && (!g->said_sys) )
+    {
+        /* Said once until all that is asked shows. */
+        if ( NULL == g->sys )
+        {
+            KLOG_E(TAG, "no memory for the system stage (%" PRIu32 " bytes and its stage); tried again each second",
+                   kode_system_bytes());
+        }
+        else
+        {
+            KLOG_W(TAG, "the system stage refused part of the notice or the compass page; tried again each second");
+        }
+    }
+    g->said_sys = system_short(g);
 }
 
 /**
- * @brief POWER_CRITICAL_SIG: raise the critical battery notice over the
+ * @brief POWER_CRITICAL_SIG: ask for the critical battery notice over the
  *        screen, or take it down once the cell is no longer critical.
  * @param g  The glass.
  * @param up true while the cell is critical.
@@ -795,11 +837,11 @@ static void critical_take(glass_t *g, bool up)
         KLOG_W(TAG, "critical battery said before the glass is open; no notice");
         show = false;
     }
-    else if ( show && (!g->notice) )
+    else if ( show && (!g->asked_notice) )
     {
         KLOG_N(TAG, "critical battery: notice up");
     }
-    else if ( (!show) && g->notice )
+    else if ( (!show) && g->asked_notice )
     {
         KLOG_N(TAG, "critical battery over: notice down");
     }
@@ -807,12 +849,23 @@ static void critical_take(glass_t *g, bool up)
     {
         /* as it was */
     }
-    g->notice = show;
-    if ( (!system_make(g)) && (NULL != g->sys) )
+    g->asked_notice = show;
+    system_apply(g, false);
+}
+
+/**
+ * @brief The glass closed: the critical battery notice, shown only on an
+ *        open glass, is taken down and said so.
+ * @param g The glass.
+ */
+static void glass_closed(glass_t *g)
+{
+    if ( (!g->glass.open) && g->asked_notice )
     {
-        notice_say(g->sys, show);
+        KLOG_N(TAG, "the glass closed: notice down");
+        g->asked_notice = false;
+        system_apply(g, false);
     }
-    system_drop(g);
 }
 
 /**
@@ -826,11 +879,7 @@ static void compass_request(glass_t *g, KodeScreenReqEvt const *r)
     (void)memcpy(g->compass.line, r->text, sizeof(g->compass.line));
     g->compass.line[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
     g->compass.pct = (uint32_t)r->num[0];
-    if ( (!system_make(g)) && (NULL != g->sys) )
-    {
-        (void)kode_system_compass(g->sys, g->compass.line, g->compass.pct, compass_up(g));
-    }
-    system_drop(g);
+    system_apply(g, true);
 }
 
 /* ---- The touch ---- */
@@ -853,21 +902,36 @@ static screen_t *act_screen(const glass_t *g, const kode_press_out_t *o)
 }
 
 /**
- * @brief A widget takes a value a finger gave it, when it is another than
- *        the one it holds: kept for the app, said, and its signal sent.
- * @param s    The screen.
- * @param i    The widget's place.
- * @param v    The value.
- * @param name The signal: KODE_EVENT_NODE_CHANGED, or KODE_EVENT_NODE_SELECTED for a list's row.
+ * @brief A switch or a slider takes a value a finger gave it, when it is
+ *        another than the one it holds: kept for the app, said, and
+ *        KODE_EVENT_NODE_CHANGED sent.
+ * @param s The screen.
+ * @param i The widget's place.
+ * @param v The value.
  */
-static void act_value(screen_t *s, uint32_t i, int32_t v, const char *name)
+static void act_value(screen_t *s, uint32_t i, int32_t v)
 {
     if ( kode_look_value_take(&s->d.value[i], v) )
     {
         kode_widget_value_changed(s->slot, s->gen, i, v);
         widget_changed(s, i);
-        (void)kode_event_push_node(name, kode_node_make(s->slot, s->gen, i + 1U), v);
+        (void)kode_event_push_node(KODE_EVENT_NODE_CHANGED, kode_node_make(s->slot, s->gen, i + 1U), v);
     }
+}
+
+/**
+ * @brief A list's row a finger chose, the one chosen already included: kept
+ *        for the app, said, and KODE_EVENT_NODE_SELECTED sent.
+ * @param s   The screen.
+ * @param i   The list's place.
+ * @param row The row, from 0.
+ */
+static void act_row(screen_t *s, uint32_t i, int32_t row)
+{
+    s->d.value[i] = row;
+    kode_widget_value_changed(s->slot, s->gen, i, row);
+    widget_changed(s, i);
+    (void)kode_event_push_node(KODE_EVENT_NODE_SELECTED, kode_node_make(s->slot, s->gen, i + 1U), row);
 }
 
 /**
@@ -894,14 +958,14 @@ static void press_act(glass_t *g, const kode_press_out_t *o, TouchEvt const *t)
         case KODE_PRESS_DO_VALUE: {
             if ( w )
             {
-                act_value(s, o->widget, o->value, KODE_EVENT_NODE_CHANGED);
+                act_value(s, o->widget, o->value);
             }
             break;
         }
         case KODE_PRESS_DO_ROW: {
             if ( w )
             {
-                act_value(s, o->widget, o->value, KODE_EVENT_NODE_SELECTED);
+                act_row(s, o->widget, o->value);
             }
             break;
         }
@@ -920,15 +984,11 @@ static void press_act(glass_t *g, const kode_press_out_t *o, TouchEvt const *t)
             break;
         }
         case KODE_PRESS_DO_CLOSE: {
-            if ( g->notice )
+            if ( g->asked_notice )
             {
                 KLOG_I(TAG, "critical battery: notice closed by a tap");
-                g->notice = false;
-                if ( NULL != g->sys )
-                {
-                    notice_say(g->sys, false);
-                }
-                system_drop(g);
+                g->asked_notice = false;
+                system_apply(g, false);
             }
             break;
         }
@@ -959,8 +1019,8 @@ static void press_feed(glass_t *g, TouchEvt const *t, uint32_t t_ms)
     (void)memset(&pg, 0, sizeof(pg));
     (void)memset(out, 0, sizeof(out));
     pg.parked  = g->glass.parked;
-    pg.notice  = g->notice;
-    pg.compass = compass_up(g);
+    pg.notice  = kode_system_notice_up(g->sys);
+    pg.compass = kode_system_compass_up(g->sys);
     pg.slot    = KODE_SLOT_NONE;
     pg.glass_w = KBSP_LCD_H_RES;
     pg.glass_h = KBSP_LCD_V_RES;
@@ -1043,6 +1103,7 @@ static void screen_glass(glass_t *g, screen_t *s)
 {
     if ( g->glass.open )
     {
+        s->glassed = true;
         if ( KODE_OK != kode_stage_screen_start(s->stage) )
         {
             glass_refuse(g, KODE_STAGE_REFUSED_NODE);
@@ -1249,7 +1310,7 @@ static bool node_set(screen_t *s, KodeScreenReqEvt const *r)
  */
 static void node_settle(screen_t *s)
 {
-    if ( s->built )
+    if ( s->glassed )
     {
         screen_lay(s);
     }
@@ -1697,6 +1758,46 @@ static screen_t *screen_shown(const glass_t *g)
 }
 
 /**
+ * @brief Whether something asked is refused and waits for the retry: the
+ *        system stage or a part of what it shows, or, on an open glass, the
+ *        shown screen's stage or its widgets' stage.
+ * @param g The glass.
+ * @return true when it is.
+ */
+static bool glass_short(const glass_t *g)
+{
+    const screen_t *const s       = screen_shown(g);
+    bool                  missing = system_short(g);
+
+    if ( (NULL != s) && g->glass.open )
+    {
+        if ( (NULL == kode_stage_screen_stage(s->stage)) || (!s->built) )
+        {
+            missing = true;
+        }
+    }
+    return missing;
+}
+
+/**
+ * @brief The retry, the one place what was refused is asked again: the
+ *        system stage and what it shows, the shown screen's stage and its
+ *        widgets' layout. Whatever is refused again waits for the next.
+ * @param g The glass.
+ */
+static void glass_retry(glass_t *g)
+{
+    screen_t *const s = screen_shown(g);
+
+    g->retry_armed = false;
+    system_apply(g, false);
+    if ( NULL != s )
+    {
+        screen_glass(g, s);
+    }
+}
+
+/**
  * @brief The three stages a frame of the glass draws: the shown screen's,
  *        its widgets' (left out while the compass page is up, or while it
  *        was never laid out) and the system's. The black stage stands for
@@ -1718,7 +1819,7 @@ static void frame_parts(const glass_t *g, kode_stage_t **app, kode_stage_t **wid
     if ( NULL != s )
     {
         *app = kode_stage_screen_stage(s->stage);
-        if ( s->built && (!compass_up(g)) )
+        if ( s->built && (!kode_system_compass_up(g->sys)) )
         {
             *widgets = kode_wstage_stage(s->ws);
         }
@@ -1736,17 +1837,66 @@ static void frame_parts(const glass_t *g, kode_stage_t **app, kode_stage_t **wid
 static void frame_fired(glass_t *g);
 
 /**
- * @brief Arm the frame's one-shot for the next frame's due time on the
- *        frames' grid (kode_look_frame_due()), a frame's length apart
- *        (kode_look_pace_period()); one already due is run now.
- * @param g The glass.
+ * @brief Whether one time comes before another, as the clock wraps.
+ * @param a The one.
+ * @param b The other.
+ * @return true when @p a is before @p b, less than half the clock's range.
  */
-static void frame_arm(glass_t *g)
+static bool time_before(uint32_t a, uint32_t b)
 {
+    const uint32_t ahead = b - a;
+
+    return (0U != ahead) && (CLOCK_HALF > ahead);
+}
+
+/**
+ * @brief Arm the frame's one-shot for when the next step is due: a caller
+ *        waiting, or a frame to draw with no back-off holding it, at the
+ *        next due time on the frames' grid (kode_look_frame_due()), a
+ *        frame's length apart (kode_look_pace_period()); a frame to draw
+ *        that a back-off holds, at the back-off's end; else the retry's time.
+ *        One armed later is armed again sooner; one already due is run now.
+ * @param g    The glass.
+ * @param draw true when a frame is owed or a scroller moves by itself.
+ */
+static void frame_arm(glass_t *g, bool draw)
+{
+    const uint32_t now = (uint32_t)khal_time_us();
+    uint32_t       due = kode_look_frame_due(g->frame_last, now, g->frame_once,
+                                             kode_look_pace_period(&g->pace, KBSP_LCD_FRAME_US));
+
+    if ( 0U == g->waiters )
+    {
+        if ( !draw )
+        {
+            due = g->retry_at;
+        }
+        else if ( kode_glass_waits(&g->glass, now) )
+        {
+            /* Nobody waits for an answer: only the draw, which waits for the back-off's end. */
+            due = g->glass.until;
+        }
+        else
+        {
+            /* on the grid */
+        }
+        if ( g->retry_armed && time_before(g->retry_at, due) )
+        {
+            due = g->retry_at;
+        }
+    }
+    if ( g->frame_armed && time_before(due, g->frame_due) )
+    {
+        g->frame_due = due;
+        if ( QTimeEvt_disarm(&g->frame) )
+        {
+            g->frame_armed = false;
+        }
+        /* Else it fired: its signal on the way finds the sooner due time. */
+    }
     if ( !g->frame_armed )
     {
-        g->frame_due   = kode_look_frame_due(g->frame_last, (uint32_t)khal_time_us(), g->frame_once,
-                                             kode_look_pace_period(&g->pace, KBSP_LCD_FRAME_US));
+        g->frame_due   = due;
         g->frame_armed = true;
         frame_fired(g);
     }
@@ -1833,7 +1983,7 @@ static void frame_request(glass_t *g, KodeScreenReqEvt const *r)
         }
         /* The last word is the caller posted last: the one the answer's refusal goes to. */
         g->waiter[g->waiters - 1U] = wait;
-        frame_arm(g);
+        frame_arm(g, true);
     }
 }
 
@@ -1932,7 +2082,8 @@ static void scrollers_step(const glass_t *g)
 /**
  * @brief After every step: a frame owed armed, or the glass that cannot draw
  *        the shown screen's stage refused once. A back-off arms the frame
- *        for its end; a scroller moving by itself arms the next.
+ *        for its end; a scroller moving by itself arms the next; something
+ *        refused arms the retry, GLASS_RETRY_US on.
  * @param g The glass.
  */
 static void glass_owe(glass_t *g)
@@ -1941,6 +2092,7 @@ static void glass_owe(glass_t *g)
     kode_stage_t        *widgets = NULL;
     kode_stage_t        *system  = NULL;
     screen_t *const      s       = screen_shown(g);
+    bool                 draw    = false;
 
     if ( NULL != s )
     {
@@ -1962,40 +2114,39 @@ static void glass_owe(glass_t *g)
     }
     else if ( kode_glass_owed(&g->glass, app, widgets, system) || scrollers_moving(g) )
     {
-        frame_arm(g);
+        draw = true;
     }
     else
     {
         /* the glass shows it already */
     }
+    if ( glass_short(g) && (!g->retry_armed) )
+    {
+        g->retry_armed = true;
+        g->retry_at    = (uint32_t)khal_time_us() + GLASS_RETRY_US;
+    }
+    if ( draw || g->retry_armed )
+    {
+        frame_arm(g, draw);
+    }
 }
 
 /**
  * @brief The frame's one-shot, or a frame due when it was asked for: before
- *        its due time, or while a back-off holds, armed again for it; at or
- *        past it, the scrollers stepped, the frame, then the waiters
- *        answered, also while the glass draws nothing.
+ *        its due time, armed again for it; at or past it, what was refused
+ *        tried again once its retry is due, the scrollers stepped, the frame
+ *        unless a back-off holds it, then the waiters answered, also while
+ *        the glass draws nothing.
  * @param g The glass.
  */
 static void frame_fired(glass_t *g)
 {
     const uint32_t now   = (uint32_t)khal_time_us();
     uint32_t       ticks = kode_look_frame_ticks(g->frame_due, now, FRAME_US_PER_TICK);
-    bool           waits = false;
 
-    if ( 0U == ticks )
-    {
-        waits = kode_glass_waits(&g->glass, now);
-    }
-    if ( waits )
-    {
-        /* Tried again once the back-off ends, a refresh at a time. */
-        g->frame_due = g->glass.until;
-        ticks        = kode_look_frame_ticks(g->frame_due, now, FRAME_US_PER_TICK);
-    }
     if ( FRAME_TICKS_MAX < ticks )
     {
-        /* A due time is never more than a refresh ahead; a later one is armed for a refresh and checked again. */
+        /* A due time is never more than a back-off ahead; a later one is armed for that and checked again. */
         ticks = FRAME_TICKS_MAX;
     }
     if ( 0U != ticks )
@@ -2007,7 +2158,12 @@ static void frame_fired(glass_t *g)
         g->frame_armed = false;
         g->frame_last  = g->frame_due;
         g->frame_once  = true;
+        if ( g->retry_armed && (!time_before(now, g->retry_at)) )
+        {
+            glass_retry(g);
+        }
         scrollers_step(g);
+        /* A back-off holds the draw alone (kode_glass_frame() draws nothing then); the waiters are answered. */
         glass_draw(g);
         glass_frame_answer(g);
     }
@@ -2162,6 +2318,7 @@ static bool screen_event(QEvt const *e)
             {
                 screen_glass(g, screen_shown(g));
             }
+            glass_closed(g);
             break;
         }
         case TOUCH_EVT_SIG: {

@@ -5130,9 +5130,11 @@ public:
      * @param title The header's title, at most KODE_WIDGET_TEXT_MAX - 1 bytes;
      *              NULL or "" for a screen with no header.
      * @return true when the screen is on its way; false with Kode.error() saying
-     *         why, also "no memory for the screen's stage" when PSRAM has no room
-     *         for its stage's holder, which every screen takes, with or without
-     *         stage nodes.
+     *         why, also "no memory for the screen's stage (<n> bytes)" when PSRAM
+     *         has no room for its stage's holder, which every screen takes, with
+     *         or without stage nodes, or had none for the screens' engine when
+     *         the screen started, and "no memory for the screen's widgets (<n>
+     *         bytes)" when it has none for its widgets' block.
      */
     bool show(const char *title = nullptr) const
     {
@@ -5145,8 +5147,11 @@ public:
      *              NULL or "" for a screen with no header.
      * @return The screen; 0 with Kode.error() saying why, also when the app keeps
      *         KODE_SCREENS_MAX already or there is no memory for one: "no memory
-     *         for the screen's stage" when PSRAM has no room for its stage's
-     *         holder, which every screen takes, with or without stage nodes.
+     *         for the screen's stage (<n> bytes)" when PSRAM has no room for its
+     *         stage's holder, which every screen takes, with or without stage
+     *         nodes, or had none for the screens' engine when the screen started,
+     *         and "no memory for the screen's widgets (<n> bytes)" when it has
+     *         none for its widgets' block.
      *         A KodeScreen here, which tests false for 0.
      */
     KodeScreen make(const char *title = nullptr) const

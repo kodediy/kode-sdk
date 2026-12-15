@@ -121,6 +121,21 @@ TEST_CASE("no back framebuffer, or no front one: nothing is drawn", "[kode_glass
     TEST_ASSERT_FALSE(kode_glass_can_draw(&s_glass));
 }
 
+TEST_CASE("the panel up again owes a whole frame; up while up owes nothing", "[kode_glass]")
+{
+    kode_glass_t *const g = glass_open();
+
+    TEST_ASSERT_TRUE(g->whole);
+    g->whole = false;
+    TEST_ASSERT_FALSE(kode_glass_offer(g, true, true, true));
+    TEST_ASSERT_FALSE(g->whole);
+    /* Down: said once, as no panel; nothing is owed. */
+    TEST_ASSERT_TRUE(kode_glass_offer(g, false, true, true));
+    TEST_ASSERT_FALSE(g->whole);
+    TEST_ASSERT_FALSE(kode_glass_offer(g, true, true, true));
+    TEST_ASSERT_TRUE(g->whole);
+}
+
 TEST_CASE("parked: nothing is drawn; repaint draws again", "[kode_glass]")
 {
     kode_glass_t *const g = glass_open();
@@ -479,6 +494,52 @@ TEST_CASE("a stage forgotten is framed by none: the next frame of its place is d
     kode_stage_free(a);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
     TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}
+
+TEST_CASE("a part forgotten and offered no more is owed, and the next frame is drawn whole", "[kode_glass]")
+{
+    kode_glass_t *const  g   = glass_open();
+    kode_stages_t *const e   = kode_stages_create();
+    kode_stage_t *const  a   = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_t *const  w   = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_t *const  sys = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_why_t     why = KODE_STAGE_WHY_ARGS;
+
+    TEST_ASSERT_NOT_NULL(sys);
+    g->fr = frame_block();
+
+    /* The system's part: framed, forgotten, then offered no more. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, a, NULL, sys, &why));
+    kode_glass_after(g, NULL, KODE_OK, true, T0);
+    TEST_ASSERT_FALSE(kode_glass_owed(g, a, NULL, sys));
+    kode_glass_forget(g, sys);
+    TEST_ASSERT_TRUE(g->whole);
+    TEST_ASSERT_TRUE(kode_glass_owed(g, a, NULL, NULL));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, a, NULL, NULL, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
+    TEST_ASSERT_FALSE(g->whole);
+    kode_glass_after(g, NULL, KODE_OK, true, T0);
+    TEST_ASSERT_FALSE(kode_glass_owed(g, a, NULL, NULL));
+
+    /* The widgets' part, the same. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, a, w, NULL, &why));
+    kode_glass_after(g, NULL, KODE_OK, true, T0);
+    TEST_ASSERT_FALSE(kode_glass_owed(g, a, w, NULL));
+    kode_glass_forget(g, w);
+    TEST_ASSERT_TRUE(kode_glass_owed(g, a, NULL, NULL));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, a, NULL, NULL, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
+
+    /* A stage framed by none: nothing to forget, nothing owed. */
+    kode_glass_after(g, NULL, KODE_OK, true, T0);
+    kode_glass_forget(g, w);
+    TEST_ASSERT_FALSE(g->whole);
+
+    khal_free(g->fr);
+    kode_stage_free(sys);
+    kode_stage_free(w);
+    kode_stage_free(a);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
 }
 
 TEST_CASE("with no screen, the notice is framed alone over a black stage of the glass", "[kode_glass]")

@@ -41,6 +41,11 @@ bool kode_glass_offer(kode_glass_t *g, bool up, bool back, bool front)
 {
     bool say = false;
 
+    if ( up && (!g->open) )
+    {
+        /* The panel up again shows nothing of the last frame. */
+        g->whole = true;
+    }
     g->open   = up;
     g->direct = back && front;
     if ( ((!up) || (!g->direct)) && (!g->said_no_direct) )
@@ -88,14 +93,17 @@ void kode_glass_forget(kode_glass_t *g, const kode_stage_t *s)
         if ( s == g->framed )
         {
             g->framed = NULL;
+            g->whole  = true;
         }
         if ( s == g->framed_widgets )
         {
             g->framed_widgets = NULL;
+            g->whole          = true;
         }
         if ( s == g->framed_system )
         {
             g->framed_system = NULL;
+            g->whole         = true;
         }
     }
 }

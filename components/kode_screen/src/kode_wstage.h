@@ -105,6 +105,12 @@ typedef struct kode_wstage kode_wstage_t;
 kode_wstage_t *kode_wstage_hold(kode_stages_t *e);
 
 /**
+ * @brief The bytes kode_wstage_hold() asks of PSRAM; its stage and masks ask more.
+ * @return Bytes.
+ */
+uint32_t kode_wstage_bytes(void);
+
+/**
  * @brief Make an empty widget stage at once: kode_wstage_hold() and its
  *        stage, a stage of the glass's size in the engine's table, and the
  *        column. Called on the thread that makes the frames.

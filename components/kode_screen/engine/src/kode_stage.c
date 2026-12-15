@@ -435,6 +435,11 @@ kode_stages_t *kode_stages_create(void)
     return e;
 }
 
+uint32_t kode_stages_bytes(void)
+{
+    return (uint32_t)sizeof(kode_stages_t);
+}
+
 /* cppcheck-suppress misra-c2012-8.7 ; the host cases free their engines; the firmware keeps its one for the boot */
 kode_status_t kode_stages_delete(kode_stages_t *e)
 {
@@ -488,6 +493,11 @@ kstage_tex_table_t *kode_stages_tex(kode_stages_t *e)
         t = &e->tex;
     }
     return t;
+}
+
+uint32_t kode_stage_bytes(void)
+{
+    return (uint32_t)(sizeof(kode_stage_t) + sizeof(kstage_t));
 }
 
 kode_stage_t *kode_stage_make(kode_stages_t *e, uint32_t w, uint32_t h)
