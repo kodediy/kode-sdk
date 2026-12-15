@@ -41,9 +41,9 @@
 #include "kdrv_compose_frame.h"
 #include "kode_defs.h"
 #include "kode_stage.h"
+#include "kode_time_us.h"
 #include "kqp.h"
 #include "kqp_signals.h"
-#include "kode_time_us.h"
 
 #ifdef __cplusplus
 extern "C" {

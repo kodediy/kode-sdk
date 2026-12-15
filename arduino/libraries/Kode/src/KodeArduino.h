@@ -430,10 +430,10 @@ public:
      * parent is; it does not take its parent's scale, turn or opacity. Removing a
      * parent removes the nodes under it.
      *
-     * A node set under a node the screen refused (the wait said "the screen
-     * refused part of what it shows: ...") is refused with it, with every node
-     * under it, and stays refused wherever it is set afterwards; removing it, or
-     * the refused parent, frees it.
+     * A node set under a refused part of the screen (the wait said "the screen
+     * refused part of what it shows: ...") is a refused part with it, with every
+     * node under it, and stays one wherever it is set afterwards; removing it,
+     * or the refused part it was set under, frees it.
      *
      * @param parent A stage node of the same screen, not this node or one under it; 0 for the stage.
      *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
@@ -1016,10 +1016,10 @@ public:
      * parent is; it does not take its parent's scale, turn or opacity. Removing a
      * parent removes the nodes under it.
      *
-     * A node set under a node the screen refused (the wait said "the screen
-     * refused part of what it shows: ...") is refused with it, with every node
-     * under it, and stays refused wherever it is set afterwards; removing it, or
-     * the refused parent, frees it.
+     * A node set under a refused part of the screen (the wait said "the screen
+     * refused part of what it shows: ...") is a refused part with it, with every
+     * node under it, and stays one wherever it is set afterwards; removing it,
+     * or the refused part it was set under, frees it.
      *
      * @param parent A stage node of the same screen, not this widget or one under it; 0 for the stage.
      *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
@@ -1511,10 +1511,10 @@ public:
      * parent is; it does not take its parent's scale, turn or opacity. Removing a
      * parent removes the nodes under it.
      *
-     * A node set under a node the screen refused (the wait said "the screen
-     * refused part of what it shows: ...") is refused with it, with every node
-     * under it, and stays refused wherever it is set afterwards; removing it, or
-     * the refused parent, frees it.
+     * A node set under a refused part of the screen (the wait said "the screen
+     * refused part of what it shows: ...") is a refused part with it, with every
+     * node under it, and stays one wherever it is set afterwards; removing it,
+     * or the refused part it was set under, frees it.
      *
      * @param parent A stage node of the same screen, not this canvas or one under it; 0 for the stage.
      *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
@@ -1806,10 +1806,10 @@ public:
      * parent is; it does not take its parent's scale, turn or opacity. Removing a
      * parent removes the nodes under it.
      *
-     * A node set under a node the screen refused (the wait said "the screen
-     * refused part of what it shows: ...") is refused with it, with every node
-     * under it, and stays refused wherever it is set afterwards; removing it, or
-     * the refused parent, frees it.
+     * A node set under a refused part of the screen (the wait said "the screen
+     * refused part of what it shows: ...") is a refused part with it, with every
+     * node under it, and stays one wherever it is set afterwards; removing it,
+     * or the refused part it was set under, frees it.
      *
      * @param parent A stage node of the same screen, not this sprite or one under it; 0 for the stage.
      *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
@@ -2101,10 +2101,10 @@ public:
      * parent is; it does not take its parent's scale, turn or opacity. Removing a
      * parent removes the nodes under it.
      *
-     * A node set under a node the screen refused (the wait said "the screen
-     * refused part of what it shows: ...") is refused with it, with every node
-     * under it, and stays refused wherever it is set afterwards; removing it, or
-     * the refused parent, frees it.
+     * A node set under a refused part of the screen (the wait said "the screen
+     * refused part of what it shows: ...") is a refused part with it, with every
+     * node under it, and stays one wherever it is set afterwards; removing it,
+     * or the refused part it was set under, frees it.
      *
      * @param parent A stage node of the same screen, not this shape or one under it; 0 for the stage.
      *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
@@ -2481,10 +2481,10 @@ public:
      * parent is; it does not take its parent's scale, turn or opacity. Removing a
      * parent removes the nodes under it.
      *
-     * A node set under a node the screen refused (the wait said "the screen
-     * refused part of what it shows: ...") is refused with it, with every node
-     * under it, and stays refused wherever it is set afterwards; removing it, or
-     * the refused parent, frees it.
+     * A node set under a refused part of the screen (the wait said "the screen
+     * refused part of what it shows: ...") is a refused part with it, with every
+     * node under it, and stays one wherever it is set afterwards; removing it,
+     * or the refused part it was set under, frees it.
      *
      * @param parent A stage node of the same screen, not this label or one under it; 0 for the stage.
      *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
@@ -2776,10 +2776,10 @@ public:
      * parent is; it does not take its parent's scale, turn or opacity. Removing a
      * parent removes the nodes under it.
      *
-     * A node set under a node the screen refused (the wait said "the screen
-     * refused part of what it shows: ...") is refused with it, with every node
-     * under it, and stays refused wherever it is set afterwards; removing it, or
-     * the refused parent, frees it.
+     * A node set under a refused part of the screen (the wait said "the screen
+     * refused part of what it shows: ...") is a refused part with it, with every
+     * node under it, and stays one wherever it is set afterwards; removing it,
+     * or the refused part it was set under, frees it.
      *
      * @param parent A stage node of the same screen, not this group or one under it; 0 for the stage.
      *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.

@@ -129,7 +129,8 @@ typedef struct {
     uint32_t             frame_last;             /**< When the last frame answered was due, khal_time_us() cut to 32
                                                   *   bits. */
     uint32_t             frame_due;              /**< While armed: when the next frame is due, the same way. */
-    bool                 frame_grid;             /**< frame_due is a refresh (kode_look_frame_due()), not a retry or a back-off's end. */
+    bool                 frame_grid;             /**< frame_due is a refresh (kode_look_frame_due()), not a retry
+                                                  *   or a back-off's end. */
     uint32_t             waiters;                /**< Callers waiting for the next frame.                    */
     uint32_t             step_at;                /**< When the step's work outside a frame last began, khal_time_us()
                                                   *   cut to 32 bits. */
@@ -874,9 +875,13 @@ static void critical_take(glass_t *g, bool up)
     {
         KLOG_N(TAG, "critical battery: notice up");
     }
-    else if ( (!up) && g->notice_owed )
+    else if ( (!up) && g->notice_owed && g->glass.open )
     {
         KLOG_N(TAG, "critical battery over: notice down");
+    }
+    else if ( (!up) && g->notice_owed )
+    {
+        KLOG_N(TAG, "critical battery over before the glass opened: no notice rises");
     }
     else
     {
@@ -900,6 +905,7 @@ static void panel_turned(glass_t *g, bool was)
         if ( g->glass.open )
         {
             KLOG_N(TAG, "the glass opened: notice up");
+            glass_change(g, KODE_GLASS_CHANGE_GLASS, KODE_SLOT_NONE);
         }
         else
         {
@@ -1411,8 +1417,9 @@ static void row_request(screen_t *s, KodeScreenReqEvt const *r)
 {
     const uint32_t i = r->widget;
 
-    if ( (i < s->d.count) && (0U == (s->d.flag[i] & KODE_LOOK_WIDGET_GONE)) && ((uint8_t)KODE_WIDGET_KIND_LIST == s->d.kind[i])
-         && (NULL != s->d.rows[i]) && (KODE_LIST_ROWS_MAX > s->d.rows[i]->count)
+    if ( (i < s->d.count) && (0U == (s->d.flag[i] & KODE_LOOK_WIDGET_GONE))
+         && ((uint8_t)KODE_WIDGET_KIND_LIST == s->d.kind[i]) && (NULL != s->d.rows[i])
+         && (KODE_LIST_ROWS_MAX > s->d.rows[i]->count)
          && ((uint32_t)r->num[0] == s->d.rows[i]->count) )
     {
         kode_wrows_t *const rows = s->d.rows[i];
@@ -1443,8 +1450,10 @@ static void value_request(screen_t *s, KodeScreenReqEvt const *r)
     const uint32_t i = r->widget;
 
     if ( (i < s->d.count) && (0U == (s->d.flag[i] & KODE_LOOK_WIDGET_GONE))
-         && (((uint8_t)KODE_WIDGET_KIND_SWITCH == s->d.kind[i]) || ((uint8_t)KODE_WIDGET_KIND_SLIDER == s->d.kind[i])
-             || ((uint8_t)KODE_WIDGET_KIND_PROGRESS == s->d.kind[i]) || ((uint8_t)KODE_WIDGET_KIND_LIST == s->d.kind[i])) )
+         && (((uint8_t)KODE_WIDGET_KIND_SWITCH == s->d.kind[i])
+             || ((uint8_t)KODE_WIDGET_KIND_SLIDER == s->d.kind[i])
+             || ((uint8_t)KODE_WIDGET_KIND_PROGRESS == s->d.kind[i])
+             || ((uint8_t)KODE_WIDGET_KIND_LIST == s->d.kind[i])) )
     {
         s->d.value[i] = r->num[0];
         /* The app's copy follows the value the glass shows, in the one order
@@ -1547,9 +1556,12 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
             }
             case KODE_SCREEN_OP_COLOR: {
                 if ( (i < s->d.count) && (0U == (s->d.flag[i] & KODE_LOOK_WIDGET_GONE))
-                    && ((uint8_t)KODE_WIDGET_KIND_CANVAS != s->d.kind[i]) && ((uint8_t)KODE_WIDGET_KIND_IMAGE != s->d.kind[i])
-                    && ((uint8_t)KODE_WIDGET_KIND_SWITCH != s->d.kind[i]) && ((uint8_t)KODE_WIDGET_KIND_SLIDER != s->d.kind[i])
-                    && ((uint8_t)KODE_WIDGET_KIND_PROGRESS != s->d.kind[i]) && ((uint8_t)KODE_WIDGET_KIND_LIST != s->d.kind[i])
+                    && ((uint8_t)KODE_WIDGET_KIND_CANVAS != s->d.kind[i])
+                    && ((uint8_t)KODE_WIDGET_KIND_IMAGE != s->d.kind[i])
+                    && ((uint8_t)KODE_WIDGET_KIND_SWITCH != s->d.kind[i])
+                    && ((uint8_t)KODE_WIDGET_KIND_SLIDER != s->d.kind[i])
+                    && ((uint8_t)KODE_WIDGET_KIND_PROGRESS != s->d.kind[i])
+                    && ((uint8_t)KODE_WIDGET_KIND_LIST != s->d.kind[i])
                     && ((uint8_t)KODE_WIDGET_KIND_ICON != s->d.kind[i]) )
                 {
                     s->d.color[i] = (uint32_t)r->num[0] & KODE_TEXT_RGB_MASK;
@@ -2246,7 +2258,8 @@ static void glass_owe(glass_t *g)
 static void frame_fired(glass_t *g)
 {
     const uint32_t now   = (uint32_t)khal_time_us();
-    /* A refresh due with a flip on its way: the build's wait for the flip lands the frame on it, fired up to a tick early. */
+    /* A refresh due with a flip on its way: the build's wait for the flip
+       lands the frame on it, fired up to a tick early. */
     const bool     flip  = g->frame_grid && kode_glass_flip_on_way(&g->glass);
     uint32_t       ticks = kode_look_frame_ticks(g->frame_due, now, FRAME_US_PER_TICK, flip);
 

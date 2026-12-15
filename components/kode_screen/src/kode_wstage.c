@@ -213,6 +213,8 @@ typedef struct {
     const kode_canvasbuf_t *buf;                       /**< The pixels its canvas shows; NULL for none. */
     bool                    told;                      /**< An icon that names no glyph was said. */
     bool                    down;                      /**< A button with a finger on it: its pill is grey. */
+    bool                    off;                       /**< Hidden or removed at the last build. */
+    uint32_t                hides;                     /**< The times it was hidden or removed: kode_wstage_hides(). */
     int32_t                 h;                         /**< Its height, px. */
     wlist_t                *list;                      /**< A scrolling list's rows; NULL for any other widget. */
 } wwidget_t;
@@ -858,12 +860,21 @@ static void ws_label_say(kode_wstage_t *w, wlabel_t *lab, uint32_t ink, uint32_t
 /* ---- A widget's nodes ---- */
 
 /**
- * @brief Give a widget back its empty state: no node, no mask.
+ * @brief Give a widget back its empty state: no node, no mask. What its
+ *        place carries across its nodes stays: a finger's look and its
+ *        hides (kode_wstage_hides()).
  * @param wd The widget.
  */
 static void ws_widget_clear(wwidget_t *wd)
 {
+    const bool     down  = wd->down;
+    const bool     off   = wd->off;
+    const uint32_t hides = wd->hides;
+
     (void)memset(wd, 0, sizeof(*wd));
+    wd->down  = down;
+    wd->off   = off;
+    wd->hides = hides;
     for ( uint32_t p = 0U; p < KODE_WSTAGE_PARTS; p++ )
     {
         wd->node[p] = KSTAGE_NODE_NONE;
@@ -3318,7 +3329,13 @@ static void ws_widget_keep(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i)
 {
     wwidget_t *const wd    = &w->widget[i];
     bool             shows = false;
+    const bool       off   = (i >= d->count) || (0U != (d->flag[i] & (KODE_LOOK_WIDGET_HIDDEN | KODE_LOOK_WIDGET_GONE)));
 
+    if ( off && !wd->off )
+    {
+        wd->hides++;
+    }
+    wd->off = off;
     if ( (i < d->count) && (0U == (d->flag[i] & KODE_LOOK_WIDGET_GONE)) )
     {
         shows = ws_widget_shows(d, i);
@@ -3336,8 +3353,7 @@ static void ws_widget_keep(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i)
     }
     else
     {
-        wform_t    f;
-        const bool down = wd->down;
+        wform_t f;
 
         ws_form_of(d, i, w->mode, &f);
         if ( wd->made && !ws_form_same(&wd->form, &f) )
@@ -3347,8 +3363,6 @@ static void ws_widget_keep(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i)
         if ( !wd->made )
         {
             ws_widget_make(w, i, &f);
-            /* A button made again under a finger keeps the look of it. */
-            wd->down = wd->made && down;
         }
         if ( wd->made )
         {
@@ -3593,6 +3607,17 @@ uint32_t kode_wstage_widget_of(const kode_wstage_t *w, uint32_t node, uint32_t *
     return found;
 }
 
+uint32_t kode_wstage_hides(const kode_wstage_t *w, uint32_t i)
+{
+    uint32_t n = 0U;
+
+    if ( (NULL != w) && (i < KODE_WIDGETS_MAX) )
+    {
+        n = w->widget[i].hides;
+    }
+    return n;
+}
+
 uint32_t kode_wstage_part_node(const kode_wstage_t *w, uint32_t i, uint32_t part)
 {
     uint32_t node = KSTAGE_NODE_NONE;
@@ -3672,9 +3697,13 @@ void kode_wstage_press_look(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i,
     {
         wwidget_t *const wd = &w->widget[i];
 
+        if ( (i < d->count) && ((uint8_t)KODE_WIDGET_KIND_BUTTON == d->kind[i]) )
+        {
+            /* Kept also with no nodes: a remake refused now makes it grey at the next. */
+            wd->down = down;
+        }
         if ( wd->made && ((uint8_t)KODE_WIDGET_KIND_BUTTON == wd->form.kind) )
         {
-            wd->down = down;
             (void)kode_stage_set_rgb(w->stage, wd->node[KODE_WSTAGE_PART_PILL], ws_button_rgb(d, i, down));
         }
     }

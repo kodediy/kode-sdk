@@ -2019,7 +2019,7 @@ static float frame_dt(uint32_t at_us)
             us = s_frame_at - s_frame_before;
         }
     }
-    else if ( KODE_TIME_HALF > (at_us - s_frame_at) )
+    else if ( kode_time_before(s_frame_at, at_us) )
     {
         us             = at_us - s_frame_at;
         s_frame_before = s_frame_at;

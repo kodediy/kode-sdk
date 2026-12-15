@@ -3953,10 +3953,10 @@ bool kode_screen_set_stage_size(uint32_t w, uint32_t h);
  * parent is; it does not take its parent's scale, turn or opacity. Removing a
  * parent removes the nodes under it.
  *
- * A node set under a node the screen refused (the wait said "the screen
- * refused part of what it shows: ...") is refused with it, with every node
- * under it, and stays refused wherever it is set afterwards; removing it, or
- * the refused parent, frees it.
+ * A node set under a refused part of the screen (the wait said "the screen
+ * refused part of what it shows: ...") is a refused part with it, with every
+ * node under it, and stays one wherever it is set afterwards; removing it,
+ * or the refused part it was set under, frees it.
  *
  * @param n      A stage node.
  * @param parent A stage node of the same screen, not @p n or one under it; 0 for the stage.

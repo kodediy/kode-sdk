@@ -97,6 +97,10 @@ static bool press_holds(const kode_press_t *p, const kode_press_glass_t *g)
     }
     if ( holds )
     {
+        holds = (kode_wstage_hides(g->ws, p->widget) == p->hides);
+    }
+    if ( holds )
+    {
         holds = (0U == ((uint32_t)g->d->flag[p->widget] & (KODE_LOOK_WIDGET_HIDDEN | KODE_LOOK_WIDGET_GONE)));
     }
     return holds;
@@ -279,6 +283,7 @@ static bool press_find_widget(kode_press_t *p, const kode_press_glass_t *g, Touc
             p->on     = KODE_PRESS_ON_WIDGET;
             p->widget = w;
             p->part   = part;
+            p->hides  = kode_wstage_hides(g->ws, w);
             found     = true;
             if ( KODE_WSTAGE_PART_ROW == part )
             {
@@ -348,6 +353,7 @@ static bool press_find_body(kode_press_t *p, const kode_press_glass_t *g, TouchE
                 p->on     = KODE_PRESS_ON_WIDGET;
                 p->widget = i;
                 p->part   = KODE_WSTAGE_PART_GROUP;
+                p->hides  = kode_wstage_hides(g->ws, i);
                 *allowed  = press_dirs(p, g);
                 found     = true;
             }

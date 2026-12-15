@@ -4,8 +4,8 @@
  * @brief The screen's clock: khal_time_us() cut to 32 bits, and which of two
  *        such times comes first across its wrap.
  */
-#ifndef KODE_TIME_US_H
-#define KODE_TIME_US_H
+#ifndef KODE_TIME_US_H_
+#define KODE_TIME_US_H_
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -26,4 +26,4 @@ static inline bool kode_time_before(uint32_t a, uint32_t b)
     return (0U != ahead) && (KODE_TIME_HALF > ahead);
 }
 
-#endif /* KODE_TIME_US_H */
+#endif /* KODE_TIME_US_H_ */

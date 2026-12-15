@@ -137,6 +137,7 @@ typedef struct kode_press {
     uint32_t        widget;   /**< The widget's place; KODE_WSTAGE_COLUMN for the column; KODE_WSTAGE_NONE for none. */
     uint32_t        part;     /**< The widget's part (KODE_WSTAGE_PART_*), or KODE_PRESS_PART_* on the system stage. */
     uint32_t        node;     /**< On the stage, the app's node as the app holds it; else 0. */
+    uint32_t        hides;    /**< The widget's kode_wstage_hides() at the landing. */
     kui_gesture_t   gesture;  /**< The finger's gesture since the landing. */
     kui_scroll_t   *scroll;   /**< The scroller a vertical drag feeds; NULL for none. */
     uint32_t        scroller; /**< Its place among the glass's scrollers; KODE_WSTAGE_NONE for none. */

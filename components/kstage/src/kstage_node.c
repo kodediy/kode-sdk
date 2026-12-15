@@ -26,7 +26,8 @@
 #include "kstage_num.h"
 #include "kstage_px.h"
 
-#define NODE_ID_SHIFT  9U                                 /**< Bits of a handle that hold the place plus one: 1 to KSTAGE_NODES_MAX. */
+/** @brief Bits of a handle that hold the place plus one: 1 to KSTAGE_NODES_MAX. */
+#define NODE_ID_SHIFT  9U
 #define NODE_ID_PLACE  0x1FFU                             /**< Mask of those bits. */
 #define NODE_GEN_MAX   (UINT32_MAX >> NODE_ID_SHIFT)       /**< The last generation; the next is 0. */
 #define NODE_SCALE_ONE 1.0f                               /**< A new node's scale: its own size. */

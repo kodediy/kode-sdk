@@ -208,6 +208,16 @@ void kode_wstage_settle(kode_wstage_t *w, const kode_wdesc_t *d);
 uint32_t kode_wstage_widget_of(const kode_wstage_t *w, uint32_t node, uint32_t *part);
 
 /**
+ * @brief The times a widget was hidden or removed, counted at each build that
+ *        finds it so after one that did not: a press held on it ends when
+ *        the count moves, also when it is shown again before the next sample.
+ * @param w The widget stage.
+ * @param i The widget's place.
+ * @return The count; 0 for a NULL widget stage or @p i out of range.
+ */
+uint32_t kode_wstage_hides(const kode_wstage_t *w, uint32_t i);
+
+/**
  * @brief The node of a widget's part: kode_wstage_widget_of() read the other way.
  * @param w    The widget stage.
  * @param i    The widget's place, or KODE_WSTAGE_COLUMN for the column.

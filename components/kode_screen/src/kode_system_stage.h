@@ -68,10 +68,12 @@ _Static_assert((KODE_SYSTEM_NOTICE_PASSES + KODE_SYSTEM_COMPASS_PASSES) <= KODE_
 /* The notice's places, read by hand from kui_sheet_create(): each names the sheet's part. */
 #define KODE_SYSTEM_SHEET_RADIUS ((float)KBSP_LCD_CORNER_R_PX) /**< `card`: its corners are the glass's. */
 #define KODE_SYSTEM_SHEET_RGB    KUI_PALETTE_PAGE              /**< `card`: KUI_COLOR_SHEET, the page itself. */
-#define KODE_SYSTEM_DISC_X       32                            /**< `hdr_disc`'s left edge: `hdr_img` is centred in it. */
+/** @brief `hdr_disc`'s left edge: `hdr_img` is centred in it. */
+#define KODE_SYSTEM_DISC_X       32
 #define KODE_SYSTEM_DISC_Y       56                            /**< `hdr_disc`'s top edge. */
 #define KODE_SYSTEM_DISC_SIDE    KUI_HDR_DISC                  /**< `hdr_disc`'s side. */
-#define KODE_SYSTEM_DISC_RADIUS  ((float)KBSP_LCD_CORNER_R_PX) /**< `hdr_disc`: KUI_RADIUS_GLASS, a circle at its side. */
+/** @brief `hdr_disc`: KUI_RADIUS_GLASS, a circle at its side. */
+#define KODE_SYSTEM_DISC_RADIUS  ((float)KBSP_LCD_CORNER_R_PX)
 #define KODE_SYSTEM_DISC_RGB     KUI_PALETTE_ROW_DARK          /**< `hdr_disc`: KUI_COLOR_SURFACE, a row at rest. */
 #define KODE_SYSTEM_HDR_X        160                           /**< `hdr_title`'s and `hdr_sub`'s left edge. */
 #define KODE_SYSTEM_HDR_W        218                           /**< `hdr_title`'s and `hdr_sub`'s width. */
@@ -87,7 +89,8 @@ _Static_assert((KODE_SYSTEM_NOTICE_PASSES + KODE_SYSTEM_COMPASS_PASSES) <= KODE_
 
 /* The notice's colours, 0xRRGGBB, as the sheet's styles and kscreen's notice give them. */
 #define KODE_SYSTEM_DANGER_RGB KUI_PALETTE_DANGER_RED  /**< The glyph and `hdr_sub`: KUI_COLOR_DANGER. */
-#define KODE_SYSTEM_TEXT_RGB   KUI_PALETTE_LIGHT_GREY  /**< `hdr_title`, `line1`, `line2`, the compass page's line: KUI_COLOR_TEXT_ON_BG. */
+/** @brief `hdr_title`, `line1`, `line2`, the compass page's line: KUI_COLOR_TEXT_ON_BG. */
+#define KODE_SYSTEM_TEXT_RGB   KUI_PALETTE_LIGHT_GREY
 #define KODE_SYSTEM_MUTED_RGB  KUI_PALETTE_MEDIUM_GREY /**< `note`: KUI_COLOR_TEXT_MUTED. */
 
 /** @brief The system stage and what it shows. */

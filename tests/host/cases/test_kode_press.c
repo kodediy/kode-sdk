@@ -492,7 +492,7 @@ TEST_CASE("the widget removed mid-press taps nothing", "[kode_press]")
     TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
     act_is(0U, KODE_PRESS_DO_LOOK, b);
 
-    /* Hidden and shown again before the lift: its nodes stayed, and it taps. */
+    /* Hidden and shown again before the lift: the hiding ended the press, and the lift taps nothing. */
     s_d.flag[b] = 0U;
     build();
     TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
@@ -500,8 +500,8 @@ TEST_CASE("the widget removed mid-press taps nothing", "[kode_press]")
     build();
     s_d.flag[b] = 0U;
     build();
-    TEST_ASSERT_EQUAL_UINT32(2U, up(x, y));
-    act_is(1U, KODE_PRESS_DO_TAP, b);
+    TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
+    act_is(0U, KODE_PRESS_DO_LOOK, b);
 
     /* Removed, and another widget made after it: its place is never given again, and nothing is told. */
     TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
@@ -1026,6 +1026,52 @@ TEST_CASE("a slider removed mid-drag ends its press with nothing told", "[kode_p
     TEST_ASSERT_EQUAL_UINT32(1U, down(x + DRAG, y));
     s_d.value[i] = s_out[0].value;
     s_d.flag[i]  = (uint8_t)KODE_LOOK_WIDGET_GONE;
+    build();
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x + (2 * DRAG), y));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x + (2 * DRAG), y));
+    done();
+}
+
+TEST_CASE("a button hidden and shown before the landing keeps its press across a remake", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t b = add(KODE_WIDGET_KIND_BUTTON, "Go");
+
+    build();
+    s_d.flag[b] = (uint8_t)KODE_LOOK_WIDGET_HIDDEN;
+    build();
+    s_d.flag[b] = 0U;
+    build();
+    middle(b, KODE_WSTAGE_PART_PILL, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    (void)add(KODE_WIDGET_KIND_TEXT, "Hello");
+    build();
+    TEST_ASSERT_EQUAL_UINT32(2U, up(x, y));
+    act_is(1U, KODE_PRESS_DO_TAP, b);
+    done();
+}
+
+TEST_CASE("a slider hidden mid-drag and shown again ends its drag with nothing told", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t i = add(KODE_WIDGET_KIND_SLIDER, "Gain");
+
+    s_d.lo[i] = SLIDE_LO;
+    s_d.hi[i] = SLIDE_HI;
+    build();
+    middle(i, KODE_WSTAGE_PART_TRACK, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x + DRAG, y));
+    s_d.value[i] = s_out[0].value;
+    s_d.flag[i]  = (uint8_t)KODE_LOOK_WIDGET_HIDDEN;
+    build();
+    s_d.flag[i] = 0U;
     build();
     TEST_ASSERT_EQUAL_UINT32(0U, down(x + (2 * DRAG), y));
     TEST_ASSERT_EQUAL_UINT32(0U, up(x + (2 * DRAG), y));
