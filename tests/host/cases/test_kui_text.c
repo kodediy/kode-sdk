@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file test_kui_text.c
- * @brief kui_text_lay: where a text breaks, is cut with dots and sits, with no font.
+ * @brief kui_text_lay: where a text breaks, is cut with dots and sits, with no
+ *        font; and kui_text's calls as the host's fake answers them: 10 px a
+ *        character, 34 px a line, 0xFF under each character's cell.
  */
 #include <stdbool.h>
 #include <stddef.h>
@@ -11,6 +13,7 @@
 #include "unity.h"
 
 #include "kode_defs.h"
+#include "kui_text.h"
 #include "kui_text_lay.h"
 
 /** The advance of every character but the space, px. */
@@ -43,6 +46,22 @@
 #define REC_MAX 64U
 /** The dot's code point. */
 #define CP_DOT 0x2EU
+/** The fake writer's advance of every character, px. */
+#define FAKE_CHAR_PX 10U
+/** The fake writer's line height, px. */
+#define FAKE_LINE_H 34U
+/** Bytes a written cell holds. */
+#define CELL_FULL 0xFFU
+/** "ab 12": the mark covers the number, bytes 3 and 4. */
+#define MARK_TEXT "ab 12"
+/** The mark's first byte. */
+#define MARK_AT 3U
+/** Its bytes. */
+#define MARK_LEN 2U
+/** The masks' width: five characters. */
+#define MASK_W (5U * FAKE_CHAR_PX)
+/** The masks' bytes: five characters and one line. */
+#define MASK_BYTES (MASK_W * FAKE_LINE_H)
 
 /** @brief The pairs the advance was handed, in order. */
 typedef struct {
@@ -526,4 +545,84 @@ TEST_CASE("the 64 px number face falls back to the title face, no other face fal
             TEST_ASSERT_EQUAL(KUI_TEXT_FACE_COUNT, kui_text_face_next((kui_text_face_t)f));
         }
     }
+}
+
+/**
+ * @brief Whether every byte of one character's cell in a mask holds a value.
+ *
+ * @param m The mask, MASK_W bytes a row.
+ * @param c The character's place on the line.
+ * @param v The value.
+ * @return true when all of the cell holds it.
+ */
+static bool cell_is(const uint8_t *m, uint32_t c, uint8_t v)
+{
+    bool all = true;
+
+    for ( uint32_t y = 0U; y < FAKE_LINE_H; y++ )
+    {
+        for ( uint32_t x = c * FAKE_CHAR_PX; x < ((c + 1U) * FAKE_CHAR_PX); x++ )
+        {
+            if ( v != m[(y * MASK_W) + x] )
+            {
+                all = false;
+            }
+        }
+    }
+    return all;
+}
+
+TEST_CASE("a two-colour text writes the mark's cells into the mark mask only", "[kui_text]")
+{
+    static uint8_t        ink[MASK_BYTES];
+    static uint8_t        mark[MASK_BYTES];
+    const kui_text_style_t style = { KUI_TEXT_FACE_BODY, 0, 0U, KUI_TEXT_LEFT, MARK_AT, MARK_LEN };
+    kui_text_box_t         box;
+
+    (void)memset(ink, 0, sizeof ink);
+    (void)memset(mark, 0, sizeof mark);
+    TEST_ASSERT_EQUAL(KODE_OK, kui_text_measure(MARK_TEXT, strlen(MARK_TEXT), &style, &box));
+    TEST_ASSERT_EQUAL_INT32((int32_t)MASK_W, box.ink_w);
+    TEST_ASSERT_EQUAL_INT32((int32_t)FAKE_LINE_H, box.ink_h);
+    TEST_ASSERT_EQUAL(KODE_OK, kui_text_write(MARK_TEXT, strlen(MARK_TEXT), &style, &box, ink, mark, MASK_W));
+    for ( uint32_t c = 0U; c < MARK_AT; c++ )
+    {
+        TEST_ASSERT_TRUE(cell_is(ink, c, (uint8_t)CELL_FULL));
+        TEST_ASSERT_TRUE(cell_is(mark, c, 0U));
+    }
+    for ( uint32_t c = MARK_AT; c < (MARK_AT + MARK_LEN); c++ )
+    {
+        TEST_ASSERT_TRUE(cell_is(ink, c, 0U));
+        TEST_ASSERT_TRUE(cell_is(mark, c, (uint8_t)CELL_FULL));
+    }
+}
+
+TEST_CASE("a NULL mark writes everything into ink", "[kui_text]")
+{
+    static uint8_t        ink[MASK_BYTES];
+    const kui_text_style_t style = { KUI_TEXT_FACE_NAME, 0, 0U, KUI_TEXT_LEFT, MARK_AT, MARK_LEN };
+    kui_text_box_t         box;
+
+    (void)memset(ink, 0, sizeof ink);
+    TEST_ASSERT_EQUAL(KODE_OK, kui_text_measure(MARK_TEXT, strlen(MARK_TEXT), &style, &box));
+    TEST_ASSERT_EQUAL(KODE_OK, kui_text_write(MARK_TEXT, strlen(MARK_TEXT), &style, &box, ink, NULL, MASK_W));
+    for ( uint32_t c = 0U; c < (MARK_AT + MARK_LEN); c++ )
+    {
+        TEST_ASSERT_TRUE(cell_is(ink, c, (uint8_t)CELL_FULL));
+    }
+}
+
+TEST_CASE("measure of an empty text is 0 x 0", "[kui_text]")
+{
+    const kui_text_style_t style = { KUI_TEXT_FACE_TITLE, 0, 0U, KUI_TEXT_CENTRE, 0U, 0U };
+    kui_text_box_t         box;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kui_text_measure("", 0U, &style, &box));
+    TEST_ASSERT_EQUAL_INT32(0, box.w);
+    TEST_ASSERT_EQUAL_INT32(0, box.h);
+    TEST_ASSERT_EQUAL_INT32(0, box.ink_w);
+    TEST_ASSERT_EQUAL_INT32(0, box.ink_h);
+    TEST_ASSERT_EQUAL(KODE_OK, kui_text_measure(NULL, 0U, &style, &box));
+    TEST_ASSERT_EQUAL_INT32(0, box.w);
+    TEST_ASSERT_EQUAL_INT32(0, box.h);
 }

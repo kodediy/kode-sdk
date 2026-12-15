@@ -1,5 +1,6 @@
 # kui: the Kode Dot's UI kit. LVGL, kbsp and khal, and nothing above them.
-# kdefs gives kode_status_t to text/, which lays a text in lines with no font.
+# kdefs gives kode_status_t to text/, which lays a text in lines with no font
+# and writes it into masks in the kit's faces.
 # khal is there for three files: kui_mem.c, LVGL's allocator hooks, which
 # reach the PSRAM heap the only legal way; kui_kody.c, which inflates an
 # animation with the ROM's inflater behind khal_zlib.h; and kui_pack.c,
@@ -56,6 +57,7 @@ idf_component_register(
          "multitap/src/kui_multitap.c"
          "pack/src/kui_pack.c"
          "text/src/kui_text_lay.c"
+         "text/src/kui_text.c"
          "fonts/src/kui_font_caption.c"
          "fonts/src/kui_font_body.c"
          "fonts/src/kui_font_button.c"
