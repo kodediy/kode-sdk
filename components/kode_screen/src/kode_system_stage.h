@@ -78,9 +78,7 @@ _Static_assert((KODE_SYSTEM_NOTICE_PASSES + KODE_SYSTEM_COMPASS_PASSES) <= KODE_
 #define KODE_SYSTEM_HDR_X        160                           /**< `hdr_title`'s and `hdr_sub`'s left edge. */
 #define KODE_SYSTEM_HDR_W        218                           /**< `hdr_title`'s and `hdr_sub`'s width. */
 #define KODE_SYSTEM_TITLE_Y      80                            /**< `hdr_title`'s top edge. */
-#define KODE_SYSTEM_TITLE_H      35                            /**< `hdr_title`'s height: one line. */
 #define KODE_SYSTEM_SUB_Y        121                           /**< `hdr_sub`'s top edge. */
-#define KODE_SYSTEM_SUB_H        22                            /**< `hdr_sub`'s height: one line. */
 #define KODE_SYSTEM_LINE_X       32                            /**< `line1`'s, `line2`'s and `note`'s left edge. */
 #define KODE_SYSTEM_LINE_W       KUI_PILL_W                    /**< `line1`'s, `line2`'s and `note`'s width. */
 #define KODE_SYSTEM_LINE1_Y      188                           /**< `line1`'s top edge. */

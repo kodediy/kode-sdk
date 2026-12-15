@@ -30,7 +30,6 @@ _Static_assert(KODE_SYSTEM_PASSES_MOST == KODE_GLASS_SYSTEM_PASSES, "the glass g
 #define NOTICE_LINES    5U /**< The notice's lines: `hdr_title`, `hdr_sub`, `line1`, `line2` and `note`. */
 #define NOTICE_ONE_LINE 1U /**< `hdr_title` and `hdr_sub` are one line tall, cut with dots. */
 #define NOTICE_WRAPPED  0U /**< `line1`, `line2` and `note` wrap at their width, as tall as their lines. */
-#define NOTICE_OWN_H    0  /**< A line as tall as its lines, with no height of its own. */
 #define PAGE_LINE       0U /**< The compass page's line: its first widget. */
 #define PAGE_VALUE      1U /**< Its value: the second. */
 #define PAGE_WIDGETS    2U /**< Its widgets. */
@@ -42,7 +41,6 @@ typedef struct {
     int32_t         x;     /**< The part's left edge on the glass. */
     int32_t         y;     /**< Its top edge. */
     int32_t         w;     /**< Its width. */
-    int32_t         h;     /**< Its height; NOTICE_OWN_H for as tall as its lines. */
     uint32_t        lines; /**< Lines it holds: NOTICE_ONE_LINE or NOTICE_WRAPPED. */
     uint32_t        rgb;   /**< Its colour, 0xRRGGBB. */
 } notice_line_t;
@@ -159,8 +157,8 @@ static uint32_t notice_glyph(kode_system_t *s)
 }
 
 /**
- * @brief One line of the notice, its mask cut to the part's box: the part's
- *        width, and its height or its lines'.
+ * @brief One line of the notice, its mask cut to the part's width and its
+ *        lines' height.
  * @param s     The system stage; its notice's group exists.
  * @param i     The line.
  * @param nodes Counts 1 more when the stage refused the line's node.
@@ -172,15 +170,15 @@ static uint32_t notice_line(kode_system_t *s, uint32_t i, uint32_t *nodes)
     /* The notice's lines, in the faces kui_styles.c gives the sheet's parts and kscreen's colours. */
     static const notice_line_t NOTICE[NOTICE_LINES] = {
         { KUI_NOTICE_CRIT_TITLE, KUI_TEXT_FACE_TITLE, KODE_SYSTEM_HDR_X, KODE_SYSTEM_TITLE_Y, KODE_SYSTEM_HDR_W,
-          KODE_SYSTEM_TITLE_H, NOTICE_ONE_LINE, KODE_SYSTEM_TEXT_RGB },
+          NOTICE_ONE_LINE, KODE_SYSTEM_TEXT_RGB },
         { KUI_NOTICE_CRIT_SUB, KUI_TEXT_FACE_CAPTION, KODE_SYSTEM_HDR_X, KODE_SYSTEM_SUB_Y, KODE_SYSTEM_HDR_W,
-          KODE_SYSTEM_SUB_H, NOTICE_ONE_LINE, KODE_SYSTEM_DANGER_RGB },
+          NOTICE_ONE_LINE, KODE_SYSTEM_DANGER_RGB },
         { KUI_NOTICE_CRIT_LINE1, KUI_TEXT_FACE_BODY, KODE_SYSTEM_LINE_X, KODE_SYSTEM_LINE1_Y, KODE_SYSTEM_LINE_W,
-          NOTICE_OWN_H, NOTICE_WRAPPED, KODE_SYSTEM_TEXT_RGB },
+          NOTICE_WRAPPED, KODE_SYSTEM_TEXT_RGB },
         { KUI_NOTICE_CRIT_LINE2, KUI_TEXT_FACE_BODY, KODE_SYSTEM_LINE_X, KODE_SYSTEM_LINE2_Y, KODE_SYSTEM_LINE_W,
-          NOTICE_OWN_H, NOTICE_WRAPPED, KODE_SYSTEM_TEXT_RGB },
+          NOTICE_WRAPPED, KODE_SYSTEM_TEXT_RGB },
         { KUI_NOTICE_CRIT_NOTE, KUI_TEXT_FACE_CAPTION, KODE_SYSTEM_LINE_X, KODE_SYSTEM_NOTE_Y, KODE_SYSTEM_LINE_W,
-          NOTICE_OWN_H, NOTICE_WRAPPED, KODE_SYSTEM_MUTED_RGB },
+          NOTICE_WRAPPED, KODE_SYSTEM_MUTED_RGB },
     };
     const notice_line_t *const ln      = &NOTICE[i];
     const size_t               len     = strlen(ln->text);
@@ -190,16 +188,11 @@ static uint32_t notice_line(kode_system_t *s, uint32_t i, uint32_t *nodes)
 
     if ( KODE_OK == kui_text_measure(ln->text, len, &style, &box) )
     {
-        int32_t bottom = ln->h;
-        int32_t x0     = box.ink_x;
-        int32_t y0     = box.ink_y;
-        int32_t x1     = box.ink_x + box.ink_w;
-        int32_t y1     = box.ink_y + box.ink_h;
+        int32_t x0 = box.ink_x;
+        int32_t y0 = box.ink_y;
+        int32_t x1 = box.ink_x + box.ink_w;
+        int32_t y1 = box.ink_y + box.ink_h;
 
-        if ( NOTICE_OWN_H == bottom )
-        {
-            bottom = box.h;
-        }
         if ( 0 > x0 )
         {
             x0 = 0;
@@ -212,9 +205,9 @@ static uint32_t notice_line(kode_system_t *s, uint32_t i, uint32_t *nodes)
         {
             x1 = ln->w;
         }
-        if ( y1 > bottom )
+        if ( y1 > box.h )
         {
-            y1 = bottom;
+            y1 = box.h;
         }
         if ( (x1 > x0) && (y1 > y0) )
         {
