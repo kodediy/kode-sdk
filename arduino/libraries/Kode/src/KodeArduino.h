@@ -431,9 +431,9 @@ public:
      * parent removes the nodes under it.
      *
      * A node set under a node the screen refused (the wait said "the screen
-     * refused a stage node") is refused with it, with every node under it, and
-     * stays refused wherever it is set afterwards; removing it, or the refused
-     * parent, frees it.
+     * refused part of what it shows: ...") is refused with it, with every node
+     * under it, and stays refused wherever it is set afterwards; removing it, or
+     * the refused parent, frees it.
      *
      * @param parent A stage node of the same screen, not this node or one under it; 0 for the stage.
      *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
@@ -1017,9 +1017,9 @@ public:
      * parent removes the nodes under it.
      *
      * A node set under a node the screen refused (the wait said "the screen
-     * refused a stage node") is refused with it, with every node under it, and
-     * stays refused wherever it is set afterwards; removing it, or the refused
-     * parent, frees it.
+     * refused part of what it shows: ...") is refused with it, with every node
+     * under it, and stays refused wherever it is set afterwards; removing it, or
+     * the refused parent, frees it.
      *
      * @param parent A stage node of the same screen, not this widget or one under it; 0 for the stage.
      *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
@@ -1512,9 +1512,9 @@ public:
      * parent removes the nodes under it.
      *
      * A node set under a node the screen refused (the wait said "the screen
-     * refused a stage node") is refused with it, with every node under it, and
-     * stays refused wherever it is set afterwards; removing it, or the refused
-     * parent, frees it.
+     * refused part of what it shows: ...") is refused with it, with every node
+     * under it, and stays refused wherever it is set afterwards; removing it, or
+     * the refused parent, frees it.
      *
      * @param parent A stage node of the same screen, not this canvas or one under it; 0 for the stage.
      *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
@@ -1807,9 +1807,9 @@ public:
      * parent removes the nodes under it.
      *
      * A node set under a node the screen refused (the wait said "the screen
-     * refused a stage node") is refused with it, with every node under it, and
-     * stays refused wherever it is set afterwards; removing it, or the refused
-     * parent, frees it.
+     * refused part of what it shows: ...") is refused with it, with every node
+     * under it, and stays refused wherever it is set afterwards; removing it, or
+     * the refused parent, frees it.
      *
      * @param parent A stage node of the same screen, not this sprite or one under it; 0 for the stage.
      *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
@@ -2102,9 +2102,9 @@ public:
      * parent removes the nodes under it.
      *
      * A node set under a node the screen refused (the wait said "the screen
-     * refused a stage node") is refused with it, with every node under it, and
-     * stays refused wherever it is set afterwards; removing it, or the refused
-     * parent, frees it.
+     * refused part of what it shows: ...") is refused with it, with every node
+     * under it, and stays refused wherever it is set afterwards; removing it, or
+     * the refused parent, frees it.
      *
      * @param parent A stage node of the same screen, not this shape or one under it; 0 for the stage.
      *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
@@ -2482,9 +2482,9 @@ public:
      * parent removes the nodes under it.
      *
      * A node set under a node the screen refused (the wait said "the screen
-     * refused a stage node") is refused with it, with every node under it, and
-     * stays refused wherever it is set afterwards; removing it, or the refused
-     * parent, frees it.
+     * refused part of what it shows: ...") is refused with it, with every node
+     * under it, and stays refused wherever it is set afterwards; removing it, or
+     * the refused parent, frees it.
      *
      * @param parent A stage node of the same screen, not this label or one under it; 0 for the stage.
      *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
@@ -2777,9 +2777,9 @@ public:
      * parent removes the nodes under it.
      *
      * A node set under a node the screen refused (the wait said "the screen
-     * refused a stage node") is refused with it, with every node under it, and
-     * stays refused wherever it is set afterwards; removing it, or the refused
-     * parent, frees it.
+     * refused part of what it shows: ...") is refused with it, with every node
+     * under it, and stays refused wherever it is set afterwards; removing it, or
+     * the refused parent, frees it.
      *
      * @param parent A stage node of the same screen, not this group or one under it; 0 for the stage.
      *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
@@ -5132,9 +5132,10 @@ public:
      * @return true when the screen is on its way; false with Kode.error() saying
      *         why, also "no memory for the screen's stage (<n> bytes)" when PSRAM
      *         has no room for its stage's holder, which every screen takes, with
-     *         or without stage nodes, or had none for the screens' engine when
-     *         the screen started, and "no memory for the screen's widgets (<n>
-     *         bytes)" when it has none for its widgets' block.
+     *         or without stage nodes, or had none for the glass, the screens'
+     *         engine or a slot's screen when the screen started, and "no memory
+     *         for the screen's widgets (<n> bytes)" when it has none for its
+     *         widgets' block.
      */
     bool show(const char *title = nullptr) const
     {
@@ -5149,9 +5150,9 @@ public:
      *         KODE_SCREENS_MAX already or there is no memory for one: "no memory
      *         for the screen's stage (<n> bytes)" when PSRAM has no room for its
      *         stage's holder, which every screen takes, with or without stage
-     *         nodes, or had none for the screens' engine when the screen started,
-     *         and "no memory for the screen's widgets (<n> bytes)" when it has
-     *         none for its widgets' block.
+     *         nodes, or had none for the glass, the screens' engine or a slot's
+     *         screen when the screen started, and "no memory for the screen's
+     *         widgets (<n> bytes)" when it has none for its widgets' block.
      *         A KodeScreen here, which tests false for 0.
      */
     KodeScreen make(const char *title = nullptr) const
@@ -5488,7 +5489,8 @@ public:
      * @brief kode_screen_add_label(): Add a label to the stage: a text in the kit's body face, in the
      *                                 light grey the interface writes its words in, 0xDED7CD.
      *
-     * A new-line starts a line under the last; nothing wraps. The label's
+     * A new-line starts a line under the last; nothing wraps. A text of more
+     * than 32 lines is cut after the 32nd, which ends in dots. The label's
      * position is where its first line starts, at the line's top; a glyph that
      * reaches left of it or above it still draws. An empty text draws nothing. A
      * label takes a colour (node.setColor()), a scale, a turn by any angle,

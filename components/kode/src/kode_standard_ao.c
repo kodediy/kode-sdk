@@ -200,7 +200,7 @@ static KodeStandard l_standard;
 
 QActive * const AO_KodeStandard = &l_standard.super;
 
-/** @brief Stack bytes, LVGL's included; PSRAM is legal: nothing on this thread writes flash. */
+/** @brief Stack bytes, the screen's frames included; PSRAM is legal: nothing on this thread writes flash. */
 #define STANDARD_STACK_BYTES KQP_AO_STACK_BYTES
 
 /** @brief Alignment of the queue, the stack and the pins' settles in PSRAM; the RISC-V stack's. */
@@ -754,8 +754,8 @@ static QState KodeStandard_initial(KodeStandard * const me, void const * const p
  *        sample included. AO_Power's answer to the boost ends the wait for
  *        it, and each stop of the boost by the board becomes an event.
  *
- * The table's attach() subscribes to what it draws from (kscreen_start()),
- * so nothing reaches the screen before it is there.
+ * The table's attach() subscribes to what it draws from, so nothing reaches
+ * the screen before it is there.
  *
  * @param me The Active Object.
  * @param e  The event.

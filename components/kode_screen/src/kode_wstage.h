@@ -196,13 +196,6 @@ kode_status_t kode_wstage_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t 
 void kode_wstage_settle(kode_wstage_t *w, const kode_wdesc_t *d);
 
 /**
- * @brief How many times the column was laid out, by a build or a settle.
- * @param w The widget stage.
- * @return The count; 0 for NULL.
- */
-uint32_t kode_wstage_lays(const kode_wstage_t *w);
-
-/**
  * @brief The widget a node is part of.
  * @param w    The widget stage.
  * @param node The node's handle.

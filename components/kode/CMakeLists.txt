@@ -4,8 +4,8 @@
 # and drags it in, with every layer below it: an app pins kodediy/kode and
 # nothing else. kdrv is named because kode.h includes kapp_desc.h, a kdrv
 # header. The screen calls live in kode_screen, which an app that draws names
-# itself, so kode does not depend on kscreen: a headless app must not download
-# LVGL.
+# itself: kode depends on none of it, so a headless app downloads neither the
+# screen calls nor the kit and LVGL they bring.
 # include/ holds kode.h alone. internal/include holds what an app never
 # includes: kode_colors.h, the palette gen_tokens.py writes, which compiles
 # only inside kode.h; and kode_internal.h, kode_screen's door into the layer,

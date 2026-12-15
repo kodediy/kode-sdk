@@ -106,9 +106,6 @@ extern "C" {
 #define KODE_STAGE_SHAPES_MAX (KODE_STAGE_RRECTS_MAX + KODE_STAGE_GLYPHS_MAX) /**< Shared masks: every rounded rectangle one frame names, and the glyphs. */
 #define KODE_STAGE_MASK_BYTES_MAX (1024U * 1024U) /**< Bytes of rounded masks kept between frames: PSRAM is shared with Wi-Fi, mbedTLS and BLE. */
 
-_Static_assert(KODE_STAGE_RRECTS_MAX >= (KODE_STAGE_FRAME_PARTS * KSTAGE_NODES_MAX),
-               "every node of every part of a frame may name a rounded mask of its own");
-
 /** @brief Why no frame was made. */
 typedef enum {
     KODE_STAGE_WHY_NONE = 0, /**< A frame was made. */

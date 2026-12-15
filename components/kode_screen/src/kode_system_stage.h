@@ -64,7 +64,6 @@ _Static_assert((KODE_SYSTEM_NOTICE_PASSES + KODE_SYSTEM_COMPASS_PASSES) <= KODE_
 
 #define KODE_SYSTEM_COMPASS_TITLE "Compass"              /**< The compass page's title. */
 #define KODE_SYSTEM_COMPASS_UNIT  "%"                    /**< The unit of its progress. */
-#define KODE_SYSTEM_COMPASS_RGB   KUI_PALETTE_LIGHT_GREY /**< Its line: KUI_COLOR_TEXT_ON_BG, a line's colour on the page. */
 
 /* The notice's places, read by hand from kui_sheet_create(): each names the sheet's part. */
 #define KODE_SYSTEM_SHEET_RADIUS ((float)KBSP_LCD_CORNER_R_PX) /**< `card`: its corners are the glass's. */
@@ -88,7 +87,7 @@ _Static_assert((KODE_SYSTEM_NOTICE_PASSES + KODE_SYSTEM_COMPASS_PASSES) <= KODE_
 
 /* The notice's colours, 0xRRGGBB, as the sheet's styles and kscreen's notice give them. */
 #define KODE_SYSTEM_DANGER_RGB KUI_PALETTE_DANGER_RED  /**< The glyph and `hdr_sub`: KUI_COLOR_DANGER. */
-#define KODE_SYSTEM_TEXT_RGB   KUI_PALETTE_LIGHT_GREY  /**< `hdr_title`, `line1`, `line2`: KUI_COLOR_TEXT_ON_BG. */
+#define KODE_SYSTEM_TEXT_RGB   KUI_PALETTE_LIGHT_GREY  /**< `hdr_title`, `line1`, `line2`, the compass page's line: KUI_COLOR_TEXT_ON_BG. */
 #define KODE_SYSTEM_MUTED_RGB  KUI_PALETTE_MEDIUM_GREY /**< `note`: KUI_COLOR_TEXT_MUTED. */
 
 /** @brief The system stage and what it shows. */

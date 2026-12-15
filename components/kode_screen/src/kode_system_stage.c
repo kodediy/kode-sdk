@@ -384,7 +384,7 @@ static kode_status_t notice_up(kode_system_t *s)
 
 /**
  * @brief Describe the compass page: a screen of few widgets titled
- *        KODE_SYSTEM_COMPASS_TITLE, a line painted KODE_SYSTEM_COMPASS_RGB and
+ *        KODE_SYSTEM_COMPASS_TITLE, a line painted KODE_SYSTEM_TEXT_RGB and
  *        a value of the progress with KODE_SYSTEM_COMPASS_UNIT.
  * @param s    The system stage.
  * @param line What it asks.
@@ -403,7 +403,7 @@ static void page_describe(kode_system_t *s, const char *line, uint32_t pct)
     d->count             = PAGE_WIDGETS;
     d->mode              = KODE_LOOK_FEW;
     d->kind[PAGE_LINE]   = (uint8_t)KODE_WIDGET_KIND_TEXT;
-    d->color[PAGE_LINE]  = KODE_SYSTEM_COMPASS_RGB;
+    d->color[PAGE_LINE]  = KODE_SYSTEM_TEXT_RGB;
     d->kind[PAGE_VALUE]  = (uint8_t)KODE_WIDGET_KIND_VALUE;
     (void)snprintf(d->text[PAGE_LINE], sizeof(d->text[PAGE_LINE]), "%s", line);
     (void)snprintf(d->text[PAGE_VALUE], sizeof(d->text[PAGE_VALUE]), "%" PRIu32, pct);

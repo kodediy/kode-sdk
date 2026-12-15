@@ -3040,9 +3040,10 @@ typedef uint32_t kode_widget_t;
  * @return true when the screen is on its way; false with kode_error() saying
  *         why, also "no memory for the screen's stage (<n> bytes)" when PSRAM
  *         has no room for its stage's holder, which every screen takes, with
- *         or without stage nodes, or had none for the screens' engine when
- *         the screen started, and "no memory for the screen's widgets (<n>
- *         bytes)" when it has none for its widgets' block.
+ *         or without stage nodes, or had none for the glass, the screens'
+ *         engine or a slot's screen when the screen started, and "no memory
+ *         for the screen's widgets (<n> bytes)" when it has none for its
+ *         widgets' block.
  */
 bool kode_screen_new(const char *title);
 
@@ -3054,9 +3055,9 @@ bool kode_screen_new(const char *title);
  *         KODE_SCREENS_MAX already or there is no memory for one: "no memory
  *         for the screen's stage (<n> bytes)" when PSRAM has no room for its
  *         stage's holder, which every screen takes, with or without stage
- *         nodes, or had none for the screens' engine when the screen started,
- *         and "no memory for the screen's widgets (<n> bytes)" when it has
- *         none for its widgets' block.
+ *         nodes, or had none for the glass, the screens' engine or a slot's
+ *         screen when the screen started, and "no memory for the screen's
+ *         widgets (<n> bytes)" when it has none for its widgets' block.
  */
 kode_screen_t kode_screen_make(const char *title);
 
@@ -3859,7 +3860,8 @@ kode_group_t kode_screen_add_group(void);
  * @brief Add a label to the stage: a text in the kit's body face, in the
  *        light grey the interface writes its words in, 0xDED7CD.
  *
- * A new-line starts a line under the last; nothing wraps. The label's
+ * A new-line starts a line under the last; nothing wraps. A text of more
+ * than 32 lines is cut after the 32nd, which ends in dots. The label's
  * position is where its first line starts, at the line's top; a glyph that
  * reaches left of it or above it still draws. An empty text draws nothing. A
  * label takes a colour (kode_node_set_color()), a scale, a turn by any angle,
@@ -3938,9 +3940,9 @@ bool kode_screen_set_stage_size(uint32_t w, uint32_t h);
  * parent removes the nodes under it.
  *
  * A node set under a node the screen refused (the wait said "the screen
- * refused a stage node") is refused with it, with every node under it, and
- * stays refused wherever it is set afterwards; removing it, or the refused
- * parent, frees it.
+ * refused part of what it shows: ...") is refused with it, with every node
+ * under it, and stays refused wherever it is set afterwards; removing it, or
+ * the refused parent, frees it.
  *
  * @param n      A stage node.
  * @param parent A stage node of the same screen, not @p n or one under it; 0 for the stage.

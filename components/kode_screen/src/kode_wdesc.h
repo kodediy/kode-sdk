@@ -47,20 +47,26 @@ typedef struct {
     uint8_t   kind[KODE_WIDGETS_MAX];                         /**< KODE_WIDGET_KIND_* of each.   */
     char      text[KODE_WIDGETS_MAX][KODE_SCREEN_TEXT_MAX];   /**< Each widget's text: a line, a number or a label. */
     char      unit[KODE_WIDGETS_MAX][KODE_VALUE_UNIT_MAX];    /**< A value's unit.              */
-    uint32_t  color[KODE_WIDGETS_MAX];                        /**< Each widget's colour, 0xRRGGBB, or KODE_WIDGET_COLOR_KIT. */
-    uint8_t   flag[KODE_WIDGETS_MAX];                         /**< KODE_LOOK_WIDGET_* of each: hidden, removed, pixels. */
+    uint32_t  color[KODE_WIDGETS_MAX];                        /**< Each widget's colour, 0xRRGGBB, or
+                                                               *   KODE_WIDGET_COLOR_KIT. */
+    uint8_t   flag[KODE_WIDGETS_MAX];                         /**< KODE_LOOK_WIDGET_* of each: hidden, removed,
+                                                               *   pixels. */
     int32_t   layer[KODE_WIDGETS_MAX];                        /**< Each widget's layer; higher is in front. */
     int32_t   place_x[KODE_WIDGETS_MAX];                      /**< A placed widget's left edge, glass pixels. */
     int32_t   place_y[KODE_WIDGETS_MAX];                      /**< A placed widget's top edge, glass pixels.  */
-    int32_t   size_w[KODE_WIDGETS_MAX];                       /**< A placed widget's width; 0 for the room its content needs. */
+    int32_t   size_w[KODE_WIDGETS_MAX];                       /**< A placed widget's width; 0 for the room its
+                                                               *   content needs. */
     int32_t   size_h[KODE_WIDGETS_MAX];                       /**< A placed widget's height; 0 likewise.      */
-    int32_t   value[KODE_WIDGETS_MAX];                        /**< A switch's 0 or 1, a slider's number, a list's chosen row or -1; 0 for a widget with no value. */
+    int32_t   value[KODE_WIDGETS_MAX];                        /**< A switch's 0 or 1, a slider's number, a list's
+                                                               *   chosen row or -1; 0 for a widget with no value. */
     int32_t   lo[KODE_WIDGETS_MAX];                           /**< A slider's or a progress bar's lowest value.  */
     int32_t   hi[KODE_WIDGETS_MAX];                           /**< A slider's or a progress bar's highest value. */
     kode_wrows_t *rows[KODE_WIDGETS_MAX];                     /**< A list's rows; NULL for any other widget. */
-    const void *icon[KODE_WIDGETS_MAX];                       /**< An icon's glyph as kui_glyph_row() hands it: one image
-                                                               *   per kui_glyph_sizes, the kit's rodata; NULL for any other widget. */
-    kode_canvasbuf_t *buf[KODE_WIDGETS_MAX];                  /**< A canvas's or an image's pixels, from its request until its screen is left. */
+    const void *icon[KODE_WIDGETS_MAX];                       /**< An icon's glyph as kui_glyph_row() hands it: one
+                                                               *   image per kui_glyph_sizes, the kit's rodata; NULL
+                                                               *   for any other widget. */
+    kode_canvasbuf_t *buf[KODE_WIDGETS_MAX];                  /**< A canvas's or an image's pixels, from its request
+                                                               *   until its screen is left. */
     kode_look_mode_t  mode;                                  /**< How big the widgets on the glass are drawn. */
 } kode_wdesc_t;
 

@@ -6609,7 +6609,8 @@ TEST_CASE("a label's text refused with another refusal: the text said first, the
     TEST_ASSERT_EQUAL_STRING("a label's text was not drawn: no memory was free for its mask of 262656 bytes",
                              kode_error());
     wait_refused(0U, 0U);
-    TEST_ASSERT_EQUAL_STRING("the screen refused a stage node: no memory for it, its texture or its stage",
+    TEST_ASSERT_EQUAL_STRING("the screen refused part of what it shows: no memory for a stage node, its texture,"
+                             " its stage or the widgets' stage",
                              kode_error());
     text_posts_again(l, "big");
 
@@ -6639,7 +6640,8 @@ TEST_CASE("a frames' refusal said once stays said across a refused node", "[kode
     TEST_ASSERT_EQUAL_STRING("the frame was not shown: the display did not take the frame, or the glass draws no frame",
                              kode_error());
     wait_refused(REFUSAL_WORD(13U, KODE_STAGE_REFUSED_NODE), 0U);
-    TEST_ASSERT_EQUAL_STRING("the screen refused a stage node: no memory for it, its texture or its stage",
+    TEST_ASSERT_EQUAL_STRING("the screen refused part of what it shows: no memory for a stage node, its texture,"
+                             " its stage or the widgets' stage",
                              kode_error());
     /* The same frames' refusal, still lasting: nothing new. */
     wait_refused(REFUSAL_WORD(12U, KODE_STAGE_REFUSED_GLASS), 0U);

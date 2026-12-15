@@ -154,7 +154,8 @@ const char *kode_stage_why_text(uint32_t why)
             break;
         }
         case KODE_STAGE_REFUSED_NODE: {
-            t = "the screen refused a stage node: no memory for it, its texture or its stage";
+            t = "the screen refused part of what it shows: no memory for a stage node, its texture, its stage or the"
+                " widgets' stage";
             break;
         }
         default: {
@@ -173,7 +174,15 @@ uint32_t kode_stage_tex_word(uint32_t w, uint32_t h, kstage_fmt_t fmt)
            | ((((uint32_t)fmt + 1U) & KODE_STAGE_TEX_FMT_MASK) << KODE_STAGE_TEX_FMT_SHIFT);
 }
 
-bool kode_stage_tex_unword(uint32_t word, uint32_t *w, uint32_t *h, kstage_fmt_t *fmt)
+/**
+ * @brief Take a texture word apart.
+ * @param word The word.
+ * @param w    Out: the width.
+ * @param h    Out: the height.
+ * @param fmt  Out: the layout.
+ * @return false for 0, no texture, and for a layout there is none of; the outs are then untouched.
+ */
+static bool tex_unword(uint32_t word, uint32_t *w, uint32_t *h, kstage_fmt_t *fmt)
 {
     uint32_t const f  = (word >> KODE_STAGE_TEX_FMT_SHIFT) & KODE_STAGE_TEX_FMT_MASK;
     bool const     ok = (0U != f) && ((f - 1U) < (uint32_t)KSTAGE_FMT_COUNT);
@@ -216,7 +225,7 @@ kode_status_t kode_stage_screen_tex(kode_stages_t *e, const char *key, void *pix
                 *id = held;
             }
         }
-        else if ( (NULL != pixels) && kode_stage_tex_unword(word, &w, &h, &f) )
+        else if ( (NULL != pixels) && tex_unword(word, &w, &h, &f) )
         {
             st = kstage_tex_add(t, key, pixels, w, h, f, id);
             if ( KODE_EXISTS == st )
@@ -405,8 +414,8 @@ static void place_clear(kode_stage_screen_t *s, uint32_t place)
 }
 
 /**
- * @brief Free every place whose node the stage no longer holds, and every
- *        reserved place whose parent the app no longer holds: what a removal
+ * @brief Free every place whose node the stage does not hold, and every
+ *        reserved place whose parent the app does not hold: what a removal
  *        took with it.
  * @param s The holder.
  */

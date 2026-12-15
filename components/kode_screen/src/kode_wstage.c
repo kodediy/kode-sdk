@@ -35,11 +35,15 @@
 
 #define KODE_WSTAGE_RGB_ACTION     KUI_PALETTE_BOLD_YELLOW /**< KUI_COLOR_ACTION: a title, a line's numbers, a unit. */
 #define KODE_WSTAGE_RGB_SURFACE    KUI_PALETTE_ROW_DARK    /**< KUI_COLOR_SURFACE: a row. */
-#define KODE_WSTAGE_RGB_TEXT_ON_BG KUI_PALETTE_LIGHT_GREY  /**< KUI_COLOR_TEXT_ON_BG: text on the page or a row, an icon. */
-#define KODE_WSTAGE_RGB_TEXT_MUTED KUI_PALETTE_MEDIUM_GREY /**< KUI_COLOR_TEXT_MUTED: the name over a number, a switch's knob when off. */
-#define KODE_WSTAGE_RGB_ON_ACCENT  KUI_PALETTE_SOFT_BLACK  /**< KUI_COLOR_ON_ACCENT: a button's ink on the yellow, a switch's knob when on. */
+#define KODE_WSTAGE_RGB_TEXT_ON_BG KUI_PALETTE_LIGHT_GREY  /**< KUI_COLOR_TEXT_ON_BG: text on the page or a row, an
+                                                            *   icon. */
+#define KODE_WSTAGE_RGB_TEXT_MUTED KUI_PALETTE_MEDIUM_GREY /**< KUI_COLOR_TEXT_MUTED: the name over a number, a
+                                                            *   switch's knob when off. */
+#define KODE_WSTAGE_RGB_ON_ACCENT  KUI_PALETTE_SOFT_BLACK  /**< KUI_COLOR_ON_ACCENT: a button's ink on the yellow, a
+                                                            *   switch's knob when on. */
 #define KODE_WSTAGE_RGB_INK_DARK   KUI_PALETTE_SOFT_BLACK  /**< KUI_COLOR_TEXT: dark ink on a light fill. */
-#define KODE_WSTAGE_RGB_REST       KUI_PALETTE_REST_GREY   /**< KUI_COLOR_REST: a track, a switch that is off, a pill held down. */
+#define KODE_WSTAGE_RGB_REST       KUI_PALETTE_REST_GREY   /**< KUI_COLOR_REST: a track, a switch that is off, a pill
+                                                            *   held down. */
 #define KODE_WSTAGE_RGB_LEVEL      KUI_PALETTE_BOLD_YELLOW /**< KUI_COLOR_LEVEL: a filled track, a switch that is on. */
 #define KODE_WSTAGE_RGB_TRACK      KUI_PALETTE_MEDIUM_GREY /**< KUI_COLOR_TRACK: a list's scrollbar. */
 #define KODE_WSTAGE_RGB_PAGE       KUI_PALETTE_PAGE        /**< The page's black: the fade at a list's foot. */
@@ -67,9 +71,13 @@ _Static_assert(KODE_WSTAGE_PASSES_MOST <= KODE_GLASS_WIDGET_PASSES, "the densest
 #define WSTAGE_CENTRE_SLACK  ((int32_t)2)  /**< Columns a centred mask is widened by: one each side. */
 #define WSTAGE_TWO_MASKS     2U            /**< A line with numbers in it holds an ink and a mark mask. */
 #define WSTAGE_TITLE_LINES   1U            /**< The title is one line, cut with dots. */
-#define WSTAGE_LAYER_ROOT    ((int32_t)1)  /**< The layer of the first widget over the column; each later one is one more. */
-#define WSTAGE_ROW_TEXT_W    ((int32_t)KODE_LOOK_BODY_W - (WSTAGE_HALVES * (int32_t)KODE_LOOK_ROW_PAD_H)) /**< A row's text: 294. */
-#define WSTAGE_TITLE_X       (((int32_t)KODE_CANVAS_WIDTH_MAX / WSTAGE_HALVES) - ((int32_t)KODE_LOOK_TITLE_W / WSTAGE_HALVES)) /**< Its left: 55. */
+#define WSTAGE_LAYER_ROOT    ((int32_t)1)  /**< The layer of the first widget over the column; each later one is one
+                                            *   more. */
+/** @brief A row's text: 294. */
+#define WSTAGE_ROW_TEXT_W ((int32_t)KODE_LOOK_BODY_W - (WSTAGE_HALVES * (int32_t)KODE_LOOK_ROW_PAD_H))
+/** @brief The title's left: 55. */
+#define WSTAGE_TITLE_X \
+    (((int32_t)KODE_CANVAS_WIDTH_MAX / WSTAGE_HALVES) - ((int32_t)KODE_LOOK_TITLE_W / WSTAGE_HALVES))
 
 /* ---- A text's numbers, as kode_look_mark() writes them ---- */
 
@@ -101,8 +109,10 @@ _Static_assert(KODE_WSTAGE_PASSES_MOST <= KODE_GLASS_WIDGET_PASSES, "the densest
 #define WSTAGE_ROW_NODES  2U                      /**< A list's row: its pill and its text. */
 #define WSTAGE_FRONT_FADE 2U                      /**< Nodes in front of a list's rows alone: the fade and the bar. */
 #define WSTAGE_FRONT_BAR  1U                      /**< Among few: the bar. */
-#define WSTAGE_ROWS_HALF  0.5f                    /**< Added before a scroll is cut to whole pixels: a list scrolls by them. */
-#define WSTAGE_STEP_INSETS 2                      /**< A stepping row's text keeps this many chevron insets at each side. */
+#define WSTAGE_ROWS_HALF  0.5f                    /**< Added before a scroll is cut to whole pixels: a list scrolls
+                                                   *   by them. */
+#define WSTAGE_STEP_INSETS 2                      /**< A stepping row's text keeps this many chevron insets at each
+                                                   *   side. */
 #define WSTAGE_CHEV_L     "chev_l"                /**< The kit's glyph a stepping row shows at its left. */
 #define WSTAGE_CHEV_R     "chev_r"                /**< At its right. */
 
@@ -234,14 +244,17 @@ struct kode_wstage {
     int32_t          pad;                            /**< Its padding on each side: the column's widgets stand there. */
     int32_t          over;                           /**< How far the column is taller than the body; 0 when it fits. */
     float            pos;                            /**< How far it is scrolled. */
-    uint8_t          widget_of[KSTAGE_NODES_MAX];    /**< By place: the widget a node is part of; WSTAGE_BYTE_NONE for none. */
+    uint8_t          widget_of[KSTAGE_NODES_MAX];    /**< By place: the widget a node is part of; WSTAGE_BYTE_NONE
+                                                      *   for none. */
     uint8_t          part_of[KSTAGE_NODES_MAX];      /**< By place: its part. */
-    char             marked[KODE_LOOK_MARKED_MAX];      /**< A text with its numbers marked, read for where they stand. */
+    char             marked[KODE_LOOK_MARKED_MAX];      /**< A text with its numbers marked, read for where they
+                                                         *   stand. */
     size_t           span_at[WSTAGE_SPANS_MAX];      /**< Where each number of a text starts. */
     size_t           span_len[WSTAGE_SPANS_MAX];     /**< Its bytes. */
-    int32_t          stood[KODE_WIDGETS_MAX];        /**< By place: the layer a widget that hangs from the root stands on. */
-    uint32_t         lays;                           /**< The column's layouts since the stage was made. */
-    bool             column_owed;                    /**< A widget said grew or shrank: the column is laid out when the step settles. */
+    int32_t          stood[KODE_WIDGETS_MAX];        /**< By place: the layer a widget that hangs from the root
+                                                      *   stands on. */
+    bool             column_owed;                    /**< A widget said grew or shrank: the column is laid out when
+                                                      *   the step settles. */
     bool             nodes_told;                     /**< A widget left out for want of nodes was said. */
     bool             mem_told;                       /**< A mask PSRAM refused was said. */
 };
@@ -2939,7 +2952,8 @@ typedef struct {
     bool    pixels; /**< Drawn from a buffer: with none it has no nodes and no slot. */
     void (*form)(const kode_wdesc_t *d, uint32_t i, wform_t *f);                /**< Fills what its nodes depend on. */
     uint32_t (*parts)(const wform_t *f, uint32_t *parts, kstage_kind_t *kinds); /**< Its parts under its group. */
-    void (*say)(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room); /**< Says what it holds. */
+    /** @brief Says what it holds. */
+    void (*say)(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room);
 } wkind_t;
 
 #define WSTAGE_KIND_COUNT 10U /**< Kinds this stage draws: the rows of ws_kind_of()'s table. */
@@ -3236,7 +3250,6 @@ static void ws_column_lay(kode_wstage_t *w, const kode_wdesc_t *d, bool hold)
     uint32_t           count = d->count;
     uint32_t           m     = 0U;
 
-    w->lays++;
     w->column_owed = false;
     (void)memset(order, 0, sizeof(order));
     (void)memset(stacked, 0, sizeof(stacked));
@@ -3558,18 +3571,6 @@ void kode_wstage_settle(kode_wstage_t *w, const kode_wdesc_t *d)
     {
         ws_column_lay(w, d, false);
     }
-}
-
-/* cppcheck-suppress misra-c2012-8.7 ; the host cases count the column's layouts */
-uint32_t kode_wstage_lays(const kode_wstage_t *w)
-{
-    uint32_t lays = 0U;
-
-    if ( NULL != w )
-    {
-        lays = w->lays;
-    }
-    return lays;
 }
 
 uint32_t kode_wstage_widget_of(const kode_wstage_t *w, uint32_t node, uint32_t *part)

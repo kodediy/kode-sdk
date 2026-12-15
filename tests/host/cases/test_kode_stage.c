@@ -19,6 +19,7 @@
 #include "kdrv_compose_frame.h"
 #include "khal_system.h"
 #include "kode_stage.h"
+#include "kode_wstage.h"
 #include "stage_support.h"
 #include "kstage_fit.h"
 #include "kstage_item.h"
@@ -38,7 +39,6 @@
 #define GRID_STEP 20.0f      /**< Pixels between them. */
 #define GRID_AT   10.0f      /**< The first one's corner: every one wholly on the glass. */
 #define WIDGET_NODES  228U   /**< The densest widget stage's nodes. */
-#define WIDGET_PASSES 196U   /**< The passes they ask: one for each shown. */
 
 /** @brief The frame, off the stack: it is tens of kilobytes. */
 static kdrv_compose_frame_t s_frame;
@@ -1038,7 +1038,7 @@ static void widgets_dense(kode_stages_t *e, kode_stage_t *w)
         uint32_t const n = sprite(w, id, GRID_AT + ((float)(i % GRID_ROW) * GRID_STEP),
                                   GRID_AT + ((float)((i / GRID_ROW) % GRID_ROW) * GRID_STEP));
 
-        if ( WIDGET_PASSES <= i )
+        if ( KODE_WSTAGE_PASSES_MOST <= i )
         {
             TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_visible(w, n, false));
         }
@@ -1065,14 +1065,14 @@ TEST_CASE("a full app stage (514) and a widget stage of 228 nodes asking 196 pas
         { w, (uint16_t)(KDRV_COMPOSE_FRAME_MAX - KODE_STAGE_APP_PASSES - 1U) } };
 
     frame_parts_ok(parts, 2U, &d);
-    TEST_ASSERT_EQUAL_UINT16(KODE_STAGE_APP_PASSES + WIDGET_PASSES, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT16(KODE_STAGE_APP_PASSES + KODE_WSTAGE_PASSES_MOST, s_frame.count);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_INTO_DST, s_frame.pass[KODE_STAGE_APP_PASSES].into);
     TEST_ASSERT_FALSE(kode_stage_owed(s));
     TEST_ASSERT_FALSE(kode_stage_owed(w));
 
     /* The widgets' own budget is theirs: one pass short refuses the frame. */
     kode_stage_part_t const tight[2] = { { s, (uint16_t)KODE_STAGE_APP_PASSES },
-                                         { w, (uint16_t)(WIDGET_PASSES - 1U) } };
+                                         { w, (uint16_t)(KODE_WSTAGE_PASSES_MOST - 1U) } };
     kode_stage_why_t        why      = KODE_STAGE_WHY_NONE;
 
     kode_stage_redraw_all(w);

@@ -171,15 +171,6 @@ uint32_t kode_stage_step_cost(kode_stage_why_t why, uint32_t build, uint32_t run
  */
 uint32_t kode_stage_tex_word(uint32_t w, uint32_t h, kstage_fmt_t fmt);
 
-/**
- * @brief Take a texture word apart.
- * @param word The word.
- * @param w    Out: the width.
- * @param h    Out: the height.
- * @param fmt  Out: the layout.
- * @return false for 0, no texture, and for a layout there is none of; the outs are then untouched.
- */
-bool kode_stage_tex_unword(uint32_t word, uint32_t *w, uint32_t *h, kstage_fmt_t *fmt);
 
 /**
  * @brief A texture of the engine's table with one reference for the caller:

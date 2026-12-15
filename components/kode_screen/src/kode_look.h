@@ -645,14 +645,14 @@ void kode_look_value_place(kode_look_fit_t fit, int32_t box_w, int32_t num_w, in
                            int32_t num_base, int32_t unit_w, int32_t unit_base, kode_look_value_at_t *out);
 
 /**
- * @brief A value's box height, px, as LVGL's flex box takes it.
+ * @brief A value's box height, px.
  *
- * The box reaches down to its lowest label where it is drawn: LVGL counts a
- * label moved by translate_y at its moved place, so a unit beside the number,
- * moved down onto the number's baseline, makes the box taller by its move. In
- * a row KODE_LOOK_VALUE_PAD_V stands over and under that. Off a row, out of
- * the rows' mode, the box is padded under by the unit's move once more, so the
- * unit is never cut; in the rows' mode a value off a row has no padding.
+ * The box reaches down to its lowest label where it is drawn, so a unit
+ * beside the number, moved down onto the number's baseline, makes the box
+ * taller by its move. In a row KODE_LOOK_VALUE_PAD_V stands over and under
+ * that. Off a row, out of the rows' mode, the box is padded under by the
+ * unit's move once more, so the unit is never cut; in the rows' mode a value
+ * off a row has no padding.
  *
  * @param mode   The screen's mode.
  * @param row    true for a value in a row's box.
@@ -671,8 +671,8 @@ int32_t kode_look_value_h(kode_look_mode_t mode, bool row, kode_look_fit_t fit, 
  *
  * Its labels down to the lowest where it is drawn, the unit's move included,
  * and in a row KODE_LOOK_VALUE_PAD_V over and under them. The padding a value
- * off a row has under it is left out: LVGL centres the value's line in the
- * box less that padding, which is the move itself.
+ * off a row has under it is left out: the value's line is centred in the box
+ * less that padding, which is the move itself.
  *
  * @param row    true for a value in a row's box.
  * @param num_h  The number's line height.

@@ -1132,7 +1132,7 @@ TEST_CASE("a list row tapped sends the row, the row already chosen again; a gap 
     act_is(0U, KODE_PRESS_DO_ROW, i);
     TEST_ASSERT_EQUAL_INT32((int32_t)ROW_PICK, s_out[0].value);
 
-    /* Chosen already: LVGL's path sends it again. */
+    /* Chosen already: it is sent again. */
     s_d.value[i] = (int32_t)ROW_PICK;
     tap_at(x, y, 1U);
     act_is(0U, KODE_PRESS_DO_ROW, i);

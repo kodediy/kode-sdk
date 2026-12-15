@@ -165,18 +165,28 @@ TEST_CASE("a stage handle keeps the screen's handles apart and splits back", "[k
 
 TEST_CASE("a texture word carries a size and a layout, and 0 none", "[kode_stage_screen]")
 {
-    uint32_t     w   = 0U;
-    uint32_t     h   = 0U;
-    kstage_fmt_t fmt = KSTAGE_FMT_RGB565;
-    const uint32_t word = kode_stage_tex_word(KSTAGE_TEX_SIDE_MAX, 1U, KSTAGE_FMT_A8);
+    kode_stages_t *const e    = engine();
+    const uint32_t       word = kode_stage_tex_word(KSTAGE_TEX_SIDE_MAX, 1U, KSTAGE_FMT_A8);
+    uint32_t             id   = KSTAGE_TEX_NONE;
+    uint32_t             none = KSTAGE_TEX_NONE;
 
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, word);
     TEST_ASSERT_LESS_THAN_UINT32(0x80000000UL, word);
-    TEST_ASSERT_TRUE(kode_stage_tex_unword(word, &w, &h, &fmt));
-    TEST_ASSERT_EQUAL_UINT32(KSTAGE_TEX_SIDE_MAX, w);
-    TEST_ASSERT_EQUAL_UINT32(1U, h);
-    TEST_ASSERT_EQUAL(KSTAGE_FMT_A8, fmt);
-    TEST_ASSERT_FALSE(kode_stage_tex_unword(0U, &w, &h, &fmt));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_tex(e, "word", pixels(), word, &id));
+
+    const kstage_tex_t *const t = kstage_tex_get(kode_stages_tex(e), id);
+
+    TEST_ASSERT_NOT_NULL(t);
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_TEX_SIDE_MAX, t->w);
+    TEST_ASSERT_EQUAL_UINT32(1U, t->h);
+    TEST_ASSERT_EQUAL(KSTAGE_FMT_A8, t->fmt);
+
+    /* 0 is no texture: refused, and its pixels given back. */
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_screen_tex(e, "none", pixels(), 0U, &none));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_TEX_NONE, none);
+    kstage_tex_unref(kode_stages_tex(e), id);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+    TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
 }
 
 TEST_CASE("no stage node, no stage and no frame; the first node makes it with its size and colour", "[kode_stage_screen]")
@@ -747,6 +757,29 @@ TEST_CASE("a stage's background texture stays held while the app's side holds it
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_bg_tex(h, KSTAGE_TEX_NONE));
     TEST_ASSERT_NULL(kstage_tex_get(kode_stages_tex(e), bg));
     TEST_ASSERT_NULL(bg_pic(h));
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("a mask handed as a background is refused, and the stage shows its colour alone", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e    = engine();
+    kode_stage_screen_t *const h    = holder(e, SLOT_A);
+    uint32_t                   mask = KSTAGE_TEX_NONE;
+    uint32_t                   at   = KSTAGE_ITEM_START;
+    kstage_item_t              item;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_tex(e, "mask", pixels(), kode_stage_tex_word(SIDE, SIDE, KSTAGE_FMT_A8),
+                                                     &mask));
+    (void)rect(h, PLACE_0, GEN_A, 0U);
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_screen_bg_tex(h, mask));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_TEX_NONE, kode_stage_read(kode_stage_screen_stage(h))->bg_tex);
+
+    /* The walk hands the colour alone: the rectangle has no size, and no picture is over the colour. */
+    TEST_ASSERT_TRUE(kstage_item_next(kode_stage_read(kode_stage_screen_stage(h)), kode_stages_tex(e), &at, &item));
+    TEST_ASSERT_EQUAL(KSTAGE_ITEM_FILL, item.kind);
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, item.node);
+    TEST_ASSERT_FALSE(kstage_item_next(kode_stage_read(kode_stage_screen_stage(h)), kode_stages_tex(e), &at, &item));
     kode_stage_screen_free(h);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
 }

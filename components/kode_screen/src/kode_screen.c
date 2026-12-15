@@ -89,7 +89,8 @@ typedef struct {
     bool                 refused; /**< Its widget stage's stage was refused, said once until it is laid out. */
     bool                 stage_refused; /**< Its stage was refused on the glass, said once until it is made. */
     bool                 fit_owed; /**< A widget was said: its scrollers are fitted when the step settles. */
-    kui_scroll_t         scroll[KODE_PRESS_SCROLLS]; /**< Its scrollers by widget place, the column's at KODE_WSTAGE_COLUMN. */
+    kui_scroll_t         scroll[KODE_PRESS_SCROLLS]; /**< Its scrollers by widget place, the column's at
+                                                      *   KODE_WSTAGE_COLUMN. */
 } screen_t;
 
 /** @brief The compass page, as its requests keep it. */
@@ -104,28 +105,36 @@ typedef struct {
     kode_look_pace_t     pace;                   /**< Refreshes a frame takes.                               */
     kode_stage_refusal_t refusal;                /**< The refusals said, and the word the next answer carries. */
     kode_stages_t       *e;                      /**< The stages' engine, made by prepare(). */
-    kode_stage_t        *black;                  /**< An empty black stage, under the system stage with no screen shown; NULL when none could be made. */
+    kode_stage_t        *black;                  /**< An empty black stage, under the system stage with no screen
+                                                  *   shown; NULL when none could be made. */
     kode_press_t         press;                  /**< The one contact of the touch feed. */
     kode_system_t       *sys;                    /**< The system stage; NULL while nothing of it is asked. */
     bool                 notice_owed;            /**< The cell said critical and no tap closed the notice since;
                                                   *   kode_glass_notice() says whether it is asked,
                                                   *   kode_system_notice_up() whether it shows. */
-    compass_t            compass;                /**< The compass page as asked; kode_system_compass_up() says whether it shows. */
-    bool                 said_sys;               /**< A refusal of the system stage was said; said again once all that is asked showed. */
+    compass_t            compass;                /**< The compass page as asked; kode_system_compass_up() says
+                                                  *   whether it shows. */
+    bool                 said_sys;               /**< A refusal of the system stage was said; said again once all
+                                                  *   that is asked showed. */
     bool                 retry_armed;            /**< Something refused waits for retry_at to be asked again. */
     uint32_t             retry_at;               /**< When, khal_time_us() cut to 32 bits. */
-    screen_t            *block[KODE_SCREENS_MAX]; /**< Each slot's screen memory, from khal_alloc_psram() in prepare(); never freed. */
-    screen_t            *kept[KODE_SCREENS_MAX];  /**< The kept screens by slot, each its slot's block; NULL for none. */
+    screen_t            *block[KODE_SCREENS_MAX]; /**< Each slot's screen memory, from khal_alloc_psram() in
+                                                   *   prepare(); never freed. */
+    screen_t            *kept[KODE_SCREENS_MAX];  /**< The kept screens by slot, each its slot's block; NULL for
+                                                   *   none. */
     uint32_t             shown;                  /**< The slot on the glass, KODE_SLOT_NONE before the first. */
     QTimeEvt             frame;                  /**< One-shot: a frame is due.                              */
     bool                 frame_armed;            /**< The one-shot is armed.                                 */
     bool                 frame_once;             /**< A frame has been answered: frame_last holds its due time. */
-    uint32_t             frame_last;             /**< When the last frame answered was due, khal_time_us() cut to 32 bits. */
+    uint32_t             frame_last;             /**< When the last frame answered was due, khal_time_us() cut to 32
+                                                  *   bits. */
     uint32_t             frame_due;              /**< While armed: when the next frame is due, the same way. */
     bool                 frame_grid;             /**< frame_due is a refresh (kode_look_frame_due()), not a retry or a back-off's end. */
     uint32_t             waiters;                /**< Callers waiting for the next frame.                    */
-    uint32_t             step_at;                /**< When the step's work outside a frame last began, khal_time_us() cut to 32 bits. */
-    uint32_t             waiter[KODE_WAIT_SLOTS]; /**< Their wait words, as their requests carried them; the last is the caller posted last. */
+    uint32_t             step_at;                /**< When the step's work outside a frame last began, khal_time_us()
+                                                  *   cut to 32 bits. */
+    uint32_t             waiter[KODE_WAIT_SLOTS]; /**< Their wait words, as their requests carried them; the last is
+                                                   *   the caller posted last. */
 } glass_t;
 
 static void glass_change(glass_t *g, kode_glass_change_t what, uint32_t slot);
@@ -2423,7 +2432,7 @@ static bool screen_prepare(void)
         }
         else
         {
-            kode_err_set("no memory for the screen (%" PRIu32 " bytes)", (uint32_t)sizeof(glass_t));
+            kode_err_set("no memory for the screen's stage (%" PRIu32 " bytes)", (uint32_t)sizeof(glass_t));
         }
     }
     if ( (NULL != s_glass) && (NULL == s_glass->e) )
@@ -2446,7 +2455,7 @@ static bool screen_prepare(void)
             }
             if ( NULL == s_glass->block[i] )
             {
-                kode_err_set("no memory for the screen (%" PRIu32 " bytes)", (uint32_t)sizeof(screen_t));
+                kode_err_set("no memory for the screen's stage (%" PRIu32 " bytes)", (uint32_t)sizeof(screen_t));
                 ok = false;
             }
         }
