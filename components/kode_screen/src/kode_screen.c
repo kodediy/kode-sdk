@@ -2208,7 +2208,8 @@ static void glass_owe(glass_t *g)
 static void frame_fired(glass_t *g)
 {
     const uint32_t now   = (uint32_t)khal_time_us();
-    uint32_t       ticks = kode_look_frame_ticks(g->frame_due, now, FRAME_US_PER_TICK);
+    /* With a flip on its way the build's wait for it lands the frame on the refresh: fired up to a tick early. */
+    uint32_t       ticks = kode_look_frame_ticks(g->frame_due, now, FRAME_US_PER_TICK, g->glass.posted);
 
     if ( FRAME_TICKS_MAX < ticks )
     {

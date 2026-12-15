@@ -449,13 +449,13 @@ static const kode_look_refresh_t NO_REFRESH = { 0U, PERIOD_US, false };
 static uint32_t timer_fire(uint32_t due, uint32_t now)
 {
     uint32_t t     = now;
-    uint32_t ticks = kode_look_frame_ticks(due, t, TICK_US);
+    uint32_t ticks = kode_look_frame_ticks(due, t, TICK_US, false);
 
     while ( 0U != ticks )
     {
         /* The first tick after arming may come at once: the earliest it fires. */
         t     = ((t / TICK_US) + ticks) * TICK_US;
-        ticks = kode_look_frame_ticks(due, t, TICK_US);
+        ticks = kode_look_frame_ticks(due, t, TICK_US, false);
     }
     return t;
 }
@@ -483,13 +483,36 @@ static void loop_wait(loop_t *l, uint32_t now)
 
 TEST_CASE("a one-shot fires no earlier than a frame's due time", "[kode_look]")
 {
-    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(100U, 100U, TICK_US));
-    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(100U, 200U, TICK_US));
-    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(101U, 100U, TICK_US));
-    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(100U + TICK_US, 100U, TICK_US));
-    TEST_ASSERT_EQUAL_UINT32(2U, kode_look_frame_ticks(101U + TICK_US, 100U, TICK_US));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(100U, 100U, TICK_US, false));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(100U, 200U, TICK_US, false));
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(101U, 100U, TICK_US, false));
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(100U + TICK_US, 100U, TICK_US, false));
+    TEST_ASSERT_EQUAL_UINT32(2U, kode_look_frame_ticks(101U + TICK_US, 100U, TICK_US, false));
     /* Across the clock's wrap. */
-    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(10U, 0xFFFFFF00U, TICK_US));
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(10U, 0xFFFFFF00U, TICK_US, false));
+}
+
+TEST_CASE("with a flip on its way a one-shot fires up to a tick early: the flip's wait lands the frame", "[kode_look]")
+{
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(100U, 100U, TICK_US, true));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(100U, 200U, TICK_US, true));
+    /* Less than a tick away: now. */
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(101U, 100U, TICK_US, true));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks((100U + TICK_US) - 1U, 100U, TICK_US, true));
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(100U + TICK_US, 100U, TICK_US, true));
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(101U + TICK_US, 100U, TICK_US, true));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(10U, 0xFFFFFF00U, TICK_US, true));
+}
+
+TEST_CASE("a frame fired up to a tick early leaves the next due a refresh after its own", "[kode_look]")
+{
+    const uint32_t            due = START_US + PERIOD_US;
+    const kode_look_refresh_t r   = refresh_at(START_US);
+
+    for ( uint32_t early = 1U; TICK_US >= early; early += TICK_US / 4U )
+    {
+        TEST_ASSERT_EQUAL_UINT32(due + PERIOD_US, kode_look_frame_due(due, due - early, true, &r, 1U));
+    }
 }
 
 TEST_CASE("a frame is due at the panel's first refresh at or after the wait", "[kode_look]")
@@ -572,7 +595,7 @@ static void panel_loop(uint32_t work, bool fast, uint32_t frames, uint32_t step)
         const uint32_t jitter = (seed >> 16U) % ((2U * JITTER_US) + 1U);
         const kode_look_refresh_t r = refresh_at((uint32_t)(r_now + jitter) - JITTER_US);
         const uint32_t due    = kode_look_frame_due(last_due, (uint32_t)t, known, &r, p.div);
-        uint64_t       start  = t + ((uint64_t)kode_look_frame_ticks(due, (uint32_t)t, TICK_US) * TICK_US);
+        uint64_t       start  = t + ((uint64_t)kode_look_frame_ticks(due, (uint32_t)t, TICK_US, false) * TICK_US);
 
         /* The frame waits for the last flip to be shown, draws, and flips. */
         if ( start < shown_at )
@@ -696,7 +719,7 @@ static void pause_case(uint32_t gap)
     const uint32_t            seen = kode_look_frame_due(last, now, true, &r, 1U);
 
     TEST_ASSERT_TRUE((due - now) < (2U * PERIOD_US));
-    TEST_ASSERT_TRUE(kode_look_frame_ticks(due, now, TICK_US) <= (((2U * PERIOD_US) + TICK_US - 1U) / TICK_US));
+    TEST_ASSERT_TRUE(kode_look_frame_ticks(due, now, TICK_US, false) <= (((2U * PERIOD_US) + TICK_US - 1U) / TICK_US));
     TEST_ASSERT_TRUE((seen - now) < (2U * PERIOD_US));
 }
 

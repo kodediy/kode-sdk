@@ -551,7 +551,7 @@ static bool fake_event(QEvt const *e)
             const uint32_t            due = kode_look_frame_due(s_frame_due, now, s_frame_once, &r, 1U);
             uint32_t       at  = due;
 
-            if ( 0U == kode_look_frame_ticks(due, now, 1U) )
+            if ( 0U == kode_look_frame_ticks(due, now, 1U, false) )
             {
                 at = now;
             }

@@ -521,14 +521,22 @@ uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, const 
                              uint32_t pace);
 
 /**
- * @brief The ticks a one-shot is armed for so that it fires no earlier than a frame's due time.
+ * @brief The ticks a one-shot is armed for a frame's due time.
+ *
+ * With a flip on its way, the frame's build waits for it first, and the
+ * flip ends on the refresh the frame is due on: the ticks round down, so the
+ * one-shot fires up to a tick early and the wait brings the frame to the
+ * refresh. With none, they round up, and the one-shot fires no earlier than
+ * the due time.
+ *
  * @param due         When the frame is due, us.
  * @param now         Now, us.
  * @param us_per_tick One tick of the timer, us.
- * @return 0 when the frame is due now or already was; else the ticks to its
- *         due time, rounded up.
+ * @param flip        A flip is on its way: the build waits for it.
+ * @return 0 when the frame is due now or already was, and with @p flip when
+ *         it is less than a tick away; else the ticks to its due time.
  */
-uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick);
+uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick, bool flip);
 
 /** @brief The longest a frame is paced to: one every fourth refresh. */
 #define KODE_LOOK_PACE_DIV_MAX 4U

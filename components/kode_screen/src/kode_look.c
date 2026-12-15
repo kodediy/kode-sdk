@@ -533,7 +533,7 @@ uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, const 
     return due;
 }
 
-uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick)
+uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick, bool flip)
 {
     const uint32_t wait  = due - now;
     uint32_t       ticks = 0U;
@@ -541,7 +541,7 @@ uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick)
     if ( (0U != wait) && (KODE_GLASS_TIME_HALF > wait) && (0U != us_per_tick) )
     {
         ticks = wait / us_per_tick;
-        if ( 0U != (wait % us_per_tick) )
+        if ( (!flip) && (0U != (wait % us_per_tick)) )
         {
             ticks++;
         }
