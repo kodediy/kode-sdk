@@ -1207,14 +1207,13 @@ static uint32_t shown_gen(const glass_t *g)
  * @brief Put a kept screen on the glass, for kode_screen_new() and
  *        kode_screen_show() alike: another screen than the one shown starts
  *        at a pace of one and lifts a build refusal's back-off.
- * @param g The glass.
- * @param s The screen.
+ * @param g         The glass.
+ * @param s         The screen.
+ * @param left_slot The slot the glass showed, read before @p s started.
+ * @param left_gen  That screen's generation, read likewise.
  */
-static void screen_onto_glass(glass_t *g, screen_t *s)
+static void screen_onto_glass(glass_t *g, screen_t *s, uint32_t left_slot, uint32_t left_gen)
 {
-    const uint32_t left_slot = g->shown;
-    const uint32_t left_gen  = shown_gen(g);
-
     if ( (left_slot != s->slot) || (left_gen != s->gen) )
     {
         /* Another screen's frames say nothing of this one's cost. */
@@ -1234,11 +1233,14 @@ static void screen_onto_glass(glass_t *g, screen_t *s)
  */
 static void screen_new(glass_t *g, KodeScreenReqEvt const *r)
 {
-    screen_t *const s    = screen_take(g, r->slot);
-    const uint32_t  left = s->gen;
+    screen_t *const s         = screen_take(g, r->slot);
+    const uint32_t  left      = s->gen;
+    const uint32_t  left_slot = g->shown;
+    const uint32_t  left_gen  = shown_gen(g);
 
+    /* What the glass showed is read before the slot takes its new generation. */
     screen_start(g, s, r);
-    screen_onto_glass(g, s);
+    screen_onto_glass(g, s, left_slot, left_gen);
     /* The old widget stage is freed: no node shows its pixels, which go. */
     kode_canvasbuf_retire(r->slot, left);
     (void)memset(s->d.buf, 0, sizeof(s->d.buf));
@@ -1278,7 +1280,7 @@ static void screen_show(glass_t *g, uint32_t slot)
     }
     else
     {
-        screen_onto_glass(g, s);
+        screen_onto_glass(g, s, g->shown, shown_gen(g));
     }
 }
 
