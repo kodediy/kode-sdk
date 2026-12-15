@@ -14,6 +14,7 @@
 #include "kdrv_compose.h"
 #include "kdrv_compose_frame.h"
 #include "kode_look.h"
+#include "kode_wdesc.h"
 #include "kode_log.h"
 #include "kode_stage.h"
 #include "kode_stage_screen.h"
@@ -71,19 +72,6 @@ _Static_assert(KODE_LOOK_BODY_H >= KODE_CANVAS_BODY_H_TITLE, "a canvas fits the 
 /** @brief Bytes of a text with its numbers marked: every other character a number of its own. */
 #define LOOK_MARKED_MAX (KODE_SCREEN_TEXT_MAX + ((KODE_SCREEN_TEXT_MAX / 2U) * KODE_LOOK_MARK_BYTES))
 
-/** @brief What a widget is. */
-#define WIDGET_TEXT   0U  /**< A line of text. */
-#define WIDGET_VALUE  1U  /**< A value.        */
-#define WIDGET_BUTTON 2U  /**< A button.       */
-#define WIDGET_CANVAS 3U  /**< A canvas.       */
-#define WIDGET_IMAGE  4U  /**< An image.       */
-#define WIDGET_SWITCH 5U  /**< A switch.       */
-#define WIDGET_SLIDER 6U  /**< A slider.       */
-#define WIDGET_PROGRESS 7U  /**< A progress bar. */
-#define WIDGET_LIST   8U  /**< A list.         */
-#define WIDGET_ICON   9U  /**< An icon.        */
-
-
 /** @brief A step back or forward along a list's rows. */
 #define LIST_STEP_BACK (-1)
 #define LIST_STEP_ON   1
@@ -99,9 +87,6 @@ _Static_assert(KODE_LOOK_BODY_H >= KODE_CANVAS_BODY_H_TITLE, "a canvas fits the 
 
 _Static_assert(KODE_LOOK_LEVEL_TRACK == KUI_LEVEL_H, "a slider among few and in a row is the kit's level");
 _Static_assert(KODE_LOOK_LEVEL_KNOB_PAD == KUI_LEVEL_KNOB_PAD, "a slider among few and in a row is the kit's level");
-
-/** @brief A widget's colour while it keeps the kit's: no 0xRRGGBB reaches it. */
-#define WIDGET_COLOR_KIT UINT32_MAX
 
 /** @brief A button's fill at least this light (lv_color_luminance(), 0 to 255) takes dark letters. */
 #define WIDGET_FILL_LIGHT 128U
@@ -134,12 +119,6 @@ typedef struct {
     kui_gesture_t gesture;  /**< Whether the press was a tap.               */
 } press_t;
 
-/** @brief A list's rows, as the requests gave them; from khal_alloc_psram() when the list is kept. */
-typedef struct {
-    uint32_t count;                                       /**< Rows kept.                  */
-    char     text[KODE_LIST_ROWS_MAX][KODE_SCREEN_TEXT_MAX]; /**< Each row's text.          */
-} list_rows_t;
-
 /** @brief The calibration's page, over the app's screen. */
 typedef struct {
     char      line[KODE_SCREEN_TEXT_MAX];  /**< What it says; "" for no page.  */
@@ -155,32 +134,10 @@ typedef struct {
 typedef struct {
     uint32_t  slot;                                          /**< Where it is kept.             */
     uint32_t  gen;                                           /**< The screen's generation.       */
-    char      title[KODE_SCREEN_TEXT_MAX];                   /**< "" for no header.            */
-    uint32_t  count;                                         /**< Widgets on the screen.          */
-    uint8_t   kind[KODE_WIDGETS_MAX];                         /**< WIDGET_* of each.             */
-    char      text[KODE_WIDGETS_MAX][KODE_SCREEN_TEXT_MAX];   /**< Each widget's text: a line, a number or a label. */
-    char      unit[KODE_WIDGETS_MAX][KODE_VALUE_UNIT_MAX];    /**< A value's unit.              */
-    uint32_t  color[KODE_WIDGETS_MAX];                        /**< Each widget's colour, 0xRRGGBB, or WIDGET_COLOR_KIT. */
-    uint8_t   flag[KODE_WIDGETS_MAX];                         /**< KODE_LOOK_WIDGET_* of each: hidden, removed, pixels. */
-    int32_t   layer[KODE_WIDGETS_MAX];                        /**< Each widget's layer; higher is in front. */
-    int32_t   place_x[KODE_WIDGETS_MAX];                      /**< A placed widget's left edge, glass pixels. */
-    int32_t   place_y[KODE_WIDGETS_MAX];                      /**< A placed widget's top edge, glass pixels.  */
-    int32_t   size_w[KODE_WIDGETS_MAX];                       /**< A placed widget's width; 0 for the room its content needs. */
-    int32_t   size_h[KODE_WIDGETS_MAX];                       /**< A placed widget's height; 0 likewise.      */
-    int32_t   value[KODE_WIDGETS_MAX];                        /**< A switch's 0 or 1, a slider's number, a list's chosen row or -1; 0 for a widget with no value. */
-    int32_t   lo[KODE_WIDGETS_MAX];                           /**< A slider's or a progress bar's lowest value.  */
-    int32_t   hi[KODE_WIDGETS_MAX];                           /**< A slider's or a progress bar's highest value. */
-    list_rows_t *rows[KODE_WIDGETS_MAX];                      /**< A list's rows; NULL for any other widget. */
-    const lv_image_dsc_t *const *icon[KODE_WIDGETS_MAX];      /**< An icon's glyph, one image per kui_glyph_sizes,
-                                                               *   the kit's rodata; NULL for any other widget. */
+    kode_wdesc_t d;                                          /**< What the screen holds, with no LVGL. */
     press_t   press[KODE_WIDGETS_MAX];                     /**< Each button's press.         */
-    kode_canvasbuf_t *buf[KODE_WIDGETS_MAX];                  /**< A canvas's or an image's pixels, from its request until its screen is left. */
-    uint32_t  bg_color;                                      /**< The background colour, 0xRRGGBB; meaningful when bg_color_set. */
-    bool      bg_color_set;                                  /**< A colour was set; else the kit's black shows.   */
     lv_obj_t *bg_obj;                                        /**< The picture's lv_canvas, behind the page, over
                                                                *   the stage's background texture; NULL for none. */
-    kode_look_mode_t  mode;                                  /**< How big the widgets on the glass are drawn. */
-    kode_look_shape_t shape;                                 /**< What the text alone on the glass was read as. */
     lv_obj_t *scr;                                           /**< Its LVGL screen; NULL until it is first shown. */
     lv_obj_t *root;                                          /**< The page; NULL until built.  */
     lv_obj_t *body;                                          /**< The column of widgets.        */
@@ -445,7 +402,7 @@ static void switch_say(const screen_t *s, uint32_t i)
 
     if ( NULL != name )
     {
-        lv_label_set_text(name, s->text[i]);
+        lv_label_set_text(name, s->d.text[i]);
     }
     if ( (NULL != toggle) && (NULL != knob) )
     {
@@ -453,7 +410,7 @@ static void switch_say(const screen_t *s, uint32_t i)
         lv_color_t dot  = KUI_COLOR_TEXT_MUTED;
         lv_align_t side = LV_ALIGN_LEFT_MID;
 
-        if ( 0 != s->value[i] )
+        if ( 0 != s->d.value[i] )
         {
             fill = KUI_COLOR_LEVEL;
             dot  = KUI_COLOR_ON_ACCENT;
@@ -474,11 +431,11 @@ static void switch_flip(screen_t *s, uint32_t i)
 {
     int32_t on = 1;
 
-    if ( 0 != s->value[i] )
+    if ( 0 != s->d.value[i] )
     {
         on = 0;
     }
-    s->value[i] = on;
+    s->d.value[i] = on;
     kode_widget_value_changed(s->slot, s->gen, i, on);
     switch_say(s, i);
     (void)kode_event_push_node(KODE_EVENT_NODE_CHANGED, kode_node_make(s->slot, s->gen, i + 1U), on);
@@ -495,14 +452,14 @@ static void slider_say(screen_t *s, uint32_t i)
     lv_obj_t *const num   = lv_obj_find_by_name(s->widget[i], "number");
     char            words[SLIDER_NUMBER_BYTES];
 
-    (void)snprintf(words, sizeof(words), "%" PRId32, s->value[i]);
+    (void)snprintf(words, sizeof(words), "%" PRId32, s->d.value[i]);
     if ( NULL != level )
     {
-        lv_slider_set_value(level, s->value[i], LV_ANIM_OFF);
+        lv_slider_set_value(level, s->d.value[i], LV_ANIM_OFF);
     }
     if ( (NULL != num) && (NULL != s->unit_obj[i]) )
     {
-        value_say(num, s->unit_obj[i], s->mode, words, "");
+        value_say(num, s->unit_obj[i], s->d.mode, words, "");
     }
     else if ( NULL != num )
     {
@@ -523,7 +480,7 @@ static void progress_say(screen_t *s, uint32_t i)
 {
     lv_obj_t *const bar = lv_obj_find_by_name(s->widget[i], "bar");
     lv_obj_t *const num = lv_obj_find_by_name(s->widget[i], "number");
-    const uint32_t  pct = kode_look_percent(s->lo[i], s->hi[i], s->value[i]);
+    const uint32_t  pct = kode_look_percent(s->d.lo[i], s->d.hi[i], s->d.value[i]);
     char            words[PROGRESS_WORDS_BYTES];
 
     if ( NULL != bar )
@@ -533,7 +490,7 @@ static void progress_say(screen_t *s, uint32_t i)
     if ( (NULL != num) && (NULL != s->unit_obj[i]) )
     {
         (void)snprintf(words, sizeof(words), "%" PRIu32, pct);
-        value_say(num, s->unit_obj[i], s->mode, words, PROGRESS_UNIT);
+        value_say(num, s->unit_obj[i], s->d.mode, words, PROGRESS_UNIT);
     }
     else if ( NULL != num )
     {
@@ -563,12 +520,12 @@ static void slider_cb(lv_event_t *e)
         screen_t *const s = s_glass->kept[b->slot];
         const uint32_t  i = b->place;
 
-        if ( kode_look_value_take(&s->value[i], lv_slider_get_value(level)) )
+        if ( kode_look_value_take(&s->d.value[i], lv_slider_get_value(level)) )
         {
-            kode_widget_value_changed(s->slot, s->gen, i, s->value[i]);
+            kode_widget_value_changed(s->slot, s->gen, i, s->d.value[i]);
             slider_say(s, i);
             (void)kode_event_push_node(KODE_EVENT_NODE_CHANGED, kode_node_make(s->slot, s->gen, i + 1U),
-                                       s->value[i]);
+                                       s->d.value[i]);
         }
     }
 }
@@ -593,7 +550,7 @@ static void list_paint(const screen_t *s, uint32_t i)
             lv_color_t      fill = KUI_COLOR_SURFACE;
             lv_color_t      ink  = KUI_COLOR_TEXT_ON_BG;
 
-            if ( (int32_t)r == s->value[i] )
+            if ( (int32_t)r == s->d.value[i] )
             {
                 fill = KUI_COLOR_ACTION;
                 ink  = KUI_COLOR_ON_ACCENT;
@@ -621,7 +578,7 @@ static void list_step_say(const screen_t *s, uint32_t i)
     lv_obj_t *const before = lv_obj_find_by_name(box, "before");
     lv_obj_t *const after  = lv_obj_find_by_name(box, "after");
     bool            dim    = false;
-    const int32_t   shown  = kode_look_list_shown(s->value[i], s->rows[i]->count, &dim);
+    const int32_t   shown  = kode_look_list_shown(s->d.value[i], s->d.rows[i]->count, &dim);
     lv_color_t      fill   = KUI_COLOR_ACTION;
     lv_color_t      ink    = KUI_COLOR_ON_ACCENT;
     const char     *text   = "";
@@ -633,7 +590,7 @@ static void list_step_say(const screen_t *s, uint32_t i)
     }
     if ( 0 <= shown )
     {
-        text = s->rows[i]->text[shown];
+        text = s->d.rows[i]->text[shown];
     }
     lv_obj_set_style_bg_color(box, fill, LV_PART_MAIN);
     if ( NULL != word )
@@ -661,7 +618,7 @@ static void list_choose(screen_t *s, uint32_t i, int32_t row)
 {
     const lv_obj_t *const word = lv_obj_find_by_name(s->widget[i], "word");
 
-    s->value[i] = row;
+    s->d.value[i] = row;
     kode_widget_value_changed(s->slot, s->gen, i, row);
     if ( NULL != word )
     {
@@ -709,7 +666,7 @@ static void list_cb(lv_event_t *e)
         screen_t *const s = s_glass->kept[b->slot];
         const uint32_t  i = b->place;
 
-        if ( NULL == s->rows[i] )
+        if ( NULL == s->d.rows[i] )
         {
             /* a list with no memory for its rows chooses nothing */
         }
@@ -723,9 +680,9 @@ static void list_cb(lv_event_t *e)
             {
                 dir = LIST_STEP_BACK;
             }
-            const int32_t row = kode_look_list_step(s->value[i], s->rows[i]->count, dir);
+            const int32_t row = kode_look_list_step(s->d.value[i], s->d.rows[i]->count, dir);
 
-            if ( (0 <= row) && (row != s->value[i]) )
+            if ( (0 <= row) && (row != s->d.value[i]) )
             {
                 list_choose(s, i, row);
             }
@@ -752,7 +709,7 @@ static void list_say(screen_t *s, uint32_t i)
     const lv_obj_t *const word = lv_obj_find_by_name(s->widget[i], "word");
     lv_obj_t *const       box  = lv_obj_find_by_name(s->widget[i], "rows");
 
-    if ( NULL == s->rows[i] )
+    if ( NULL == s->d.rows[i] )
     {
         /* no memory for its rows: it stays empty */
     }
@@ -765,12 +722,12 @@ static void list_say(screen_t *s, uint32_t i)
         kode_look_list_t w;
         int32_t          room = (int32_t)KODE_CANVAS_BODY_H_BARE;
 
-        if ( '\0' != s->title[0] )
+        if ( '\0' != s->d.title[0] )
         {
             room = (int32_t)KODE_LOOK_BODY_H;
         }
-        kode_look_list(s->mode, room, &w);
-        for ( uint32_t r = lv_obj_get_child_count(box); r < s->rows[i]->count; r++ )
+        kode_look_list(s->d.mode, room, &w);
+        for ( uint32_t r = lv_obj_get_child_count(box); r < s->d.rows[i]->count; r++ )
         {
             lv_obj_t *const row  = lv_obj_create(box);
             lv_obj_t *const text = lv_label_create(row);
@@ -796,7 +753,7 @@ static void list_say(screen_t *s, uint32_t i)
             lv_obj_set_style_pad_hor(row, (int32_t)KODE_LOOK_ROW_PAD_H, LV_PART_MAIN);
             lv_obj_set_align(text, LV_ALIGN_LEFT_MID);
             lv_label_set_long_mode(text, LV_LABEL_LONG_MODE_DOTS);
-            lv_label_set_text(text, s->rows[i]->text[r]);
+            lv_label_set_text(text, s->d.rows[i]->text[r]);
             lv_obj_set_clickable(text, false);
         }
         list_paint(s, i);
@@ -840,7 +797,7 @@ static void button_cb(lv_event_t *e)
                 screen_t *const s   = s_glass->kept[b->slot];
                 const uint32_t  gen = s->gen;
 
-                if ( (uint8_t)WIDGET_SWITCH == s->kind[b->place] )
+                if ( (uint8_t)KODE_WIDGET_KIND_SWITCH == s->d.kind[b->place] )
                 {
                     switch_flip(s, b->place);
                 }
@@ -1085,7 +1042,7 @@ static void button_create(screen_t *s, uint32_t i)
     lv_obj_t *const     name   = lv_label_create(button);
     int32_t             height = (int32_t)KODE_LOOK_BUTTON_H;
 
-    if ( KODE_LOOK_PLAIN == s->mode )
+    if ( KODE_LOOK_PLAIN == s->d.mode )
     {
         height = (int32_t)KODE_SCREEN_BUTTON_H;
     }
@@ -1101,7 +1058,7 @@ static void button_create(screen_t *s, uint32_t i)
     lv_obj_set_size(name, lv_pct(100), lv_font_get_line_height(&kui_font_name));
     lv_obj_set_align(name, LV_ALIGN_CENTER);
     lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
-    lv_label_set_text(name, s->text[i]);
+    lv_label_set_text(name, s->d.text[i]);
 
     s->press[i].slot  = s->slot;
     s->press[i].place = i;
@@ -1123,7 +1080,7 @@ static void switch_create(screen_t *s, uint32_t i)
     lv_obj_t           *box  = NULL;
     lv_obj_t           *name = NULL;
 
-    kode_look_switch(s->mode, &w);
+    kode_look_switch(s->d.mode, &w);
     if ( w.stacked )
     {
         box  = kui_flex_create(s->body, LV_FLEX_FLOW_COLUMN, w.gap, 0U, LV_FLEX_ALIGN_START,
@@ -1206,7 +1163,7 @@ static lv_obj_t *ranged_words(screen_t *s, uint32_t i, lv_obj_t *box, int32_t na
     lv_obj_t           *num  = NULL;
     lv_obj_t           *name = NULL;
 
-    if ( KODE_LOOK_ONE == s->mode )
+    if ( KODE_LOOK_ONE == s->d.mode )
     {
         lv_obj_t *const head = kui_flex_create(box, LV_FLEX_FLOW_COLUMN, gap, 0U, LV_FLEX_ALIGN_START,
                                                LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1232,7 +1189,7 @@ static lv_obj_t *ranged_words(screen_t *s, uint32_t i, lv_obj_t *box, int32_t na
         }
         name = lv_label_create(line);
         num  = lv_label_create(line);
-        if ( KODE_LOOK_FEW == s->mode )
+        if ( KODE_LOOK_FEW == s->d.mode )
         {
             lv_obj_add_style(name, &l->few, LV_PART_MAIN);
             lv_obj_add_style(num, &l->few, LV_PART_MAIN);
@@ -1249,7 +1206,7 @@ static lv_obj_t *ranged_words(screen_t *s, uint32_t i, lv_obj_t *box, int32_t na
     }
     lv_obj_set_name(name, "name");
     lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
-    lv_label_set_text(name, s->text[i]);
+    lv_label_set_text(name, s->d.text[i]);
     lv_obj_set_name(num, "number");
     return num;
 }
@@ -1267,7 +1224,7 @@ static void progress_create(screen_t *s, uint32_t i)
     const look_t *const  l = look();
     kode_look_progress_t w;
 
-    kode_look_progress(s->mode, &w);
+    kode_look_progress(s->d.mode, &w);
 
     lv_obj_t *const box = kui_flex_create(s->body, LV_FLEX_FLOW_COLUMN, w.gap, 0U, LV_FLEX_ALIGN_START,
                                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1330,16 +1287,18 @@ static void list_chevron(lv_obj_t *row, const lv_image_dsc_t *src, lv_align_t si
  *        room its mode gives it, at the largest size the kit draws it up to
  *        that room. It takes no touch.
  * @param s The screen; s->body exists.
- * @param i The icon's place; s->icon[i] is its glyph's row of images.
+ * @param i The icon's place; s->d.icon[i] is its glyph's row of images.
  */
 static void icon_create(screen_t *s, uint32_t i)
 {
-    const lv_image_dsc_t *const *const row = s->icon[i];
+    /* The kit's const row of images, as the description holds it without LVGL's type. */
+    /* cppcheck-suppress misra-c2012-11.5 ; the description keeps kui_glyph_row()'s array of image pointers as void */
+    const lv_image_dsc_t *const *const row = (const lv_image_dsc_t *const *)s->d.icon[i];
     kode_look_icon_t                   w;
     lv_obj_t *const                    box = lv_obj_create(s->body);
     int32_t                            at  = -1;
 
-    kode_look_icon(s->mode, &w);
+    kode_look_icon(s->d.mode, &w);
     lv_obj_remove_style_all(box);
     lv_obj_set_size(box, lv_pct(100), w.h);
     lv_obj_set_scrollable(box, false);
@@ -1388,11 +1347,11 @@ static void list_create(screen_t *s, uint32_t i)
     int32_t          room = (int32_t)KODE_CANVAS_BODY_H_BARE;
     lv_obj_t *const  box  = lv_obj_create(s->body);
 
-    if ( '\0' != s->title[0] )
+    if ( '\0' != s->d.title[0] )
     {
         room = (int32_t)KODE_LOOK_BODY_H;
     }
-    kode_look_list(s->mode, room, &w);
+    kode_look_list(s->d.mode, room, &w);
     lv_obj_remove_style_all(box);
     lv_obj_set_size(box, lv_pct(100), w.h);
     lv_obj_set_scroll_on_focus(box, false);
@@ -1467,7 +1426,7 @@ static void slider_create(screen_t *s, uint32_t i)
     kode_look_slider_t  w;
     lv_obj_t           *box = NULL;
 
-    kode_look_slider(s->mode, &w);
+    kode_look_slider(s->d.mode, &w);
     if ( w.stacked )
     {
         box = kui_flex_create(s->body, LV_FLEX_FLOW_COLUMN, w.gap, 0U, LV_FLEX_ALIGN_START,
@@ -1491,7 +1450,7 @@ static void slider_create(screen_t *s, uint32_t i)
     lv_obj_t *const level = kui_level_create(box, KUI_COLOR_LEVEL);
 
     lv_obj_set_name(level, "level");
-    lv_slider_set_range(level, s->lo[i], s->hi[i]);
+    lv_slider_set_range(level, s->d.lo[i], s->d.hi[i]);
     lv_obj_set_height(level, w.track);
     lv_obj_set_style_pad_all(level, w.knob_pad, LV_PART_KNOB);
     if ( w.stacked )
@@ -1520,11 +1479,11 @@ static void slider_create(screen_t *s, uint32_t i)
  */
 static void widget_paint(screen_t *s, uint32_t i)
 {
-    if ( (WIDGET_COLOR_KIT != s->color[i]) && (NULL != s->widget[i]) )
+    if ( (KODE_WIDGET_COLOR_KIT != s->d.color[i]) && (NULL != s->widget[i]) )
     {
-        const lv_color_t c = lv_color_hex(s->color[i]);
+        const lv_color_t c = lv_color_hex(s->d.color[i]);
 
-        if ( (uint8_t)WIDGET_BUTTON == s->kind[i] )
+        if ( (uint8_t)KODE_WIDGET_KIND_BUTTON == s->d.kind[i] )
         {
             lv_obj_t *const name = lv_obj_find_by_name(s->widget[i], "name");
             lv_color_t      ink  = KUI_COLOR_TEXT_ON_BG;
@@ -1542,7 +1501,7 @@ static void widget_paint(screen_t *s, uint32_t i)
         else
         {
             lv_obj_set_style_text_color(s->widget[i], c, LV_PART_MAIN);
-            if ( ((uint8_t)WIDGET_TEXT == s->kind[i]) && (NULL != s->unit_obj[i]) )
+            if ( ((uint8_t)KODE_WIDGET_KIND_TEXT == s->d.kind[i]) && (NULL != s->unit_obj[i]) )
             {
                 lv_obj_set_style_text_color(s->unit_obj[i], c, LV_PART_MAIN);
             }
@@ -1559,16 +1518,16 @@ static void widget_paint(screen_t *s, uint32_t i)
 static void canvas_create(screen_t *s, uint32_t i)
 {
     s->widget[i] = NULL;
-    if ( NULL != s->buf[i] )
+    if ( NULL != s->d.buf[i] )
     {
         uint32_t           w      = 0U;
         uint32_t           h      = 0U;
-        void              *pixels = kode_canvasbuf_image_view(s->buf[i], &w, &h);
+        void              *pixels = kode_canvasbuf_image_view(s->d.buf[i], &w, &h);
         lv_color_format_t  cf     = LV_COLOR_FORMAT_ARGB8888;
 
         if ( NULL == pixels )
         {
-            const kode_raster_t grid = kode_canvasbuf_view(s->buf[i]);
+            const kode_raster_t grid = kode_canvasbuf_view(s->d.buf[i]);
 
             pixels = grid.px;
             w      = grid.w;
@@ -1607,13 +1566,13 @@ static void canvas_create(screen_t *s, uint32_t i)
  */
 static void text_look(const screen_t *s, uint32_t i, kode_look_text_t *t)
 {
-    kode_look_read(s->text[i], t);
-    if ( KODE_LOOK_ONE != s->mode )
+    kode_look_read(s->d.text[i], t);
+    if ( KODE_LOOK_ONE != s->d.mode )
     {
         t->shape = KODE_LOOK_SENTENCE;
     }
     else if ( (KODE_LOOK_SENTENCE != t->shape)
-             && (text_width(KUI_TEXT_FACE_NUMBER_64, &s->text[i][t->number_at], t->number_len)
+             && (text_width(KUI_TEXT_FACE_NUMBER_64, &s->d.text[i][t->number_at], t->number_len)
                  > (int32_t)KODE_CANVAS_BODY_W) )
     {
         t->shape = KODE_LOOK_SENTENCE;
@@ -1636,10 +1595,10 @@ static void text_say(screen_t *s, uint32_t i)
     text_look(s, i, &t);
     if ( KODE_LOOK_SENTENCE == t.shape )
     {
-        label_say(s_glass, s->widget[i], s->text[i], WIDGET_COLOR_KIT != s->color[i]);
-        if ( KODE_LOOK_ONE == s->mode )
+        label_say(s_glass, s->widget[i], s->d.text[i], KODE_WIDGET_COLOR_KIT != s->d.color[i]);
+        if ( KODE_LOOK_ONE == s->d.mode )
         {
-            sentence_fit(s->body, s->widget[i], s->text[i]);
+            sentence_fit(s->body, s->widget[i], s->d.text[i]);
         }
     }
     else
@@ -1647,17 +1606,17 @@ static void text_say(screen_t *s, uint32_t i)
         char *const part = s_glass->part;
         char        unit[KODE_LOOK_UNIT_MAX + 1U];
 
-        (void)memcpy(unit, &s->text[i][t.unit_at], t.unit_len);
+        (void)memcpy(unit, &s->d.text[i][t.unit_at], t.unit_len);
         unit[t.unit_len] = '\0';
         if ( NULL != s->name )
         {
-            (void)memcpy(part, s->text[i], t.name_len);
+            (void)memcpy(part, s->d.text[i], t.name_len);
             part[t.name_len] = '\0';
             lv_label_set_text(s->name, part);
         }
-        (void)memcpy(part, &s->text[i][t.number_at], t.number_len);
+        (void)memcpy(part, &s->d.text[i][t.number_at], t.number_len);
         part[t.number_len] = '\0';
-        value_say(s->widget[i], s->unit_obj[i], s->mode, part, unit);
+        value_say(s->widget[i], s->unit_obj[i], s->d.mode, part, unit);
     }
 }
 
@@ -1672,13 +1631,13 @@ static void text_create(screen_t *s, uint32_t i)
     kode_look_text_t t;
 
     text_look(s, i, &t);
-    if ( KODE_LOOK_ONE == s->mode )
+    if ( KODE_LOOK_ONE == s->d.mode )
     {
-        s->shape = t.shape;
+        s->d.shape = t.shape;
     }
     if ( KODE_LOOK_SENTENCE == t.shape )
     {
-        s->widget[i] = line_create(s->body, s->mode);
+        s->widget[i] = line_create(s->body, s->d.mode);
     }
     else
     {
@@ -1708,27 +1667,27 @@ static void text_create(screen_t *s, uint32_t i)
  */
 static void widget_say_in(screen_t *s, uint32_t i)
 {
-    if ( (uint8_t)WIDGET_TEXT == s->kind[i] )
+    if ( (uint8_t)KODE_WIDGET_KIND_TEXT == s->d.kind[i] )
     {
         text_say(s, i);
     }
-    else if ( (uint8_t)WIDGET_VALUE == s->kind[i] )
+    else if ( (uint8_t)KODE_WIDGET_KIND_VALUE == s->d.kind[i] )
     {
-        value_say(s->widget[i], s->unit_obj[i], s->mode, s->text[i], s->unit[i]);
+        value_say(s->widget[i], s->unit_obj[i], s->d.mode, s->d.text[i], s->d.unit[i]);
     }
-    else if ( (uint8_t)WIDGET_SWITCH == s->kind[i] )
+    else if ( (uint8_t)KODE_WIDGET_KIND_SWITCH == s->d.kind[i] )
     {
         switch_say(s, i);
     }
-    else if ( (uint8_t)WIDGET_SLIDER == s->kind[i] )
+    else if ( (uint8_t)KODE_WIDGET_KIND_SLIDER == s->d.kind[i] )
     {
         slider_say(s, i);
     }
-    else if ( (uint8_t)WIDGET_PROGRESS == s->kind[i] )
+    else if ( (uint8_t)KODE_WIDGET_KIND_PROGRESS == s->d.kind[i] )
     {
         progress_say(s, i);
     }
-    else if ( (uint8_t)WIDGET_LIST == s->kind[i] )
+    else if ( (uint8_t)KODE_WIDGET_KIND_LIST == s->d.kind[i] )
     {
         list_say(s, i);
     }
@@ -1746,7 +1705,7 @@ static void widget_say_in(screen_t *s, uint32_t i)
  */
 static bool widget_placed(const screen_t *s, uint32_t i)
 {
-    return 0U != (s->flag[i] & KODE_LOOK_WIDGET_PLACED);
+    return 0U != (s->d.flag[i] & KODE_LOOK_WIDGET_PLACED);
 }
 
 /**
@@ -1756,14 +1715,14 @@ static bool widget_placed(const screen_t *s, uint32_t i)
  */
 static void widget_say(screen_t *s, uint32_t i)
 {
-    const kode_look_mode_t mode = s->mode;
+    const kode_look_mode_t mode = s->d.mode;
 
     if ( widget_placed(s, i) )
     {
-        s->mode = KODE_LOOK_PLAIN;
+        s->d.mode = KODE_LOOK_PLAIN;
     }
     widget_say_in(s, i);
-    s->mode = mode;
+    s->d.mode = mode;
 }
 
 /**
@@ -1777,18 +1736,18 @@ static void widget_stand(const screen_t *s, uint32_t i)
 
     if ( NULL != top )
     {
-        lv_obj_set_pos(top, s->place_x[i], s->place_y[i]);
-        if ( (0 < s->size_w[i]) && (0 < s->size_h[i]) )
+        lv_obj_set_pos(top, s->d.place_x[i], s->d.place_y[i]);
+        if ( (0 < s->d.size_w[i]) && (0 < s->d.size_h[i]) )
         {
-            lv_obj_set_size(top, s->size_w[i], s->size_h[i]);
+            lv_obj_set_size(top, s->d.size_w[i], s->d.size_h[i]);
         }
-        else if ( ((uint8_t)WIDGET_SWITCH == s->kind[i]) || ((uint8_t)WIDGET_SLIDER == s->kind[i])
-                  || ((uint8_t)WIDGET_PROGRESS == s->kind[i]) || ((uint8_t)WIDGET_LIST == s->kind[i]) )
+        else if ( ((uint8_t)KODE_WIDGET_KIND_SWITCH == s->d.kind[i]) || ((uint8_t)KODE_WIDGET_KIND_SLIDER == s->d.kind[i])
+                  || ((uint8_t)KODE_WIDGET_KIND_PROGRESS == s->d.kind[i]) || ((uint8_t)KODE_WIDGET_KIND_LIST == s->d.kind[i]) )
         {
             /* a row holds its label or number at the left and its control at the right */
             lv_obj_set_width(top, (int32_t)KODE_CANVAS_BODY_W);
         }
-        else if ( ((uint8_t)WIDGET_CANVAS != s->kind[i]) && ((uint8_t)WIDGET_IMAGE != s->kind[i]) )
+        else if ( ((uint8_t)KODE_WIDGET_KIND_CANVAS != s->d.kind[i]) && ((uint8_t)KODE_WIDGET_KIND_IMAGE != s->d.kind[i]) )
         {
             /* cppcheck-suppress [misra-c2012-10.1, misra-c2012-12.2] ; LVGL's macro, a shifted constant of its own */
             lv_obj_set_width(top, LV_SIZE_CONTENT);
@@ -1808,46 +1767,46 @@ static void widget_stand(const screen_t *s, uint32_t i)
 static void widget_create(screen_t *s, uint32_t i)
 {
     lv_obj_t *const        column = s->body;
-    const kode_look_mode_t mode   = s->mode;
+    const kode_look_mode_t mode   = s->d.mode;
     const bool             placed = widget_placed(s, i);
 
     if ( placed )
     {
         /* A placed widget hangs from the page, in the plain face. */
         s->body = s->root;
-        s->mode = KODE_LOOK_PLAIN;
+        s->d.mode = KODE_LOOK_PLAIN;
     }
     s->widget[i]   = NULL;
     s->unit_obj[i] = NULL;
-    if ( (uint8_t)WIDGET_VALUE == s->kind[i] )
+    if ( (uint8_t)KODE_WIDGET_KIND_VALUE == s->d.kind[i] )
     {
-        s->widget[i] = value_create(s->body, KODE_LOOK_MANY == s->mode, &s->unit_obj[i]);
+        s->widget[i] = value_create(s->body, KODE_LOOK_MANY == s->d.mode, &s->unit_obj[i]);
     }
-    else if ( (uint8_t)WIDGET_BUTTON == s->kind[i] )
+    else if ( (uint8_t)KODE_WIDGET_KIND_BUTTON == s->d.kind[i] )
     {
         button_create(s, i);
     }
-    else if ( (uint8_t)WIDGET_SWITCH == s->kind[i] )
+    else if ( (uint8_t)KODE_WIDGET_KIND_SWITCH == s->d.kind[i] )
     {
         switch_create(s, i);
     }
-    else if ( (uint8_t)WIDGET_SLIDER == s->kind[i] )
+    else if ( (uint8_t)KODE_WIDGET_KIND_SLIDER == s->d.kind[i] )
     {
         slider_create(s, i);
     }
-    else if ( (uint8_t)WIDGET_PROGRESS == s->kind[i] )
+    else if ( (uint8_t)KODE_WIDGET_KIND_PROGRESS == s->d.kind[i] )
     {
         progress_create(s, i);
     }
-    else if ( (uint8_t)WIDGET_LIST == s->kind[i] )
+    else if ( (uint8_t)KODE_WIDGET_KIND_LIST == s->d.kind[i] )
     {
         list_create(s, i);
     }
-    else if ( (uint8_t)WIDGET_ICON == s->kind[i] )
+    else if ( (uint8_t)KODE_WIDGET_KIND_ICON == s->d.kind[i] )
     {
         icon_create(s, i);
     }
-    else if ( ((uint8_t)WIDGET_CANVAS == s->kind[i]) || ((uint8_t)WIDGET_IMAGE == s->kind[i]) )
+    else if ( ((uint8_t)KODE_WIDGET_KIND_CANVAS == s->d.kind[i]) || ((uint8_t)KODE_WIDGET_KIND_IMAGE == s->d.kind[i]) )
     {
         canvas_create(s, i);
     }
@@ -1858,7 +1817,7 @@ static void widget_create(screen_t *s, uint32_t i)
     widget_paint(s, i);
     widget_say_in(s, i);
     s->body = column;
-    s->mode = mode;
+    s->d.mode = mode;
     if ( placed )
     {
         widget_stand(s, i);
@@ -1976,7 +1935,7 @@ static lv_obj_t *page_create(lv_obj_t *parent, const char *title, kode_look_mode
  */
 static kode_look_mode_t screen_mode(const screen_t *s)
 {
-    return kode_look_mode_of(s->flag, s->count);
+    return kode_look_mode_of(s->d.flag, s->d.count);
 }
 
 /**
@@ -1987,7 +1946,7 @@ static kode_look_mode_t screen_mode(const screen_t *s)
  */
 static bool widget_live(const screen_t *s, uint32_t i)
 {
-    return (i < s->count) && (0U == (s->flag[i] & (KODE_LOOK_WIDGET_HIDDEN | KODE_LOOK_WIDGET_GONE)));
+    return (i < s->d.count) && (0U == (s->d.flag[i] & (KODE_LOOK_WIDGET_HIDDEN | KODE_LOOK_WIDGET_GONE)));
 }
 
 /**
@@ -1999,9 +1958,9 @@ static bool layers_apart(const screen_t *s)
 {
     bool apart = false;
 
-    for ( uint32_t i = 0U; i < s->count; i++ )
+    for ( uint32_t i = 0U; i < s->d.count; i++ )
     {
-        apart = apart || (widget_live(s, i) && (0 != s->layer[i]));
+        apart = apart || (widget_live(s, i) && (0 != s->d.layer[i]));
     }
     return apart;
 }
@@ -2019,14 +1978,14 @@ static void screen_build(screen_t *s)
     {
         lv_obj_delete(s->root);
     }
-    s->mode  = screen_mode(s);
-    s->shape = KODE_LOOK_SENTENCE;
+    s->d.mode  = screen_mode(s);
+    s->d.shape = KODE_LOOK_SENTENCE;
     s->name  = NULL;
     (void)memset(s->widget, 0, sizeof(s->widget));
     (void)memset(s->unit_obj, 0, sizeof(s->unit_obj));
-    s->root = page_create(s->scr, s->title, s->mode, &s->body);
+    s->root = page_create(s->scr, s->d.title, s->d.mode, &s->body);
     uint8_t        order[KODE_WIDGETS_MAX];
-    const uint32_t n = kode_look_order(s->layer, s->flag, s->count, order);
+    const uint32_t n = kode_look_order(s->d.layer, s->d.flag, s->d.count, order);
 
     for ( uint32_t k = 0U; k < n; k++ )
     {
@@ -2044,7 +2003,7 @@ static void screen_build(screen_t *s)
  */
 static void widget_added(screen_t *s, uint32_t i)
 {
-    if ( (screen_mode(s) != s->mode) || layers_apart(s) )
+    if ( (screen_mode(s) != s->d.mode) || layers_apart(s) )
     {
         screen_build(s);
     }
@@ -2069,12 +2028,12 @@ static void widget_changed(screen_t *s, uint32_t i)
     {
         /* off the page: it says what it now holds when it is back on it */
     }
-    else if ( ((uint8_t)WIDGET_TEXT == s->kind[i]) && (KODE_LOOK_ONE == s->mode) && (!widget_placed(s, i)) )
+    else if ( ((uint8_t)KODE_WIDGET_KIND_TEXT == s->d.kind[i]) && (KODE_LOOK_ONE == s->d.mode) && (!widget_placed(s, i)) )
     {
         kode_look_text_t t;
 
         text_look(s, i, &t);
-        same = (t.shape == s->shape);
+        same = (t.shape == s->d.shape);
     }
     else
     {
@@ -2173,10 +2132,10 @@ static void rows_free(screen_t *s)
 {
     for ( uint32_t i = 0U; KODE_WIDGETS_MAX > i; i++ )
     {
-        if ( NULL != s->rows[i] )
+        if ( NULL != s->d.rows[i] )
         {
-            khal_free(s->rows[i]);
-            s->rows[i] = NULL;
+            khal_free(s->d.rows[i]);
+            s->d.rows[i] = NULL;
         }
     }
 }
@@ -2191,50 +2150,49 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
 {
     const uint32_t i = r->widget;
 
-    if ( (i == s->count) && (KODE_WIDGETS_MAX > i) )
+    if ( (i == s->d.count) && (KODE_WIDGETS_MAX > i) )
     {
-        (void)memcpy(s->text[i], r->text, sizeof(s->text[i]));
-        s->text[i][KODE_SCREEN_TEXT_MAX - 1U] = '\0';
-        (void)memset(s->unit[i], 0, sizeof(s->unit[i]));
-        if ( (uint8_t)WIDGET_VALUE == kind )
+        (void)memcpy(s->d.text[i], r->text, sizeof(s->d.text[i]));
+        s->d.text[i][KODE_SCREEN_TEXT_MAX - 1U] = '\0';
+        (void)memset(s->d.unit[i], 0, sizeof(s->d.unit[i]));
+        if ( (uint8_t)KODE_WIDGET_KIND_VALUE == kind )
         {
             /* The unit follows the number's NUL, inside the request. */
-            const size_t from = strlen(s->text[i]) + 1U;
+            const size_t from = strlen(s->d.text[i]) + 1U;
 
-            for ( size_t n = 0U; ((from + n) < KODE_SCREEN_TEXT_MAX) && ((n + 1U) < sizeof(s->unit[i]))
+            for ( size_t n = 0U; ((from + n) < KODE_SCREEN_TEXT_MAX) && ((n + 1U) < sizeof(s->d.unit[i]))
                                 && ('\0' != r->text[from + n]); n++ )
             {
-                s->unit[i][n] = r->text[from + n];
+                s->d.unit[i][n] = r->text[from + n];
             }
         }
-        s->value[i] = 0;
-        s->lo[i]    = 0;
-        s->hi[i]    = 0;
-        s->icon[i]  = NULL;
-        if ( (uint8_t)WIDGET_SWITCH == kind )
+        s->d.value[i] = 0;
+        s->d.lo[i]    = 0;
+        s->d.hi[i]    = 0;
+        s->d.icon[i]  = NULL;
+        if ( (uint8_t)KODE_WIDGET_KIND_SWITCH == kind )
         {
             /* The app's side sent 0 or 1. */
-            s->value[i] = r->num[0];
+            s->d.value[i] = r->num[0];
         }
-        else if ( ((uint8_t)WIDGET_SLIDER == kind) || ((uint8_t)WIDGET_PROGRESS == kind) )
+        else if ( ((uint8_t)KODE_WIDGET_KIND_SLIDER == kind) || ((uint8_t)KODE_WIDGET_KIND_PROGRESS == kind) )
         {
             /* The app's side held the value between the ends. */
-            s->lo[i]    = r->num[0];
-            s->hi[i]    = r->num[1];
-            s->value[i] = r->num[2];
+            s->d.lo[i]    = r->num[0];
+            s->d.hi[i]    = r->num[1];
+            s->d.value[i] = r->num[2];
         }
-        else if ( (uint8_t)WIDGET_ICON == kind )
+        else if ( (uint8_t)KODE_WIDGET_KIND_ICON == kind )
         {
             /* The kit's const row of images, not the app's state: the app's side found it by name. */
-            /* cppcheck-suppress misra-c2012-11.5 ; the request carries kui_glyph_row(), an array of image pointers */
-            s->icon[i] = (const lv_image_dsc_t *const *)r->glyphs;
+            s->d.icon[i] = r->glyphs;
         }
-        else if ( (uint8_t)WIDGET_LIST == kind )
+        else if ( (uint8_t)KODE_WIDGET_KIND_LIST == kind )
         {
-            s->value[i] = -1;
+            s->d.value[i] = -1;
             /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a list's rows */
-            s->rows[i] = (list_rows_t *)khal_alloc_psram(SCREEN_ALLOC_ALIGN, sizeof(list_rows_t));
-            if ( NULL == s->rows[i] )
+            s->d.rows[i] = (kode_wrows_t *)khal_alloc_psram(SCREEN_ALLOC_ALIGN, sizeof(kode_wrows_t));
+            if ( NULL == s->d.rows[i] )
             {
                 KLOG_E(TAG, "no memory for the rows of list %" PRIu32 "; they are dropped", i);
             }
@@ -2243,13 +2201,13 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
         {
             /* no value */
         }
-        s->kind[i]  = kind;
-        s->color[i] = WIDGET_COLOR_KIT;
-        s->flag[i]  = 0U;
-        s->layer[i] = 0;
-        s->size_w[i] = 0;
-        s->size_h[i] = 0;
-        s->count++;
+        s->d.kind[i]  = kind;
+        s->d.color[i] = KODE_WIDGET_COLOR_KIT;
+        s->d.flag[i]  = 0U;
+        s->d.layer[i] = 0;
+        s->d.size_w[i] = 0;
+        s->d.size_h[i] = 0;
+        s->d.count++;
         if ( NULL != s->body )
         {
             widget_added(s, i);
@@ -2265,27 +2223,27 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
  * @brief Keep a new canvas or image under the others and put it on its page once that is built.
  * @param s    The screen.
  * @param r    The request; r->widget is the place it must take, r->num[0] its screen.
- * @param kind WIDGET_CANVAS or WIDGET_IMAGE.
+ * @param kind KODE_WIDGET_KIND_CANVAS or KODE_WIDGET_KIND_IMAGE.
  */
 static void canvas_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
 {
     const uint32_t i = r->widget;
 
-    if ( (i == s->count) && (KODE_WIDGETS_MAX > i) )
+    if ( (i == s->d.count) && (KODE_WIDGETS_MAX > i) )
     {
-        s->buf[i] = kode_canvasbuf_get(s->slot, (uint32_t)r->num[0], i);
-        if ( NULL == s->buf[i] )
+        s->d.buf[i] = kode_canvasbuf_get(s->slot, (uint32_t)r->num[0], i);
+        if ( NULL == s->d.buf[i] )
         {
             KLOG_W(TAG, "widget %" PRIu32 " has no pixels; it stays empty", i);
         }
-        s->kind[i]  = kind;
-        s->color[i] = WIDGET_COLOR_KIT;
-        s->flag[i]  = KODE_LOOK_WIDGET_PIXELS;
-        s->layer[i] = 0;
-        s->size_w[i] = 0;
-        s->size_h[i] = 0;
+        s->d.kind[i]  = kind;
+        s->d.color[i] = KODE_WIDGET_COLOR_KIT;
+        s->d.flag[i]  = KODE_LOOK_WIDGET_PIXELS;
+        s->d.layer[i] = 0;
+        s->d.size_w[i] = 0;
+        s->d.size_h[i] = 0;
         s->widget[i] = NULL;
-        s->count++;
+        s->d.count++;
         if ( NULL != s->body )
         {
             widget_added(s, i);
@@ -2303,11 +2261,11 @@ static void canvas_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
  */
 static void canvases_invalidate(const screen_t *s)
 {
-    for ( uint32_t i = 0U; i < s->count; i++ )
+    for ( uint32_t i = 0U; i < s->d.count; i++ )
     {
-        kode_canvasbuf_t *const b = s->buf[i];
+        kode_canvasbuf_t *const b = s->d.buf[i];
 
-        if ( ((uint8_t)WIDGET_CANVAS == s->kind[i]) && (NULL != b) && (NULL != s->widget[i])
+        if ( ((uint8_t)KODE_WIDGET_KIND_CANVAS == s->d.kind[i]) && (NULL != b) && (NULL != s->widget[i])
             && kode_canvasbuf_take_dirty(b) )
         {
             (void)lv_obj_invalidate(s->widget[i]);
@@ -2456,9 +2414,9 @@ static void text_request(screen_t *s, KodeScreenReqEvt const *r)
         b = kode_canvasbuf_find(r->widget);
     }
     else if ( kode_node_split(r->widget, NULL, &gen, &place) && (NULL != s) && (gen == s->gen) && (1U <= place)
-              && (place <= s->count) && ((uint8_t)WIDGET_CANVAS == s->kind[place - 1U]) )
+              && (place <= s->d.count) && ((uint8_t)KODE_WIDGET_KIND_CANVAS == s->d.kind[place - 1U]) )
     {
-        b = s->buf[place - 1U];
+        b = s->d.buf[place - 1U];
     }
     else
     {
@@ -2592,9 +2550,9 @@ static void background_show(screen_t *s)
     {
         (void)lv_obj_remove_local_style_prop(s->scr, LV_STYLE_BG_OPA, LV_PART_MAIN);
     }
-    if ( s->bg_color_set )
+    if ( s->d.bg_color_set )
     {
-        lv_obj_set_style_bg_color(s->scr, lv_color_hex(s->bg_color), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(s->scr, lv_color_hex(s->d.bg_color), LV_PART_MAIN);
     }
     else
     {
@@ -2626,8 +2584,8 @@ static void background_show(screen_t *s)
 static void background_reset(screen_t *s)
 {
     background_hide(s);
-    s->bg_color_set = false;
-    s->bg_color     = 0U;
+    s->d.bg_color_set = false;
+    s->d.bg_color     = 0U;
     if ( NULL != s->scr )
     {
         background_show(s);
@@ -2652,10 +2610,10 @@ static void background_request(screen_t *s, KodeScreenReqEvt const *r)
     else
     {
         background_hide(s);
-        s->bg_color     = (uint32_t)r->num[1] & KODE_TEXT_RGB_MASK;
-        s->bg_color_set = true;
+        s->d.bg_color     = (uint32_t)r->num[1] & KODE_TEXT_RGB_MASK;
+        s->d.bg_color_set = true;
         /* The stage's first layer, and no picture over it. */
-        (void)kode_stage_screen_bg_rgb(s->stage, s->bg_color);
+        (void)kode_stage_screen_bg_rgb(s->stage, s->d.bg_color);
         (void)kode_stage_screen_bg_tex(s->stage, KSTAGE_TEX_NONE);
         if ( NULL != s->scr )
         {
@@ -2718,10 +2676,10 @@ static void screen_start(screen_t *s, KodeScreenReqEvt const *r)
     screen_stage_free(s);
     s->stage = r->stage;
     background_reset(s);
-    (void)memcpy(s->title, r->text, sizeof(s->title));
-    s->title[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
+    (void)memcpy(s->d.title, r->text, sizeof(s->d.title));
+    s->d.title[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
     s->gen   = (uint32_t)r->num[0];
-    s->count = 0U;
+    s->d.count = 0U;
 }
 
 /**
@@ -2813,7 +2771,7 @@ static void screen_new(glass_t *g, KodeScreenReqEvt const *r)
     }
     /* The old screen's lv_canvas objects are deleted: its pixels go. */
     kode_canvasbuf_retire(r->slot, left);
-    (void)memset(s->buf, 0, sizeof(s->buf));
+    (void)memset(s->d.buf, 0, sizeof(s->d.buf));
 }
 
 /**
@@ -2904,7 +2862,7 @@ static bool node_set(screen_t *s, KodeScreenReqEvt const *r)
     const uint32_t prop    = (uint32_t)r->num[0];
     bool           applied = true;
 
-    if ( (i >= s->count) || (0U != (s->flag[i] & KODE_LOOK_WIDGET_GONE)) )
+    if ( (i >= s->d.count) || (0U != (s->d.flag[i] & KODE_LOOK_WIDGET_GONE)) )
     {
         KLOG_W(TAG, "no widget %" PRIu32 " for property %" PRIu32 "; dropped", i, prop);
         applied = false;
@@ -2913,31 +2871,31 @@ static bool node_set(screen_t *s, KodeScreenReqEvt const *r)
     {
         if ( 0 != r->num[1] )
         {
-            s->flag[i] &= (uint8_t)~KODE_LOOK_WIDGET_HIDDEN;
+            s->d.flag[i] &= (uint8_t)~KODE_LOOK_WIDGET_HIDDEN;
         }
         else
         {
-            s->flag[i] |= KODE_LOOK_WIDGET_HIDDEN;
+            s->d.flag[i] |= KODE_LOOK_WIDGET_HIDDEN;
         }
     }
     else if ( KODE_NODE_PROP_LAYER == prop )
     {
-        s->layer[i] = r->num[1];
+        s->d.layer[i] = r->num[1];
     }
     else if ( KODE_NODE_PROP_REMOVE == prop )
     {
-        s->flag[i] |= KODE_LOOK_WIDGET_GONE;
+        s->d.flag[i] |= KODE_LOOK_WIDGET_GONE;
     }
     else if ( KODE_NODE_PROP_POSITION == prop )
     {
-        s->place_x[i] = r->num[1];
-        s->place_y[i] = r->num[2];
-        s->flag[i]   |= KODE_LOOK_WIDGET_PLACED;
+        s->d.place_x[i] = r->num[1];
+        s->d.place_y[i] = r->num[2];
+        s->d.flag[i]   |= KODE_LOOK_WIDGET_PLACED;
     }
     else if ( KODE_NODE_PROP_SIZE == prop )
     {
-        s->size_w[i] = r->num[1];
-        s->size_h[i] = r->num[2];
+        s->d.size_w[i] = r->num[1];
+        s->d.size_h[i] = r->num[2];
     }
     else
     {
@@ -2959,12 +2917,12 @@ static void node_settle(screen_t *s)
     {
         screen_build(s);
     }
-    for ( uint32_t i = 0U; i < s->count; i++ )
+    for ( uint32_t i = 0U; i < s->d.count; i++ )
     {
-        if ( (0U != (s->flag[i] & KODE_LOOK_WIDGET_GONE)) && (NULL != s->buf[i]) )
+        if ( (0U != (s->d.flag[i] & KODE_LOOK_WIDGET_GONE)) && (NULL != s->d.buf[i]) )
         {
             /* Its object went with the page: the pixels can go. */
-            s->buf[i] = NULL;
+            s->d.buf[i] = NULL;
             kode_canvasbuf_retire_one(s->slot, s->gen, i);
         }
     }
@@ -2992,11 +2950,11 @@ static void row_request(screen_t *s, KodeScreenReqEvt const *r)
 {
     const uint32_t i = r->widget;
 
-    if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE)) && ((uint8_t)WIDGET_LIST == s->kind[i])
-         && (NULL != s->rows[i]) && (KODE_LIST_ROWS_MAX > s->rows[i]->count)
-         && ((uint32_t)r->num[0] == s->rows[i]->count) )
+    if ( (i < s->d.count) && (0U == (s->d.flag[i] & KODE_LOOK_WIDGET_GONE)) && ((uint8_t)KODE_WIDGET_KIND_LIST == s->d.kind[i])
+         && (NULL != s->d.rows[i]) && (KODE_LIST_ROWS_MAX > s->d.rows[i]->count)
+         && ((uint32_t)r->num[0] == s->d.rows[i]->count) )
     {
-        list_rows_t *const rows = s->rows[i];
+        kode_wrows_t *const rows = s->d.rows[i];
 
         (void)memcpy(rows->text[rows->count], r->text, sizeof(rows->text[rows->count]));
         rows->text[rows->count][KODE_SCREEN_TEXT_MAX - 1U] = '\0';
@@ -3026,15 +2984,15 @@ static void value_request(screen_t *s, KodeScreenReqEvt const *r)
 {
     const uint32_t i = r->widget;
 
-    if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE))
-         && (((uint8_t)WIDGET_SWITCH == s->kind[i]) || ((uint8_t)WIDGET_SLIDER == s->kind[i])
-             || ((uint8_t)WIDGET_PROGRESS == s->kind[i]) || ((uint8_t)WIDGET_LIST == s->kind[i])) )
+    if ( (i < s->d.count) && (0U == (s->d.flag[i] & KODE_LOOK_WIDGET_GONE))
+         && (((uint8_t)KODE_WIDGET_KIND_SWITCH == s->d.kind[i]) || ((uint8_t)KODE_WIDGET_KIND_SLIDER == s->d.kind[i])
+             || ((uint8_t)KODE_WIDGET_KIND_PROGRESS == s->d.kind[i]) || ((uint8_t)KODE_WIDGET_KIND_LIST == s->d.kind[i])) )
     {
-        s->value[i] = r->num[0];
+        s->d.value[i] = r->num[0];
         /* The app's copy follows the value the glass shows, in the one order
          * the Active Object applies them: a finger's change that came between
          * the set and its arrival is overtaken here, on both sides. */
-        kode_widget_value_changed(s->slot, s->gen, i, s->value[i]);
+        kode_widget_value_changed(s->slot, s->gen, i, s->d.value[i]);
         if ( NULL != s->body )
         {
             widget_changed(s, i);
@@ -3070,31 +3028,31 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
         switch ( r->op )
         {
             case KODE_SCREEN_OP_TEXT: {
-                widget_keep(s, r, (uint8_t)WIDGET_TEXT);
+                widget_keep(s, r, (uint8_t)KODE_WIDGET_KIND_TEXT);
                 break;
             }
             case KODE_SCREEN_OP_VALUE: {
-                widget_keep(s, r, (uint8_t)WIDGET_VALUE);
+                widget_keep(s, r, (uint8_t)KODE_WIDGET_KIND_VALUE);
                 break;
             }
             case KODE_SCREEN_OP_BUTTON: {
-                widget_keep(s, r, (uint8_t)WIDGET_BUTTON);
+                widget_keep(s, r, (uint8_t)KODE_WIDGET_KIND_BUTTON);
                 break;
             }
             case KODE_SCREEN_OP_SWITCH: {
-                widget_keep(s, r, (uint8_t)WIDGET_SWITCH);
+                widget_keep(s, r, (uint8_t)KODE_WIDGET_KIND_SWITCH);
                 break;
             }
             case KODE_SCREEN_OP_SLIDER: {
-                widget_keep(s, r, (uint8_t)WIDGET_SLIDER);
+                widget_keep(s, r, (uint8_t)KODE_WIDGET_KIND_SLIDER);
                 break;
             }
             case KODE_SCREEN_OP_PROGRESS: {
-                widget_keep(s, r, (uint8_t)WIDGET_PROGRESS);
+                widget_keep(s, r, (uint8_t)KODE_WIDGET_KIND_PROGRESS);
                 break;
             }
             case KODE_SCREEN_OP_LIST: {
-                widget_keep(s, r, (uint8_t)WIDGET_LIST);
+                widget_keep(s, r, (uint8_t)KODE_WIDGET_KIND_LIST);
                 break;
             }
             case KODE_SCREEN_OP_ROW: {
@@ -3102,7 +3060,7 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
                 break;
             }
             case KODE_SCREEN_OP_ICON: {
-                widget_keep(s, r, (uint8_t)WIDGET_ICON);
+                widget_keep(s, r, (uint8_t)KODE_WIDGET_KIND_ICON);
                 break;
             }
             case KODE_SCREEN_OP_VALUE_SET: {
@@ -3110,20 +3068,20 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
                 break;
             }
             case KODE_SCREEN_OP_CANVAS: {
-                canvas_keep(s, r, (uint8_t)WIDGET_CANVAS);
+                canvas_keep(s, r, (uint8_t)KODE_WIDGET_KIND_CANVAS);
                 break;
             }
             case KODE_SCREEN_OP_IMAGE: {
-                canvas_keep(s, r, (uint8_t)WIDGET_IMAGE);
+                canvas_keep(s, r, (uint8_t)KODE_WIDGET_KIND_IMAGE);
                 break;
             }
             case KODE_SCREEN_OP_SET: {
-                if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE))
-                    && (((uint8_t)WIDGET_TEXT == s->kind[i])
-                                       || ((uint8_t)WIDGET_VALUE == s->kind[i])) )
+                if ( (i < s->d.count) && (0U == (s->d.flag[i] & KODE_LOOK_WIDGET_GONE))
+                    && (((uint8_t)KODE_WIDGET_KIND_TEXT == s->d.kind[i])
+                                       || ((uint8_t)KODE_WIDGET_KIND_VALUE == s->d.kind[i])) )
                 {
-                    (void)memcpy(s->text[i], r->text, sizeof(s->text[i]));
-                    s->text[i][KODE_SCREEN_TEXT_MAX - 1U] = '\0';
+                    (void)memcpy(s->d.text[i], r->text, sizeof(s->d.text[i]));
+                    s->d.text[i][KODE_SCREEN_TEXT_MAX - 1U] = '\0';
                     if ( NULL != s->body )
                     {
                         widget_changed(s, i);
@@ -3136,13 +3094,13 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
                 break;
             }
             case KODE_SCREEN_OP_COLOR: {
-                if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE))
-                    && ((uint8_t)WIDGET_CANVAS != s->kind[i]) && ((uint8_t)WIDGET_IMAGE != s->kind[i])
-                    && ((uint8_t)WIDGET_SWITCH != s->kind[i]) && ((uint8_t)WIDGET_SLIDER != s->kind[i])
-                    && ((uint8_t)WIDGET_PROGRESS != s->kind[i]) && ((uint8_t)WIDGET_LIST != s->kind[i])
-                    && ((uint8_t)WIDGET_ICON != s->kind[i]) )
+                if ( (i < s->d.count) && (0U == (s->d.flag[i] & KODE_LOOK_WIDGET_GONE))
+                    && ((uint8_t)KODE_WIDGET_KIND_CANVAS != s->d.kind[i]) && ((uint8_t)KODE_WIDGET_KIND_IMAGE != s->d.kind[i])
+                    && ((uint8_t)KODE_WIDGET_KIND_SWITCH != s->d.kind[i]) && ((uint8_t)KODE_WIDGET_KIND_SLIDER != s->d.kind[i])
+                    && ((uint8_t)KODE_WIDGET_KIND_PROGRESS != s->d.kind[i]) && ((uint8_t)KODE_WIDGET_KIND_LIST != s->d.kind[i])
+                    && ((uint8_t)KODE_WIDGET_KIND_ICON != s->d.kind[i]) )
                 {
-                    s->color[i] = (uint32_t)r->num[0] & KODE_TEXT_RGB_MASK;
+                    s->d.color[i] = (uint32_t)r->num[0] & KODE_TEXT_RGB_MASK;
                     if ( (NULL != s->body) && widget_live(s, i) )
                     {
                         widget_paint(s, i);
@@ -3440,9 +3398,9 @@ static kode_stage_screen_t *stage_shown(const glass_t *g)
  */
 static bool stage_layer_needed(const glass_t *g, const screen_t *s)
 {
-    bool need = ('\0' != s->title[0]) || (NULL != g->compass.root) || (NULL != g->screen.critical);
+    bool need = ('\0' != s->d.title[0]) || (NULL != g->compass.root) || (NULL != g->screen.critical);
 
-    for ( uint32_t i = 0U; (!need) && (i < s->count); i++ )
+    for ( uint32_t i = 0U; (!need) && (i < s->d.count); i++ )
     {
         need = widget_live(s, i);
     }
