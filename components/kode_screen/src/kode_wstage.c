@@ -6,8 +6,8 @@
  *        canvases - the controls: buttons, switches, sliders and progress
  *        bars - and the lists.
  *
- * Each widget is drawn as kode_screen.c's LVGL page draws it: the same faces,
- * colours, sizes and places, decided by kode_look and measured by kui_text.
+ * Each widget's faces, colours, sizes and places are decided by kode_look and
+ * measured by kui_text.
  */
 #include "kode_wstage.h"
 
@@ -42,7 +42,7 @@
 #define KODE_WSTAGE_RGB_REST       KUI_PALETTE_REST_GREY   /**< KUI_COLOR_REST: a track, a switch that is off, a pill held down. */
 #define KODE_WSTAGE_RGB_LEVEL      KUI_PALETTE_BOLD_YELLOW /**< KUI_COLOR_LEVEL: a filled track, a switch that is on. */
 #define KODE_WSTAGE_RGB_TRACK      KUI_PALETTE_MEDIUM_GREY /**< KUI_COLOR_TRACK: a list's scrollbar. */
-#define KODE_WSTAGE_RGB_PAGE       KUI_PALETTE_PAGE        /**< LVGL's black: the fade at a list's foot. */
+#define KODE_WSTAGE_RGB_PAGE       KUI_PALETTE_PAGE        /**< The page's black: the fade at a list's foot. */
 
 /* ---- The table of nodes ---- */
 
@@ -91,18 +91,18 @@ _Static_assert(KODE_WSTAGE_PASSES_MOST <= KODE_GLASS_WIDGET_PASSES, "the densest
 #define WSTAGE_PX_HALF       0.5f /**< Half a pixel: how kstage rounds a box onto whole pixels. */
 #define WSTAGE_READ_W_MIN    1    /**< The narrowest track, px, a point is read along. */
 
-/* ---- A list: kui_style_scrollbar's look, and LVGL's least scrollbar ---- */
+/* ---- A list: kui_style_scrollbar's look, and the least scrollbar ---- */
 
 #define WSTAGE_BAR_W      ((int32_t)KUI_SPACE_SM) /**< The scrollbar's width. */
 #define WSTAGE_BAR_PAD    ((int32_t)KUI_SPACE_SM) /**< Its room from the list's right edge, top and foot. */
 #define WSTAGE_BAR_R      ((int32_t)KUI_SPACE_SM) /**< Its corners' radius, held to half its width. */
-#define WSTAGE_BAR_MIN    ((int32_t)8)            /**< Its least length: LVGL's LV_DPX(10) at LV_DPI_DEF 130. */
+#define WSTAGE_BAR_MIN    ((int32_t)8)            /**< Its least length, pixels. */
 #define WSTAGE_BAR_OPA    ((uint8_t)204U)         /**< Its opacity: KUI_OPA_PCT(80). */
 #define WSTAGE_ROW_NODES  2U                      /**< A list's row: its pill and its text. */
 #define WSTAGE_FRONT_FADE 2U                      /**< Nodes in front of a list's rows alone: the fade and the bar. */
 #define WSTAGE_FRONT_BAR  1U                      /**< Among few: the bar. */
-#define WSTAGE_ROWS_HALF  0.5f                    /**< Added before a scroll is cut to whole pixels, as LVGL scrolls by them. */
-#define WSTAGE_STEP_INSETS 2                      /**< A stepping row's text keeps this many chevron insets at each side: LVGL's pad_hor. */
+#define WSTAGE_ROWS_HALF  0.5f                    /**< Added before a scroll is cut to whole pixels: a list scrolls by them. */
+#define WSTAGE_STEP_INSETS 2                      /**< A stepping row's text keeps this many chevron insets at each side. */
 #define WSTAGE_CHEV_L     "chev_l"                /**< The kit's glyph a stepping row shows at its left. */
 #define WSTAGE_CHEV_R     "chev_r"                /**< At its right. */
 
@@ -189,7 +189,7 @@ typedef struct {
     int32_t  x;        /**< Its left. */
     int32_t  top;      /**< The top of the line it is centred down in; with no line, its own top. */
     int32_t  h;        /**< That line's height; 0 for none: it stands at @c top, uncut. */
-    int32_t  clip_top; /**< The top of the box that cuts it, as an LVGL box cuts what it holds. */
+    int32_t  clip_top; /**< The top of the box that cuts it: a box cuts what it holds. */
     int32_t  clip_h;   /**< That box's height. */
 } wput_t;
 
@@ -667,8 +667,8 @@ static kode_status_t ws_label_write(const kode_wstage_t *w, const wjob_t *job, c
  * A centred text written across a box wider or narrower than its own puts
  * each line half the room over: a line moves by half the difference, a pixel
  * more or less by its own width's parity, so its ink box widens by a column
- * on each side. A job that cuts its rows keeps only the ink inside them, as
- * the box that holds an LVGL label cuts it. A mask past KSTAGE_SIDE_MAX keeps
+ * on each side. A job that cuts its rows keeps only the ink inside them: a
+ * text is cut to the box that holds it. A mask past KSTAGE_SIDE_MAX keeps
  * its first rows and columns.
  *
  * @param job The job.
@@ -970,8 +970,8 @@ static void ws_node_dress(kode_wstage_t *w, uint32_t node, uint32_t rgb, bool ta
 
 /**
  * @brief Give a rounded rectangle its box, its corners and its look. The
- *        engine holds the corners to half its shorter side, as LVGL draws a
- *        radius too large for its box; its mask is the engine's, shared by
+ *        engine holds the corners to half its shorter side, so a radius too
+ *        large for its box draws a round end; its mask is the engine's, shared by
  *        size and radius.
  * @param w     The widget stage.
  * @param node  The rectangle; KSTAGE_NODE_NONE does nothing.
@@ -1339,10 +1339,9 @@ static void ws_icon_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwi
  * @brief Make a canvas or a picture show its pixels, at their own size:
  *        RGB565 for a canvas, BGRA8888 for a picture.
  *
- * In the column it is centred across, as the flex column's centred cross
- * axis puts it. Placed and given a size, it is centred in that box the way
- * lv_image aligns its source by default, LV_IMAGE_ALIGN_CENTER: the box's
- * half less the picture's half, each cut to whole pixels (lv_area_align()).
+ * In the column it is centred across. Placed and given a size, it is centred
+ * in that box: the box's half less the picture's half, each cut to whole
+ * pixels.
  * Placed with no size, and of the glass's size, it starts at its box's
  * corner.
  *
@@ -1637,7 +1636,7 @@ static size_t ws_append(char *out, size_t len, size_t cap, const char *more)
 
 /**
  * @brief A text's size as a label shows it: its width, and its height, one
- *        line of its face for an empty text as LVGL gives an empty label.
+ *        line of its face for an empty text.
  * @param job The text and how.
  * @param tw  Out: its width, px.
  * @param th  Out: its height, px.
@@ -1702,8 +1701,8 @@ static void ws_circle_dress(kode_wstage_t *w, uint32_t node, int32_t cx, int32_t
 }
 
 /**
- * @brief How far along a track a value fills it, as LVGL's bar counts its
- *        indicator: the track's length times the value's part of the range,
+ * @brief How far along a track a value fills it: the track's length times
+ *        the value's part of the range,
  *        rounded down; a value past an end fills to that end.
  * @param len The track's length, px.
  * @param lo  The lowest value.
@@ -1755,8 +1754,8 @@ static void ws_fill_dress(kode_wstage_t *w, uint32_t node, const wbox_t *track, 
 
 /**
  * @brief How far a stacked slider's knob stands below the room it takes in
- *        the column: its pad below the track, which LVGL's box cuts and this
- *        stage draws whole.
+ *        the column: its pad below the track, which the column's room leaves
+ *        out and this stage draws whole.
  * @param w The widget stage.
  * @param i The widget's place.
  * @return The pad, px; 0 for any other widget.
@@ -1941,7 +1940,7 @@ static void ws_switch_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
         at.h     = inside;
         if ( KODE_WIDGET_COLOR_KIT != d->color[i] )
         {
-            /* The row's label takes the colour its box is given, as an LVGL label inherits it. */
+            /* The row's label takes the colour its box is given. */
             at.rgb = d->color[i];
         }
         tog.x = bw - sw.end - sw.toggle_w;
@@ -2097,7 +2096,7 @@ static void ws_slider_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
         }
         if ( KODE_WIDGET_COLOR_KIT != d->color[i] )
         {
-            /* The row's name takes the colour its box is given, as an LVGL label inherits it. */
+            /* The row's name takes the colour its box is given. */
             rgb = d->color[i];
         }
 
@@ -2108,7 +2107,7 @@ static void ws_slider_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
 
         name.face = KUI_TEXT_FACE_NAME;
         ws_row_dress(w, wd->node[KODE_WSTAGE_PART_ROW], bw, bh, true);
-        /* LVGL's row is one flex row: the same gap stands between the name, the number and the level. */
+        /* The row is one line: the same gap stands between the name, the number and the level. */
         ws_ranged_line(w, wd, &name, words, &line, &clip, look.gap, rgb);
         track.x = right;
         track.y = (int32_t)KODE_LOOK_ROW_PAD_V + ((inside - look.track) / WSTAGE_HALVES);
@@ -2185,7 +2184,7 @@ static void ws_progress_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i,
             }
             if ( KODE_WIDGET_COLOR_KIT != d->color[i] )
             {
-                /* The row's name takes the colour its box is given, as an LVGL label inherits it. */
+                /* The row's name takes the colour its box is given. */
                 rgb = d->color[i];
             }
 
@@ -2241,9 +2240,9 @@ static uint32_t ws_list_count(const kode_wdesc_t *d, uint32_t i)
 }
 
 /**
- * @brief Make a label of a list say a text where LV_ALIGN_LEFT_MID and
- *        LV_ALIGN_CENTER put it: half its line less half the text, down; cut
- *        to that line, as the row that holds an LVGL label cuts it. It takes
+ * @brief Make a label of a list say a text at its row's left or centre: half
+ *        its line less half the text, down; cut to that line, as a row cuts
+ *        the text it holds. It takes
  *        no touch: the row under it does.
  * @param w   The widget stage.
  * @param lab The label.
@@ -2455,7 +2454,7 @@ static void ws_list_row(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wli
  * @brief Write the fade's mask when the list's width changes and give it to
  *        its node: black over the rows' width at the list's foot, its
  *        coverage rising from 0 on its first row to KSTAGE_OPAQUE on its
- *        last, as LVGL's vertical gradient from transparent to cover.
+ *        last: a vertical gradient from transparent to cover.
  * @param w    The widget stage.
  * @param wd   The list.
  * @param look How it is drawn.
@@ -2509,8 +2508,8 @@ static void ws_list_fade(kode_wstage_t *w, wwidget_t *wd, const kode_look_list_t
 }
 
 /**
- * @brief Where a list's scrollbar stands, as lv_obj_get_scrollbar_area()
- *        puts it with kui_style_scrollbar: at the right less its padding, as
+ * @brief Where a list's scrollbar stands, with kui_style_scrollbar's look:
+ *        at the right less its padding, as
  *        long as the view is of the rows, its padding over and under, at
  *        least WSTAGE_BAR_MIN; along the rest of its track by how far the
  *        rows are scrolled in whole pixels, shorter past an end.
@@ -2703,7 +2702,7 @@ static const void *ws_chevron_image(bool right)
 /**
  * @brief Make a chevron of a stepping row show: the engine's shared copy of
  *        the kit's chevron, its middle KODE_LOOK_LIST_CHEVRON from its end
- *        and centred down, where lv_obj_align() puts it, in the row's ink.
+ *        and centred down in the row's ink.
  * @param w     The widget stage.
  * @param node  The chevron.
  * @param right The one at the right end.
@@ -2950,7 +2949,7 @@ static uint32_t ws_list_parts(const wform_t *f, uint32_t *parts, kstage_kind_t *
 /** @brief One kind of widget this stage draws. */
 typedef struct {
     uint8_t kind;   /**< KODE_WIDGET_KIND_*. */
-    bool    pixels; /**< Drawn from a buffer: with none it has no nodes and no slot, as LVGL makes no object. */
+    bool    pixels; /**< Drawn from a buffer: with none it has no nodes and no slot. */
     void (*form)(const kode_wdesc_t *d, uint32_t i, wform_t *f);                /**< Fills what its nodes depend on. */
     uint32_t (*parts)(const wform_t *f, uint32_t *parts, kstage_kind_t *kinds); /**< Its parts under its group. */
     void (*say)(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room); /**< Says what it holds. */
@@ -3096,8 +3095,8 @@ static void ws_widget_make(kode_wstage_t *w, uint32_t i, const wform_t *f)
 
 /**
  * @brief The box widget @p i is laid in: the column's width; placed, the
- *        size it was given when it was given both sides (as widget_stand()
- *        sizes an LVGL object), else its own; of the glass's size, its own.
+ *        size it was given when it was given both sides, else its own; of
+ *        the glass's size, its own.
  * @param d    The description.
  * @param i    The widget's place.
  * @param f    Its form.
@@ -3190,8 +3189,8 @@ static void ws_title_say(kode_wstage_t *w, const kode_wdesc_t *d)
 /**
  * @brief Stand a widget that hangs from the root, one way for every kind:
  *        at its place, or a canvas of the glass's size at (0, 0); given a
- *        size, its group is that box and cuts what it holds to it, as an
- *        LVGL object cuts its content; each of its nodes on its layer.
+ *        size, its group is that box and cuts what it holds to it; each of
+ *        its nodes on its layer.
  * @param w     The widget stage.
  * @param d     The description.
  * @param i     The widget's place.
@@ -3599,36 +3598,6 @@ uint32_t kode_wstage_part_node(const kode_wstage_t *w, uint32_t i, uint32_t part
     return node;
 }
 
-void kode_wstage_count(const kode_wstage_t *w, uint32_t *nodes, uint32_t *passes)
-{
-    uint32_t held  = 0U;
-    uint32_t drawn = 0U;
-
-    if ( NULL != w )
-    {
-        const kstage_t *const k  = kode_stage_read(w->stage);
-        uint32_t              at = KSTAGE_ITEM_START;
-        kstage_item_t         item;
-
-        held = kstage_count(k);
-        while ( kstage_item_next(k, kode_stages_tex(w->e), &at, &item) )
-        {
-            if ( KSTAGE_NODE_NONE != item.node )
-            {
-                drawn++;
-            }
-        }
-    }
-    if ( NULL != nodes )
-    {
-        *nodes = held;
-    }
-    if ( NULL != passes )
-    {
-        *passes = drawn;
-    }
-}
-
 float kode_wstage_scroll_max(const kode_wstage_t *w, uint32_t i)
 {
     float over = 0.0f;
@@ -3703,7 +3672,7 @@ int32_t kode_wstage_slider_value(const kode_wstage_t *w, const kode_wdesc_t *d, 
 
         if ( (KODE_OK == st) && ((int64_t)WSTAGE_READ_W_MIN <= across) )
         {
-            /* As LVGL's slider reads a point: from the track's left edge, rounded to the nearest step. */
+            /* A point read from the track's left edge, rounded to the nearest step. */
             const int64_t range = (int64_t)d->hi[i] - (int64_t)d->lo[i];
             int64_t       along = (int64_t)x - left;
 

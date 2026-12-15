@@ -2,7 +2,7 @@
 /**
  * @file kode_glass.h
  * @brief The glass: the screen's frames into the panel's back framebuffer,
- *        through AO_Display, with no LVGL. Private; never installed.
+ *        through AO_Display. Private; never installed.
  *
  * The screen's Active Object holds one kode_glass_t and calls it from its own
  * thread alone. It draws only on a panel that is up with two framebuffers,

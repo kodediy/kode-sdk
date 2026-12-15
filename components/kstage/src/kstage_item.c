@@ -580,7 +580,10 @@ static void bg_fill(const kstage_t *s, kstage_item_t *item)
 }
 
 /**
- * @brief The background's texture at the stage's corner, at its own size.
+ * @brief The background's texture in the middle of the stage, at its own
+ *        size: a picture of the stage's size covers it, a smaller one shows
+ *        the colour around it, a larger one is cut by the stage's edges. A
+ *        side that differs by an odd count leaves the extra pixel after it.
  * @param s    The stage.
  * @param tex  The table.
  * @param item Receives the item.
@@ -598,8 +601,12 @@ static bool bg_tex(const kstage_t *s, const kstage_tex_table_t *tex, kstage_item
         item->fmt   = t->fmt;
         item->src_w = t->w;
         item->src_h = t->h;
+        item->box.x = floorf(((float)s->w - (float)t->w) * KSTAGE_HALF);
+        item->box.y = floorf(((float)s->h - (float)t->h) * KSTAGE_HALF);
         item->box.w = (float)t->w;
         item->box.h = (float)t->h;
+        item->to.x  = (int32_t)item->box.x;
+        item->to.y  = (int32_t)item->box.y;
         item->to.w  = (int32_t)t->w;
         item->to.h  = (int32_t)t->h;
         item->rgb   = s->bg_rgb;

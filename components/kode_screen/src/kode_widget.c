@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_widget.c
- * @brief The kept screens, their widgets and their buttons: the app's side of the screen, no LVGL.
+ * @brief The kept screens, their widgets and their buttons: the app's side of the screen.
  */
 #include "kode.h"
 
@@ -1724,7 +1724,7 @@ bool kode_screen_background_image_add(const char *path, kode_png_t *png)
     }
     else
     {
-        /* The picture is the stage's background texture, shared by its path; the page draws it too. */
+        /* The picture is the stage's background texture, shared by its path. */
         kode_stage_tex_in_t tex = { path, png->rgba, png->w, png->h, KSTAGE_FMT_BGRA8888 };
 
         kstage_tex_from_rgba(png->rgba, png->w * png->h);

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_stage.h
- * @brief A screen's stage and its frame as accelerator passes, with no LVGL. Private; never installed.
+ * @brief A screen's stage and its frame as accelerator passes. Private; never installed.
  *
  * The engine (kode_stages_t) belongs to the Active Object: one texture table
  * for every screen, the pictures a frame borrows - the stage's picture for a

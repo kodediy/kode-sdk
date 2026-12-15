@@ -1,20 +1,20 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_wstage.h
- * @brief A kept screen's widgets as nodes of a stage the glass's size, with
- *        no LVGL: the title, the column and each widget's group. Private;
+ * @brief A kept screen's widgets as nodes of a stage the glass's size: the
+ *        title, the column and each widget's group. Private;
  *        never installed.
  *
  * The widget stage reads a screen's description (kode_wdesc_t) and keeps a
  * stage with no background, drawn over the app's. Every widget is a group at
  * its laid-out box and its parts are nodes under it; kode_look decides every
- * size and place, as it does for the LVGL page. The column is a group that
+ * size and place. The column is a group that
  * clips to the body (kode_look_body()) holding a group that scrolls when the
  * column is taller than the body. A widget placed by hand, and a canvas or a
  * picture of the glass's own size that is not, hang from the stage's root
  * over the column, each in front of the ones before it in kode_look_order()'s
  * order. A placed widget given a width and a height is laid in that box and
- * cut to it, as an LVGL object of that size cuts what it holds. A canvas or
+ * cut to it. A canvas or
  * a picture with no pixels has no nodes and takes no room.
  *
  * A node maps back to its widget and its part by a table kept by place.
@@ -171,8 +171,8 @@ void kode_wstage_canvases(kode_wstage_t *w, kode_wdesc_t *d);
  * holds a scroller: given the new kode_wstage_scroll_max() after a build or
  * a say, a list's scroller and its nodes agree on the same frame. A text alone on
  * its screen that stops or starts reading as a number is drawn by other
- * nodes, so for it the whole screen is laid out (kode_wstage_build()), as
- * kode_screen rebuilds its page. A widget that is hidden or removed says
+ * nodes, so for it the whole screen is laid out (kode_wstage_build()). A
+ * widget that is hidden or removed says
  * nothing.
  *
  * @param w The widget stage.
@@ -209,16 +209,6 @@ uint32_t kode_wstage_widget_of(const kode_wstage_t *w, uint32_t node, uint32_t *
 uint32_t kode_wstage_part_node(const kode_wstage_t *w, uint32_t i, uint32_t part);
 
 /**
- * @brief What the stage asks of a frame: its nodes, and the passes the walk
- *        hands for them (a clip cuts some away; a group, a label with no
- *        mask and a hidden node take none).
- * @param w      The widget stage.
- * @param nodes  Out: nodes held; 0 for a NULL widget stage. May be NULL.
- * @param passes Out: the passes; 0 for a NULL widget stage. May be NULL.
- */
-void kode_wstage_count(const kode_wstage_t *w, uint32_t *nodes, uint32_t *passes);
-
-/**
  * @brief How far a widget's content scrolls.
  * @param w The widget stage.
  * @param i KODE_WSTAGE_COLUMN for the column, or a list's place.
@@ -234,7 +224,7 @@ float kode_wstage_scroll_max(const kode_wstage_t *w, uint32_t i);
  * The position is taken as it is, past either end included: a scroller
  * pulled past an end shows it so.
  *
- * A scrolling list's bar follows, shorter past an end, as LVGL draws it.
+ * A scrolling list's bar follows, shorter past an end.
  *
  * @param w   The widget stage.
  * @param i   KODE_WSTAGE_COLUMN for the column, or a scrolling list's place;
@@ -258,8 +248,8 @@ void kode_wstage_scroll_to(kode_wstage_t *w, uint32_t i, float pos);
 void kode_wstage_press_look(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, bool down);
 
 /**
- * @brief The value of a slider under a point across it, as LVGL's slider
- *        reads a finger: its track's left edge is the lowest value, its right
+ * @brief The value of a slider under a point across it: its track's left
+ *        edge is the lowest value, its right
  *        edge the highest, rounded to the nearest whole number between.
  *
  * @param w The widget stage.
@@ -296,7 +286,7 @@ int32_t kode_wstage_row_at(const kode_wstage_t *w, const kode_wdesc_t *d, uint32
  * It says the list's form scrolls, not that a drag moves it. The caller
  * gives a drag to the list only while the list can move that way -
  * kode_wstage_scroll_max() above 0 and the list not at that end - and to
- * the column otherwise, as LVGL chains a scroll from a child to its parent.
+ * the column otherwise: a scroll a list cannot take passes to its column.
  *
  * @param d The screen's description.
  * @param i The widget's place.

@@ -1,14 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_stage_screen.c
- * @brief A kept screen's stage as the Active Object holds it, with no LVGL.
+ * @brief A kept screen's stage as the Active Object holds it.
  */
 #include "kode_stage_screen.h"
 
 #include <stddef.h>
 #include <string.h>
 
-#include "kdrv_compose.h"
 #include "khal_system.h"
 #include "kode_screen_priv.h"
 #include "kstage_fit.h"
@@ -287,17 +286,6 @@ kode_stage_t *kode_stage_screen_stage(const kode_stage_screen_t *s)
         st = s->stage;
     }
     return st;
-}
-
-bool kode_stage_screen_owed(const kode_stage_screen_t *s)
-{
-    bool owed = false;
-
-    if ( (NULL != s) && (NULL != s->stage) )
-    {
-        owed = kode_stage_owed(s->stage);
-    }
-    return owed;
 }
 
 /**
@@ -962,40 +950,6 @@ kode_status_t kode_stage_screen_bg_tex(kode_stage_screen_t *s, uint32_t tex)
             kstage_tex_unref(t, s->bg_tex);
             s->bg_tex = tex;
         }
-    }
-    return st;
-}
-
-const kstage_tex_t *kode_stage_screen_bg_pic(const kode_stage_screen_t *s)
-{
-    const kstage_tex_t *pic = NULL;
-
-    if ( NULL != s )
-    {
-        pic = kstage_tex_get(kode_stages_tex(s->e), s->bg_tex);
-    }
-    return pic;
-}
-
-kode_status_t kode_stage_screen_frame(kode_stage_screen_t *s, uint32_t glass_w, uint32_t glass_h,
-                                      kdrv_compose_frame_t *out, kode_stage_why_t *why)
-{
-    kode_status_t st = KODE_DENIED;
-
-    *why = KODE_STAGE_WHY_ARGS;
-    if ( (NULL != s) && (NULL != s->stage) && (NULL != out) )
-    {
-        kode_stage_dst_t  dst;
-        kode_stage_part_t app;
-
-        (void)memset(&dst, 0, sizeof(dst));
-        dst.pic.w  = (uint16_t)glass_w;
-        dst.pic.h  = (uint16_t)glass_h;
-        dst.to     = (uint8_t)KDRV_COMPOSE_TO_BACK;
-        dst.flip   = true;
-        app.stage  = s->stage;
-        app.budget = (uint16_t)KODE_STAGE_APP_PASSES;
-        st         = kode_stage_frame(&app, 1U, &dst, out, why);
     }
     return st;
 }

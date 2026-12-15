@@ -719,7 +719,6 @@ static screen_t *screen_take(glass_t *g, uint32_t slot)
     return s;
 }
 
-
 /**
  * @brief Free a screen's stage and its widget stage, the glass forgetting it framed them.
  * @param g The glass.
@@ -1153,7 +1152,6 @@ static uint32_t shown_gen(const glass_t *g)
     return gen;
 }
 
-
 /**
  * @brief kode_screen_new(): the screen at the request's slot starts over as a
  *        new one and goes on the glass, and what the slot held is let go.
@@ -1300,7 +1298,6 @@ static bool node_set(screen_t *s, KodeScreenReqEvt const *r)
     }
     return applied;
 }
-
 
 /**
  * @brief Lay a screen out again after node_set(), so what is seen counts for
@@ -1744,7 +1741,6 @@ static void change_apply(glass_t *g, const kode_frame_t *f, const kode_frame_cha
     }
 }
 
-
 /* ---- The frames ---- */
 
 /**
@@ -1986,7 +1982,6 @@ static void frame_request(glass_t *g, KodeScreenReqEvt const *r)
         frame_arm(g, true);
     }
 }
-
 
 /**
  * @brief Draw the shown screen's frame, when the glass may and a frame is

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_stage.c
- * @brief A screen's stage, with no LVGL: the engine, the stages, their
+ * @brief A screen's stage: the engine, the stages, their
  *        setters and the lifetime of the nodes' blocks. The frame is
  *        kode_stage_frame.c's.
  */
