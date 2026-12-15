@@ -28,6 +28,7 @@
 #include "kstage_node.h"
 #include "kui_gesture.h"
 #include "kui_scroll.h"
+#include "kui_tokens.h"
 
 #define GLASS_W   410U  /**< The glass's width. */
 #define GLASS_H   502U  /**< The glass's height. */
@@ -502,13 +503,11 @@ TEST_CASE("the widget removed mid-press taps nothing", "[kode_press]")
     TEST_ASSERT_EQUAL_UINT32(2U, up(x, y));
     act_is(1U, KODE_PRESS_DO_TAP, b);
 
-    /* Removed, and a widget made again at its place: the node found is gone. */
+    /* Removed, and another widget made after it: its place is never given again, and nothing is told. */
     TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
     s_d.flag[b] = (uint8_t)KODE_LOOK_WIDGET_GONE;
+    (void)add(KODE_WIDGET_KIND_BUTTON, "Go");
     build();
-    s_d.flag[b] = 0U;
-    build();
-    TEST_ASSERT_NOT_EQUAL(KSTAGE_NODE_NONE, part_node(b, KODE_WSTAGE_PART_PILL));
     TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
     act_is(0U, KODE_PRESS_DO_LOOK, b);
     done();
@@ -916,6 +915,117 @@ TEST_CASE("a slider hidden mid-drag sends no value", "[kode_press]")
     TEST_ASSERT_EQUAL_UINT32(1U, down(x + DRAG, y));
     s_d.value[i] = s_out[0].value;
     s_d.flag[i]  = (uint8_t)KODE_LOOK_WIDGET_HIDDEN;
+    build();
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x + (2 * DRAG), y));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x + (2 * DRAG), y));
+    done();
+}
+
+TEST_CASE("a button held while a widget is added keeps its press: one tap at the lift", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t b = add(KODE_WIDGET_KIND_BUTTON, "Go");
+
+    build();
+    middle(b, KODE_WSTAGE_PART_PILL, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    act_is(0U, KODE_PRESS_DO_LOOK, b);
+
+    /* A line added: the mode goes from alone to few, and the button is laid out again. */
+    const uint32_t before = part_node(b, KODE_WSTAGE_PART_PILL);
+
+    (void)add(KODE_WIDGET_KIND_TEXT, "Hello");
+    build();
+    TEST_ASSERT_NOT_EQUAL(before, part_node(b, KODE_WSTAGE_PART_PILL));
+    TEST_ASSERT_EQUAL_UINT32(2U, up(x, y));
+    act_is(0U, KODE_PRESS_DO_LOOK, b);
+    TEST_ASSERT_FALSE(s_out[0].down);
+    act_is(1U, KODE_PRESS_DO_TAP, b);
+
+    /* Another widget hidden under the finger changes nothing either. */
+    const uint32_t t = s_d.count - 1U;
+
+    middle(b, KODE_WSTAGE_PART_PILL, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    s_d.flag[t] = (uint8_t)KODE_LOOK_WIDGET_HIDDEN;
+    s_d.mode    = kode_look_mode_of(s_d.flag, s_d.count);
+    build();
+    TEST_ASSERT_EQUAL_UINT32(2U, up(x, y));
+    act_is(1U, KODE_PRESS_DO_TAP, b);
+    done();
+}
+
+TEST_CASE("a button laid out again keeps the look of the finger on it", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t b = add(KODE_WIDGET_KIND_BUTTON, "Go");
+
+    build();
+    middle(b, KODE_WSTAGE_PART_PILL, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    kode_wstage_press_look(s_w, &s_d, b, true);
+    (void)add(KODE_WIDGET_KIND_TEXT, "Hello");
+    build();
+
+    const kstage_node_t *const pill = kstage_node_get(kode_stage_read(kode_wstage_stage(s_w)),
+                                                      part_node(b, KODE_WSTAGE_PART_PILL));
+
+    TEST_ASSERT_NOT_NULL(pill);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_REST_GREY, pill->rgb);
+    TEST_ASSERT_EQUAL_UINT32(2U, up(x, y));
+    done();
+}
+
+TEST_CASE("a slider dragged while the mode changes goes on from where the finger is", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t i = add(KODE_WIDGET_KIND_SLIDER, "Gain");
+
+    s_d.lo[i] = SLIDE_LO;
+    s_d.hi[i] = SLIDE_HI;
+    build();
+    middle(i, KODE_WSTAGE_PART_TRACK, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x + DRAG, y));
+    s_d.value[i] = s_out[0].value;
+
+    (void)add(KODE_WIDGET_KIND_TEXT, "Hello");
+    build();
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x + (2 * DRAG), y));
+    act_is(0U, KODE_PRESS_DO_VALUE, i);
+    TEST_ASSERT_EQUAL_INT32(kode_wstage_slider_value(s_w, &s_d, i, x + (2 * DRAG)), s_out[0].value);
+    s_d.value[i] = s_out[0].value;
+    TEST_ASSERT_EQUAL_UINT32(1U, up(x + (3 * DRAG), y));
+    act_is(0U, KODE_PRESS_DO_VALUE, i);
+    TEST_ASSERT_EQUAL_INT32(kode_wstage_slider_value(s_w, &s_d, i, x + (3 * DRAG)), s_out[0].value);
+    done();
+}
+
+TEST_CASE("a slider removed mid-drag ends its press with nothing told", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t i = add(KODE_WIDGET_KIND_SLIDER, "Gain");
+
+    s_d.lo[i] = SLIDE_LO;
+    s_d.hi[i] = SLIDE_HI;
+    build();
+    middle(i, KODE_WSTAGE_PART_TRACK, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x + DRAG, y));
+    s_d.value[i] = s_out[0].value;
+    s_d.flag[i]  = (uint8_t)KODE_LOOK_WIDGET_GONE;
     build();
     TEST_ASSERT_EQUAL_UINT32(0U, down(x + (2 * DRAG), y));
     TEST_ASSERT_EQUAL_UINT32(0U, up(x + (2 * DRAG), y));
@@ -1409,5 +1519,31 @@ TEST_CASE("a tap sends the row the finger landed on, though the text above grew 
     TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
     act_is(0U, KODE_PRESS_DO_ROW, i);
     TEST_ASSERT_EQUAL_INT32((int32_t)ROW_PICK, s_out[0].value);
+    done();
+}
+
+TEST_CASE("a thrown list whose screen is laid out again keeps its throw", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t i = add_list(ROWS_MANY, 0U);
+
+    (void)add(KODE_WIDGET_KIND_TEXT, "Hello");
+    build();
+    row_middle(i, ROW_PICK, &x, &y);
+    (void)down(x, y);
+    (void)down(x, y - DRAG);
+    (void)up(x, y - DRAG);
+    TEST_ASSERT_EQUAL(KUI_SCROLL_THROW, s_scroll[i].phase);
+
+    const float at = kui_scroll_pos(&s_scroll[i]);
+
+    (void)add(KODE_WIDGET_KIND_TEXT, "World");
+    build();
+    TEST_ASSERT_EQUAL(KUI_SCROLL_THROW, s_scroll[i].phase);
+    TEST_ASSERT_EQUAL_FLOAT(at, kui_scroll_pos(&s_scroll[i]));
+    TEST_ASSERT_TRUE(0.0f < kode_wstage_scroll_max(s_w, i));
     done();
 }

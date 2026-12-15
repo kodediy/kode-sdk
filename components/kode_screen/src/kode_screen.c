@@ -235,15 +235,12 @@ static void scrollers_fit(screen_t *s)
 /**
  * @brief Lay a screen's widgets out on its widget stage, in the mode what it
  *        holds now gives it: a widget made, removed, hidden or shown. A
- *        button a finger is down on keeps the look of it. A widget stage
- *        whose stage PSRAM refuses is refused as a node is, and laid out
- *        again at the screen's next change or the glass's retry.
+ *        widget stage whose stage PSRAM refuses is refused as a node is, and
+ *        laid out again at the screen's next change or the glass's retry.
  * @param s The screen.
  */
 static void screen_lay(screen_t *s)
 {
-    const kode_press_t *const p = &s_glass->press;
-
     if ( NULL != s->ws )
     {
         s->d.mode = screen_mode(s);
@@ -261,10 +258,6 @@ static void screen_lay(screen_t *s)
     if ( s->built )
     {
         scrollers_fit(s);
-        if ( p->live && p->looked && (KODE_PRESS_ON_WIDGET == p->on) && (p->slot == s->slot) && (p->gen == s->gen) )
-        {
-            kode_wstage_press_look(s->ws, &s->d, p->widget, true);
-        }
     }
 }
 

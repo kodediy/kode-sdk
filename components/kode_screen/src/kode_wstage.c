@@ -3323,7 +3323,8 @@ static void ws_widget_keep(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i)
     }
     else
     {
-        wform_t f;
+        wform_t    f;
+        const bool down = wd->down;
 
         ws_form_of(d, i, w->mode, &f);
         if ( wd->made && !ws_form_same(&wd->form, &f) )
@@ -3333,6 +3334,8 @@ static void ws_widget_keep(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i)
         if ( !wd->made )
         {
             ws_widget_make(w, i, &f);
+            /* A button made again under a finger keeps the look of it. */
+            wd->down = wd->made && down;
         }
         if ( wd->made )
         {

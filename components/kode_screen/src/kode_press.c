@@ -79,8 +79,10 @@ static bool press_shown(const kode_press_t *p, const kode_press_glass_t *g)
 
 /**
  * @brief Whether the contact's widget still takes what it asks: its screen
- *        shown with nothing of the system over it, the node found still
- *        its, and the widget neither hidden nor removed.
+ *        shown with nothing of the system over it, and the widget at its
+ *        place neither hidden nor removed. A place names one widget for its
+ *        screen's life, so a widget laid out again under the finger is
+ *        found at it, whatever nodes draw it.
  * @param p The contact, on a widget.
  * @param g The glass.
  * @return true while it does.
@@ -91,7 +93,7 @@ static bool press_holds(const kode_press_t *p, const kode_press_glass_t *g)
 
     if ( holds )
     {
-        holds = (p->widget == kode_wstage_widget_of(g->ws, p->node, NULL)) && (p->widget < g->d->count);
+        holds = (p->widget < g->d->count) && (p->widget < KODE_WIDGETS_MAX);
     }
     if ( holds )
     {
@@ -277,7 +279,6 @@ static bool press_find_widget(kode_press_t *p, const kode_press_glass_t *g, Touc
             p->on     = KODE_PRESS_ON_WIDGET;
             p->widget = w;
             p->part   = part;
-            p->node   = node;
             found     = true;
             if ( KODE_WSTAGE_PART_ROW == part )
             {
@@ -347,7 +348,6 @@ static bool press_find_body(kode_press_t *p, const kode_press_glass_t *g, TouchE
                 p->on     = KODE_PRESS_ON_WIDGET;
                 p->widget = i;
                 p->part   = KODE_WSTAGE_PART_GROUP;
-                p->node   = view;
                 *allowed  = press_dirs(p, g);
                 found     = true;
             }
@@ -357,7 +357,6 @@ static bool press_find_body(kode_press_t *p, const kode_press_glass_t *g, TouchE
             p->on       = KODE_PRESS_ON_WIDGET;
             p->widget   = KODE_WSTAGE_COLUMN;
             p->part     = KODE_WSTAGE_PART_GROUP;
-            p->node     = clip;
             p->scroll   = &g->scroll[KODE_WSTAGE_COLUMN];
             p->scroller = KODE_WSTAGE_COLUMN;
             *allowed    = (uint8_t)KUI_GESTURE_DIR_VERT;

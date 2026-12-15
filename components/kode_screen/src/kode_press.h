@@ -50,9 +50,12 @@
  *
  * A contact is dropped when its screen (slot, gen) is another than the one
  * shown, when the notice or the compass page is up over it, or when the
- * glass is parked; a contact on a widget also when the node it found is gone
- * (a widget removed and another made at its place does not inherit it) or
- * the widget is hidden or removed. A dropped contact taps and sends nothing,
+ * glass is parked; a contact on a widget also when that widget is hidden or
+ * removed. A widget is found by its place, which names it for its screen's
+ * life: a layout that remakes its nodes (another widget made, hidden or
+ * removed, the mode changed) keeps the contact, its tap at the lift, its
+ * slider's drag from where the finger is, and its button's look. A dropped
+ * contact taps and sends nothing,
  * and a lift the touch feed calls stale taps nothing. A dropped or stale
  * contact lets its scroller go at once, as a lift with no speed does: it
  * rests where it is, or springs back to an end it was pulled past, and is
@@ -133,8 +136,7 @@ typedef struct kode_press {
     uint32_t        gen;      /**< Its generation. */
     uint32_t        widget;   /**< The widget's place; KODE_WSTAGE_COLUMN for the column; KODE_WSTAGE_NONE for none. */
     uint32_t        part;     /**< The widget's part (KODE_WSTAGE_PART_*), or KODE_PRESS_PART_* on the system stage. */
-    uint32_t        node;     /**< On a widget, its widget stage's node handle (the column's group for the column);
-                               *   on the stage, the app's node as the app holds it; else 0. */
+    uint32_t        node;     /**< On the stage, the app's node as the app holds it; else 0. */
     kui_gesture_t   gesture;  /**< The finger's gesture since the landing. */
     kui_scroll_t   *scroll;   /**< The scroller a vertical drag feeds; NULL for none. */
     uint32_t        scroller; /**< Its place among the glass's scrollers; KODE_WSTAGE_NONE for none. */

@@ -143,7 +143,8 @@ kode_stage_t *kode_wstage_stage(kode_wstage_t *w);
  * kode_look_column(), its groups moved. The column keeps how far it is
  * scrolled, held within its new overflow; so does each list. The first
  * build of a held widget stage makes its stage and the column, on the
- * thread that makes the frames.
+ * thread that makes the frames. A button made again keeps the look
+ * kode_wstage_press_look() gave it.
  *
  * @param w The widget stage.
  * @param d The screen's description.
