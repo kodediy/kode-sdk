@@ -419,12 +419,16 @@ static void mask_upright(const void *block)
     const uint8_t *const m = (const uint8_t *)block;
 
     TEST_ASSERT_NOT_NULL(m);
+    /* The middle rows whole from side to side. */
     TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, m[(19U * 10U) + 0U]);
     TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, m[(20U * 10U) + 9U]);
-    TEST_ASSERT_EQUAL_UINT8(0U, m[3U]);
-    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, m[4U]);
-    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, m[5U]);
-    TEST_ASSERT_EQUAL_UINT8(0U, m[6U]);
+    /* The top row a part, the most in its middle, its own mirror. */
+    TEST_ASSERT_EQUAL_UINT8(0U, m[2U]);
+    TEST_ASSERT_TRUE(0U < m[3U]);
+    TEST_ASSERT_TRUE((m[3U] < m[4U]) && (KSTAGE_OPAQUE > m[4U]));
+    TEST_ASSERT_EQUAL_UINT8(m[4U], m[5U]);
+    TEST_ASSERT_EQUAL_UINT8(m[3U], m[6U]);
+    TEST_ASSERT_EQUAL_UINT8(0U, m[7U]);
 }
 
 TEST_CASE("two scales land each axis by its own: a sprite, a rectangle and a line", "[kode_stage]")
@@ -514,13 +518,18 @@ TEST_CASE("a circle scaled by two scales is an ellipse whose mask is drawn at it
     TEST_ASSERT_EQUAL_INT16(55, s_frame.pass[1].y);
     TEST_ASSERT_EQUAL_UINT16(40U, s_frame.pass[1].from.w);
     TEST_ASSERT_EQUAL_UINT16(10U, s_frame.pass[1].from.h);
-    /* The middle rows run end to end; the top row only from 11.28 to 28.72. */
-    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[(4U * 40U) + 0U]);
-    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[(5U * 40U) + 39U]);
-    TEST_ASSERT_EQUAL_UINT8(0U, mask[10U]);
-    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[11U]);
-    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[28U]);
-    TEST_ASSERT_EQUAL_UINT8(0U, mask[29U]);
+    /* The middle rows run end to end, a part at each end; the top row's
+     * coverage from 8 to 31, whole in its middle where the edge is flat. */
+    TEST_ASSERT_TRUE((0U < mask[(4U * 40U) + 0U]) && (KSTAGE_OPAQUE > mask[(4U * 40U) + 0U]));
+    TEST_ASSERT_EQUAL_UINT8(mask[(4U * 40U) + 0U], mask[(5U * 40U) + 39U]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[(4U * 40U) + 1U]);
+    TEST_ASSERT_EQUAL_UINT8(0U, mask[7U]);
+    TEST_ASSERT_TRUE(0U < mask[8U]);
+    TEST_ASSERT_TRUE(mask[8U] < mask[11U]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[20U]);
+    TEST_ASSERT_EQUAL_UINT8(mask[11U], mask[28U]);
+    TEST_ASSERT_EQUAL_UINT8(mask[8U], mask[31U]);
+    TEST_ASSERT_EQUAL_UINT8(0U, mask[32U]);
 
     /* The scales the other way round: 10 x 40 from (45, 40), a new mask. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, c, 0.5f, 2.0f));
@@ -1609,7 +1618,8 @@ TEST_CASE("a circle's mask is centred on its box's own centre", "[kode_stage]")
     uint32_t const      c = node(s, KSTAGE_NODE_CIRCLE, 10.5f, 10.5f);
     kode_stage_dst_t const d = dst_glass();
 
-    /* Radius 1.5 about the centre of pixel (10, 10): pixels 9 to 11 each way. */
+    /* Radius 1.5 about the centre of pixel (10, 10): pixels 9 to 11 each way,
+     * the middle one whole, its four sides alike, its corners less. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_radius(s, c, 1.5f));
     frame_ok(s, &d);
 
@@ -1618,9 +1628,13 @@ TEST_CASE("a circle's mask is centred on its box's own centre", "[kode_stage]")
     TEST_ASSERT_NOT_NULL(mask);
     TEST_ASSERT_EQUAL_INT16(9, s_frame.pass[1].x);
     TEST_ASSERT_EQUAL_UINT16(4U, s_frame.pass[1].from.w);
-    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[(1U * 4U) + 0U]);
-    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[(1U * 4U) + 2U]);
-    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[(0U * 4U) + 0U]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, mask[(1U * 4U) + 1U]);
+    TEST_ASSERT_TRUE((0U < mask[(1U * 4U) + 0U]) && (KSTAGE_OPAQUE > mask[(1U * 4U) + 0U]));
+    TEST_ASSERT_EQUAL_UINT8(mask[(1U * 4U) + 0U], mask[(1U * 4U) + 2U]);
+    TEST_ASSERT_EQUAL_UINT8(mask[(1U * 4U) + 0U], mask[(0U * 4U) + 1U]);
+    TEST_ASSERT_EQUAL_UINT8(mask[(1U * 4U) + 0U], mask[(2U * 4U) + 1U]);
+    TEST_ASSERT_TRUE((0U < mask[(0U * 4U) + 0U]) && (mask[(0U * 4U) + 0U] < mask[(1U * 4U) + 0U]));
+    TEST_ASSERT_EQUAL_UINT8(mask[(0U * 4U) + 0U], mask[(2U * 4U) + 2U]);
     TEST_ASSERT_EQUAL_UINT8(0U, mask[(1U * 4U) + 3U]);
     TEST_ASSERT_EQUAL_UINT8(0U, mask[(3U * 4U) + 1U]);
     done(e, s);

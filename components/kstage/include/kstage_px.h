@@ -1,13 +1,18 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kstage_px.h
- * @brief The stage's pixel loops: an ellipse and a line marked in a mask, a
- *        rounded rectangle's coverage, and a picture stretched and turned by
- *        any angle into a texture's block.
+ * @brief The stage's pixel loops: an ellipse's and a rounded rectangle's
+ *        coverage, a line marked in a mask, and a picture stretched and turned
+ *        by any angle into a texture's block.
  *
- * Positions on a mask are 16.16 fixed point (KSTAGE_FX_ONE is one pixel). A
- * mask's pixel is marked when its centre lies inside the shape. Scaling is
- * nearest neighbour. Colours are 0xRRGGBB, as kode_color_t. A call whose
+ * Positions on a mask are 16.16 fixed point (KSTAGE_FX_ONE is one pixel).
+ * A round shape's mask holds coverage: each pixel the part of it the shape
+ * covers, 0 outside, KSTAGE_OPAQUE wholly inside, measured in whole numbers
+ * on sixteen rows through the middles of the pixel's sixteenths, each row's
+ * run exact across the pixel; the same arithmetic for every round edge, so
+ * a mask is the same on every machine and a shape symmetric about the
+ * mask's middle has a symmetric mask. A line's pixels are marked whole.
+ * Scaling is nearest neighbour. Colours are 0xRRGGBB, as kode_color_t. A call whose
  * arguments cannot draw anything (a NULL pointer, a size of zero or less)
  * draws nothing and writes nowhere.
  */
@@ -65,10 +70,16 @@ typedef struct {
 uint16_t kstage_px_rgb565(uint32_t rgb);
 
 /**
- * @brief Mark an ellipse in a mask: KSTAGE_OPAQUE in the pixels whose
- *        centres (x, y) hold ((x - cx) / rx)^2 + ((y - cy) / ry)^2 <= 1, the
- *        rest left as they are. Equal radii mark a circle: the pixels whose
- *        centres lie within the radius.
+ * @brief Lay an ellipse's coverage on a mask: each pixel takes the greater of
+ *        what it holds and the part of it inside
+ *        ((x - cx) / rx)^2 + ((y - cy) / ry)^2 <= 1, so ellipses laid one
+ *        over another, or over a whole run, never darken or lighten a pixel
+ *        both cover.
+ *
+ * On a measuring row dy from the centre the ellipse's run is the circle of
+ * radius @p rx at |dy| * rx / ry from its centre, rounded down to a 16.16
+ * step, its half width rounded to the nearest sixteenth of a pixel: equal radii
+ * lay a circle.
  * @param mask A KSTAGE_FMT_A8 picture; any other marks nothing.
  * @param cx   Centre's column, 16.16.
  * @param cy   Centre's row, 16.16.
@@ -91,14 +102,15 @@ void kstage_px_ellipse_mask(const kstage_px_pic_t *mask, int32_t cx, int32_t cy,
 void kstage_px_line_mask(const kstage_px_pic_t *mask, int32_t x0, int32_t y0, int32_t x1, int32_t y1);
 
 /**
- * @brief Write a rounded rectangle's coverage: KSTAGE_OPAQUE in the pixels
- *        whose centres lie inside it, 0 in the rest.
+ * @brief Write a rounded rectangle's coverage: each pixel the part of it the
+ *        rectangle covers.
  *
- * Each corner is a quarter of the circle kstage_px_ellipse_mask() marks with
- * the same radius about the point @p r in from both of the corner's edges,
- * so the edge matches the engine's circles; a radius of 0 is a whole mask.
+ * Each corner is a quarter of the coverage kstage_px_ellipse_mask() lays for
+ * the circle of the same radius about the point @p r in from both of the
+ * corner's edges, so a pill's ends equal that circle's halves; the straight
+ * runs between the corners are whole; a radius of 0 is a whole mask.
  *
- * @param a8 Out: @p h rows of @p w bytes, 0 outside, KSTAGE_OPAQUE inside.
+ * @param a8 Out: @p h rows of @p w bytes, 0 outside, KSTAGE_OPAQUE wholly inside.
  * @param w  Width in pixels, 1 to KSTAGE_SIDE_MAX.
  * @param h  Height in pixels, 1 to KSTAGE_SIDE_MAX.
  * @param r  Radius in pixels, 0 to half the shorter side, rounded down.

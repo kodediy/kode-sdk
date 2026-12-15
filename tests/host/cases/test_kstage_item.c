@@ -21,6 +21,7 @@
 #define TEX_ALIGN  4U         /**< Alignment asked of the fake PSRAM. */
 #define RED        0xFF0000UL /**< 0xRRGGBB. */
 #define MASK_SIDE  12U        /**< A mask's side in the mask cases. */
+#define MASK_SHAPES 3U       /**< The shapes the mask case lays: a circle, a line, an ellipse. */
 #define FX(v)      ((int32_t)((v) * KSTAGE_FX_ONE)) /**< A whole number of pixels in 16.16. */
 
 /** @brief The texture table, off the stack: it is several kilobytes. */
@@ -214,45 +215,116 @@ TEST_CASE("nothing to draw is no item", "[kstage_item]")
     TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
 }
 
-/** @brief The circle, the line and the ellipse the mask case marks: '#' marked, '.' not. */
-static const char *const MASK_WANT[MASK_SIDE] = {
+/** @brief The pixels the mask case's line marks: '#' whole, '.' not. */
+static const char *const LINE_WANT[MASK_SIDE] = {
     "............",
-    "...#########",
-    "..##########",
-    ".###########",
-    ".###########",
-    ".##########.",
-    ".##########.",
-    ".##########.",
-    ".##########.",
-    "..########..",
-    ".#.######...",
+    "............",
+    "...........#",
+    "..........#.",
+    "........##..",
+    ".......#....",
+    "......#.....",
+    ".....#......",
+    "....#.......",
+    "..##........",
+    ".#..........",
     "#...........",
 };
 
-TEST_CASE("a mask holds the pixels of its circle, its line and its ellipse", "[kstage_item]")
+/** @brief One shape alone in a clear mask: 0 a circle, 1 the line, 2 the ellipse. */
+static void mask_one(uint8_t *mask, uint32_t which)
 {
-    static uint8_t mask[MASK_SIDE * MASK_SIDE];
     kstage_px_pic_t const pic = { mask, MASK_SIDE, MASK_SIDE, KSTAGE_FMT_A8 };
 
-    (void)memset(mask, 0, sizeof(mask));
-    kstage_px_ellipse_mask(&pic, FX(6), FX(6), FX(5) + (KSTAGE_FX_ONE / 2), FX(5) + (KSTAGE_FX_ONE / 2));
-    kstage_px_line_mask(&pic, FX(0), FX(11), FX(11), FX(2));
-    /* An ellipse whose radii differ, partly off the picture. */
-    kstage_px_ellipse_mask(&pic, FX(9), FX(3), FX(4) + (KSTAGE_FX_ONE / 4), FX(2));
+    (void)memset(mask, 0, (size_t)MASK_SIDE * MASK_SIDE);
+    if ( 0U == which )
+    {
+        kstage_px_ellipse_mask(&pic, FX(6), FX(6), FX(5) + (KSTAGE_FX_ONE / 2), FX(5) + (KSTAGE_FX_ONE / 2));
+    }
+    else if ( 1U == which )
+    {
+        kstage_px_line_mask(&pic, FX(0), FX(11), FX(11), FX(2));
+    }
+    else
+    {
+        /* An ellipse whose radii differ, partly off the picture. */
+        kstage_px_ellipse_mask(&pic, FX(9), FX(3), FX(4) + (KSTAGE_FX_ONE / 4), FX(2));
+    }
+}
 
+TEST_CASE("a mask holds its circle's and its ellipse's coverage and its line's pixels, each the greater",
+          "[kstage_item]")
+{
+    static uint8_t mask[MASK_SIDE * MASK_SIDE];
+    static uint8_t one[MASK_SHAPES][MASK_SIDE * MASK_SIDE];
+    kstage_px_pic_t const pic = { mask, MASK_SIDE, MASK_SIDE, KSTAGE_FMT_A8 };
+    uint32_t              sum = 0U;
+
+    for ( uint32_t i = 0U; i < MASK_SHAPES; i++ )
+    {
+        mask_one(one[i], i);
+    }
+    /* The circle: whole about its centre, nothing past its edge, its own
+     * mirror, and pi r^2 within 0.5 %. */
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, one[0][(6U * MASK_SIDE) + 6U]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, one[0][(6U * MASK_SIDE) + 1U]);
+    TEST_ASSERT_EQUAL_UINT8(0U, one[0][0]);
+    TEST_ASSERT_TRUE((0U < one[0][(6U * MASK_SIDE) + 0U]) && (KSTAGE_OPAQUE > one[0][(6U * MASK_SIDE) + 0U]));
+    for ( uint32_t y = 0U; y < MASK_SIDE; y++ )
+    {
+        for ( uint32_t x = 0U; x < MASK_SIDE; x++ )
+        {
+            TEST_ASSERT_EQUAL_UINT8(one[0][(y * MASK_SIDE) + x], one[0][(y * MASK_SIDE) + (11U - x)]);
+            TEST_ASSERT_EQUAL_UINT8(one[0][(y * MASK_SIDE) + x], one[0][((11U - y) * MASK_SIDE) + x]);
+            sum += one[0][(y * MASK_SIDE) + x];
+        }
+    }
+    TEST_ASSERT_TRUE((((double)sum / 255.0) - (3.14159265 * 5.5 * 5.5)) < (0.005 * 3.14159265 * 5.5 * 5.5));
+    TEST_ASSERT_TRUE((((double)sum / 255.0) - (3.14159265 * 5.5 * 5.5)) > (-0.005 * 3.14159265 * 5.5 * 5.5));
+    /* The line: its pixels whole, the rest nothing. */
     for ( uint32_t y = 0U; y < MASK_SIDE; y++ )
     {
         for ( uint32_t x = 0U; x < MASK_SIDE; x++ )
         {
             uint8_t want = 0U;
 
-            if ( '#' == MASK_WANT[y][x] )
+            if ( '#' == LINE_WANT[y][x] )
             {
                 want = (uint8_t)KSTAGE_OPAQUE;
             }
-            TEST_ASSERT_EQUAL_UINT8(want, mask[(y * MASK_SIDE) + x]);
+            TEST_ASSERT_EQUAL_UINT8(want, one[1][(y * MASK_SIDE) + x]);
         }
+    }
+    /* The ellipse: rows 1 to 4, whole about its centre, cut at the right. */
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, one[2][(2U * MASK_SIDE) + 9U]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, one[2][(3U * MASK_SIDE) + 11U]);
+    TEST_ASSERT_EQUAL_UINT8(0U, one[2][(3U * MASK_SIDE) + 3U]);
+    TEST_ASSERT_TRUE(0U < one[2][(3U * MASK_SIDE) + 4U]);
+    for ( uint32_t x = 0U; x < MASK_SIDE; x++ )
+    {
+        TEST_ASSERT_EQUAL_UINT8(0U, one[2][x]);
+        TEST_ASSERT_EQUAL_UINT8(0U, one[2][(5U * MASK_SIDE) + x]);
+        TEST_ASSERT_EQUAL_UINT8(one[2][(1U * MASK_SIDE) + x], one[2][(4U * MASK_SIDE) + x]);
+    }
+
+    /* All three in one mask: each pixel the greatest of the three. */
+    (void)memset(mask, 0, sizeof(mask));
+    kstage_px_ellipse_mask(&pic, FX(6), FX(6), FX(5) + (KSTAGE_FX_ONE / 2), FX(5) + (KSTAGE_FX_ONE / 2));
+    kstage_px_line_mask(&pic, FX(0), FX(11), FX(11), FX(2));
+    kstage_px_ellipse_mask(&pic, FX(9), FX(3), FX(4) + (KSTAGE_FX_ONE / 4), FX(2));
+    for ( uint32_t i = 0U; i < (MASK_SIDE * MASK_SIDE); i++ )
+    {
+        uint8_t want = one[0][i];
+
+        if ( one[1][i] > want )
+        {
+            want = one[1][i];
+        }
+        if ( one[2][i] > want )
+        {
+            want = one[2][i];
+        }
+        TEST_ASSERT_EQUAL_UINT8(want, mask[i]);
     }
 
     /* A picture that is no mask is never written. */

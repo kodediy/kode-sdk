@@ -1,15 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kstage_px.c
- * @brief The stage's pixel loops: an ellipse and a line marked in a mask, a
- *        rounded rectangle's coverage, and a picture turned by any angle into
- *        a texture's block.
+ * @brief The stage's pixel loops: an ellipse's and a rounded rectangle's
+ *        coverage, a line marked in a mask, and a picture turned by any angle
+ *        into a texture's block.
  *
  * Built at -O2 on the target whatever the app is built for: these loops bake
  * the textures a frame draws.
  *
- * Positions on a mask are 16.16; a pixel is marked when its centre lies
- * inside the shape.
+ * Positions on a mask are 16.16. A round edge's pixel holds the part of it
+ * the shape covers, measured on COVER_ROWS rows across the pixel; a line's
+ * pixel is marked whole.
  */
 #include "kstage_px.h"
 
@@ -34,13 +35,19 @@
 #define RGB_G_SHIFT  8U     /**< Green's place in 0xRRGGBB. */
 #define BYTE_MASK    0xFFU  /**< One 8-bit channel. */
 
-#define FX_HALF      (KSTAGE_FX_ONE / 2)  /**< Half a pixel in 16.16: a pixel's centre. */
 #define SQRT_TOP_BIT 62U    /**< The highest even bit of a 64-bit number, where a square root starts. */
 #define RADII        2      /**< Radii across a diameter. */
-#define CLOSED_STEP  1      /**< One 16.16 step past a span's length: a centre on its far edge is inside. */
 #define ROUND_DIV    2      /**< Half the divisor, added first, rounds a division to nearest. */
 #define ERR_WEIGHT   2      /**< Bresenham's error is weighed doubled against each step. */
 #define RRECT_HALVES 2U     /**< A rounded rectangle's radius reaches at most its shorter side over this. */
+
+#define COVER_ROWS     16                                  /**< Rows a pixel's coverage is measured on: one through the middle of each sixteenth of it. */
+#define COVER_ROW_HALF (KSTAGE_FX_ONE / (COVER_ROWS * RADII)) /**< Half a sixteenth of a pixel, 16.16: the first measuring row's place in the pixel. */
+#define COVER_STEPS    16                                  /**< Steps a measuring row's run is laid in across a pixel. */
+#define COVER_STEP     ((int64_t)KSTAGE_FX_ONE / COVER_STEPS) /**< One of them, 16.16: a circle's run is a whole number of them at each side. */
+#define COVER_HALF_STEP (COVER_STEP / RADII)                /**< Half a step: a run's half width is rounded to the nearest step. */
+#define COVER_WHOLE    ((int64_t)COVER_ROWS * KSTAGE_FX_ONE) /**< A whole pixel's runs summed over its measuring rows. */
+#define COVER_NONE     (-1)                                /**< A half width where the shape misses a measuring row. */
 
 #define TURN_WHOLE_DEG 360.0f        /**< Degrees of a whole turn. */
 #define TURN_HALF_DEG  180.0f        /**< Degrees of a half turn: pi radians. */
@@ -87,43 +94,6 @@ static int64_t floor_px(int64_t v)
         q--;
     }
     return q;
-}
-
-/**
- * @brief The pixels whose centres lie in [start, start + len), cut to [lo, hi).
- * @param start First edge, 16.16.
- * @param len   Length, 16.16.
- * @param lo    First pixel allowed.
- * @param hi    Pixel past the last allowed.
- * @param a     Receives the first pixel.
- * @param b     Receives the pixel past the last.
- * @return false when no pixel is left.
- */
-static bool span(int64_t start, int64_t len, int32_t lo, int32_t hi, int32_t *a, int32_t *b)
-{
-    bool ok = false;
-
-    if ( 0 < len )
-    {
-        int64_t first = ceil_px(start - FX_HALF);
-        int64_t end   = ceil_px((start + len) - FX_HALF);
-
-        if ( (int64_t)lo > first )
-        {
-            first = lo;
-        }
-        if ( (int64_t)hi < end )
-        {
-            end = hi;
-        }
-        if ( first < end )
-        {
-            *a = (int32_t)first;
-            *b = (int32_t)end;
-            ok = true;
-        }
-    }
-    return ok;
 }
 
 /**
@@ -179,7 +149,7 @@ static bool sink_of(sink_t *k, const kstage_px_pic_t *mask)
 }
 
 /**
- * @brief Mark columns a..b-1 of one row of a sink.
+ * @brief Mark columns a..b-1 of one row of a sink whole.
  * @param k The sink.
  * @param y The row, inside its bounds.
  * @param a First column.
@@ -191,6 +161,25 @@ static void sink_span(const sink_t *k, int32_t y, int32_t a, int32_t b)
     int32_t const  n   = b - a;
 
     (void)memset(&row[a], (int32_t)KSTAGE_OPAQUE, (size_t)(uint32_t)n);
+}
+
+/**
+ * @brief Lay a coverage on one pixel of a sink: the pixel keeps the greater
+ *        of the two, so a shape laid over another never darkens or lightens
+ *        what both cover.
+ * @param k The sink.
+ * @param y The row, inside its bounds.
+ * @param x The column, inside its bounds.
+ * @param c The coverage.
+ */
+static void sink_cover(const sink_t *k, int32_t y, int32_t x, uint8_t c)
+{
+    uint8_t *const px = &k->px[((size_t)(uint32_t)y * k->w) + (size_t)(uint32_t)x];
+
+    if ( *px < c )
+    {
+        *px = c;
+    }
 }
 
 /**
@@ -225,13 +214,234 @@ static uint64_t isqrt64(uint64_t n)
 }
 
 /**
- * @brief Mark an ellipse in a sink: the pixels whose centres (x, y) hold
- *        ((x - cx) / rx)^2 + ((y - cy) / ry)^2 <= 1.
+ * @brief A run's half width from its square, rounded to the nearest
+ *        COVER_STEP: the most steps @c h, 0 or more, with
+ *        (h - COVER_STEP / 2)^2 at most @p d2, walked to from a near one; the
+ *        measuring rows of a shape follow one another, so a few steps reach it.
+ * @param from A half width, 16.16, a whole number of COVER_STEP, 0 or more.
+ * @param d2   The square, 16.16 squared, 0 or more.
+ * @return The half width, 16.16, a whole number of COVER_STEP; the same
+ *         whatever @p from is.
+ */
+static int64_t half_walk(int64_t from, int64_t d2)
+{
+    int64_t h = from;
+
+    while ( ((h + COVER_HALF_STEP) * (h + COVER_HALF_STEP)) <= d2 )
+    {
+        h += COVER_STEP;
+    }
+    while ( (0 < h) && (((h - COVER_HALF_STEP) * (h - COVER_HALF_STEP)) > d2) )
+    {
+        h -= COVER_STEP;
+    }
+    return h;
+}
+
+/**
+ * @brief A run's half width from its square, rounded to the nearest
+ *        COVER_STEP, with no near one to walk from.
+ * @param d2 The square, 16.16 squared, 0 or more.
+ * @return half_walk()'s answer.
+ */
+static int64_t half_of(int64_t d2)
+{
+    int64_t const h = (int64_t)isqrt64((uint64_t)d2);
+
+    return half_walk(h - (h % COVER_STEP), d2);
+}
+
+/** @brief An ellipse being measured, row after row. */
+typedef struct {
+    int64_t cx;   /**< Centre's column, 16.16. */
+    int64_t cy;   /**< Centre's row, 16.16. */
+    int64_t rx;   /**< Radius across, 16.16, above 0. */
+    int64_t ry;   /**< Radius down, 16.16, above 0. */
+    int64_t half; /**< The last measuring row's half width, 16.16; COVER_NONE before the first. */
+} oval_t;
+
+/** @brief One pixel row's measure of an ellipse. */
+typedef struct {
+    int64_t half[COVER_ROWS]; /**< Each measuring row's half width, 16.16; COVER_NONE where it misses. */
+    int64_t least;            /**< The narrowest; COVER_NONE when one misses. */
+    int64_t most;             /**< The widest; COVER_NONE when all miss. */
+} cover_row_t;
+
+/**
+ * @brief Measure an ellipse on one row of pixels: its run's half width on
+ *        each of the row's COVER_ROWS measuring rows.
  *
- * Each row is one span about the centre: half its width is
- * rx * sqrt(ry^2 - dy^2) / ry, rounded to the nearest 16.16 step, so equal
- * radii mark a circle, the same pixels as sqrt(r^2 - dy^2). Every product
- * stays in 64 bits: both factors are under 2^31.
+ * A measuring row @c dy from the centre is the circle of radius @c rx at
+ * |dy| * rx / ry, rounded down, so equal radii measure a circle; every half
+ * width is a whole number of sixteenths of a pixel, rounded to nearest.
+ *
+ * @param o The ellipse; its last half width is kept for the next row.
+ * @param y The row.
+ * @param m Out: the measure.
+ */
+static void measure_row(oval_t *o, int32_t y, cover_row_t *m)
+{
+    int64_t const top = (int64_t)y * KSTAGE_FX_ONE;
+    int64_t const r2  = o->rx * o->rx;
+
+    m->least = INT64_MAX;
+    m->most  = COVER_NONE;
+    for ( int32_t s = 0; s < COVER_ROWS; s++ )
+    {
+        int64_t const halves = ((int64_t)s * RADII) + 1;
+        int64_t       ady    = (top + (halves * COVER_ROW_HALF)) - o->cy;
+        int64_t       h      = COVER_NONE;
+
+        if ( 0 > ady )
+        {
+            ady = -ady;
+        }
+        if ( o->rx != o->ry )
+        {
+            ady = (ady * o->rx) / o->ry;
+        }
+
+        int64_t d2 = COVER_NONE;
+
+        /* Past the radius the row is missed; its square is never taken. */
+        if ( o->rx >= ady )
+        {
+            d2 = r2 - (ady * ady);
+        }
+
+        if ( 0 <= d2 )
+        {
+            if ( 0 > o->half )
+            {
+                o->half = half_of(d2);
+            }
+            else
+            {
+                o->half = half_walk(o->half, d2);
+            }
+            h = o->half;
+        }
+        m->half[s] = h;
+        if ( h < m->least )
+        {
+            m->least = h;
+        }
+        if ( h > m->most )
+        {
+            m->most = h;
+        }
+    }
+}
+
+/**
+ * @brief The part of one pixel a measured row covers.
+ * @param m  The row's measure.
+ * @param cx The centre's column, 16.16.
+ * @param x  The pixel's column.
+ * @return 0 to KSTAGE_OPAQUE: its runs' lengths in the pixel over a whole
+ *         pixel's, rounded to nearest.
+ */
+static uint8_t cover_of(const cover_row_t *m, int64_t cx, int32_t x)
+{
+    int64_t const left  = (int64_t)x * KSTAGE_FX_ONE;
+    int64_t const right = left + KSTAGE_FX_ONE;
+    int64_t       sum   = 0;
+
+    for ( int32_t s = 0; s < COVER_ROWS; s++ )
+    {
+        int64_t const h = m->half[s];
+
+        if ( 0 <= h )
+        {
+            int64_t a = cx - h;
+            int64_t b = cx + h;
+
+            if ( left > a )
+            {
+                a = left;
+            }
+            if ( right < b )
+            {
+                b = right;
+            }
+            if ( a < b )
+            {
+                sum += b - a;
+            }
+        }
+    }
+    int64_t const c = ((sum * (int64_t)KSTAGE_OPAQUE) + (COVER_WHOLE / ROUND_DIV)) / COVER_WHOLE;
+
+    return (uint8_t)c;
+}
+
+/**
+ * @brief A pixel column held between two others.
+ * @param v  The column.
+ * @param lo The first allowed.
+ * @param hi The last allowed, @p lo or more.
+ * @return @p v, or the bound it passes.
+ */
+static int32_t held(int64_t v, int32_t lo, int32_t hi)
+{
+    int32_t c = hi;
+
+    if ( (int64_t)lo > v )
+    {
+        c = lo;
+    }
+    else if ( (int64_t)hi > v )
+    {
+        c = (int32_t)v;
+    }
+    else
+    {
+        /* Past the last: the last. */
+    }
+    return c;
+}
+
+/**
+ * @brief Lay a measured row's coverage on a sink: the pixels it covers whole
+ *        are set in one run, the ones at its two ends pixel by pixel.
+ * @param k  The sink.
+ * @param y  The row, inside the sink's bounds.
+ * @param cx The centre's column, 16.16.
+ * @param m  The row's measure, its widest 0 or more.
+ */
+static void cover_row(const sink_t *k, int32_t y, int64_t cx, const cover_row_t *m)
+{
+    int32_t const ea = held(floor_px(cx - m->most), k->bd.x0, k->bd.x1);
+    int32_t const eb = held(ceil_px(cx + m->most), ea, k->bd.x1);
+    int32_t       wa = eb;
+    int32_t       wb = eb;
+
+    /* Whole: the pixels inside the narrowest run on every measuring row. */
+    if ( 0 < m->least )
+    {
+        wa = held(ceil_px(cx - m->least), ea, eb);
+        wb = held(floor_px(cx + m->least), wa, eb);
+    }
+    for ( int32_t x = ea; x < wa; x++ )
+    {
+        sink_cover(k, y, x, cover_of(m, cx, x));
+    }
+    if ( wa < wb )
+    {
+        sink_span(k, y, wa, wb);
+    }
+    for ( int32_t x = wb; x < eb; x++ )
+    {
+        sink_cover(k, y, x, cover_of(m, cx, x));
+    }
+}
+
+/**
+ * @brief Lay an ellipse's coverage on a sink's bounds: each pixel's part
+ *        inside ((x - cx) / rx)^2 + ((y - cy) / ry)^2 <= 1, measured as
+ *        kstage_px_ellipse_mask() says.
+ *
+ * Every product stays in 64 bits: each factor is under 2^31 and a 16.16 step.
  *
  * @param k  The sink.
  * @param cx Centre's column, 16.16.
@@ -241,36 +451,17 @@ static uint64_t isqrt64(uint64_t n)
  */
 static void ellipse_into(const sink_t *k, int32_t cx, int32_t cy, int32_t rx, int32_t ry)
 {
-    int64_t const rx64 = rx;
-    int64_t const ry64 = ry;
-    int32_t       ya   = 0;
-    int32_t       yb   = 0;
+    oval_t        o  = { cx, cy, rx, ry, COVER_NONE };
+    int32_t const ya = held(floor_px((int64_t)cy - ry), k->bd.y0, k->bd.y1);
+    int32_t const yb = held(ceil_px((int64_t)cy + ry), ya, k->bd.y1);
+    cover_row_t   m;
 
-    if ( span((int64_t)cy - ry64, (ry64 * RADII) + CLOSED_STEP, k->bd.y0, k->bd.y1, &ya, &yb) )
+    for ( int32_t y = ya; y < yb; y++ )
     {
-        int64_t const r2 = ry64 * ry64;
-
-        for ( int32_t y = ya; y < yb; y++ )
+        measure_row(&o, y, &m);
+        if ( 0 <= m.most )
         {
-            int64_t const dy = (((int64_t)y * KSTAGE_FX_ONE) + FX_HALF) - cy;
-            int64_t const d2 = r2 - (dy * dy);
-            int32_t       xa = 0;
-            int32_t       xb = 0;
-
-            if ( 0 <= d2 )
-            {
-                int64_t half = (int64_t)isqrt64((uint64_t)d2);
-
-                /* Equal radii keep the circle's own span; else rounded to nearest. */
-                if ( rx64 != ry64 )
-                {
-                    half = ((half * rx64) + (ry64 / ROUND_DIV)) / ry64;
-                }
-                if ( span((int64_t)cx - half, (half * RADII) + CLOSED_STEP, k->bd.x0, k->bd.x1, &xa, &xb) )
-                {
-                    sink_span(k, y, xa, xb);
-                }
-            }
+            cover_row(k, y, o.cx, &m);
         }
     }
 }
@@ -289,17 +480,22 @@ void kstage_px_ellipse_mask(const kstage_px_pic_t *mask, int32_t cx, int32_t cy,
 }
 
 /**
- * @brief The half width, 16.16, of a circle's span on a row: the circle of
- *        radius @p r whose centre lies @p dy from the row's centre.
- * @param r  The radius, 16.16, at most half of KSTAGE_SIDE_MAX pixels.
- * @param dy The row's centre from the circle's, 16.16, at most @p r either way.
- * @return floor(sqrt(r^2 - dy^2)), as ellipse_into() takes it for equal radii.
+ * @brief Lay one corner of a rounded rectangle: the circle about the point
+ *        @p r in from both of the corner's edges, on the corner's square.
+ * @param k  A sink over the whole mask; its bounds are the square's here.
+ * @param x0 The square's first column.
+ * @param y0 The square's first row.
+ * @param cx The circle's centre column, whole pixels.
+ * @param cy The circle's centre row, whole pixels.
+ * @param r  The radius, whole pixels, above 0.
  */
-static int64_t circle_half(int64_t r, int64_t dy)
+static void rrect_corner(sink_t *k, int32_t x0, int32_t y0, int32_t cx, int32_t cy, int32_t r)
 {
-    int64_t const d2 = (r * r) - (dy * dy);
-
-    return (int64_t)isqrt64((uint64_t)d2);
+    k->bd.x0 = x0;
+    k->bd.y0 = y0;
+    k->bd.x1 = x0 + r;
+    k->bd.y1 = y0 + r;
+    ellipse_into(k, cx * KSTAGE_FX_ONE, cy * KSTAGE_FX_ONE, r * KSTAGE_FX_ONE, r * KSTAGE_FX_ONE);
 }
 
 kode_status_t kstage_px_rrect_mask(uint8_t *a8, uint32_t w, uint32_t h, uint32_t r)
@@ -314,38 +510,36 @@ kode_status_t kstage_px_rrect_mask(uint8_t *a8, uint32_t w, uint32_t h, uint32_t
     if ( (NULL != a8) && (0U != w) && (0U != h) && (KSTAGE_SIDE_MAX >= w) && (KSTAGE_SIDE_MAX >= h) &&
          ((shorter / RRECT_HALVES) >= r) )
     {
-        int64_t const rf    = (int64_t)r * KSTAGE_FX_ONE;
-        int64_t const inner = ((int64_t)w - ((int64_t)r * RADII)) * KSTAGE_FX_ONE;
-        int32_t const below = (int32_t)h - (int32_t)r;
+        int32_t const wi    = (int32_t)w;
+        int32_t const hi    = (int32_t)h;
+        int32_t const ri    = (int32_t)r;
+        int32_t const below = hi - ri;
+        sink_t        k     = { a8, w, { 0, 0, wi, hi } };
 
         (void)memset(a8, 0, (size_t)w * h);
-        for ( int32_t y = 0; y < (int32_t)h; y++ )
+        /* The cross: whole rows between the corners, and the run between
+         * them on a corner's row. */
+        for ( int32_t y = 0; y < hi; y++ )
         {
-            uint8_t *const row  = &a8[(size_t)(uint32_t)y * w];
-            int64_t        half = rf;
-            int32_t        xa   = 0;
-            int32_t        xb   = 0;
-
-            /* A corner's row: the span of the circle about the corner's centre,
-             * that many pixels in from the edge, with the straight run between. */
-            if ( (int32_t)r > y )
+            if ( (ri <= y) && (below > y) )
             {
-                half = circle_half(rf, (((int64_t)y * KSTAGE_FX_ONE) + FX_HALF) - rf);
+                sink_span(&k, y, 0, wi);
             }
-            else if ( below <= y )
+            else if ( ri < (wi - ri) )
             {
-                half = circle_half(rf, (((int64_t)y - below) * KSTAGE_FX_ONE) + FX_HALF);
+                sink_span(&k, y, ri, wi - ri);
             }
             else
             {
-                /* A row between the corners is whole. */
+                /* A corner's row with no run between the corners. */
             }
-            if ( span(rf - half, inner + (half * RADII) + CLOSED_STEP, 0, (int32_t)w, &xa, &xb) )
-            {
-                int32_t const n = xb - xa;
-
-                (void)memset(&row[xa], (int32_t)KSTAGE_OPAQUE, (size_t)(uint32_t)n);
-            }
+        }
+        if ( 0 < ri )
+        {
+            rrect_corner(&k, 0, 0, ri, ri, ri);
+            rrect_corner(&k, wi - ri, 0, wi - ri, ri, ri);
+            rrect_corner(&k, 0, below, ri, below, ri);
+            rrect_corner(&k, wi - ri, below, wi - ri, below, ri);
         }
         st = KODE_OK;
     }
