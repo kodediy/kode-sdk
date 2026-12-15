@@ -84,8 +84,6 @@ _Static_assert((KSCREEN_BUF_BYTES - KSCREEN_BUF_ROW_BYTES) < ((size_t)KBSP_LCD_H
  */
 #define KSCREEN_FLUSH_TIMEOUT_MS 500U
 
-_Static_assert(KSCREEN_STAGE_SETTLE_MS == KSCREEN_FLUSH_TIMEOUT_MS, "a stage's frame waits for a flip as a flush does");
-
 /* The critical battery notice's words and glyph are kui_notice.h's. */
 #define KSCREEN_CRIT_SHIELD_PCT 100 /**< The shield covers the whole notice. */
 
@@ -144,39 +142,6 @@ void kscreen_flush_settle(kscreen_t *s)
              * running again. */
             KLOG_E(TAG, "the panel never reported a flush done in %u ms; "
                         "dropping the frame", (unsigned)KSCREEN_FLUSH_TIMEOUT_MS);
-        }
-    }
-}
-
-/**
- * @brief LVGL marks an area to redraw, or asks for a refresh: while staging,
- *        the area is owed to the layer, and its refresh stays stopped.
- *
- * LVGL marks every area, also one inside an area it holds already, while it
- * asks for a refresh only for a new one: the mark is what makes the layer
- * owed. The refresh's answer runs after LVGL's own, which starts the refresh
- * again: added to the display after it.
- *
- * @param e The event; its target is the display.
- */
-static void refr_request_cb(lv_event_t *e)
-{
-    /* cppcheck-suppress misra-c2012-11.5 ; LVGL hands the target back as void *; a display's event's is the display */
-    lv_display_t * const disp = (lv_display_t *)lv_event_get_target(e);
-    /* cppcheck-suppress misra-c2012-11.5 ; LVGL hands the user data back as void * */
-    kscreen_t * const s = (kscreen_t *)lv_display_get_user_data(disp);
-
-    if ( (NULL != s) && s->staging )
-    {
-        lv_timer_t * const refr = lv_display_get_refr_timer(disp);
-
-        if ( LV_EVENT_INVALIDATE_AREA == lv_event_get_code(e) )
-        {
-            s->layer_owed = true;
-        }
-        if ( NULL != refr )
-        {
-            lv_timer_pause(refr);
         }
     }
 }
@@ -440,9 +405,6 @@ void kscreen_ctor(kscreen_t *s, QActive *owner, enum_t tick_sig)
     s->border       = 0U;
     s->present_w    = 0U;
     s->present_h    = 0U;
-    s->staging      = false;
-    s->layer_owed   = false;
-    s->stage_lost   = false;
 }
 
 void kscreen_start(kscreen_t *s)
@@ -525,8 +487,6 @@ kode_status_t kscreen_open(kscreen_t *s, DisplayStateEvt const *d)
         }
         lv_display_set_flush_cb(disp, &flush_cb);
         lv_display_set_flush_wait_cb(disp, &flush_wait_cb);
-        (void)lv_display_add_event_cb(disp, &refr_request_cb, LV_EVENT_REFR_REQUEST, NULL);
-        (void)lv_display_add_event_cb(disp, &refr_request_cb, LV_EVENT_INVALIDATE_AREA, NULL);
         indev = indev_open(s, disp);
         if ( NULL == indev )
         {
@@ -669,7 +629,6 @@ void kscreen_repaint(kscreen_t *s)
         /* A present paints its strips again: the link may have brought the
          * framebuffers back new, and black. */
         s->border_owed = KSCREEN_PRESENT_BUFFERS;
-        s->layer_owed  = true;
         if ( s->parked )
         {
             /* A tick that fell due before kscreen_park() may still be in the
@@ -710,7 +669,6 @@ void kscreen_present_end(kscreen_t *s)
          * which framebuffer is free. */
         kscreen_flush_settle(s);
         s->presenting = false;
-        s->staging    = false;
         if ( s->direct && !s->parked )
         {
             /* The presents flipped the panel behind LVGL's back. Asleep, the
@@ -744,7 +702,6 @@ static void critical_tap_cb(lv_event_t *e)
     {
         lv_obj_delete_async(s->critical);
         s->critical   = NULL;
-        s->layer_owed = true;
         KLOG_I(TAG, "critical battery: notice closed by a tap");
     }
 }
@@ -828,13 +785,8 @@ void kscreen_critical(kscreen_t *s, PowerCriticalEvt const *e)
         }
         else if ( NULL == s->critical )
         {
-            /* LVGL draws the notice: a present gives the glass back first; a
-             * stage keeps it, and draws the notice in its layer. */
-            if ( !s->staging )
-            {
-                kscreen_present_end(s);
-            }
-            s->layer_owed = true;
+            /* LVGL draws the notice: a present gives the glass back first. */
+            kscreen_present_end(s);
             critical_show(s);
             KLOG_N(TAG, "critical battery: notice up");
         }
@@ -847,7 +799,6 @@ void kscreen_critical(kscreen_t *s, PowerCriticalEvt const *e)
     {
         lv_obj_delete(s->critical);
         s->critical   = NULL;
-        s->layer_owed = true;
         KLOG_N(TAG, "critical battery over: notice down");
     }
     else
