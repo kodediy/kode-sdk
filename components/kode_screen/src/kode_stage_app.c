@@ -180,12 +180,10 @@ static uint32_t tex_slot_free(void)
  * the post carries none.
  *
  * @param tex  The texture; its pixels are freed here on a refusal.
- * @param kind What the caller needs it as: KSTAGE_NODE_SPRITE, which takes
- *             any; or KSTAGE_NODE_KIND_COUNT for a background, whose is no mask.
  * @param word Out: its size and layout, a texture word.
  * @return Its index; TEX_NONE with the error set.
  */
-static uint32_t tex_take(kode_stage_tex_in_t *tex, kstage_kind_t kind, uint32_t *word)
+static uint32_t tex_take(kode_stage_tex_in_t *tex, uint32_t *word)
 {
     const char *key = "";
     uint32_t    i;
@@ -240,18 +238,8 @@ static uint32_t tex_take(kode_stage_tex_in_t *tex, kstage_kind_t kind, uint32_t 
     }
     if ( ok )
     {
-        const bool is_mask = (KSTAGE_FMT_A8 == s_tex[i].fmt);
-
-        if ( (KSTAGE_NODE_KIND_COUNT == kind) && is_mask )
-        {
-            kode_err_set("a background's texture is no mask");
-            ok = false;
-        }
-        else
-        {
-            *word = kode_stage_tex_word(s_tex[i].w, s_tex[i].h, s_tex[i].fmt);
-            s_tex[i].refs++;
-        }
+        *word = kode_stage_tex_word(s_tex[i].w, s_tex[i].h, s_tex[i].fmt);
+        s_tex[i].refs++;
     }
     if ( !ok )
     {
@@ -519,7 +507,7 @@ static kode_node_t app_node_add(kstage_kind_t kind, kode_node_t parent, kode_sta
     }
     if ( ok && (NULL != tex) )
     {
-        t_index = tex_take(tex, kind, &word);
+        t_index = tex_take(tex, &word);
         ok      = (TEX_NONE != t_index);
     }
     else if ( NULL != tex )
@@ -1157,7 +1145,7 @@ bool kode_stage_bg_tex_set(const char *who, kode_stage_tex_in_t *tex)
         }
         if ( ok )
         {
-            i  = tex_take(tex, KSTAGE_NODE_KIND_COUNT, &word);
+            i  = tex_take(tex, &word);
             ok = (TEX_NONE != i);
         }
         else

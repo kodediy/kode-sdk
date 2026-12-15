@@ -102,6 +102,13 @@ typedef struct kode_system kode_system_t;
 kode_system_t *kode_system_create(kode_stages_t *e);
 
 /**
+ * @brief The bytes kode_system_create() asks of PSRAM for its own block; its
+ *        widget stage and that stage's nodes ask more.
+ * @return Bytes.
+ */
+uint32_t kode_system_bytes(void);
+
+/**
  * @brief Free the system stage, what it shows and every mask it holds.
  * @param s It; NULL does nothing.
  */

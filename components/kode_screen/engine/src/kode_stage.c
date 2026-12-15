@@ -535,6 +535,17 @@ void kode_stage_free(kode_stage_t *s)
     }
 }
 
+kode_stages_t *kode_stage_engine(const kode_stage_t *s)
+{
+    kode_stages_t *e = NULL;
+
+    if ( NULL != s )
+    {
+        e = s->e;
+    }
+    return e;
+}
+
 const kstage_t *kode_stage_read(const kode_stage_t *s)
 {
     const kstage_t *k = NULL;

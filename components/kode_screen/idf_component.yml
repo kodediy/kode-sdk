@@ -8,13 +8,12 @@ license: "GPL-3.0-or-later"
 targets:
   - esp32p4
 
-## kode_screen is optional, like kscreen: an app that draws names it, and it
-## brings kscreen, kui and LVGL with it. kodediy/kode does not name it. The
+## kode_screen is optional: an app that draws names it, and it brings the
+## stages and kui with it. kodediy/kode does not name it. The
 ## siblings arrive at the same release (see khal's manifest for the mechanism).
 dependencies:
   idf: ">=6.1"
   kodediy/kode:    {version: "==0.1.6", override_path: "../kode"}
-  kodediy/kscreen: {version: "==0.1.6", override_path: "../kscreen"}
   kodediy/kstage:  {version: "==0.1.6", override_path: "../kstage"}
   kodediy/kui:     {version: "==0.1.6", override_path: "../kui"}
   kodediy/kbsp:    {version: "==0.1.6", override_path: "../kbsp"}

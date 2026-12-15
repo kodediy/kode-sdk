@@ -30,8 +30,10 @@
 #include "kode_look.h"
 #include "kui_glyph_names.h"
 #include "kui_gesture.h"
+#include "kode_press.h"
 #include "kode_screen_priv.h"
 #include "kode_stage_screen.h"
+#include "kode_wstage.h"
 #include "kstage_tex.h"
 #include "kode_standard_ao.h"
 #include "kode_sys.h"
@@ -81,6 +83,8 @@ static _Atomic uint32_t  s_gen;           /**< The generation of the last screen
 static _Atomic uint32_t  s_slot;          /**< Its slot.                                   */
 static uint32_t          s_slot_gen[KODE_SCREENS_MAX]; /**< Each slot's screen, 0 for none.  */
 static kode_stage_screen_t *s_fake_hold[KODE_SCREENS_MAX]; /**< Each slot's stage holder, as the real table keeps it. */
+static kode_wstage_t       *s_fake_ws[KODE_SCREENS_MAX];   /**< Each slot's widget stage, as the real table keeps it. */
+static kode_stages_t       *s_fake_engine;                  /**< The engine the fake's prepare made. */
 static _Atomic uint32_t  s_shown_slot;    /**< The slot on the glass.                      */
 static _Atomic uint32_t  s_shown_gen;     /**< The generation of the screen on it.         */
 static kode_canvasbuf_t *s_canvas;        /**< The pixels of the last canvas request. */
@@ -263,10 +267,22 @@ static atomic_bool       s_crit;                /**< What the last one said.    
 static _Atomic uint32_t  s_refused;             /**< The refusal word the fake answers a frame with. */
 static _Atomic uint32_t  s_refused_bytes;       /**< A refused label text's bytes it answers with, and KODE_STAGE_TEXT_NO_MEMORY. */
 
-/** @brief The fake's prepare: the screen's memory, or none. */
+/** @brief The fake's prepare: the screen's memory and the engine, or none. */
 static bool fake_prepare(void)
 {
-    return atomic_load(&s_prepare_ok);
+    const bool ok = atomic_load(&s_prepare_ok);
+
+    if ( ok && (NULL == s_fake_engine) )
+    {
+        s_fake_engine = kode_stages_create();
+    }
+    return ok && (NULL != s_fake_engine);
+}
+
+/** The engine kode_screen.c's prepare makes on the board; the fake's here. */
+kode_stages_t *kode_screen_engine(void)
+{
+    return s_fake_engine;
 }
 
 /** @brief The fake's attach: count it. */
@@ -378,6 +394,8 @@ static bool fake_event(QEvt const *e)
             /* As the real table: the screen takes the holder the request carries. */
             kode_stage_screen_free(s_fake_hold[s_last.slot]);
             s_fake_hold[s_last.slot] = s_last.stage;
+            kode_wstage_free(s_fake_ws[s_last.slot]);
+            s_fake_ws[s_last.slot] = s_last.widgets;
         }
         if ( (uint8_t)KODE_SCREEN_OP_NEW == s_last.op )
         {
@@ -470,6 +488,8 @@ static bool fake_event(QEvt const *e)
         {
             kode_stage_screen_free(s_fake_hold[s_last.slot]);
             s_fake_hold[s_last.slot] = NULL;
+            kode_wstage_free(s_fake_ws[s_last.slot]);
+            s_fake_ws[s_last.slot] = NULL;
             atomic_store(&s_buttons[s_last.slot], 0U);
             kode_canvasbuf_retire(s_last.slot, s_slot_gen[s_last.slot]);
             fake_stage_canvas(0U, s_last.slot, false);
@@ -5609,7 +5629,7 @@ TEST_CASE("a frame not shown is said once in the waiter's error, and dt still co
 
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_TRUE(dt > 0.0f);
-    TEST_ASSERT_EQUAL_STRING("the frame was not shown: the display did not take the frame, or shows no stage",
+    TEST_ASSERT_EQUAL_STRING("the frame was not shown: the display did not take the frame, or the glass draws no frame",
                              kode_error());
 
     /* The same refusal lasting is not said again. */
@@ -6570,7 +6590,7 @@ TEST_CASE("a label's text refused with another refusal: the text said first, the
     TEST_ASSERT_EQUAL_STRING("a label's text was not drawn: its mask of 262656 bytes is wider or taller than "
                              "502 pixels", kode_error());
     wait_refused(REFUSAL_WORD(10U, KODE_STAGE_REFUSED_GLASS), 0U);
-    TEST_ASSERT_EQUAL_STRING("the frame was not shown: the display did not take the frame, or shows no stage",
+    TEST_ASSERT_EQUAL_STRING("the frame was not shown: the display did not take the frame, or the glass draws no frame",
                              kode_error());
     atomic_store(&s_refused, REFUSAL_WORD(10U, KODE_STAGE_REFUSED_GLASS));
     (void)kode_screen_wait_frame();
@@ -6588,7 +6608,7 @@ TEST_CASE("a frames' refusal said once stays said across a refused node", "[kode
 
     TEST_ASSERT_TRUE(seen_wait(1U));
     wait_refused(REFUSAL_WORD(12U, KODE_STAGE_REFUSED_GLASS), 0U);
-    TEST_ASSERT_EQUAL_STRING("the frame was not shown: the display did not take the frame, or shows no stage",
+    TEST_ASSERT_EQUAL_STRING("the frame was not shown: the display did not take the frame, or the glass draws no frame",
                              kode_error());
     wait_refused(REFUSAL_WORD(13U, KODE_STAGE_REFUSED_NODE), 0U);
     TEST_ASSERT_EQUAL_STRING("the screen refused a stage node: no memory for it, its texture or its stage",
@@ -6736,13 +6756,32 @@ TEST_CASE("a stage canvas's size is checked, and no memory for it names the byte
 /** @brief A point a box at the origin does not hold. */
 #define TOUCH_OUT ((int16_t)(TOUCH_BOX * 2.0f))
 
-/** @brief The widget layer of the touched cases: nothing over the stage. */
-static bool no_widget_at(const void *ctx, int32_t x, int32_t y)
+/**
+ * @brief One touch sample through the press, as the screen's Active Object
+ *        hands it with the holder's screen shown and nothing over it, and
+ *        each TOUCHED act sent as the Active Object sends it.
+ * @param p      The contact.
+ * @param h      The shown screen's holder.
+ * @param t      The sample.
+ * @param parked The glass is dark.
+ * @return true when node_touched was queued.
+ */
+static bool touch_feed(kode_press_t *p, const kode_stage_screen_t *h, const TouchEvt *t, bool parked)
 {
-    (void)ctx;
-    (void)x;
-    (void)y;
-    return false;
+    const kode_press_glass_t g = { .parked = parked, .app = h, .slot = h->slot, .gen = 1U,
+                                   .glass_w = KBSP_LCD_H_RES, .glass_h = KBSP_LCD_V_RES };
+    kode_press_out_t out[KODE_PRESS_OUT_MAX];
+    const uint32_t   n    = kode_press_sample(p, &g, t, 0U, out, KODE_PRESS_OUT_MAX);
+    bool             sent = false;
+
+    for ( uint32_t i = 0U; i < n; i++ )
+    {
+        if ( KODE_PRESS_DO_TOUCHED == out[i].act )
+        {
+            sent = kode_event_push_touched(out[i].node, t->x, t->y);
+        }
+    }
+    return sent;
 }
 
 /** @brief Which listener sig_gate() records as. */
@@ -6869,7 +6908,7 @@ TEST_CASE("node_touched connects on every kind of stage node but a group or a li
     screen_drop(s);
 }
 
-TEST_CASE("the touch samples send node_touched on each landing alone, while the glass is open and lit", "[kode_stage]")
+TEST_CASE("the touch samples send node_touched on each landing alone, while the glass is lit", "[kode_stage]")
 {
     signals_case();
     const kode_screen_t s = kode_screen_make("Stage");
@@ -6881,46 +6920,29 @@ TEST_CASE("the touch samples send node_touched on each landing alone, while the 
     TEST_ASSERT_TRUE(kode_node_connect(r, KODE_EVENT_NODE_TOUCHED, &sig_a));
     kode_stages_t *const       e = kode_stages_create();
     kode_stage_screen_t *const h = touch_holder(e, r);
+    kode_press_t               p;
 
-    /* Each sample in the order AO_Touch publishes them, the press before it kept as the widget layer keeps it. */
+    /* Each sample in the order AO_Touch publishes them. */
     const struct {
         TouchEvt t;      /* The sample. */
-        bool     parked;  /* The glass is dark. */
-        bool     open;    /* The glass shows the app's screens. */
-        bool     staging; /* The stage draws the glass. */
-        bool     sent;    /* It sends node_touched. */
+        bool     parked; /* The glass is dark. */
+        bool     sent;   /* It sends node_touched. */
     } run[] = {
-        { touch_at(TOUCH_IN, TOUCH_IN, true), false, true, true, true },         /* down on the box */
-        { touch_at(TOUCH_IN + 1, TOUCH_IN, true), false, true, true, false },    /* a move */
-        { touch_at(TOUCH_IN + 1, TOUCH_IN, false), false, true, true, false },   /* the lift */
-        { touch_at(TOUCH_IN, TOUCH_IN, true), true, true, true, false },         /* down on a dark glass */
-        { touch_at(TOUCH_IN, TOUCH_IN, false), false, true, true, false },       /* its lift */
-        { touch_at(TOUCH_OUT, TOUCH_OUT, true), false, true, true, false },      /* down beside the box */
-        { touch_at(TOUCH_OUT, TOUCH_OUT, false), false, true, true, false },     /* its lift */
-        { touch_at(TOUCH_IN, TOUCH_IN, true), false, false, true, false },       /* down, the glass not the app's */
-        { touch_at(TOUCH_IN, TOUCH_IN, false), false, false, true, false },      /* its lift */
-        { touch_at(TOUCH_IN, TOUCH_IN, true), false, true, false, false },       /* down, LVGL showing the page alone */
-        { touch_at(TOUCH_IN, TOUCH_IN, false), false, true, false, false },      /* its lift */
-        { touch_at(TOUCH_IN, TOUCH_IN, true), false, true, true, true },         /* a second landing after a lift */
+        { touch_at(TOUCH_IN, TOUCH_IN, true), false, true },          /* down on the box */
+        { touch_at(TOUCH_IN + 1, TOUCH_IN, true), false, false },     /* a move */
+        { touch_at(TOUCH_IN + 1, TOUCH_IN, false), false, false },    /* the lift */
+        { touch_at(TOUCH_IN, TOUCH_IN, true), true, false },          /* down on a dark glass */
+        { touch_at(TOUCH_IN, TOUCH_IN, false), false, false },        /* its lift */
+        { touch_at(TOUCH_OUT, TOUCH_OUT, true), false, false },       /* down beside the box */
+        { touch_at(TOUCH_OUT, TOUCH_OUT, false), false, false },      /* its lift */
+        { touch_at(TOUCH_IN, TOUCH_IN, true), false, true },          /* a second landing after a lift */
     };
-    bool     pressed = false;
-    uint32_t sent    = 0U;
+    uint32_t sent = 0U;
 
+    (void)memset(&p, 0, sizeof(p));
     for ( uint32_t i = 0U; i < (sizeof(run) / sizeof(run[0])); i++ )
     {
-        const kode_stage_glass_t g = {
-            .open        = run[i].open,
-            .parked      = run[i].parked,
-            .staging     = run[i].staging,
-            .was_pressed = pressed,
-            .widget_at   = &no_widget_at,
-            .ctx         = NULL,
-            .glass_w     = KBSP_LCD_H_RES,
-            .glass_h     = KBSP_LCD_V_RES,
-        };
-
-        TEST_ASSERT_EQUAL(run[i].sent, kode_stage_screen_touch(h, &run[i].t, &g));
-        pressed = run[i].t.pressed;
+        TEST_ASSERT_EQUAL(run[i].sent, touch_feed(&p, h, &run[i].t, run[i].parked));
         if ( run[i].sent )
         {
             sent++;
@@ -6938,13 +6960,8 @@ TEST_CASE("the touch samples send node_touched on each landing alone, while the 
         TEST_ASSERT_EQUAL_INT16(TOUCH_IN, s_sig[i].y);
     }
 
-    /* No holder, no glass: nothing. */
-    const TouchEvt           down = touch_at(TOUCH_IN, TOUCH_IN, true);
-    const kode_stage_glass_t lit  = { .open = true, .staging = true, .widget_at = &no_widget_at,
-                                      .glass_w = KBSP_LCD_H_RES, .glass_h = KBSP_LCD_V_RES };
-
-    TEST_ASSERT_FALSE(kode_stage_screen_touch(NULL, &down, &lit));
-    TEST_ASSERT_FALSE(kode_stage_screen_touch(h, &down, NULL));
+    /* No holder: no node is found. */
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_screen_hit(NULL, TOUCH_IN, TOUCH_IN, KBSP_LCD_H_RES, KBSP_LCD_V_RES));
     screen_drop(s);
     kode_stage_screen_free(h);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
@@ -6977,23 +6994,20 @@ TEST_CASE("node_touched carries the landing's point in glass pixels, on a smalle
     TEST_ASSERT_TRUE(kode_node_connect(r, KODE_EVENT_NODE_TOUCHED, &sig_a));
     kode_stages_t *const       e = kode_stages_create();
     kode_stage_screen_t *const h = touch_holder_sized(e, r, TOUCH_HALF_W, TOUCH_HALF_H);
-    const kode_stage_glass_t   g = { .open = true, .staging = true, .widget_at = &no_widget_at,
-                                     .glass_w = KBSP_LCD_H_RES, .glass_h = KBSP_LCD_V_RES };
-    const kode_stage_glass_t   g2 = { .open = true, .staging = true, .was_pressed = true,
-                                      .widget_at = &no_widget_at, .glass_w = KBSP_LCD_H_RES,
-                                      .glass_h = KBSP_LCD_V_RES };
+    kode_press_t               p;
     const TouchEvt down = touch_at(TOUCH_HALF_X, TOUCH_HALF_Y, true);
     const TouchEvt lift = touch_at(TOUCH_HALF_X, TOUCH_HALF_Y, false);
 
     /* Drawn: the stage point is half the glass's, the event keeps the glass's. */
-    TEST_ASSERT_TRUE(kode_stage_screen_touch(h, &down, &g));
-    TEST_ASSERT_FALSE(kode_stage_screen_touch(h, &lift, &g2));
+    (void)memset(&p, 0, sizeof(p));
+    TEST_ASSERT_TRUE(touch_feed(&p, h, &down, false));
+    TEST_ASSERT_FALSE(touch_feed(&p, h, &lift, false));
 
     /* At opacity 0 it draws nothing and still takes the landing, with its point. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, r, KODE_NODE_PROP_OPACITY, 0, 0));
     const TouchEvt down2 = touch_at(TOUCH_HALF_X2, TOUCH_HALF_Y + 1, true);
 
-    TEST_ASSERT_TRUE(kode_stage_screen_touch(h, &down2, &g));
+    TEST_ASSERT_TRUE(touch_feed(&p, h, &down2, false));
     TEST_ASSERT_TRUE(sig_wait(2U));
     sig_settle();
     TEST_ASSERT_EQUAL_UINT32(2U, atomic_load(&s_sig_n));
@@ -7026,8 +7040,7 @@ TEST_CASE("a landing on a stage node reaches its listener with the app's handle,
     uint32_t                   place = 0U;
 
     TEST_ASSERT_TRUE(kode_stage_node_split(r, NULL, NULL, &place));
-    const TouchEvt t   = touch_at(TOUCH_IN, TOUCH_IN, true);
-    const uint32_t hit = kode_stage_screen_touched(h, &t, false, &no_widget_at, NULL, KBSP_LCD_H_RES, KBSP_LCD_V_RES);
+    const uint32_t hit = kode_stage_screen_hit(h, TOUCH_IN, TOUCH_IN, KBSP_LCD_H_RES, KBSP_LCD_V_RES);
 
     TEST_ASSERT_EQUAL_UINT32(r, hit);
     TEST_ASSERT_TRUE(kode_event_push_node(KODE_EVENT_NODE_TOUCHED, hit, 0));

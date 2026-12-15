@@ -434,6 +434,11 @@ kode_system_t *kode_system_create(kode_stages_t *e)
     return s;
 }
 
+uint32_t kode_system_bytes(void)
+{
+    return (uint32_t)sizeof(kode_system_t);
+}
+
 void kode_system_free(kode_system_t *s)
 {
     if ( NULL != s )

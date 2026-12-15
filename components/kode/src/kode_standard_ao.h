@@ -64,7 +64,7 @@ typedef void (*kode_owner_subscribe_t)(QActive const *who);
 #define KODE_EVENT_STACK_BYTES 8192U
 
 /** @brief Queue slots a screen request leaves free for what the owners
- *         publish while a render pass runs (a touch every KODE_TOUCH_POLL_MS). */
+ *         publish while a frame runs (a touch every KODE_TOUCH_POLL_MS). */
 #define KODE_SCREEN_POST_MARGIN KQP_AO_QUEUE_LEN
 
 /**

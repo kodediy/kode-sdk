@@ -7,8 +7,6 @@
 
 #include <string.h>
 
-#include "kode_screen_priv.h"
-
 /** @brief Halves of a length: what centring splits the room left over in. */
 #define LOOK_HALVES ((int32_t)2)
 

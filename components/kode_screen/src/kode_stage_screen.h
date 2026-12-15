@@ -10,8 +10,8 @@
  * itself is made at the screen's first node; its size and background, set
  * before that, wait for it here.
  *
- * Also here: the refusal a frame is said once with, and the frame of a stage
- * with the widget layer blended over it in the frame's one spare pass.
+ * Also here: the refusal a frame is said once with, and the hit test of a
+ * stage at a glass point.
  */
 #ifndef KODE_STAGE_SCREEN_H_
 #define KODE_STAGE_SCREEN_H_
@@ -50,7 +50,6 @@ _Static_assert((KODE_STAGE_TEX_FMT_SHIFT + 3U) < 32U, "a texture word stays a po
  */
 #define KODE_STAGE_REFUSED_GLASS   16U /**< The accelerator's owner refused or failed the frame, or the glass shows no stage. */
 #define KODE_STAGE_REFUSED_NODE    17U /**< The screen could not take a stage node, its texture or the stage: no frame's reason. */
-#define KODE_STAGE_REFUSED_LAYER   18U /**< No PSRAM for the widget layer, or LVGL did not draw it. */
 
 /**
  * @brief A label's refused text travels apart from the refusal words, as the
@@ -157,19 +156,11 @@ const char *kode_stage_why_text(uint32_t why);
  * The wait for the flip before it is the panel's, not the step's.
  *
  * @param why   What the stage said of its frame.
- * @param build Microseconds the step spent before the accelerator: the layer and the passes.
+ * @param build Microseconds the step spent before the accelerator: the passes built.
  * @param run   Microseconds the accelerator spent in the passes.
  * @return 0 for a step where nothing changed, which fits any pace; else @p build plus @p run.
  */
 uint32_t kode_stage_step_cost(kode_stage_why_t why, uint32_t build, uint32_t run);
-
-/**
- * @brief Whether a back-off still holds.
- * @param until When it ends, khal_time_us() cut to 32 bits.
- * @param now   Now, the same way.
- * @return true before @p until; wraps as the clock does.
- */
-bool kode_stage_held(uint32_t until, uint32_t now);
 
 /**
  * @brief A texture word: a texture's size and layout as a request carries them.
@@ -280,15 +271,14 @@ kode_stage_t *kode_stage_screen_stage(const kode_stage_screen_t *s);
 bool kode_stage_screen_owed(const kode_stage_screen_t *s);
 
 /**
- * @brief Whether a shown screen's stage is owed a frame.
- * @param s       The screen's holder; may be NULL.
- * @param staging The glass is the stage's (kscreen_stage_take()).
- * @param layer   The widget layer is owed a draw.
- * @param framed  The last frame drawn is this stage's.
- * @return false with no stage; true when the glass is not taken yet, the
- *         layer or the stage changed, or another stage drew the glass last.
+ * @brief Make the stage now, with the size and background kept for it, as
+ *        the first node would: a screen of widgets alone is drawn over it.
+ * @param s The holder; NULL does nothing.
+ * @return KODE_OK, also when it is made already; KODE_DENIED for a NULL
+ *         holder; KODE_NO_RESOURCES when the engine has no room or PSRAM
+ *         refuses, tried again at the next call.
  */
-bool kode_stage_screen_wants_frame(const kode_stage_screen_t *s, bool staging, bool layer, bool framed);
+kode_status_t kode_stage_screen_start(kode_stage_screen_t *s);
 
 /**
  * @brief Add a node at a place, making the stage at the first.
@@ -408,28 +398,19 @@ kode_status_t kode_stage_screen_bg_rgb(kode_stage_screen_t *s, uint32_t rgb);
  * @param s   The holder.
  * @param tex A texture of the engine's table, its reference taken over on
  *            every outcome: kept by the holder until another is set, also
- *            when the stage refuses it; a mask, or an id the table lacks,
- *            is given back and not kept. KSTAGE_TEX_NONE for the colour alone.
+ *            when the stage refuses it; an id the table lacks is given
+ *            back and not kept. KSTAGE_TEX_NONE for the colour alone.
  * @return KODE_OK; KODE_DENIED for a NULL holder or a texture the stage refuses.
  */
 kode_status_t kode_stage_screen_bg_tex(kode_stage_screen_t *s, uint32_t tex);
 
 /**
  * @brief The stage's background texture as the app last set it: the
- *        screen's picture, which the page draws when the stage does not.
+ *        screen's picture.
  * @param s The holder; may be NULL.
  * @return The texture, valid while it stays set; NULL for none and for a NULL holder.
  */
 const kstage_tex_t *kode_stage_screen_bg_pic(const kode_stage_screen_t *s);
-
-/**
- * @brief Whether a widget over the stage takes a finger landing at a glass point.
- * @param ctx What the caller handed with the callback.
- * @param x   The point's column on the glass.
- * @param y   Its row.
- * @return true when a widget takes it.
- */
-typedef bool (*kode_stage_widget_at_t)(const void *ctx, int32_t x, int32_t y);
 
 /**
  * @brief The stage node at a glass point, as the app holds it.
@@ -451,71 +432,19 @@ uint32_t kode_stage_screen_hit(const kode_stage_screen_t *s, int32_t gx, int32_t
                               uint32_t glass_h);
 
 /**
- * @brief The stage node a touch sample lands on, as the app holds it.
- *
- * A landing is a sample pressed whose last one was not: the travel and the
- * lift land on nothing, and remote samples count as a thumb's. On a landing
- * the widget layer is asked first; when it takes the point nothing more is
- * done. Else kode_stage_screen_hit() finds the node at the point.
- *
- * @param s           The shown screen's holder; NULL for none.
- * @param t           The sample.
- * @param was_pressed The sample before it was pressed.
- * @param widget_at   The widget layer, asked only on a landing.
- * @param ctx         Handed to @p widget_at.
- * @param glass_w     The glass's width.
- * @param glass_h     Its height.
- * @return The node's handle, kode_stage_node_make() of its screen, the
- *         generation the app gave it and its place; 0 for none: no landing,
- *         no stage, a widget took it, a point beside the stage's picture, or
- *         no shown node there.
- */
-uint32_t kode_stage_screen_touched(const kode_stage_screen_t *s, TouchEvt const *t, bool was_pressed,
-                                   kode_stage_widget_at_t widget_at, const void *ctx, uint32_t glass_w,
-                                   uint32_t glass_h);
-
-/** @brief Where a touch sample meets the glass, for kode_stage_screen_touch(). */
-typedef struct {
-    bool                   open;        /**< The glass shows the app's screens.           */
-    bool                   parked;      /**< The glass is dark; a finger only wakes it.   */
-    bool                   staging;     /**< The stage draws the glass (kscreen_stage_take()). */
-    bool                   was_pressed; /**< The sample before this one was pressed.      */
-    kode_stage_widget_at_t widget_at;   /**< The widget layer.                            */
-    const void            *ctx;         /**< Handed to widget_at.                         */
-    uint32_t               glass_w;     /**< The glass's width.                           */
-    uint32_t               glass_h;     /**< Its height.                                  */
-} kode_stage_glass_t;
-
-/**
- * @brief Send KODE_EVENT_NODE_TOUCHED for a touch sample that lands on a
- *        stage node of the shown screen, with the sample's point in glass
- *        pixels; called with every sample, before the widget layer reads it.
- * @param s The shown screen's holder; NULL for none.
- * @param t The sample.
- * @param g The glass: nothing is sent while it is closed, parked, or not the
- *          stage's (LVGL shows the page alone and no node is seen).
- * @return true when the event was queued.
- */
-bool kode_stage_screen_touch(const kode_stage_screen_t *s, TouchEvt const *t, const kode_stage_glass_t *g);
-
-/**
- * @brief The stage's frame into the panel's back framebuffer, with its flip,
- *        and the widget layer blended whole over it in the frame's last pass.
- *
- * The stage is the frame's one part, the app's, with KODE_STAGE_APP_PASSES
- * passes at most.
- *
- * @param s      The holder.
- * @param layer  The widget layer: BGRA8888 of the glass's size; NULL for none.
+ * @brief The stage's frame alone into the panel's back framebuffer, with
+ *        its flip: the frame's one part, the app's, with
+ *        KODE_STAGE_APP_PASSES passes at most.
+ * @param s       The holder.
  * @param glass_w The glass's width.
  * @param glass_h Its height.
- * @param out    The frame, filled in.
- * @param why    Receives what kode_stage_frame() said.
+ * @param out     The frame, filled in.
+ * @param why     Receives what kode_stage_frame() said.
  * @return As kode_stage_frame(); KODE_DENIED with KODE_STAGE_WHY_ARGS for a
- *         holder with no stage or a layer of another size.
+ *         holder with no stage.
  */
-kode_status_t kode_stage_screen_frame(kode_stage_screen_t *s, const kdrv_compose_pic_t *layer, uint32_t glass_w,
-                                      uint32_t glass_h, kdrv_compose_frame_t *out, kode_stage_why_t *why);
+kode_status_t kode_stage_screen_frame(kode_stage_screen_t *s, uint32_t glass_w, uint32_t glass_h,
+                                      kdrv_compose_frame_t *out, kode_stage_why_t *why);
 
 #ifdef __cplusplus
 }

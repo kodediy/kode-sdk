@@ -16,6 +16,7 @@
 #include "khal_system.h"
 #include "kode_glass.h"
 #include "kode_stage.h"
+#include "kode_system_stage.h"
 #include "kstage_px.h"
 #include "kstage_tex.h"
 
@@ -25,6 +26,8 @@
 #define T0       5000U      /**< A time, us. */
 #define T_WRAP   0xFFFFFF00U /**< A time a back-off from crosses the clock's wrap. */
 #define GREY     0x808080UL /**< 0xRRGGBB. */
+#define RGB_BITS 0x00FFFFFFUL /**< A fill colour's 0xRRGGBB bits. */
+#define BLACK    0x000000UL /**< 0xRRGGBB. */
 #define SMALL    200U       /**< A smaller stage's side. */
 #define SIDE     16U        /**< A sprite's side. */
 #define TEX_ALIGN 4U        /**< Alignment asked of the fake PSRAM. */
@@ -338,7 +341,7 @@ TEST_CASE("a lost frame abandons the pictures passes write; freeing the engine f
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
     TEST_ASSERT_EQUAL_UINT8(2U, g->fr->scratches);
 
-    kode_glass_after(g, e, KODE_IO_ERROR, true, T0);
+    kode_glass_after(g, s, KODE_IO_ERROR, true, T0);
     TEST_ASSERT_TRUE(g->lost);
     kode_stage_free(s);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
@@ -359,7 +362,7 @@ TEST_CASE("without a lost frame, freeing the engine frees the pictures passes wr
     sprites_scaled(e, s, 1U);
     g->fr = frame_block();
     TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, s, NULL, NULL, &why));
-    kode_glass_after(g, e, KODE_TIMEOUT, true, T0);
+    kode_glass_after(g, s, KODE_TIMEOUT, true, T0);
     kode_stage_free(s);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
     khal_free(g->fr);
@@ -396,10 +399,118 @@ TEST_CASE("widgets past their budget do not keep the system's part off the glass
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, g->fr->pass[1].kind);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, g->fr->pass[2].kind);
 
+    /* Nothing changed since: the frame still goes without the widgets. */
+    kode_glass_after(g, NULL, KODE_OK, true, T0);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, a, w, sys, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SAME, why);
+    TEST_ASSERT_TRUE(g->shed);
+
     khal_free(g->fr);
     kode_stage_free(sys);
     kode_stage_free(w);
     kode_stage_free(a);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
     TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}
+
+TEST_CASE("a frame is owed while a stage changed, or the stages offered are others", "[kode_glass]")
+{
+    kode_glass_t *const  g   = glass_open();
+    kode_stages_t *const e   = kode_stages_create();
+    kode_stage_t *const  a   = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_t *const  w   = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_t *const  sys = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_why_t     why = KODE_STAGE_WHY_ARGS;
+
+    TEST_ASSERT_NOT_NULL(sys);
+    TEST_ASSERT_FALSE(kode_glass_owed(g, NULL, w, sys));
+    TEST_ASSERT_TRUE(kode_glass_owed(g, a, w, NULL));
+    g->fr = frame_block();
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, a, w, NULL, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
+    kode_glass_after(g, NULL, KODE_OK, true, T0);
+    TEST_ASSERT_FALSE(kode_glass_owed(g, a, w, NULL));
+
+    /* A system stage raised, or the widgets left out: owed, and built whole. */
+    TEST_ASSERT_TRUE(kode_glass_owed(g, a, w, sys));
+    TEST_ASSERT_TRUE(kode_glass_owed(g, a, NULL, NULL));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, a, NULL, NULL, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
+    kode_glass_after(g, NULL, KODE_OK, true, T0);
+    TEST_ASSERT_FALSE(kode_glass_owed(g, a, NULL, NULL));
+
+    /* A change to one of them. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(a, GREY));
+    TEST_ASSERT_TRUE(kode_glass_owed(g, a, NULL, NULL));
+
+    khal_free(g->fr);
+    kode_stage_free(sys);
+    kode_stage_free(w);
+    kode_stage_free(a);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+    TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}
+
+TEST_CASE("a stage forgotten is framed by none: the next frame of its place is drawn whole", "[kode_glass]")
+{
+    kode_glass_t *const  g   = glass_open();
+    kode_stages_t *const e   = kode_stages_create();
+    kode_stage_t *const  a   = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_t *const  w   = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_why_t     why = KODE_STAGE_WHY_ARGS;
+
+    TEST_ASSERT_NOT_NULL(w);
+    g->fr = frame_block();
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, a, w, NULL, &why));
+    kode_glass_after(g, NULL, KODE_OK, true, T0);
+    TEST_ASSERT_EQUAL_PTR(a, g->framed);
+    TEST_ASSERT_EQUAL_PTR(w, g->framed_widgets);
+
+    kode_glass_forget(g, w);
+    TEST_ASSERT_NULL(g->framed_widgets);
+    TEST_ASSERT_EQUAL_PTR(a, g->framed);
+    TEST_ASSERT_TRUE(kode_glass_owed(g, a, w, NULL));
+    kode_glass_forget(g, a);
+    TEST_ASSERT_NULL(g->framed);
+    kode_glass_forget(g, NULL);
+
+    khal_free(g->fr);
+    kode_stage_free(w);
+    kode_stage_free(a);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+    TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}
+
+TEST_CASE("with no screen, the notice is framed alone over a black stage of the glass", "[kode_glass]")
+{
+    kode_glass_t *const  g     = glass_open();
+    kode_stages_t *const e     = kode_stages_create();
+    kode_stage_t *const  black = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_system_t *const sys   = kode_system_create(e);
+    kode_stage_why_t     why   = KODE_STAGE_WHY_ARGS;
+
+    TEST_ASSERT_NOT_NULL(black);
+    TEST_ASSERT_NOT_NULL(sys);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_critical(sys, true));
+    g->fr = frame_block();
+
+    /* No widgets: the black stage's one fill, then the notice's passes. */
+    TEST_ASSERT_TRUE(kode_glass_owed(g, black, NULL, kode_system_stage(sys)));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, black, NULL, kode_system_stage(sys), &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
+    TEST_ASSERT_EQUAL_UINT16(1U + KODE_SYSTEM_NOTICE_PASSES, g->fr->count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_FILL, g->fr->pass[0].kind);
+    TEST_ASSERT_EQUAL_HEX32(BLACK, g->fr->pass[0].colour & RGB_BITS);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_W, g->fr->pass[0].clip.w);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_H, g->fr->pass[0].clip.h);
+    TEST_ASSERT_FALSE(kode_glass_owed(g, black, NULL, kode_system_stage(sys)));
+
+    /* The notice down: a frame is owed again. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_critical(sys, false));
+    TEST_ASSERT_TRUE(kode_glass_owed(g, black, NULL, kode_system_stage(sys)));
+
+    kode_system_free(sys);
+    kode_stage_free(black);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+    khal_free(g->fr);
 }

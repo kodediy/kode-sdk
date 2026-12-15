@@ -85,29 +85,6 @@ _Static_assert(((uint32_t)1U << KODE_STAGE_PLACE_BITS) == KSTAGE_NODES_MAX, "eve
 #define KODE_TEXT_RGB_MASK    0x00FFFFFFU  /**< A request's colour word, a text's or a paint's: 0xRRGGBB in its low bytes. */
 #define KODE_TEXT_ALIGN_SHIFT 24U          /**< Where the alignment sits in that word: its top byte.      */
 
-/* ---- What each widget takes in the screen's body, px ---- */
-
-#define KODE_SCREEN_GAP_H     12U  /**< Between two widgets: the kit's KUI_SPACE_LG.              */
-#define KODE_SCREEN_LINE_H    34U  /**< A text, or a value's unit: one line of the body face.   */
-#define KODE_SCREEN_NUMBER_H  48U  /**< A value's number: one line of the big face.             */
-#define KODE_SCREEN_BUTTON_H  80U  /**< A button, on a screen that holds a canvas or an image. */
-
-/* ---- The look of a screen: where things stand and how big they are, px ---- */
-
-#define KODE_LOOK_TITLE_Y      30U   /**< The title's top.                                               */
-#define KODE_LOOK_TITLE_W      300U  /**< The title's width: clear of the glass's corners at that height. */
-#define KODE_LOOK_BODY_Y       80U   /**< Where the body starts under a title.                           */
-#define KODE_LOOK_BODY_H       382U  /**< The body's height under a title.                               */
-#define KODE_LOOK_ROW_GAP      8U    /**< Between two rows.                                              */
-#define KODE_LOOK_ROW_RADIUS   28U   /**< A row's corners: half a row of one line.                       */
-#define KODE_LOOK_ROW_PAD_V    11U   /**< Over and under a row's text: a row of one line is 56 px.       */
-#define KODE_LOOK_ROW_PAD_H    26U   /**< At a row's sides.                                              */
-#define KODE_LOOK_VALUE_PAD_V  12U   /**< Over and under a value in its row.                             */
-#define KODE_LOOK_NAME_GAP     4U    /**< Between a name and the number under it.                        */
-#define KODE_LOOK_UNIT_GAP     8U    /**< Between a number and the unit beside it.                       */
-#define KODE_LOOK_BUTTON_H     76U   /**< A button, on a screen with no canvas and no image.             */
-#define KODE_LOOK_BUTTON_PAD_H 24U   /**< At a button's sides: a long label ends in dots inside it.      */
-
 /** @brief Bytes of one canvas pixel (RGB565). */
 #define KODE_CANVAS_PIXEL_BYTES 2U
 
@@ -233,6 +210,15 @@ _Static_assert(sizeof(float) == sizeof(int32_t), "a float's bits fit a request's
 
 /** @brief The screen's half of the standard layer's Active Object (kode_screen.c). */
 extern const kode_screen_ops_t kode_screen_ops;
+
+/**
+ * @brief The stages' engine, the one of the boot: made by
+ *        kode_screen_ops.prepare(), in the first screen call's task, and
+ *        handed to every screen's holder and widget stage. The screen's task
+ *        alone calls on it after.
+ * @return The engine; NULL before prepare() made it.
+ */
+struct kode_stages *kode_screen_engine(void);
 
 /**
  * @brief Say that the button at @p place of the kept screen @p slot, @p gen was tapped.
@@ -559,8 +545,8 @@ void kode_widget_text_done(uint32_t wait, bool drawn);
 /**
  * @brief Say that the screen has answered a frame a caller is waiting for.
  *
- * Called by the screen's half on the Active Object's thread, after the render
- * pass. Takes no lock. A word whose slot is KODE_WAIT_NONE is nobody's. The
+ * Called by the screen's half on the Active Object's thread, after the
+ * frame. Takes no lock. A word whose slot is KODE_WAIT_NONE is nobody's. The
  * wait sets the caller's error once for each refusal it hears: a word it
  * heard already says nothing. One answer's refusal and bytes go to one of
  * its waiters, the one posted last, and 0 to the others.
@@ -571,7 +557,7 @@ void kode_widget_text_done(uint32_t wait, bool drawn);
  *                last answer, kode_stage_refusal_answer(); 0 for none.
  * @param bytes   The mask a label text refused since the last answer asked
  *                for, bytes, with KODE_STAGE_TEXT_NO_MEMORY for its cause
- *                (kode_glass_stage_answer()); 0 for none.
+ *                (kode_stage_refusal_text_take()); 0 for none.
  */
 void kode_widget_frame_done(uint32_t wait, uint32_t at_us, uint32_t refused, uint32_t bytes);
 
@@ -628,6 +614,8 @@ typedef struct {
     const void   *glyphs;                     /**< KODE_SCREEN_OP_ICON: the kit's row of the glyph's images, or NULL. */
     uint8_t      *pixels;                     /**< A picture or a texture, or NULL; the screen's once posted. */
     struct kode_stage_screen *stage;          /**< KODE_SCREEN_OP_NEW's and _MAKE's stage holder, or NULL; the
+                                                   screen's once posted. */
+    struct kode_wstage *widgets;              /**< KODE_SCREEN_OP_NEW's and _MAKE's widget stage, or NULL; the
                                                    screen's once posted. */
 } kode_send_t;
 

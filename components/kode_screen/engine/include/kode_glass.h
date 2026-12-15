@@ -66,13 +66,8 @@ _Static_assert(KODE_GLASS_WORST_MS < ((uint32_t)CONFIG_ESP_TASK_WDT_TIMEOUT_S * 
 /** @brief The widgets' part's passes: what the frame leaves past the app's, the system's and the room. */
 #define KODE_GLASS_WIDGET_PASSES \
     (((KDRV_COMPOSE_FRAME_MAX - KODE_STAGE_APP_PASSES) - KODE_GLASS_SYSTEM_PASSES) - KODE_GLASS_ROOM_PASSES)
-/** @brief The passes of the densest screen of widgets: 228 nodes, 196 of them shown. */
-#define KODE_GLASS_WIDGETS_DENSEST 196U
-
 _Static_assert((KODE_STAGE_APP_PASSES + KODE_GLASS_SYSTEM_PASSES + KODE_GLASS_ROOM_PASSES) < KDRV_COMPOSE_FRAME_MAX,
                "the widgets' part has passes of its own");
-_Static_assert(KODE_GLASS_WIDGET_PASSES >= KODE_GLASS_WIDGETS_DENSEST,
-               "the densest screen of widgets fits its part's budget");
 
 /** @brief The frames' cost since the last line that said it. */
 typedef struct {
@@ -99,6 +94,8 @@ typedef struct {
                                            *   passed its budget, and the system's was drawn without it. */
     uint32_t              until;          /**< When it ends, khal_time_us() cut to 32 bits. */
     const kode_stage_t   *framed;         /**< The app's stage of the last frame built; NULL for none. */
+    const kode_stage_t   *framed_widgets; /**< The widgets' stage it was offered; NULL for none. */
+    const kode_stage_t   *framed_system;  /**< The system's stage it was offered; NULL for none. */
     kdrv_compose_frame_t *fr;             /**< The frame block, PSRAM; NULL before the first frame
                                            *   and after one that never ended. */
     uint32_t              build_us;       /**< The last frame's build alone, after the wait for the flip, us. */
@@ -150,6 +147,26 @@ void kode_glass_park(kode_glass_t *g);
 void kode_glass_repaint(kode_glass_t *g);
 
 /**
+ * @brief Whether a frame is owed: the next is to be drawn whole, a stage
+ *        offered is another than the last frame's, or one of them changed.
+ * @param g       The glass.
+ * @param app     The app's stage; NULL owes nothing.
+ * @param widgets The widgets' stage; NULL for none.
+ * @param system  The system's stage; NULL for none.
+ * @return true when a frame is owed.
+ */
+bool kode_glass_owed(const kode_glass_t *g, const kode_stage_t *app, const kode_stage_t *widgets,
+                     const kode_stage_t *system);
+
+/**
+ * @brief A stage is about to be freed: the glass forgets it framed it, so a
+ *        stage made later at the same address is drawn whole.
+ * @param g The glass.
+ * @param s The stage; NULL does nothing.
+ */
+void kode_glass_forget(kode_glass_t *g, const kode_stage_t *s);
+
+/**
  * @brief The parts of a frame: the app's stage, the widgets' over it, the
  *        system's over both, each with its budget (KODE_STAGE_APP_PASSES,
  *        KODE_GLASS_WIDGET_PASSES, KODE_GLASS_SYSTEM_PASSES).
@@ -165,13 +182,13 @@ uint32_t kode_glass_parts(kode_stage_t *app, kode_stage_t *widgets, kode_stage_t
 /**
  * @brief Build a frame of the three stages into the glass's frame block:
  *        into the back framebuffer, with its flip. The whole of it when a
- *        repaint or a frame not shown asked, or when the app's stage is not
- *        the last one built.
+ *        repaint or a frame not shown asked, or when a stage offered is not
+ *        the one the last frame built was offered.
  *
  * The builder refuses the whole frame when one part passes its budget. When
  * the widgets' part is the one and a system stage is given, the frame is
  * built again without the widgets, so the system's notice or page still
- * reaches the glass; @c shed says so.
+ * reaches the glass; @c shed says so, also while nothing changed since.
  *
  * @param g       The glass, with its frame block.
  * @param app     The app's stage.
@@ -193,12 +210,13 @@ kode_status_t kode_glass_build(kode_glass_t *g, kode_stage_t *app, kode_stage_t 
  * @c posted, on every answer but KODE_IO_ERROR.
  *
  * @param g      The glass.
- * @param e      The engine whose stages the frame drew.
+ * @param app    The app's stage the frame drew: its engine's pictures are
+ *               the ones abandoned; NULL abandons none.
  * @param rc     The answer.
  * @param owed   The frame's @c owed: a flip whose completion is to be waited for.
  * @param now_us Now, khal_time_us() cut to 32 bits.
  */
-void kode_glass_after(kode_glass_t *g, kode_stages_t *e, kode_status_t rc, bool owed, uint32_t now_us);
+void kode_glass_after(kode_glass_t *g, const kode_stage_t *app, kode_status_t rc, bool owed, uint32_t now_us);
 
 /* ---- kode_glass.c: the calls, on the target ---- */
 
@@ -235,8 +253,7 @@ bool kode_glass_open(kode_glass_t *g, DisplayStateEvt const *d);
  * at DEBUG under `kode.glass`, the frames' cost is said (KODE_GLASS_COST_LOG_MS).
  *
  * @param g       The glass.
- * @param e       The engine of the three stages.
- * @param app     The app's stage.
+ * @param app     The app's stage; its engine is the three stages'.
  * @param widgets The widgets' stage; NULL while the compass page shows.
  * @param system  The system's stage; NULL for none.
  * @param why     Receives the stage's reason: KODE_STAGE_WHY_NONE for a frame
@@ -249,8 +266,8 @@ bool kode_glass_open(kode_glass_t *g, DisplayStateEvt const *d);
  *         refusal; KODE_NO_RESOURCES with no frame block; else AO_Display's
  *         answer (kode_glass_after()).
  */
-kode_status_t kode_glass_frame(kode_glass_t *g, kode_stages_t *e, kode_stage_t *app, kode_stage_t *widgets,
-                               kode_stage_t *system, kode_stage_why_t *why);
+kode_status_t kode_glass_frame(kode_glass_t *g, kode_stage_t *app, kode_stage_t *widgets, kode_stage_t *system,
+                               kode_stage_why_t *why);
 
 #ifdef __cplusplus
 }

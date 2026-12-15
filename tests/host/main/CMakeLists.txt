@@ -123,8 +123,8 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kode/src/kode_touch.c"
     "${SDK_DIR}/components/kode/src/kode_wifi.c"
     "${SDK_DIR}/components/kode/src/kode_ble.c"
-    # kode_screen's side of the screen calls, which posts and draws and holds
-    # no LVGL; the LVGL side (kode_screen.c) is test_kode_screen.c's fake.
+    # kode_screen's side of the screen calls, which posts and draws; the
+    # Active Object's side (kode_screen.c) is test_kode_screen.c's fake.
     "${SDK_DIR}/components/kode_screen/src/kode_widget.c"
     "${SDK_DIR}/components/kode_screen/src/kode_look.c"
     "${SDK_DIR}/components/kode_screen/engine/src/kode_stage.c"

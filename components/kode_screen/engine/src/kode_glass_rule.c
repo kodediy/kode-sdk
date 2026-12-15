@@ -63,6 +63,43 @@ void kode_glass_repaint(kode_glass_t *g)
     g->whole  = true;
 }
 
+bool kode_glass_owed(const kode_glass_t *g, const kode_stage_t *app, const kode_stage_t *widgets,
+                     const kode_stage_t *system)
+{
+    bool owed = false;
+
+    if ( NULL != app )
+    {
+        /* kode_stage_owed() owes nothing for a NULL stage. */
+        const bool app_owed     = kode_stage_owed(app);
+        const bool widgets_owed = kode_stage_owed(widgets);
+        const bool system_owed  = kode_stage_owed(system);
+
+        owed = g->whole || (app != g->framed) || (widgets != g->framed_widgets) || (system != g->framed_system)
+               || app_owed || widgets_owed || system_owed;
+    }
+    return owed;
+}
+
+void kode_glass_forget(kode_glass_t *g, const kode_stage_t *s)
+{
+    if ( NULL != s )
+    {
+        if ( s == g->framed )
+        {
+            g->framed = NULL;
+        }
+        if ( s == g->framed_widgets )
+        {
+            g->framed_widgets = NULL;
+        }
+        if ( s == g->framed_system )
+        {
+            g->framed_system = NULL;
+        }
+    }
+}
+
 /* cppcheck-suppress misra-c2012-8.7 ; the host cases read a frame's parts */
 uint32_t kode_glass_parts(kode_stage_t *app, kode_stage_t *widgets, kode_stage_t *system,
                           kode_stage_part_t parts[KODE_STAGE_FRAME_PARTS])
@@ -107,7 +144,7 @@ kode_status_t kode_glass_build(kode_glass_t *g, kode_stage_t *app, kode_stage_t 
         dst.pic.h = (uint16_t)KBSP_LCD_V_RES;
         dst.to    = (uint8_t)KDRV_COMPOSE_TO_BACK;
         dst.flip  = true;
-        if ( g->whole || (app != g->framed) )
+        if ( g->whole || (app != g->framed) || (widgets != g->framed_widgets) || (system != g->framed_system) )
         {
             /* Every part is drawn whole when one of them asks. */
             kode_stage_redraw_all(app);
@@ -119,24 +156,26 @@ kode_status_t kode_glass_build(kode_glass_t *g, kode_stage_t *app, kode_stage_t 
             /* The widgets passed their budget: the system's part goes without them. */
             n       = kode_glass_parts(app, NULL, system, parts);
             rc      = kode_stage_frame(parts, n, &dst, g->fr, why);
-            g->shed = (KODE_OK == rc) && (KODE_STAGE_WHY_NONE == *why);
+            g->shed = (KODE_OK == rc) && ((KODE_STAGE_WHY_NONE == *why) || (KODE_STAGE_WHY_SAME == *why));
         }
         if ( (KODE_OK == rc) && (KODE_STAGE_WHY_NONE == *why) )
         {
-            g->framed = app;
-            g->whole  = false;
+            g->framed         = app;
+            g->framed_widgets = widgets;
+            g->framed_system  = system;
+            g->whole          = false;
         }
     }
     return rc;
 }
 
-void kode_glass_after(kode_glass_t *g, kode_stages_t *e, kode_status_t rc, bool owed, uint32_t now_us)
+void kode_glass_after(kode_glass_t *g, const kode_stage_t *app, kode_status_t rc, bool owed, uint32_t now_us)
 {
     if ( KODE_IO_ERROR == rc )
     {
         /* AO_Display may still read the block and write the pictures its
          * passes write: abandoned, never freed, and no frame is drawn this boot. */
-        kode_stage_abandon(e);
+        kode_stage_abandon(kode_stage_engine(app));
         g->lost   = true;
         g->fr     = NULL;
         g->posted = false;

@@ -93,13 +93,23 @@ _Static_assert(KODE_WSTAGE_NODES_MOST <= KSTAGE_NODES_MAX, "the densest screen f
 typedef struct kode_wstage kode_wstage_t;
 
 /**
- * @brief Make an empty widget stage: a stage of the glass's size in the
- *        engine's table, and the column.
+ * @brief Take a widget stage's block, with no stage yet: the app's task
+ *        takes it beside the screen's holder, so the screen's task never
+ *        allocates one; the first kode_wstage_build() makes its stage.
  *
- * Called on the thread that makes the frames, beside the screen's holder.
+ * Every other call but kode_wstage_free() wants a widget stage built once.
  *
- * @param e The engine.
+ * @param e The engine; kept, never called on here.
  * @return The widget stage, a PSRAM block; NULL for a NULL engine or no PSRAM.
+ */
+kode_wstage_t *kode_wstage_hold(kode_stages_t *e);
+
+/**
+ * @brief Make an empty widget stage at once: kode_wstage_hold() and its
+ *        stage, a stage of the glass's size in the engine's table, and the
+ *        column. Called on the thread that makes the frames.
+ * @param e The engine.
+ * @return The widget stage; NULL for a NULL engine, no PSRAM, or no room in the engine.
  */
 kode_wstage_t *kode_wstage_create(kode_stages_t *e);
 
@@ -112,7 +122,7 @@ void kode_wstage_free(kode_wstage_t *w);
 /**
  * @brief The widget stage's stage, as a frame's part.
  * @param w The widget stage.
- * @return Its stage; NULL for a NULL widget stage.
+ * @return Its stage; NULL for a NULL widget stage or one never built.
  */
 kode_stage_t *kode_wstage_stage(kode_wstage_t *w);
 
@@ -125,13 +135,25 @@ kode_stage_t *kode_wstage_stage(kode_wstage_t *w);
  * place by hand), a removed one's are removed, a hidden one's group is
  * hidden; then each says what it holds and the column is restacked with
  * kode_look_column(), its groups moved. The column keeps how far it is
- * scrolled, held within its new overflow; so does each list.
+ * scrolled, held within its new overflow; so does each list. The first
+ * build of a held widget stage makes its stage and the column, on the
+ * thread that makes the frames.
  *
  * @param w The widget stage.
  * @param d The screen's description.
- * @return KODE_OK; KODE_DENIED for a NULL argument.
+ * @return KODE_OK; KODE_DENIED for a NULL argument; KODE_NO_RESOURCES when
+ *         its stage could not be made: nothing is laid out, and the next
+ *         build tries again.
  */
 kode_status_t kode_wstage_build(kode_wstage_t *w, const kode_wdesc_t *d);
+
+/**
+ * @brief Have the next frame copy every canvas widget an app drew on since
+ *        the last: each canvas's pixels are copied once, when they changed.
+ * @param w The widget stage; NULL, or one never built, does nothing.
+ * @param d The screen's description; each canvas's mark of new pixels is taken.
+ */
+void kode_wstage_canvases(kode_wstage_t *w, kode_wdesc_t *d);
 
 /**
  * @brief Say a widget's property: its text, its colour, its pixels.

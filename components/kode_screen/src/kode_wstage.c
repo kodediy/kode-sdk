@@ -3355,7 +3355,7 @@ static void ws_widget_keep(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i)
 
 /* ---- The calls ---- */
 
-kode_wstage_t *kode_wstage_create(kode_stages_t *e)
+kode_wstage_t *kode_wstage_hold(kode_stages_t *e)
 {
     kode_wstage_t *w = NULL;
 
@@ -3366,8 +3366,6 @@ kode_wstage_t *kode_wstage_create(kode_stages_t *e)
     }
     if ( NULL != w )
     {
-        kode_status_t st = KODE_NO_RESOURCES;
-
         (void)memset(w, 0, sizeof(*w));
         (void)memset(w->widget_of, (int32_t)WSTAGE_BYTE_NONE, sizeof(w->widget_of));
         (void)memset(w->part_of, (int32_t)WSTAGE_BYTE_NONE, sizeof(w->part_of));
@@ -3376,12 +3374,29 @@ kode_wstage_t *kode_wstage_create(kode_stages_t *e)
         {
             ws_widget_clear(&w->widget[i]);
         }
-        w->e     = e;
-        w->stage = kode_stage_make(e, KODE_CANVAS_WIDTH_MAX, KODE_CANVAS_HEIGHT_MAX);
+        w->e = e;
+    }
+    return w;
+}
+
+/**
+ * @brief Make a held widget stage's stage and its column, once.
+ * @param w The widget stage.
+ * @return KODE_OK, also when it is made already; KODE_NO_RESOURCES when the
+ *         engine has no room or PSRAM refuses: no stage is kept.
+ */
+static kode_status_t ws_start(kode_wstage_t *w)
+{
+    kode_status_t st = KODE_OK;
+
+    if ( NULL == w->stage )
+    {
+        st       = KODE_NO_RESOURCES;
+        w->stage = kode_stage_make(w->e, KODE_CANVAS_WIDTH_MAX, KODE_CANVAS_HEIGHT_MAX);
         if ( NULL != w->stage )
         {
             st = ws_node_add(w, KSTAGE_NODE_GROUP, KSTAGE_NODE_NONE, KODE_WSTAGE_COLUMN, KODE_WSTAGE_PART_GROUP,
-                          &w->clip);
+                             &w->clip);
         }
         if ( KODE_OK == st )
         {
@@ -3394,9 +3409,22 @@ kode_wstage_t *kode_wstage_create(kode_stages_t *e)
         if ( KODE_OK != st )
         {
             kode_stage_free(w->stage);
-            khal_free(w);
-            w = NULL;
+            w->stage = NULL;
+            (void)memset(w->widget_of, (int32_t)WSTAGE_BYTE_NONE, sizeof(w->widget_of));
+            (void)memset(w->part_of, (int32_t)WSTAGE_BYTE_NONE, sizeof(w->part_of));
         }
+    }
+    return st;
+}
+
+kode_wstage_t *kode_wstage_create(kode_stages_t *e)
+{
+    kode_wstage_t *w = kode_wstage_hold(e);
+
+    if ( (NULL != w) && (KODE_OK != ws_start(w)) )
+    {
+        khal_free(w);
+        w = NULL;
     }
     return w;
 }
@@ -3427,11 +3455,34 @@ kode_stage_t *kode_wstage_stage(kode_wstage_t *w)
     return s;
 }
 
+void kode_wstage_canvases(kode_wstage_t *w, kode_wdesc_t *d)
+{
+    if ( (NULL != w) && (NULL != w->stage) && (NULL != d) )
+    {
+        for ( uint32_t i = 0U; i < KODE_WIDGETS_MAX; i++ )
+        {
+            const wwidget_t *const wd = &w->widget[i];
+
+            if ( wd->made && (NULL != d->buf[i]) && (wd->buf == d->buf[i]) )
+            {
+                if ( kode_canvasbuf_take_dirty(d->buf[i]) )
+                {
+                    (void)kode_stage_redraw(w->stage, wd->node[KODE_WSTAGE_PART_PIXELS]);
+                }
+            }
+        }
+    }
+}
+
 kode_status_t kode_wstage_build(kode_wstage_t *w, const kode_wdesc_t *d)
 {
     kode_status_t st = KODE_DENIED;
 
     if ( (NULL != w) && (NULL != d) )
+    {
+        st = ws_start(w);
+    }
+    if ( KODE_OK == st )
     {
         kode_look_body_t across;
 

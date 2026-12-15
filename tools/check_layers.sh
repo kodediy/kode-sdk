@@ -224,13 +224,13 @@ report "driver/ppa.h only in kdrv_compose.c" \
 # the render pass - and kui is a set of builders that task calls, so both run
 # on that same thread. Any other SDK file calling lv_* is a second caller and
 # very probably a second thread. kodeOS's own screens live above the SDK, in
-# kgui, and the root's script checks those. kode_screen.c is the standard
-# layer's page and runs on the standard layer's Active Object, the one owner of
-# LVGL in an app that draws through kode.h; kode_widget.c beside it runs on the
-# app's tasks and stays out.
-report "lv_* only in kui, kscreen and kode_screen.c" \
+# kgui, and the root's script checks those. kode_screen calls no lv_* at all:
+# it draws through the stages and the pixel accelerator, and the faces' glyphs
+# reach it through kui's text writer, on the standard layer's Active Object,
+# the one task of an app that draws through kode.h to read them.
+report "lv_* only in kui and kscreen" \
   "Two threads in LVGL is the bug this rule prevents; there is no lock." \
-  "$(scan '\blv_[a-z_]*(' '(components/(kui|kscreen)/|components/kode_screen/src/kode_screen\.c)')"
+  "$(scan '\blv_[a-z_]*(' 'components/(kui|kscreen)/')"
 
 # ---- 10. The ROM's inflater stops at its two callers ----------------------
 # Rule 1 does not catch this one, for the reason it misses the network stack:

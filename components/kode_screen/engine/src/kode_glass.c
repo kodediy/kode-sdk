@@ -70,20 +70,20 @@ static void glass_cost(kode_glass_cost_t *c, uint32_t passes, uint32_t build, ui
 /**
  * @brief Wait for the last flip, build the frame and have AO_Display run it.
  * @param g       The glass, with its frame block.
- * @param e       The engine.
  * @param app     The app's stage.
  * @param widgets The widgets' stage, or NULL.
  * @param system  The system's stage, or NULL.
  * @param why     Receives the stage's reason.
  * @return As kode_glass_frame().
  */
-static kode_status_t glass_run(kode_glass_t *g, kode_stages_t *e, kode_stage_t *app, kode_stage_t *widgets,
-                               kode_stage_t *system, kode_stage_why_t *why)
+static kode_status_t glass_run(kode_glass_t *g, kode_stage_t *app, kode_stage_t *widgets, kode_stage_t *system,
+                               kode_stage_why_t *why)
 {
     /* The glass's place in AO_Display's answers: static, as display_ask_t asks. */
     static display_ask_t ask;
     kode_status_t        rc    = KODE_OK;
     uint32_t             start = 0U;
+    bool                 shed  = false;
 
     if ( g->posted )
     {
@@ -96,12 +96,14 @@ static kode_status_t glass_run(kode_glass_t *g, kode_stages_t *e, kode_stage_t *
         }
     }
     start = glass_now();
+    shed  = g->shed;
     rc    = kode_glass_build(g, app, widgets, system, why);
-    if ( g->shed )
+    if ( g->shed && (!shed) )
     {
         const uint32_t budget = KODE_GLASS_WIDGET_PASSES;
 
-        KLOG_D(TAG, "the widgets passed their %" PRIu32 " passes; the frame goes without them", budget);
+        KLOG_D(TAG, "the widgets pass their %" PRIu32 " passes; the frames go without them until they fit",
+               budget);
     }
     if ( (KODE_OK == rc) && (KODE_STAGE_WHY_NONE == *why) )
     {
@@ -123,7 +125,7 @@ static kode_status_t glass_run(kode_glass_t *g, kode_stages_t *e, kode_stage_t *
                 glass_cost(&g->cost, (uint32_t)g->fr->count, g->build_us, g->run_us, glass_now());
             }
         }
-        kode_glass_after(g, e, rc, owed, glass_now());
+        kode_glass_after(g, app, rc, owed, glass_now());
     }
     return rc;
 }
@@ -159,8 +161,8 @@ bool kode_glass_open(kode_glass_t *g, DisplayStateEvt const *d)
     return g->open && g->direct;
 }
 
-kode_status_t kode_glass_frame(kode_glass_t *g, kode_stages_t *e, kode_stage_t *app, kode_stage_t *widgets,
-                               kode_stage_t *system, kode_stage_why_t *why)
+kode_status_t kode_glass_frame(kode_glass_t *g, kode_stage_t *app, kode_stage_t *widgets, kode_stage_t *system,
+                               kode_stage_why_t *why)
 {
     kode_status_t  rc    = KODE_DENIED;
     const uint32_t now   = glass_now();
@@ -181,7 +183,7 @@ kode_status_t kode_glass_frame(kode_glass_t *g, kode_stages_t *e, kode_stage_t *
                     KLOG_W(TAG, "no memory for the frame block (%u bytes); tried again each second",
                            (unsigned)sizeof(kdrv_compose_frame_t));
                 }
-                kode_glass_after(g, e, KODE_NO_RESOURCES, false, now);
+                kode_glass_after(g, app, KODE_NO_RESOURCES, false, now);
             }
         }
         if ( NULL == g->fr )
@@ -191,7 +193,7 @@ kode_status_t kode_glass_frame(kode_glass_t *g, kode_stages_t *e, kode_stage_t *
         }
         else
         {
-            rc = glass_run(g, e, app, widgets, system, why);
+            rc = glass_run(g, app, widgets, system, why);
         }
     }
     return rc;

@@ -3,8 +3,8 @@
  * @file kode_wdesc.h
  * @brief What a kept screen holds, with no LVGL: its widgets as the requests described them. Private; never installed.
  *
- * The LVGL side of kode_screen.c and the widget stage read the same
- * description; neither owns a copy of it.
+ * kode_screen.c keeps it from the requests; the widget stage and the press
+ * read it, and neither owns a copy of it.
  */
 #ifndef KODE_WDESC_H_
 #define KODE_WDESC_H_
@@ -61,10 +61,7 @@ typedef struct {
     const void *icon[KODE_WIDGETS_MAX];                       /**< An icon's glyph as kui_glyph_row() hands it: one image
                                                                *   per kui_glyph_sizes, the kit's rodata; NULL for any other widget. */
     kode_canvasbuf_t *buf[KODE_WIDGETS_MAX];                  /**< A canvas's or an image's pixels, from its request until its screen is left. */
-    uint32_t  bg_color;                                      /**< The background colour, 0xRRGGBB; meaningful when bg_color_set. */
-    bool      bg_color_set;                                  /**< A colour was set; else the kit's black shows.   */
     kode_look_mode_t  mode;                                  /**< How big the widgets on the glass are drawn. */
-    kode_look_shape_t shape;                                 /**< What the text alone on the glass was read as. */
 } kode_wdesc_t;
 
 #endif /* KODE_WDESC_H_ */

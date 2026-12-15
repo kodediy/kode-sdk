@@ -5176,7 +5176,7 @@ public:
      * answered at that rate, one that misses a slot is answered at the next, and
      * one that waits again more than two refreshes after the last frame is
      * answered at once and starts the grid again. The answer comes after the
-     * frame's render pass, also while the glass sleeps. A screen whose frame
+     * frame, also while the glass sleeps. A screen whose frame
      * takes longer than a refresh is answered every second, third or fourth
      * refresh instead, the same length each time, and back at every refresh once
      * its frames fit again.

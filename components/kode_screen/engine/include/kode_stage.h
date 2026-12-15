@@ -230,6 +230,13 @@ kode_stage_t *kode_stage_make(kode_stages_t *e, uint32_t w, uint32_t h);
 void kode_stage_free(kode_stage_t *s);
 
 /**
+ * @brief The engine a stage was made by.
+ * @param s The stage.
+ * @return Its engine; NULL for a NULL stage.
+ */
+kode_stages_t *kode_stage_engine(const kode_stage_t *s);
+
+/**
  * @brief The stage, to read it: its nodes, boxes, hit test.
  * @param s The stage.
  * @return It; NULL for a NULL stage.

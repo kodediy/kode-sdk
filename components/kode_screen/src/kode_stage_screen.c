@@ -20,7 +20,7 @@
 _Static_assert(KODE_STAGE_NODES_MAX == KSTAGE_NODES_MAX, "a screen holds the nodes one stage holds");
 _Static_assert(KSTAGE_TEX_KEY_MAX >= KODE_FILE_PATH_MAX, "a texture's key holds any path the file layer takes");
 _Static_assert(KODE_STAGE_REFUSED_GLASS > (uint32_t)KODE_STAGE_WHY_MEMORY, "a refusal of the screen's is no frame's reason");
-_Static_assert(KODE_STAGE_REFUSED_LAYER <= KODE_STAGE_REFUSAL_WHY_MASK, "every reason fits its bits");
+_Static_assert(KODE_STAGE_REFUSED_NODE <= KODE_STAGE_REFUSAL_WHY_MASK, "every reason fits its bits");
 
 /* ---- The refusal ---- */
 
@@ -109,17 +109,6 @@ uint32_t kode_stage_refusal_text_take(kode_stage_refusal_t *r)
     return bytes;
 }
 
-bool kode_stage_screen_wants_frame(const kode_stage_screen_t *s, bool staging, bool layer, bool framed)
-{
-    bool want = false;
-
-    if ( NULL != kode_stage_screen_stage(s) )
-    {
-        want = (!staging) || layer || (!framed) || kode_stage_screen_owed(s);
-    }
-    return want;
-}
-
 uint32_t kode_stage_step_cost(kode_stage_why_t why, uint32_t build, uint32_t run)
 {
     uint32_t cost = 0U;
@@ -129,14 +118,6 @@ uint32_t kode_stage_step_cost(kode_stage_why_t why, uint32_t build, uint32_t run
         cost = build + run;
     }
     return cost;
-}
-
-bool kode_stage_held(uint32_t until, uint32_t now)
-{
-    const uint32_t past = now - until;
-
-    /* The difference read as signed: a time past the clock's wrap is still ahead. */
-    return 0 > (int32_t)past;
 }
 
 const char *kode_stage_why_text(uint32_t why)
@@ -170,15 +151,11 @@ const char *kode_stage_why_text(uint32_t why)
             break;
         }
         case KODE_STAGE_REFUSED_GLASS: {
-            t = "the display did not take the frame, or shows no stage";
+            t = "the display did not take the frame, or the glass draws no frame";
             break;
         }
         case KODE_STAGE_REFUSED_NODE: {
             t = "the screen refused a stage node: no memory for it, its texture or its stage";
-            break;
-        }
-        case KODE_STAGE_REFUSED_LAYER: {
-            t = "the widgets over the stage could not be drawn";
             break;
         }
         default: {
@@ -343,6 +320,21 @@ static kode_status_t stage_start(kode_stage_screen_t *s)
                 /* The stage takes a reference of its own, refused or not; the holder keeps its. */
                 (void)kode_stage_set_bg_tex(s->stage, s->bg_tex);
             }
+        }
+    }
+    return st;
+}
+
+kode_status_t kode_stage_screen_start(kode_stage_screen_t *s)
+{
+    kode_status_t st = KODE_DENIED;
+
+    if ( NULL != s )
+    {
+        st = KODE_OK;
+        if ( NULL == s->stage )
+        {
+            st = stage_start(s);
         }
     }
     return st;
@@ -941,9 +933,9 @@ kode_status_t kode_stage_screen_bg_tex(kode_stage_screen_t *s, uint32_t tex)
         kstage_tex_table_t *const t  = kode_stages_tex(s->e);
         const kstage_tex_t *const at = kstage_tex_get(t, tex);
 
-        if ( (KSTAGE_TEX_NONE != tex) && ((NULL == at) || (KSTAGE_FMT_A8 == at->fmt)) )
+        if ( (KSTAGE_TEX_NONE != tex) && (NULL == at) )
         {
-            /* A mask, or no texture: refused, as the stage refuses it; the app's side takes neither. */
+            /* No texture: refused, as the stage refuses it. */
             kstage_tex_unref(t, tex);
         }
         else
@@ -985,55 +977,25 @@ const kstage_tex_t *kode_stage_screen_bg_pic(const kode_stage_screen_t *s)
     return pic;
 }
 
-kode_status_t kode_stage_screen_frame(kode_stage_screen_t *s, const kdrv_compose_pic_t *layer, uint32_t glass_w,
-                                      uint32_t glass_h, kdrv_compose_frame_t *out, kode_stage_why_t *why)
+kode_status_t kode_stage_screen_frame(kode_stage_screen_t *s, uint32_t glass_w, uint32_t glass_h,
+                                      kdrv_compose_frame_t *out, kode_stage_why_t *why)
 {
-    kode_status_t    st = KODE_DENIED;
-    kode_stage_dst_t dst;
+    kode_status_t st = KODE_DENIED;
 
     *why = KODE_STAGE_WHY_ARGS;
-    (void)memset(&dst, 0, sizeof(dst));
-    dst.pic.w = (uint16_t)glass_w;
-    dst.pic.h = (uint16_t)glass_h;
-    dst.to    = (uint8_t)KDRV_COMPOSE_TO_BACK;
-    dst.flip  = true;
-    if ( NULL != layer )
+    if ( (NULL != s) && (NULL != s->stage) && (NULL != out) )
     {
-        dst.spare = 1U;
-    }
-    if ( (NULL == s) || (NULL == s->stage) || (NULL == out) )
-    {
-        /* no stage, no frame */
-    }
-    else if ( (NULL != layer) && (((uint32_t)layer->w != glass_w) || ((uint32_t)layer->h != glass_h)
-                                  || ((uint8_t)KDRV_COMPOSE_FMT_BGRA8888 != layer->fmt)) )
-    {
-        /* a layer of another size or layout */
-    }
-    else
-    {
+        kode_stage_dst_t  dst;
         kode_stage_part_t app;
 
+        (void)memset(&dst, 0, sizeof(dst));
+        dst.pic.w  = (uint16_t)glass_w;
+        dst.pic.h  = (uint16_t)glass_h;
+        dst.to     = (uint8_t)KDRV_COMPOSE_TO_BACK;
+        dst.flip   = true;
         app.stage  = s->stage;
         app.budget = (uint16_t)KODE_STAGE_APP_PASSES;
         st         = kode_stage_frame(&app, 1U, &dst, out, why);
-    }
-    if ( (KODE_OK == st) && (KODE_STAGE_WHY_NONE == *why) && (NULL != layer) )
-    {
-        kdrv_compose_pass_t *const p = &out->pass[out->count];
-
-        (void)memset(p, 0, sizeof(*p));
-        p->kind   = (uint8_t)KDRV_COMPOSE_PASS_BLEND;
-        p->into   = (uint8_t)KDRV_COMPOSE_INTO_DST;
-        p->src    = *layer;
-        p->from.w = layer->w;
-        p->from.h = layer->h;
-        p->clip.w = layer->w;
-        p->clip.h = layer->h;
-        p->sx     = (uint16_t)KDRV_COMPOSE_SCALE_ONE;
-        p->sy     = (uint16_t)KDRV_COMPOSE_SCALE_ONE;
-        p->opa    = (uint8_t)KDRV_COMPOSE_OPA_MAX;
-        out->count++;
     }
     return st;
 }
@@ -1090,39 +1052,3 @@ uint32_t kode_stage_screen_hit(const kode_stage_screen_t *s, int32_t gx, int32_t
     return found;
 }
 
-uint32_t kode_stage_screen_touched(const kode_stage_screen_t *s, TouchEvt const *t, bool was_pressed,
-                                   kode_stage_widget_at_t widget_at, const void *ctx, uint32_t glass_w,
-                                   uint32_t glass_h)
-{
-    uint32_t found = 0U;
-
-    if ( (NULL != s) && (NULL != s->stage) && (NULL != t) && (NULL != widget_at) && t->pressed && !was_pressed )
-    {
-        if ( widget_at(ctx, (int32_t)t->x, (int32_t)t->y) )
-        {
-            /* the widget layer takes it */
-        }
-        else
-        {
-            found = kode_stage_screen_hit(s, (int32_t)t->x, (int32_t)t->y, glass_w, glass_h);
-        }
-    }
-    return found;
-}
-
-bool kode_stage_screen_touch(const kode_stage_screen_t *s, TouchEvt const *t, const kode_stage_glass_t *g)
-{
-    bool sent = false;
-
-    if ( (NULL != g) && g->open && !g->parked && g->staging )
-    {
-        const uint32_t node = kode_stage_screen_touched(s, t, g->was_pressed, g->widget_at, g->ctx, g->glass_w,
-                                                        g->glass_h);
-
-        if ( 0U != node )
-        {
-            sent = kode_event_push_touched(node, t->x, t->y);
-        }
-    }
-    return sent;
-}
