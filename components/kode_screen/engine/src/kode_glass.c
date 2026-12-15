@@ -107,7 +107,7 @@ static kode_status_t glass_build(kode_glass_t *g, uint32_t due_us, kode_stage_t 
     }
     start     = glass_now();
     g->late_us = 0U;
-    if ( kode_glass_before(due_us, start) )
+    if ( kode_time_before(due_us, start) )
     {
         g->late_us = start - due_us;
     }
@@ -139,7 +139,9 @@ static kode_status_t glass_build(kode_glass_t *g, uint32_t due_us, kode_stage_t 
 
 bool kode_glass_flip_on_way(const kode_glass_t *g)
 {
-    return g->posted && kdrv_display_flip_pending();
+    const bool pending = kdrv_display_flip_pending();
+
+    return g->posted && pending;
 }
 
 void kode_glass_start(QActive const *ao)

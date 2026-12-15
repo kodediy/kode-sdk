@@ -508,8 +508,8 @@ typedef struct {
  * first. Every gap is unsigned, so a pause of any length and the clock's
  * wrap leave the due time less than @p pace refreshes and one more after
  * @p now. The stamp is read before @p now, so it is never after it. A
- * @p now before @p last_due, a frame answered a moment early, still puts
- * the next frame @p pace refreshes after the last.
+ * @p now less than a refresh before @p last_due, a frame answered a moment
+ * early, still puts the next frame @p pace refreshes after the last.
  *
  * @param last_due When the last frame was due, khal_time_us() cut to 32 bits.
  * @param now      Now, the same way.

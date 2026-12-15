@@ -120,6 +120,7 @@ typedef struct {
     bool                 frame_once;             /**< A frame has been answered: frame_last holds its due time. */
     uint32_t             frame_last;             /**< When the last frame answered was due, khal_time_us() cut to 32 bits. */
     uint32_t             frame_due;              /**< While armed: when the next frame is due, the same way. */
+    bool                 frame_grid;             /**< frame_due is a refresh (kode_look_frame_due()), not a retry or a back-off's end. */
     uint32_t             waiters;                /**< Callers waiting for the next frame.                    */
     uint32_t             step_at;                /**< When the step's work outside a frame last began, khal_time_us() cut to 32 bits. */
     uint32_t             waiter[KODE_WAIT_SLOTS]; /**< Their wait words, as their requests carried them; the last is the caller posted last. */
@@ -1912,34 +1913,40 @@ static void frame_arm(glass_t *g, bool draw)
     kode_look_refresh_t r = { 0U, KBSP_LCD_FRAME_US, false };
     uint32_t            now = 0U;
     uint32_t            due = 0U;
+    bool                grid = false;
 
     /* The stamp before the clock: a refresh that ends between the two reads is still before now. */
     r.seen = kode_glass_refresh(&r.at);
     now    = (uint32_t)khal_time_us();
     due    = kode_look_frame_due(g->frame_last, now, g->frame_once, &r, g->pace.div);
+    grid   = true;
     if ( 0U == g->waiters )
     {
         if ( !draw )
         {
-            due = g->retry_at;
+            due  = g->retry_at;
+            grid = false;
         }
         else if ( kode_glass_waits(&g->glass, now) )
         {
             /* Nobody waits for an answer: only the draw, which waits for the back-off's end. */
-            due = g->glass.until;
+            due  = g->glass.until;
+            grid = false;
         }
         else
         {
             /* on the grid */
         }
-        if ( g->retry_armed && kode_glass_before(g->retry_at, due) )
+        if ( g->retry_armed && kode_time_before(g->retry_at, due) )
         {
-            due = g->retry_at;
+            due  = g->retry_at;
+            grid = false;
         }
     }
-    if ( g->frame_armed && kode_glass_before(due, g->frame_due) )
+    if ( g->frame_armed && kode_time_before(due, g->frame_due) )
     {
-        g->frame_due = due;
+        g->frame_due  = due;
+        g->frame_grid = grid;
         if ( QTimeEvt_disarm(&g->frame) )
         {
             g->frame_armed = false;
@@ -1949,6 +1956,7 @@ static void frame_arm(glass_t *g, bool draw)
     if ( !g->frame_armed )
     {
         g->frame_due   = due;
+        g->frame_grid  = grid;
         g->frame_armed = true;
         frame_fired(g);
     }
@@ -2218,8 +2226,9 @@ static void glass_owe(glass_t *g)
 static void frame_fired(glass_t *g)
 {
     const uint32_t now   = (uint32_t)khal_time_us();
-    /* With a flip on its way the build's wait for it lands the frame on the refresh: fired up to a tick early. */
-    uint32_t       ticks = kode_look_frame_ticks(g->frame_due, now, FRAME_US_PER_TICK, kode_glass_flip_on_way(&g->glass));
+    /* A refresh due with a flip on its way: the build's wait for the flip lands the frame on it, fired up to a tick early. */
+    const bool     flip  = g->frame_grid && kode_glass_flip_on_way(&g->glass);
+    uint32_t       ticks = kode_look_frame_ticks(g->frame_due, now, FRAME_US_PER_TICK, flip);
 
     if ( FRAME_TICKS_MAX < ticks )
     {
@@ -2240,7 +2249,7 @@ static void frame_fired(glass_t *g)
         g->frame_armed = false;
         g->frame_last  = g->frame_due;
         g->frame_once  = true;
-        if ( g->retry_armed && (!kode_glass_before(now, g->retry_at)) )
+        if ( g->retry_armed && (!kode_time_before(now, g->retry_at)) )
         {
             glass_retry(g);
         }
@@ -2285,7 +2294,7 @@ static void glass_change(glass_t *g, kode_glass_change_t what, uint32_t slot)
  */
 static void frame_lifts(glass_t *g, const kode_frame_t *f)
 {
-    for ( uint32_t i = 0U; (NULL != f) && (i < f->count); i++ )
+    for ( uint32_t i = 0U; (NULL != f) && (i < f->count) && (KODE_FRAME_CHANGES_MAX > i); i++ )
     {
         uint32_t slot = KODE_SLOT_NONE;
 

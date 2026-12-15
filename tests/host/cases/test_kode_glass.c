@@ -281,12 +281,12 @@ TEST_CASE("a change to the screen leaves a refused display's back-off", "[kode_g
 
 TEST_CASE("one time is before another as the clock wraps", "[kode_glass]")
 {
-    TEST_ASSERT_TRUE(kode_glass_before(T0, T0 + 1U));
-    TEST_ASSERT_FALSE(kode_glass_before(T0, T0));
-    TEST_ASSERT_FALSE(kode_glass_before(T0 + 1U, T0));
-    TEST_ASSERT_TRUE(kode_glass_before(T_WRAP, T_WRAP + RETRY_US));
-    TEST_ASSERT_TRUE(kode_glass_before(T0, (T0 + KODE_GLASS_TIME_HALF) - 1U));
-    TEST_ASSERT_FALSE(kode_glass_before(T0, T0 + KODE_GLASS_TIME_HALF));
+    TEST_ASSERT_TRUE(kode_time_before(T0, T0 + 1U));
+    TEST_ASSERT_FALSE(kode_time_before(T0, T0));
+    TEST_ASSERT_FALSE(kode_time_before(T0 + 1U, T0));
+    TEST_ASSERT_TRUE(kode_time_before(T_WRAP, T_WRAP + RETRY_US));
+    TEST_ASSERT_TRUE(kode_time_before(T0, (T0 + KODE_TIME_HALF) - 1U));
+    TEST_ASSERT_FALSE(kode_time_before(T0, T0 + KODE_TIME_HALF));
 }
 
 TEST_CASE("an owed flip sets posted", "[kode_glass]")
@@ -627,7 +627,6 @@ TEST_CASE("a change to the shown screen lifts a build refusal's back-off; one to
 {
     TEST_ASSERT_TRUE(kode_glass_lifts(KODE_GLASS_CHANGE_SCREEN, 2U, 2U));
     TEST_ASSERT_FALSE(kode_glass_lifts(KODE_GLASS_CHANGE_SCREEN, 1U, 2U));
-    TEST_ASSERT_FALSE(kode_glass_lifts(KODE_GLASS_CHANGE_NONE, 2U, 2U));
 }
 
 TEST_CASE("a scroll, a screen shown and the power notice lift it, as they change what is drawn", "[kode_glass]")

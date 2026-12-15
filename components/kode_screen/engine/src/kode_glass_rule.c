@@ -17,16 +17,9 @@ bool kode_glass_can_draw(const kode_glass_t *g)
     return g->open && (!g->parked) && g->direct && (!g->lost);
 }
 
-bool kode_glass_before(uint32_t a, uint32_t b)
-{
-    const uint32_t ahead = b - a;
-
-    return (0U != ahead) && (KODE_GLASS_TIME_HALF > ahead);
-}
-
 bool kode_glass_waits(kode_glass_t *g, uint32_t now_us)
 {
-    if ( g->held && (!kode_glass_before(now_us, g->until)) )
+    if ( g->held && (!kode_time_before(now_us, g->until)) )
     {
         g->held    = false;
         g->refused = false;
@@ -59,13 +52,9 @@ bool kode_glass_lifts(kode_glass_change_t what, uint32_t slot, uint32_t shown)
     {
         lifts = true;
     }
-    else if ( KODE_GLASS_CHANGE_SCREEN == what )
-    {
-        lifts = (slot == shown);
-    }
     else
     {
-        /* nothing drawn */
+        lifts = (slot == shown);
     }
     return lifts;
 }

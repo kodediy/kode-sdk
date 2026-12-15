@@ -187,7 +187,7 @@ kode_status_t kode_wstage_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t 
 
 /**
  * @brief Restack the column when a widget said since the last layout grew
- *        or shrank; the column held within its new overflow is not, as after
+ *        or shrank; the scroll is not held within the new overflow, as after
  *        a say.
  * @param w The widget stage; NULL does nothing.
  * @param d The screen's description; NULL does nothing.

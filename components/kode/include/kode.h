@@ -3126,8 +3126,9 @@ bool kode_screen_remove(kode_screen_t s);
  * wait still answers, and sets kode_error() to why, once for each such
  * refusal: the frames after it that the same refusal keeps off the glass say
  * nothing more. A frame the screen could not build is told by the answer
- * for that frame; one the display could not draw, by the next answer. Of
- * two refusals before one answer, the newer is told. An
+ * for that frame; one the display could not draw, by the next answer. A
+ * refused change is told before a refused frame, which waits for the next
+ * answer; of two of one kind, the newer is told. An
  * app that never waits finds each refusal in the log, once.
  *
  * @return The seconds since the frame before the one this wait returns for,

@@ -43,6 +43,7 @@
 #include "kode_stage.h"
 #include "kqp.h"
 #include "kqp_signals.h"
+#include "kode_time_us.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -65,7 +66,6 @@ _Static_assert(KODE_GLASS_WORST_MS < ((uint32_t)CONFIG_ESP_TASK_WDT_TIMEOUT_S * 
 #define KODE_GLASS_COST_LOG_MS 1000U /**< How often the frame's cost is said at DEBUG. */
 #define KODE_GLASS_RETRY_MS    1000U /**< The back-off after the display took no frame in time, or PSRAM gave none. */
 #define KODE_GLASS_RETRY_US    (KODE_GLASS_RETRY_MS * KODE_GLASS_US_PER_MS) /**< The back-off, in the clock's us. */
-#define KODE_GLASS_TIME_HALF   0x80000000U /**< Half the 32-bit clock: a time this far past another is before it. */
 
 /** @brief The system part's passes: the notice's sheet, disc, glyph and five
  *         lines; the page's title, line, number and unit. */
@@ -126,14 +126,6 @@ typedef struct {
  * @return true when it may; a back-off is kode_glass_waits()'s.
  */
 bool kode_glass_can_draw(const kode_glass_t *g);
-
-/**
- * @brief Whether one time comes before another, as the clock wraps.
- * @param a The one, khal_time_us() cut to 32 bits.
- * @param b The other, the same way.
- * @return true when @p a is before @p b by less than KODE_GLASS_TIME_HALF.
- */
-bool kode_glass_before(uint32_t a, uint32_t b);
 
 /**
  * @brief Whether a back-off holds the frames; one that ended is let go.
@@ -263,8 +255,7 @@ void kode_glass_changed(kode_glass_t *g);
 
 /** @brief What a step changed, as kode_glass_lifts() weighs it. */
 typedef enum {
-    KODE_GLASS_CHANGE_NONE = 0, /**< Nothing drawn: a frame's wait with no change. */
-    KODE_GLASS_CHANGE_SCREEN,   /**< A kept screen's widgets, nodes or background. */
+    KODE_GLASS_CHANGE_SCREEN = 0, /**< A kept screen's widgets, nodes or background. */
     KODE_GLASS_CHANGE_GLASS     /**< What the glass shows whatever the screen: a screen shown, a scroll, a press's
                                  *   look, the power notice, the compass page. */
 } kode_glass_change_t;

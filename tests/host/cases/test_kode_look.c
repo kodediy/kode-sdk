@@ -10,7 +10,7 @@
 
 #include "unity.h"
 
-#include "kode_glass.h"
+#include "kode_time_us.h"
 #include "kode_look.h"
 #include "kode_screen_priv.h"
 #include "kui_glyph_names.h"
@@ -658,7 +658,7 @@ TEST_CASE("a stamp many refreshes old keeps the frames on its refreshes", "[kode
 {
     const uint32_t now     = START_US + WORK_US;
     const uint32_t stamp[] = { now - ((STALE_REFRESHES * PERIOD_US) + 123U), now - PAUSE_40_MIN_US,
-                               now - PAUSE_71_MIN_US, now - KODE_GLASS_TIME_HALF + 1U };
+                               now - PAUSE_71_MIN_US, now - KODE_TIME_HALF + 1U };
 
     for ( uint32_t i = 0U; (sizeof(stamp) / sizeof(stamp[0])) > i; i++ )
     {
@@ -727,8 +727,8 @@ TEST_CASE("a wait after a pause of any length is due within two refreshes", "[ko
 {
     pause_case(PAUSE_40_MIN_US);
     pause_case(PAUSE_71_MIN_US);
-    pause_case(KODE_GLASS_TIME_HALF);
-    pause_case(KODE_GLASS_TIME_HALF - 1U);
+    pause_case(KODE_TIME_HALF);
+    pause_case(KODE_TIME_HALF - 1U);
     pause_case(0xFFFFFFFFU);
     pause_case(2U * PERIOD_US);
     pause_case((2U * PERIOD_US) + 1U);
@@ -1433,4 +1433,16 @@ TEST_CASE("frames answered 900 us early with nothing drawn fall one a refresh fo
         /* Fired a moment early, answered, and the app waits again. */
         now = (due - EARLY_US) + IDLE_STEP_US;
     }
+}
+
+TEST_CASE("only a due time less than a refresh before the last reads as no gap", "[kode_look]")
+{
+    const kode_look_refresh_t r    = refresh_at(START_US);
+    const uint32_t            last = START_US + (10U * PERIOD_US);
+
+    /* A moment before the last: the next frame a refresh after it. */
+    TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last - EARLY_US, true, &r, 1U));
+    /* Three refreshes before it is the clock come round a pause: the refresh after now. */
+    TEST_ASSERT_EQUAL_UINT32(START_US + (8U * PERIOD_US),
+                             kode_look_frame_due(last, START_US + (7U * PERIOD_US) + WORK_US, true, &r, 1U));
 }
