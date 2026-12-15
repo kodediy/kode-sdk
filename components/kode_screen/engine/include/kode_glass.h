@@ -282,6 +282,14 @@ bool kode_glass_lifts(kode_glass_change_t what, uint32_t slot, uint32_t shown);
 /* ---- kode_glass.c: the calls, on the target ---- */
 
 /**
+ * @brief Whether a frame's build will wait for a flip: one posted, and the
+ *        panel not yet on it (kdrv_display_flip_pending()).
+ * @param g The glass.
+ * @return true while that flip waits for its refresh.
+ */
+bool kode_glass_flip_on_way(const kode_glass_t *g);
+
+/**
  * @brief Subscribe the screen's AO to the panel (DISPLAY_STATE_SIG,
  *        DISPLAY_REPAINT_SIG, DISPLAY_PARK_SIG), to POWER_CRITICAL_SIG and to
  *        the touch feed, then ask for the panel's state.

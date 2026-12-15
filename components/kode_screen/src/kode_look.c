@@ -520,9 +520,16 @@ uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, const 
             {
                 refreshes = KODE_LOOK_PACE_DIV_MAX;
             }
-            /* Unsigned: a gap of any length, wrapped or not, is a number of us. */
+            /* Unsigned: a gap of any length, wrapped or not, is a number of us;
+             * a due time at or a moment before the last, as a one-shot fired
+             * early leaves it, is no gap at all. */
             const uint32_t need = (refreshes * len) - (len / KODE_LOOK_REFRESH_TOL_DIV);
-            const uint32_t gap  = due - last_due;
+            uint32_t       gap  = due - last_due;
+
+            if ( kode_glass_before(due, last_due) )
+            {
+                gap = 0U;
+            }
 
             if ( gap < need )
             {

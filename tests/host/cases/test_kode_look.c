@@ -1397,3 +1397,40 @@ TEST_CASE("a value in a box of the app's height centres its labels, the padding 
     /* No unit: the number's line alone. */
     TEST_ASSERT_EQUAL_INT32(FACE_64_H, kode_look_value_centre_h(false, FACE_64_H, 0, NAME_H, &at));
 }
+
+/** @brief How early a one-shot that rounds down answers a frame with nothing drawn, us: most of a tick. */
+#define EARLY_US 900U
+
+/** @brief The app's step between an answer and its next wait, us. */
+#define IDLE_STEP_US 50U
+
+TEST_CASE("frames answered 900 us early with nothing drawn fall one a refresh for an hour", "[kode_look]")
+{
+    uint32_t last_due = 0U;
+    bool     known    = false;
+    uint32_t now      = START_US;
+    uint32_t seed     = START_US;
+    uint32_t last_k   = 0U;
+
+    for ( uint32_t n = 0U; FRAMES_HOUR > n; n++ )
+    {
+        /* The last refresh the panel ended by now, its stamp up to JITTER_US off. */
+        const uint32_t k_now = (now - START_US) / PERIOD_US;
+        seed                 = (seed * LCG_MUL) + LCG_ADD;
+        const uint32_t jitter = (seed >> 16U) % ((2U * JITTER_US) + 1U);
+        const kode_look_refresh_t r = refresh_at(((START_US + (k_now * PERIOD_US)) + jitter) - JITTER_US);
+        const uint32_t due = kode_look_frame_due(last_due, now, known, &r, 1U);
+        /* The refresh the frame falls on, read from its due time to the nearest. */
+        const uint32_t k = ((due - START_US) + (PERIOD_US / 2U)) / PERIOD_US;
+
+        if ( 0U != n )
+        {
+            TEST_ASSERT_EQUAL_UINT32(last_k + 1U, k);
+        }
+        last_k   = k;
+        last_due = due;
+        known    = true;
+        /* Fired a moment early, answered, and the app waits again. */
+        now = (due - EARLY_US) + IDLE_STEP_US;
+    }
+}

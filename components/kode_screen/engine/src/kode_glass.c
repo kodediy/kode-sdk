@@ -137,6 +137,11 @@ static kode_status_t glass_build(kode_glass_t *g, uint32_t due_us, kode_stage_t 
     return rc;
 }
 
+bool kode_glass_flip_on_way(const kode_glass_t *g)
+{
+    return g->posted && kdrv_display_flip_pending();
+}
+
 void kode_glass_start(QActive const *ao)
 {
     QActive_subscribe(ao, DISPLAY_STATE_SIG);
