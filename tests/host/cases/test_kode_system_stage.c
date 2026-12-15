@@ -23,7 +23,9 @@
 
 #define LINES      5U    /**< The notice's lines: title, sub-title, two lines and the note. */
 #define FAKE_CHAR  10U   /**< fake_kui_text.c's advance a character, px. */
-#define FAKE_GLYPH 40U   /**< fake_kui_text.c's glyph side, px. */
+#define FAKE_GLYPH 24U   /**< fake_kui_text.c's glyph side, px. */
+#define DISC_CX    88U   /**< The disc's centre column: the sheet's 32 and half of its 112. */
+#define DISC_CY    112U  /**< Its centre row: the sheet's 56 and half of its 112. */
 #define NO_LINE    LINES /**< A line the notice does not show. */
 
 /** @brief The frame, off the stack: it is tens of kilobytes. */
@@ -156,8 +158,8 @@ static seen_t seen(kode_system_t *s)
         else if ( (KSTAGE_NODE_LABEL == n->kind) && (KUI_PALETTE_DANGER_RED == n->rgb) && (FAKE_GLYPH == n->mask.w) )
         {
             /* Centred in the sheet's disc at (32, 56), 112 px: 56 - 20 in from each edge. */
-            TEST_ASSERT_EQUAL_FLOAT(68.0f, n->x);
-            TEST_ASSERT_EQUAL_FLOAT(92.0f, n->y);
+            TEST_ASSERT_EQUAL_FLOAT((float)(DISC_CX - (FAKE_GLYPH / 2U)), n->x);
+            TEST_ASSERT_EQUAL_FLOAT((float)(DISC_CY - (FAKE_GLYPH / 2U)), n->y);
             out.glyphs++;
             out.glyph_at = i;
         }
