@@ -213,7 +213,7 @@ report "IDF's I2C, SPI and UART headers only in their seven drivers, each its ow
 # of the engine that its owner knows nothing about, arriving as an include
 # rather than as a claim. Both #include spellings are read.
 report "driver/ppa.h only in kdrv_compose.c" \
-  "The accelerator has one owner, AO_Display; a renderer composes through kscreen or kode_screen's glass." \
+  "The accelerator has one owner, AO_Display; kscreen and kode_screen's glass compose through kdrv_compose." \
   "$(scan '#include *[<"]driver/ppa\.h[>"]' \
           '^components/kdrv/compose/src/kdrv_compose\.c:[0-9]+:#include "driver/ppa\.h"')"
 
