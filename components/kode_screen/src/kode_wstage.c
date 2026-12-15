@@ -1028,7 +1028,6 @@ static int32_t ws_value_dress(kode_wstage_t *w, wwidget_t *wd, const wvalue_t *v
     kode_look_value_at_t  at;
     int32_t               box_w = v->box_w;
     int32_t               pad   = 0;
-    int32_t               h     = 0;
     int32_t               uw    = 0;
 
     ws_label_say(w, &wd->label[WSTAGE_LABEL_NUMBER], wd->node[KODE_WSTAGE_PART_NUMBER], KSTAGE_NODE_NONE, &num_job);
@@ -1058,36 +1057,14 @@ static int32_t ws_value_dress(kode_wstage_t *w, wwidget_t *wd, const wvalue_t *v
     kode_look_value_place(fit, box_w, nb->w, nb->h, nb->baseline, uw, ub->baseline, &at);
     if ( v->row )
     {
-        /* A row's content is its tallest label; KODE_LOOK_VALUE_PAD_V over and under it holds a unit's move. */
+        /* KODE_LOOK_VALUE_PAD_V over and under a row's labels. */
         pad = (int32_t)KODE_LOOK_VALUE_PAD_V;
-        h   = nb->h;
-        if ( (0 < uw) && !fit.beside )
-        {
-            h += ub->h;
-        }
-        else if ( (0 < uw) && (ub->h > h) )
-        {
-            h = ub->h;
-        }
-        else
-        {
-            /* the number is the tallest */
-        }
-    }
-    else
-    {
-        /* Off a row the box reaches down to its lowest label: a unit that moves down on the baseline grows it. */
-        h = at.num_y + nb->h;
-        if ( (0 < uw) && ((at.unit_y + ub->h) > h) )
-        {
-            h = at.unit_y + ub->h;
-        }
     }
     ws_move(w, wd->node[KODE_WSTAGE_PART_NUMBER], at.num_x, v->top + pad + at.num_y);
     ws_move(w, wd->node[KODE_WSTAGE_PART_UNIT], at.unit_x, v->top + pad + at.unit_y);
     ws_node_dress(w, wd->node[KODE_WSTAGE_PART_NUMBER], v->num_rgb, true);
     ws_node_dress(w, wd->node[KODE_WSTAGE_PART_UNIT], v->unit_rgb, true);
-    return h + (WSTAGE_HALVES * pad);
+    return kode_look_value_h(v->mode, v->row, fit, nb->h, uw, ub->h, &at);
 }
 
 /**

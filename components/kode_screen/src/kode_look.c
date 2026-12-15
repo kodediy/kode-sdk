@@ -966,6 +966,33 @@ void kode_look_value_place(kode_look_fit_t fit, int32_t box_w, int32_t num_w, in
     }
 }
 
+int32_t kode_look_value_h(kode_look_mode_t mode, bool row, kode_look_fit_t fit, int32_t num_h, int32_t unit_w,
+                          int32_t unit_h, const kode_look_value_at_t *at)
+{
+    const int32_t num_low = at->num_y + num_h;
+    int32_t       low     = num_low;
+    int32_t       h       = 0;
+
+    if ( (0 < unit_w) && ((at->unit_y + unit_h) > low) )
+    {
+        low = at->unit_y + unit_h;
+    }
+    if ( row )
+    {
+        h = low + (LOOK_HALVES * (int32_t)KODE_LOOK_VALUE_PAD_V);
+    }
+    else if ( (KODE_LOOK_MANY != mode) && fit.beside )
+    {
+        /* The unit's move under the number, padded under once more. */
+        h = (low + low) - num_low;
+    }
+    else
+    {
+        h = low;
+    }
+    return h;
+}
+
 int32_t kode_look_list_half(int32_t row_x, int32_t row_w, int32_t x)
 {
     int32_t dir = KODE_LOOK_LIST_STEP_ON;

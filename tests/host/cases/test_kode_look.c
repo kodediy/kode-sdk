@@ -1267,3 +1267,74 @@ TEST_CASE("a long name is still cut, and a wide or tall button keeps its padding
     /* Never under one pixel. */
     TEST_ASSERT_EQUAL_INT32(1, kode_look_button_room(10, BTN_H, NAME_W_LONG));
 }
+
+/* The faces' line heights and baselines from their tops, px (kui_font_*.c:
+ * line_height, and line_height less base_line). */
+#define FACE_64_H     48   /**< The 64 px number face, DM Sans Bold 64. */
+#define FACE_64_BASE  46   /**< Its baseline. */
+#define FACE_160_H    117  /**< The 160 px number face. */
+#define FACE_160_BASE 115  /**< Its baseline. */
+#define NAME_H        34   /**< The name face: the unit by a 64 px number. */
+#define NAME_BASE     28   /**< Its baseline. */
+#define D40_H         49   /**< The 40 px display face: the unit by a 160 px number. */
+#define D40_BASE      40   /**< Its baseline. */
+#define UNIT_W        50   /**< A unit's width; any above 0. */
+#define NUM_W         80   /**< A number's width. */
+#define ROW_BOX_W     358  /**< A row's box. */
+#define GLASS_TALL    502  /**< The glass's height: screen 5 is centred down it. */
+#define ROW_PADS      ((int32_t)(2U * KODE_LOOK_VALUE_PAD_V)) /**< A row's padding over and under its value. */
+#define D40_MOVE      7    /**< A 40 px unit's move onto a 160 px number's baseline: their base_lines 9 and 2. */
+#define CENTRED       2    /**< A height centred down the glass halves what is left. */
+
+/** @brief A value's height through kode_look_value_place() and kode_look_value_h(). */
+static int32_t value_h(kode_look_mode_t mode, bool row, kode_look_fit_t fit, int32_t nh, int32_t nbase, int32_t uw,
+                       int32_t uh, int32_t ubase)
+{
+    kode_look_value_at_t at;
+
+    kode_look_value_place(fit, ROW_BOX_W, NUM_W, nh, nbase, uw, ubase, &at);
+    return kode_look_value_h(mode, row, fit, nh, uw, uh, &at);
+}
+
+TEST_CASE("a row holding a value with a unit beside is 76 px: the unit's move counts, as LVGL counts it",
+          "[kode_look]")
+{
+    const kode_look_fit_t beside = { KODE_LOOK_FACE_64, true };
+    const kode_look_fit_t under  = { KODE_LOOK_FACE_64, false };
+
+    /* "42 rpm" (screens 9 and 15): the unit moves 4 px down onto the number's
+     * baseline, and the row is 48 + 4 + 12 + 12. */
+    TEST_ASSERT_EQUAL_INT32(76, value_h(KODE_LOOK_MANY, true, beside, FACE_64_H, FACE_64_BASE, UNIT_W, NAME_H,
+                                        NAME_BASE));
+    /* A value alone in its row (screen 2): 48 + 12 + 12. */
+    TEST_ASSERT_EQUAL_INT32(72, value_h(KODE_LOOK_MANY, true, beside, FACE_64_H, FACE_64_BASE, 0, NAME_H,
+                                        NAME_BASE));
+    /* The unit under the number (screen 10): both lines and the padding. */
+    TEST_ASSERT_EQUAL_INT32(FACE_64_H + NAME_H + ROW_PADS, value_h(KODE_LOOK_MANY, true, under, FACE_64_H,
+                                                             FACE_64_BASE, UNIT_W, NAME_H, NAME_BASE));
+    /* In the rows' mode, off a row: no padding, the move alone. */
+    TEST_ASSERT_EQUAL_INT32(52, value_h(KODE_LOOK_MANY, false, beside, FACE_64_H, FACE_64_BASE, UNIT_W, NAME_H,
+                                        NAME_BASE));
+}
+
+TEST_CASE("a progress bar alone stacks as LVGL stacked it: screen 5's edges", "[kode_look]")
+{
+    const kode_look_fit_t fit = { KODE_LOOK_FACE_160, true };
+    kode_look_progress_t  pr;
+
+    kode_look_progress(KODE_LOOK_ONE, &pr);
+
+    /* "65 %": the unit moves 7 px down, and the box is padded 7 px under it. */
+    const int32_t value = value_h(KODE_LOOK_ONE, false, fit, FACE_160_H, FACE_160_BASE, UNIT_W, D40_H, D40_BASE);
+    const int32_t stack = pr.name_h + pr.name_gap + value + pr.gap + pr.bar;
+    const int32_t top   = (GLASS_TALL - stack) / CENTRED;
+
+    TEST_ASSERT_EQUAL_INT32(FACE_160_H + D40_MOVE + D40_MOVE, value);
+    TEST_ASSERT_EQUAL_INT32(221, stack);
+    /* The name's line at 140 (its ink at 154), the number's at 178 (its ink
+     * at 189), the bar from 345 to 361: the old engine's edges. */
+    TEST_ASSERT_EQUAL_INT32(140, top);
+    TEST_ASSERT_EQUAL_INT32(178, top + pr.name_h + pr.name_gap);
+    TEST_ASSERT_EQUAL_INT32(345, top + stack - pr.bar);
+    TEST_ASSERT_EQUAL_INT32(361, top + stack);
+}

@@ -630,6 +630,28 @@ typedef struct {
 void kode_look_value_place(kode_look_fit_t fit, int32_t box_w, int32_t num_w, int32_t num_h,
                            int32_t num_base, int32_t unit_w, int32_t unit_base, kode_look_value_at_t *out);
 
+/**
+ * @brief A value's box height, px, as LVGL's flex box takes it.
+ *
+ * The box reaches down to its lowest label where it is drawn: LVGL counts a
+ * label moved by translate_y at its moved place, so a unit beside the number,
+ * moved down onto the number's baseline, makes the box taller by its move. In
+ * a row KODE_LOOK_VALUE_PAD_V stands over and under that. Off a row, out of
+ * the rows' mode, the box is padded under by the unit's move once more, so the
+ * unit is never cut; in the rows' mode a value off a row has no padding.
+ *
+ * @param mode   The screen's mode.
+ * @param row    true for a value in a row's box.
+ * @param fit    How the value is drawn, from kode_look_fit().
+ * @param num_h  The number's line height.
+ * @param unit_w The unit's width; 0 for none.
+ * @param unit_h The unit's line height.
+ * @param at     The places kode_look_value_place() gave.
+ * @return The height, the row's padding included.
+ */
+int32_t kode_look_value_h(kode_look_mode_t mode, bool row, kode_look_fit_t fit, int32_t num_h, int32_t unit_w,
+                          int32_t unit_h, const kode_look_value_at_t *at);
+
 /** @brief A step back along a list's rows, for kode_look_list_step(). */
 #define KODE_LOOK_LIST_STEP_BACK (-1)
 
