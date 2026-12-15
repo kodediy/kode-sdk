@@ -12,26 +12,43 @@
 
 #include "kbsp_board.h"
 
-/** @brief The back-off, in the clock's microseconds. */
-#define GLASS_RETRY_US (KODE_GLASS_RETRY_MS * KODE_GLASS_US_PER_MS)
-
 bool kode_glass_can_draw(const kode_glass_t *g)
 {
     return g->open && (!g->parked) && g->direct && (!g->lost);
 }
 
+bool kode_glass_before(uint32_t a, uint32_t b)
+{
+    const uint32_t ahead = b - a;
+
+    return (0U != ahead) && (KODE_GLASS_TIME_HALF > ahead);
+}
+
 bool kode_glass_waits(kode_glass_t *g, uint32_t now_us)
 {
-    if ( g->held )
+    if ( g->held && (!kode_glass_before(now_us, g->until)) )
     {
-        const uint32_t past = now_us - g->until;
-
-        if ( KODE_GLASS_TIME_HALF > past )
-        {
-            g->held = false;
-        }
+        g->held    = false;
+        g->refused = false;
     }
     return g->held;
+}
+
+void kode_glass_refused(kode_glass_t *g, uint32_t now_us)
+{
+    g->held    = true;
+    g->refused = true;
+    g->until   = now_us + KODE_GLASS_RETRY_US;
+    g->whole   = true;
+}
+
+void kode_glass_changed(kode_glass_t *g)
+{
+    if ( g->refused )
+    {
+        g->held    = false;
+        g->refused = false;
+    }
 }
 
 bool kode_glass_offer(kode_glass_t *g, bool up, bool back, bool front)
@@ -60,8 +77,9 @@ void kode_glass_park(kode_glass_t *g)
 
 void kode_glass_repaint(kode_glass_t *g)
 {
-    g->parked = false;
-    g->held   = false;
+    g->parked  = false;
+    g->held    = false;
+    g->refused = false;
     g->whole  = true;
 }
 
@@ -187,6 +205,7 @@ void kode_glass_after(kode_glass_t *g, const kode_stage_t *app, kode_status_t rc
     }
     else
     {
+        g->refused = false;
         if ( owed )
         {
             /* The flip's completion is kdrv_display's to give. */
@@ -199,7 +218,7 @@ void kode_glass_after(kode_glass_t *g, const kode_stage_t *app, kode_status_t rc
         else
         {
             g->held  = true;
-            g->until = now_us + GLASS_RETRY_US;
+            g->until = now_us + KODE_GLASS_RETRY_US;
             g->whole = true;
         }
     }

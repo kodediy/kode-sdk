@@ -103,7 +103,7 @@ static kode_status_t glass_build(kode_glass_t *g, uint32_t due_us, kode_stage_t 
     }
     start     = glass_now();
     g->late_us = 0U;
-    if ( KODE_GLASS_TIME_HALF > (start - due_us) )
+    if ( kode_glass_before(due_us, start) )
     {
         g->late_us = start - due_us;
     }
@@ -123,8 +123,8 @@ static kode_status_t glass_build(kode_glass_t *g, uint32_t due_us, kode_stage_t 
     }
     else if ( (KODE_STAGE_WHY_NONE != *why) && (KODE_STAGE_WHY_SAME != *why) )
     {
-        /* Refused by its build: tried again after the back-off a refused display has. */
-        kode_glass_after(g, app, KODE_NO_RESOURCES, false, glass_now());
+        /* Refused by its build: tried again after a back-off, or at the screen's next change. */
+        kode_glass_refused(g, glass_now());
     }
     else
     {
@@ -212,11 +212,12 @@ kode_status_t kode_glass_frame_run(kode_glass_t *g, const kode_stage_t *app)
 {
     /* The glass's place in AO_Display's answers: static, as display_ask_t asks. */
     static display_ask_t ask;
-    kode_status_t        rc   = KODE_DENIED;
-    bool                 owed = false;
+    kode_status_t        rc = KODE_DENIED;
 
     if ( g->built )
     {
+        bool owed = false;
+
         g->built = false;
         rc       = display_compose_run(&ask, g->fr, KODE_GLASS_TAKE_MS);
         if ( KODE_IO_ERROR == rc )

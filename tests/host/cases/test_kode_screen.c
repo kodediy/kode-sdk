@@ -270,7 +270,7 @@ static atomic_bool       s_crit;                /**< What the last one said.    
 static _Atomic uint32_t  s_refused;             /**< The refusal word the fake answers a frame with. */
 static _Atomic uint32_t  s_refused_bytes;       /**< A refused label text's bytes it answers with, and KODE_STAGE_TEXT_NO_MEMORY. */
 
-/** @brief The fake's prepare: the screen's memory and the engine, or none. */
+/** @brief The fake's prepare: the screen's memory and the engine, or the engine refused in its words. */
 static bool fake_prepare(void)
 {
     const bool ok = atomic_load(&s_prepare_ok);
@@ -278,6 +278,11 @@ static bool fake_prepare(void)
     if ( ok && (NULL == s_fake_engine) )
     {
         s_fake_engine = kode_stages_create();
+    }
+    if ( !ok )
+    {
+        /* As kode_screen.c's prepare says an engine PSRAM refused. */
+        kode_err_set("no memory for the screen's stage (%" PRIu32 " bytes)", kode_stages_bytes());
     }
     return ok && (NULL != s_fake_engine);
 }
@@ -684,15 +689,20 @@ TEST_CASE("two tasks drawing at once attach the screen once", "[kode_screen]")
     screen_case();
     TEST_ASSERT_EQUAL_UINT32(0U, atomic_load(&s_attach_n));
 
-    /* No memory for the screen: the first call fails whole, nothing attaches,
+    /* No memory for the engine at prepare: the first call fails whole in the
+     * words of the screen's stage, with the engine's bytes; nothing attaches,
      * and the next call tries again. */
+    char engine_words[ERR_WORDS_MAX];
+
+    (void)snprintf(engine_words, sizeof(engine_words), "no memory for the screen's stage (%u bytes)",
+                   (unsigned)kode_stages_bytes());
     atomic_store(&s_prepare_ok, false);
     TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_text("hello"));
-    TEST_ASSERT_EQUAL_STRING("out of memory", kode_error());
+    TEST_ASSERT_EQUAL_STRING(engine_words, kode_error());
     TEST_ASSERT_FALSE(kode_screen_new("Title"));
-    TEST_ASSERT_EQUAL_STRING("out of memory", kode_error());
+    TEST_ASSERT_EQUAL_STRING(engine_words, kode_error());
     TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_canvas(10U, 10U));
-    TEST_ASSERT_EQUAL_STRING("out of memory", kode_error());
+    TEST_ASSERT_EQUAL_STRING(engine_words, kode_error());
     TEST_ASSERT_EQUAL_UINT32(0U, atomic_load(&s_attach_n));
     atomic_store(&s_prepare_ok, true);
 
@@ -5433,19 +5443,6 @@ TEST_CASE("a screen PSRAM has no room for the stage holder of is refused whole, 
     fake_psram_refuse_after(2U, 1U);
     TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_make("Short"));
     TEST_ASSERT_EQUAL_STRING(widget_words, kode_error());
-    TEST_ASSERT_EQUAL_UINT32((uint32_t)fake_psram_alloc_count() - allocs, (uint32_t)fake_psram_free_count() - frees);
-    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
-
-    /* An engine prepare() was refused: every screen is, in the words of the screen's stage, with the engine's bytes. */
-    kode_stages_t *const kept = s_fake_engine;
-    char                 engine_words[ERR_WORDS_MAX];
-
-    (void)snprintf(engine_words, sizeof(engine_words), "no memory for the screen's stage (%u bytes)",
-                   (unsigned)kode_stages_bytes());
-    s_fake_engine = NULL;
-    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_make("Short"));
-    TEST_ASSERT_EQUAL_STRING(engine_words, kode_error());
-    s_fake_engine = kept;
     TEST_ASSERT_EQUAL_UINT32((uint32_t)fake_psram_alloc_count() - allocs, (uint32_t)fake_psram_free_count() - frees);
     TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
 

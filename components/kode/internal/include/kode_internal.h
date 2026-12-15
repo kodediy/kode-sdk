@@ -23,7 +23,7 @@
 
 /** @brief The screen's half of the standard layer's Active Object; an app that never draws links none of it. */
 typedef struct {
-    bool (*prepare)(void);         /**< In the first screen call's task: take the memory; false when none.  */
+    bool (*prepare)(void);         /**< In the first screen call's task: take the memory; false with the error set when none. */
     void (*attach)(QActive *ao);   /**< On the Active Object's thread, once, when the table is taken.      */
     bool (*event)(QEvt const *e);  /**< The panel's, the touch's and the screen's signals; true if handled. */
 } kode_screen_ops_t;

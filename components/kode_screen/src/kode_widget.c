@@ -301,10 +301,10 @@ static bool widget_screen_start(void)
             ok = false;
         }
     }
-    if ( ok && !kode_screen_ops.prepare() )
+    if ( ok )
     {
-        kode_err_set("out of memory");
-        ok = false;
+        /* Its refusal sets the words, with the bytes it asked for. */
+        ok = kode_screen_ops.prepare();
     }
     if ( ok )
     {
@@ -727,21 +727,12 @@ static bool screen_stage_hold(uint32_t slot, kode_stage_screen_t **h, kode_wstag
 {
     kode_stages_t *const e = kode_screen_engine();
 
-    *h  = NULL;
     *ws = NULL;
-    if ( NULL == e )
+    /* prepare() made the engine before any screen call goes on. */
+    *h = kode_stage_screen_make(e, slot, (uint32_t)KBSP_LCD_H_RES, (uint32_t)KBSP_LCD_V_RES);
+    if ( NULL == *h )
     {
-        /* prepare() was refused the engine every screen's stage belongs to. */
-        kode_err_set("no memory for the screen's stage (%" PRIu32 " bytes)", kode_stages_bytes());
-    }
-    else
-    {
-        *h = kode_stage_screen_make(e, slot, (uint32_t)KBSP_LCD_H_RES, (uint32_t)KBSP_LCD_V_RES);
-        if ( NULL == *h )
-        {
-            kode_err_set("no memory for the screen's stage (%" PRIu32 " bytes)",
-                         (uint32_t)sizeof(kode_stage_screen_t));
-        }
+        kode_err_set("no memory for the screen's stage (%" PRIu32 " bytes)", (uint32_t)sizeof(kode_stage_screen_t));
     }
     if ( NULL != *h )
     {

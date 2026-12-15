@@ -22,7 +22,7 @@
 
 #define GLASS_W  410U       /**< The glass's width. */
 #define GLASS_H  502U       /**< The glass's height. */
-#define RETRY_US (KODE_GLASS_RETRY_MS * KODE_GLASS_US_PER_MS) /**< The back-off, us. */
+#define RETRY_US KODE_GLASS_RETRY_US /**< The back-off, us. */
 #define T0       5000U      /**< A time, us. */
 #define T_WRAP   0xFFFFFF00U /**< A time a back-off from crosses the clock's wrap. */
 #define GREY     0x808080UL /**< 0xRRGGBB. */
@@ -240,6 +240,53 @@ TEST_CASE("a display timeout backs off one second, a stage refusal does not", "[
     TEST_ASSERT_FALSE(kode_glass_waits(g, T0 + RETRY_US));
     TEST_ASSERT_TRUE(kode_glass_can_draw(g));
     khal_free(g->fr);
+}
+
+TEST_CASE("a build refusal backs off a second, and a change to the screen lifts it", "[kode_glass]")
+{
+    kode_glass_t *const g = glass_open();
+
+    kode_glass_refused(g, T0);
+    TEST_ASSERT_TRUE(kode_glass_waits(g, T0));
+    TEST_ASSERT_TRUE(g->whole);
+    /* An unchanged stage is tried once a second. */
+    TEST_ASSERT_TRUE(kode_glass_waits(g, (T0 + RETRY_US) - 1U));
+    TEST_ASSERT_FALSE(kode_glass_waits(g, T0 + RETRY_US));
+    TEST_ASSERT_FALSE(g->refused);
+
+    /* A change lifts it at once: the app that took the excess away is drawn at the next refresh. */
+    kode_glass_refused(g, T_WRAP);
+    TEST_ASSERT_TRUE(kode_glass_waits(g, T_WRAP + 1U));
+    kode_glass_changed(g);
+    TEST_ASSERT_FALSE(kode_glass_waits(g, T_WRAP + 1U));
+    TEST_ASSERT_FALSE(g->refused);
+}
+
+TEST_CASE("a change to the screen leaves a refused display's back-off", "[kode_glass]")
+{
+    kode_glass_t *const g = glass_open();
+
+    kode_glass_after(g, NULL, KODE_TIMEOUT, false, T0);
+    kode_glass_changed(g);
+    TEST_ASSERT_TRUE(kode_glass_waits(g, T0 + 1U));
+    /* A display's answer after a build refusal makes the back-off the display's. */
+    kode_glass_refused(g, T0);
+    kode_glass_after(g, NULL, KODE_TIMEOUT, false, T0);
+    kode_glass_changed(g);
+    TEST_ASSERT_TRUE(kode_glass_waits(g, T0 + 1U));
+    /* The panel's repaint lets both go. */
+    kode_glass_repaint(g);
+    TEST_ASSERT_FALSE(kode_glass_waits(g, T0 + 1U));
+}
+
+TEST_CASE("one time is before another as the clock wraps", "[kode_glass]")
+{
+    TEST_ASSERT_TRUE(kode_glass_before(T0, T0 + 1U));
+    TEST_ASSERT_FALSE(kode_glass_before(T0, T0));
+    TEST_ASSERT_FALSE(kode_glass_before(T0 + 1U, T0));
+    TEST_ASSERT_TRUE(kode_glass_before(T_WRAP, T_WRAP + RETRY_US));
+    TEST_ASSERT_TRUE(kode_glass_before(T0, (T0 + KODE_GLASS_TIME_HALF) - 1U));
+    TEST_ASSERT_FALSE(kode_glass_before(T0, T0 + KODE_GLASS_TIME_HALF));
 }
 
 TEST_CASE("an owed flip sets posted", "[kode_glass]")

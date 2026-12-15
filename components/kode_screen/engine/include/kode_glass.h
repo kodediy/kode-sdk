@@ -64,6 +64,7 @@ _Static_assert(KODE_GLASS_WORST_MS < ((uint32_t)CONFIG_ESP_TASK_WDT_TIMEOUT_S * 
 #define KODE_GLASS_ROOM_PASSES 64U   /**< The backgrounds, a smaller stage's present and one bake. */
 #define KODE_GLASS_COST_LOG_MS 1000U /**< How often the frame's cost is said at DEBUG. */
 #define KODE_GLASS_RETRY_MS    1000U /**< The back-off after the display took no frame in time, or PSRAM gave none. */
+#define KODE_GLASS_RETRY_US    (KODE_GLASS_RETRY_MS * KODE_GLASS_US_PER_MS) /**< The back-off, in the clock's us. */
 #define KODE_GLASS_TIME_HALF   0x80000000U /**< Half the 32-bit clock: a time this far past another is before it. */
 
 /** @brief The system part's passes: the notice's sheet, disc, glyph and five
@@ -97,6 +98,7 @@ typedef struct {
     bool                  said_no_memory; /**< The glass said once that PSRAM gave no frame block. */
     bool                  whole;          /**< The next frame is drawn whole: a repaint, or a frame not shown. */
     bool                  held;           /**< A back-off holds the frames until @c until. */
+    bool                  refused;        /**< The back-off is a build refusal's: a change to the screen lifts it. */
     bool                  shed;           /**< The last frame built left the widgets out: their part
                                            *   passed its budget, and the system's was drawn without it. */
     uint32_t              until;          /**< When it ends, khal_time_us() cut to 32 bits. */
@@ -123,6 +125,14 @@ typedef struct {
 bool kode_glass_can_draw(const kode_glass_t *g);
 
 /**
+ * @brief Whether one time comes before another, as the clock wraps.
+ * @param a The one, khal_time_us() cut to 32 bits.
+ * @param b The other, the same way.
+ * @return true when @p a is before @p b by less than KODE_GLASS_TIME_HALF.
+ */
+bool kode_glass_before(uint32_t a, uint32_t b);
+
+/**
  * @brief Whether a back-off holds the frames; one that ended is let go.
  * @param g      The glass.
  * @param now_us Now, khal_time_us() cut to 32 bits.
@@ -132,12 +142,13 @@ bool kode_glass_waits(kode_glass_t *g, uint32_t now_us);
 
 /**
  * @brief Take the panel's announcement: up or not, and its two framebuffers.
+ *
+ * A panel up again after it was down owes a whole frame.
+ *
  * @param g     The glass.
  * @param up    The panel came up.
  * @param back  It offers a back framebuffer.
  * @param front It offers a front framebuffer.
- * A panel up again after it was down owes a whole frame.
- *
  * @return true when the glass is to say, once for the boot, why it cannot
  *         draw: no panel, or not both framebuffers.
  */
@@ -230,6 +241,23 @@ kode_status_t kode_glass_build(kode_glass_t *g, kode_stage_t *app, kode_stage_t 
  */
 void kode_glass_after(kode_glass_t *g, const kode_stage_t *app, kode_status_t rc, bool owed, uint32_t now_us);
 
+/**
+ * @brief A frame's build was refused (its passes, a side or memory): the
+ *        frames back off for KODE_GLASS_RETRY_MS, as after a refused display,
+ *        and the next is drawn whole; a change to the screen lifts it
+ *        (kode_glass_changed()).
+ * @param g      The glass.
+ * @param now_us Now, khal_time_us() cut to 32 bits.
+ */
+void kode_glass_refused(kode_glass_t *g, uint32_t now_us);
+
+/**
+ * @brief The screen changed: a build refusal's back-off is lifted, so the
+ *        change is tried at the next refresh. A refused display's stays.
+ * @param g The glass.
+ */
+void kode_glass_changed(kode_glass_t *g);
+
 /* ---- kode_glass.c: the calls, on the target ---- */
 
 /**
@@ -284,8 +312,8 @@ bool kode_glass_refresh(uint32_t *at_us);
  * @return KODE_OK with a frame built, or with KODE_STAGE_WHY_SAME;
  *         KODE_DENIED with KODE_STAGE_WHY_NONE when the glass may not draw
  *         now or a back-off holds: no frame was asked for; the stage's
- *         refusal, which backs off as a refused display does
- *         (kode_glass_after()); KODE_NO_RESOURCES with no frame block.
+ *         refusal, which backs off until a change (kode_glass_refused());
+ *         KODE_NO_RESOURCES with no frame block.
  */
 kode_status_t kode_glass_frame_build(kode_glass_t *g, uint32_t due_us, kode_stage_t *app, kode_stage_t *widgets,
                                      kode_stage_t *system, kode_stage_why_t *why);

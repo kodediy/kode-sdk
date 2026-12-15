@@ -74,14 +74,8 @@ _Static_assert(KODE_LOOK_LEVEL_KNOB_PAD == KUI_LEVEL_KNOB_PAD, "a slider among f
 /** @brief One QP tick, us: a frame's wait in the timer's terms. */
 #define FRAME_US_PER_TICK (1000000U / KQP_TICKS_PER_SEC)
 
-/** @brief The glass's back-off, us: a refused frame, system stage or widget stage is tried again after it. */
-#define GLASS_RETRY_US (KODE_GLASS_RETRY_MS * KODE_GLASS_US_PER_MS)
-
 /** @brief The most ticks the frame's one-shot is armed for: the back-off, rounded up, the longest wait it has. */
-#define FRAME_TICKS_MAX ((GLASS_RETRY_US + FRAME_US_PER_TICK - 1U) / FRAME_US_PER_TICK)
-
-/** @brief Half the clock's range: a time less than this past another is after it. */
-#define CLOCK_HALF 0x80000000UL
+#define FRAME_TICKS_MAX ((KODE_GLASS_RETRY_US + FRAME_US_PER_TICK - 1U) / FRAME_US_PER_TICK)
 
 /** @brief One kept screen: what the requests describe, its stage holder, its widget stage and its scrollers. */
 typedef struct {
@@ -93,6 +87,7 @@ typedef struct {
     bool                 built; /**< Its widget stage is laid out.                                            */
     bool                 glassed; /**< It was shown on an open glass: its widget stage is laid out, or tried again. */
     bool                 refused; /**< Its widget stage's stage was refused, said once until it is laid out. */
+    bool                 stage_refused; /**< Its stage was refused on the glass, said once until it is made. */
     kui_scroll_t         scroll[KODE_PRESS_SCROLLS]; /**< Its scrollers by widget place, the column's at KODE_WSTAGE_COLUMN. */
 } screen_t;
 
@@ -250,12 +245,10 @@ static void screen_lay(screen_t *s)
         s->built  = (KODE_OK == kode_wstage_build(s->ws, &s->d));
         if ( (!s->built) && (!s->refused) )
         {
+            /* Said once until it is laid out. */
             KLOG_W(TAG, "no memory for the widgets' stage of screen %" PRIu32 " (%" PRIu32
                    " bytes and its masks); laid out again at its next change and each second", s->slot,
                    kode_stage_bytes());
-        }
-        if ( !s->built )
-        {
             glass_refuse(s_glass, KODE_STAGE_REFUSED_NODE);
         }
         s->refused = !s->built;
@@ -732,9 +725,10 @@ static void screen_stages_free(glass_t *g, screen_t *s)
     s->ws = NULL;
     kode_stage_screen_free(s->stage);
     s->stage   = NULL;
-    s->built   = false;
-    s->glassed = false;
-    s->refused = false;
+    s->built         = false;
+    s->glassed       = false;
+    s->refused       = false;
+    s->stage_refused = false;
 }
 
 /* ---- What the system shows over the screens ---- */
@@ -750,8 +744,8 @@ static bool compass_asked(const glass_t *g)
 }
 
 /**
- * @brief Whether something asked of the system stage does not show: it, or
- *        a part of the notice or the page, was refused.
+ * @brief Whether something asked of the system stage does not show: the
+ *        notice or the page.
  * @param g The glass.
  * @return true when the glass's retry is to ask again.
  */
@@ -1102,11 +1096,15 @@ static void screen_glass(glass_t *g, screen_t *s)
 {
     if ( g->glass.open )
     {
+        const bool made = (KODE_OK == kode_stage_screen_start(s->stage));
+
         s->glassed = true;
-        if ( KODE_OK != kode_stage_screen_start(s->stage) )
+        if ( (!made) && (!s->stage_refused) )
         {
+            /* Said once until it is made. */
             glass_refuse(g, KODE_STAGE_REFUSED_NODE);
         }
+        s->stage_refused = !made;
         if ( !s->built )
         {
             screen_lay(s);
@@ -1754,9 +1752,22 @@ static screen_t *screen_shown(const glass_t *g)
 }
 
 /**
+ * @brief Make the black stage when it is not made.
+ * @param g The glass.
+ */
+static void black_make(glass_t *g)
+{
+    if ( NULL == g->black )
+    {
+        g->black = kode_stage_make(g->e, KBSP_LCD_H_RES, KBSP_LCD_V_RES);
+    }
+}
+
+/**
  * @brief Whether something asked is refused and waits for the retry: the
- *        system stage or a part of what it shows, or, on an open glass, the
- *        shown screen's stage or its widgets' stage.
+ *        system stage or a part of what it shows, the black stage while
+ *        the notice or the page is asked, or, on an open glass, the shown
+ *        screen's stage or its widgets' stage.
  * @param g The glass.
  * @return true when it is.
  */
@@ -1765,6 +1776,10 @@ static bool glass_short(const glass_t *g)
     const screen_t *const s       = screen_shown(g);
     bool                  missing = system_short(g);
 
+    if ( (NULL == g->black) && (g->asked_notice || compass_asked(g)) )
+    {
+        missing = true;
+    }
     if ( (NULL != s) && g->glass.open )
     {
         if ( (NULL == kode_stage_screen_stage(s->stage)) || (!s->built) )
@@ -1777,8 +1792,9 @@ static bool glass_short(const glass_t *g)
 
 /**
  * @brief The retry, the one place what was refused is asked again: the
- *        system stage and what it shows, the shown screen's stage and its
- *        widgets' layout. Whatever is refused again waits for the next.
+ *        black stage, the system stage and what it shows, the shown
+ *        screen's stage and its widgets' layout. Whatever is refused again
+ *        waits for the next.
  * @param g The glass.
  */
 static void glass_retry(glass_t *g)
@@ -1786,6 +1802,7 @@ static void glass_retry(glass_t *g)
     screen_t *const s = screen_shown(g);
 
     g->retry_armed = false;
+    black_make(g);
     system_apply(g, false);
     if ( NULL != s )
     {
@@ -1833,19 +1850,6 @@ static void frame_parts(const glass_t *g, kode_stage_t **app, kode_stage_t **wid
 static void frame_fired(glass_t *g);
 
 /**
- * @brief Whether one time comes before another, as the clock wraps.
- * @param a The one.
- * @param b The other.
- * @return true when @p a is before @p b, less than half the clock's range.
- */
-static bool time_before(uint32_t a, uint32_t b)
-{
-    const uint32_t ahead = b - a;
-
-    return (0U != ahead) && (CLOCK_HALF > ahead);
-}
-
-/**
  * @brief Arm the frame's one-shot for when the next step is due: a caller
  *        waiting, or a frame to draw with no back-off holding it, at the
  *        panel's first refresh at or after now that is the pace's refreshes
@@ -1880,12 +1884,12 @@ static void frame_arm(glass_t *g, bool draw)
         {
             /* on the grid */
         }
-        if ( g->retry_armed && time_before(g->retry_at, due) )
+        if ( g->retry_armed && kode_glass_before(g->retry_at, due) )
         {
             due = g->retry_at;
         }
     }
-    if ( g->frame_armed && time_before(due, g->frame_due) )
+    if ( g->frame_armed && kode_glass_before(due, g->frame_due) )
     {
         g->frame_due = due;
         if ( QTimeEvt_disarm(&g->frame) )
@@ -1991,9 +1995,9 @@ static void frame_request(glass_t *g, KodeScreenReqEvt const *r)
  * @brief Build the shown screen's frame, when the glass may and a frame is
  *        owed, and keep what its build refused for the answer that follows.
  * @param g The glass.
- * @return The app's stage of a frame built, for glass_run(); NULL for none.
+ * @return The app's stage of a frame built, for screen_frame_run(); NULL for none.
  */
-static kode_stage_t *glass_build(glass_t *g)
+static kode_stage_t *screen_frame_build(glass_t *g)
 {
     kode_stage_t *app     = NULL;
     kode_stage_t *widgets = NULL;
@@ -2008,8 +2012,9 @@ static kode_stage_t *glass_build(glass_t *g)
     }
     if ( go )
     {
-        kode_stage_why_t    why = KODE_STAGE_WHY_NONE;
-        const kode_status_t rc  = kode_glass_frame_build(&g->glass, g->frame_last, app, widgets, system, &why);
+        kode_stage_why_t why = KODE_STAGE_WHY_NONE;
+
+        (void)kode_glass_frame_build(&g->glass, g->frame_last, app, widgets, system, &why);
 
         if ( KODE_STAGE_WHY_SAME == why )
         {
@@ -2024,27 +2029,22 @@ static kode_stage_t *glass_build(glass_t *g)
         {
             built = app;
         }
-        else if ( (KODE_OK != rc) && (g->glass.held || g->glass.lost) )
-        {
-            /* A back-off of a refused display holds, or a frame never ended: the glass keeps the last frame. */
-            glass_refuse(g, KODE_STAGE_REFUSED_GLASS);
-        }
         else
         {
-            /* no frame was asked for */
+            /* No frame was asked for: a back-off holds, and the refusal noted stays as it is. */
         }
     }
     return built;
 }
 
 /**
- * @brief Run the frame glass_build() built, and keep how it went: the pace,
+ * @brief Run the frame screen_frame_build() built, and keep how it went: the pace,
  *        from its build and its run, and a refusal of the display, which the
  *        next answer carries.
  * @param g   The glass.
  * @param app The app's stage of the frame built; NULL runs nothing.
  */
-static void glass_run(glass_t *g, const kode_stage_t *app)
+static void screen_frame_run(glass_t *g, const kode_stage_t *app)
 {
     if ( NULL != app )
     {
@@ -2110,7 +2110,7 @@ static void scrollers_step(const glass_t *g)
  * @brief After every step: a frame owed armed, or the glass that cannot draw
  *        the shown screen's stage refused once. A back-off arms the frame
  *        for its end; a scroller moving by itself arms the next; something
- *        refused arms the retry, GLASS_RETRY_US on.
+ *        refused arms the retry, KODE_GLASS_RETRY_US on.
  * @param g The glass.
  */
 static void glass_owe(glass_t *g)
@@ -2150,7 +2150,7 @@ static void glass_owe(glass_t *g)
     if ( glass_short(g) && (!g->retry_armed) )
     {
         g->retry_armed = true;
-        g->retry_at    = (uint32_t)khal_time_us() + GLASS_RETRY_US;
+        g->retry_at    = (uint32_t)khal_time_us() + KODE_GLASS_RETRY_US;
     }
     if ( draw || g->retry_armed )
     {
@@ -2185,7 +2185,7 @@ static void frame_fired(glass_t *g)
         g->frame_armed = false;
         g->frame_last  = g->frame_due;
         g->frame_once  = true;
-        if ( g->retry_armed && (!time_before(now, g->retry_at)) )
+        if ( g->retry_armed && (!kode_glass_before(now, g->retry_at)) )
         {
             glass_retry(g);
         }
@@ -2193,20 +2193,27 @@ static void frame_fired(glass_t *g)
         /* A back-off holds the draw alone (nothing is built then); the waiters
          * are answered once the frame is built, before it runs, so the app's
          * step runs beside the drawing and its changes reach the next frame. */
-        const kode_stage_t *const built = glass_build(g);
+        const kode_stage_t *const built = screen_frame_build(g);
 
         glass_frame_answer(g);
-        glass_run(g, built);
+        screen_frame_run(g, built);
     }
 }
 
 /**
  * @brief Apply one request: to the glass, or to the kept screen at its slot.
+ *        Any but a frame's wait with no change lifts a build refusal's
+ *        back-off (kode_glass_changed()).
  * @param g The glass.
  * @param r The request.
  */
 static void request_apply(glass_t *g, KodeScreenReqEvt const *r)
 {
+    if ( ((uint8_t)KODE_SCREEN_OP_FRAME != r->op) || ((NULL != r->frame) && (0U != r->frame->count)) )
+    {
+        /* A change to the screen: one a build refused may fit now. */
+        kode_glass_changed(&g->glass);
+    }
     switch ( r->op )
     {
         case KODE_SCREEN_OP_NEW: {
@@ -2271,7 +2278,8 @@ static void glass_park(glass_t *g, uint32_t seq)
  *        and every slot's screen, in the caller's task, so the Active Object
  *        never allocates one.
  * @return true when the glass, the engine and every screen have their
- *         memory (also when they already had).
+ *         memory (also when they already had); false with the error set,
+ *         naming the bytes asked for.
  */
 static bool screen_prepare(void)
 {
@@ -2287,15 +2295,23 @@ static bool screen_prepare(void)
             s_glass->shown = KODE_SLOT_NONE;
             kode_look_pace_init(&s_glass->pace);
         }
+        else
+        {
+            kode_err_set("no memory for the screen (%" PRIu32 " bytes)", (uint32_t)sizeof(glass_t));
+        }
     }
     if ( (NULL != s_glass) && (NULL == s_glass->e) )
     {
         s_glass->e = kode_stages_create();
+        if ( NULL == s_glass->e )
+        {
+            kode_err_set("no memory for the screen's stage (%" PRIu32 " bytes)", kode_stages_bytes());
+        }
     }
     if ( (NULL != s_glass) && (NULL != s_glass->e) )
     {
         ok = true;
-        for ( uint32_t i = 0U; i < (uint32_t)KODE_SCREENS_MAX; i++ )
+        for ( uint32_t i = 0U; ok && (i < (uint32_t)KODE_SCREENS_MAX); i++ )
         {
             if ( NULL == s_glass->block[i] )
             {
@@ -2304,6 +2320,7 @@ static bool screen_prepare(void)
             }
             if ( NULL == s_glass->block[i] )
             {
+                kode_err_set("no memory for the screen (%" PRIu32 " bytes)", (uint32_t)sizeof(screen_t));
                 ok = false;
             }
         }
@@ -2322,10 +2339,11 @@ static bool screen_prepare(void)
 static void screen_attach(QActive *ao)
 {
     QTimeEvt_ctorX(&s_glass->frame, ao, (enum_t)KODE_SCREEN_FRAME_SIG, 0U);
-    s_glass->black = kode_stage_make(s_glass->e, KBSP_LCD_H_RES, KBSP_LCD_V_RES);
+    black_make(s_glass);
     if ( NULL == s_glass->black )
     {
-        KLOG_E(TAG, "no memory for the black stage; with no screen shown, no notice and no compass page");
+        KLOG_E(TAG, "no memory for the black stage (%" PRIu32 " bytes); with no screen shown, no notice and no"
+               " compass page until it is made, tried each second while one is asked", kode_stage_bytes());
     }
     kode_glass_start(ao);
 }
