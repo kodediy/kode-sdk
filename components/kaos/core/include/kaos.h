@@ -1514,7 +1514,10 @@ kode_status_t ir_last_ask(QActive *who);
  * resets the panel inside esp_restart(), in the restarting task. The first
  * covers a compose frame too (display_compose_run()): the renderer hands the
  * frame over by event and waits for its answer on a semaphore, inside its own
- * render work, bounded, and AO_Display never waits for the renderer.
+ * render work, bounded, and AO_Display never waits for the renderer. Two
+ * renderers hold it: kscreen, and kode_screen's glass (kode_glass.h), whose
+ * one frame a step waits for its flip and its answer, at most
+ * KODE_GLASS_WORST_MS.
  */
 extern QActive * const AO_Display;  /**< The panel owner AO. */
 void Display_ctor(void);            /**< Construct it; kaos_display_start() calls it. */

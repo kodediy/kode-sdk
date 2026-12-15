@@ -1,0 +1,241 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/**
+ * @file kode_glass.h
+ * @brief The glass: the screen's frames into the panel's back framebuffer,
+ *        through AO_Display, with no LVGL. Private; never installed.
+ *
+ * The screen's Active Object holds one kode_glass_t and calls it from its own
+ * thread alone. It draws only on a panel that is up with two framebuffers,
+ * while the glass is not parked, and never again after a frame that did not
+ * end.
+ *
+ * A frame is one blocking call, kode_glass_frame(): the wait for the flip
+ * posted before it, the frame of up to three stages built into the glass's
+ * frame block, and the block lent to AO_Display, which runs its passes into
+ * the back framebuffer and flips it. This is design rule 3's renderer
+ * exception (kaos.h, AO_Display): the step that draws waits for the frame's
+ * answer, at most KODE_GLASS_WORST_MS, and AO_Display never waits for it.
+ *
+ * The frame block is the glass's: AO_Display reads it only inside
+ * display_compose_run(), and it is the glass's again on every answer but
+ * KODE_IO_ERROR. After that one it is abandoned, never freed nor lent again,
+ * and the glass draws nothing for the rest of the boot: the panel keeps its
+ * last frame.
+ *
+ * Two halves: kode_glass_rule.c decides, with no call into AO_Display, the
+ * panel or the framework, and is host-tested; kode_glass.c makes those calls,
+ * on the target alone.
+ */
+#ifndef KODE_GLASS_H_
+#define KODE_GLASS_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "kaos.h"
+#include "kdrv_compose_frame.h"
+#include "kode_defs.h"
+#include "kode_stage.h"
+#include "kqp.h"
+#include "kqp_signals.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define KODE_GLASS_SETTLE_MS 500U  /**< The wait for the last flip: kdrv_display_flush_wait()'s bound. */
+#define KODE_GLASS_TAKE_MS   500U  /**< The wait for AO_Display to take the frame. */
+#define KODE_GLASS_RUN_MS    2000U /**< The wait for its passes: DISPLAY_COMPOSE_RUN_MAX_MS. */
+#define KODE_GLASS_WORST_MS  (KODE_GLASS_SETTLE_MS + KODE_GLASS_TAKE_MS + KODE_GLASS_RUN_MS) /**< 3000. */
+#define KODE_GLASS_MS_PER_S  1000U /**< Milliseconds in a second. */
+
+_Static_assert(KODE_GLASS_RUN_MS == DISPLAY_COMPOSE_RUN_MAX_MS, "a frame runs within AO_Display's own bound");
+#ifdef CONFIG_ESP_TASK_WDT_TIMEOUT_S
+_Static_assert(KODE_GLASS_WORST_MS < ((uint32_t)CONFIG_ESP_TASK_WDT_TIMEOUT_S * KODE_GLASS_MS_PER_S),
+               "a frame blocks the screen's AO for less than the task watchdog's period");
+#endif
+
+#define KODE_GLASS_ROOM_PASSES 64U /**< The backgrounds, a smaller stage's present and one bake. */
+#define KODE_GLASS_COST_LOG_MS 1000U /**< How often the frame's cost is said at DEBUG. */
+#define KODE_GLASS_RETRY_MS 1000U    /**< The back-off after the display took no frame in time, or PSRAM gave none. */
+
+/**
+ * @brief The passes the widgets' part and the system's part may each take:
+ *        the frame's passes less the app's budget and the room. Their sum is
+ *        bounded by the frame's own count, KDRV_COMPOSE_FRAME_MAX.
+ */
+#define KODE_GLASS_OVER_PASSES ((KDRV_COMPOSE_FRAME_MAX - KODE_STAGE_APP_PASSES) - KODE_GLASS_ROOM_PASSES)
+
+_Static_assert((KODE_STAGE_APP_PASSES + KODE_GLASS_ROOM_PASSES) < KDRV_COMPOSE_FRAME_MAX,
+               "a frame holds the app's stage, the room and passes over them");
+
+/** @brief The frames' cost since the last line that said it. */
+typedef struct {
+    uint32_t since;  /**< When the window began, khal_time_us() cut to 32 bits. */
+    uint32_t frames; /**< Frames run in it. */
+    uint32_t passes; /**< Their passes, summed. */
+    uint32_t build;  /**< Microseconds spent building them, summed. */
+    uint32_t run;    /**< Microseconds AO_Display spent in their passes, summed. */
+    uint32_t most;   /**< The dearest frame's build and run, us. */
+} kode_glass_cost_t;
+
+/** @brief The glass's state: a field of the screen's own PSRAM block, zeroed before the first call. */
+typedef struct {
+    bool                  open;           /**< The panel is up. */
+    bool                  parked;         /**< DISPLAY_PARK_SIG stopped the frames until DISPLAY_REPAINT_SIG. */
+    bool                  direct;         /**< The panel offers a back and a front framebuffer. */
+    bool                  lost;           /**< A frame never ended (KODE_IO_ERROR): none is drawn this boot. */
+    bool                  posted;         /**< A flip is with the panel and its completion not yet waited for. */
+    bool                  said_no_direct; /**< The glass said once why it cannot draw. */
+    bool                  said_no_memory; /**< The glass said once that PSRAM gave no frame block. */
+    bool                  whole;          /**< The next frame is drawn whole: a repaint, or a frame not shown. */
+    bool                  held;           /**< A back-off holds the frames until @c until. */
+    uint32_t              until;          /**< When it ends, khal_time_us() cut to 32 bits. */
+    const kode_stage_t   *framed;         /**< The app's stage of the last frame built; NULL for none. */
+    kdrv_compose_frame_t *fr;             /**< The frame block, PSRAM; NULL before the first frame
+                                           *   and after one that never ended. */
+    display_ask_t         ask;            /**< The glass's place in AO_Display's answers. */
+    uint32_t              build_us;       /**< The last frame's build, us. */
+    uint32_t              run_us;         /**< AO_Display's time in its passes, us. */
+    kode_glass_cost_t     cost;           /**< The cost window. */
+} kode_glass_t;
+
+/* ---- kode_glass_rule.c: the decisions, with no call into AO_Display ---- */
+
+/**
+ * @brief Whether the glass may draw a frame: open, not parked, with both
+ *        framebuffers, and no frame lost.
+ * @param g The glass.
+ * @return true when it may; a back-off is kode_glass_waits()'s.
+ */
+bool kode_glass_can_draw(const kode_glass_t *g);
+
+/**
+ * @brief Whether a back-off holds the frames; one that ended is let go.
+ * @param g      The glass.
+ * @param now_us Now, khal_time_us() cut to 32 bits.
+ * @return true while it holds; wraps as the clock does.
+ */
+bool kode_glass_waits(kode_glass_t *g, uint32_t now_us);
+
+/**
+ * @brief Take the panel's announcement: up or not, and its two framebuffers.
+ * @param g     The glass.
+ * @param up    The panel came up.
+ * @param back  It offers a back framebuffer.
+ * @param front It offers a front framebuffer.
+ * @return true when the glass is to say, once for the boot, why it cannot
+ *         draw: no panel, or not both framebuffers.
+ */
+bool kode_glass_offer(kode_glass_t *g, bool up, bool back, bool front);
+
+/**
+ * @brief DISPLAY_PARK_SIG: no frame is drawn until the repaint.
+ * @param g The glass.
+ */
+void kode_glass_park(kode_glass_t *g);
+
+/**
+ * @brief DISPLAY_REPAINT_SIG: the glass draws again, the next frame whole
+ *        (the link may have brought the framebuffers back new and black).
+ * @param g The glass.
+ */
+void kode_glass_repaint(kode_glass_t *g);
+
+/**
+ * @brief The parts of a frame: the app's stage, the widgets' over it, the
+ *        system's over both, each with its budget.
+ * @param app     The app's stage, first; NULL makes no part at all.
+ * @param widgets The widgets' stage; NULL while the compass page shows.
+ * @param system  The system's stage; NULL for none.
+ * @param parts   Filled in, in that order.
+ * @return The parts filled in: 0 to KODE_STAGE_FRAME_PARTS.
+ */
+uint32_t kode_glass_parts(kode_stage_t *app, kode_stage_t *widgets, kode_stage_t *system,
+                          kode_stage_part_t parts[KODE_STAGE_FRAME_PARTS]);
+
+/**
+ * @brief Build a frame into the glass's frame block: into the back
+ *        framebuffer, with its flip. The whole of it when a repaint or a
+ *        frame not shown asked, or when the app's stage is not the last one
+ *        built.
+ * @param g     The glass, with its frame block.
+ * @param parts The parts (kode_glass_parts()).
+ * @param n     How many, 1 to KODE_STAGE_FRAME_PARTS.
+ * @param why   Receives kode_stage_frame()'s reason; KODE_STAGE_WHY_MEMORY with no frame block.
+ * @return kode_stage_frame()'s status; KODE_NO_RESOURCES with no frame block.
+ */
+kode_status_t kode_glass_build(kode_glass_t *g, const kode_stage_part_t parts[], uint32_t n,
+                               kode_stage_why_t *why);
+
+/**
+ * @brief Take a frame's answer from AO_Display, or a frame block PSRAM did not give.
+ *
+ * KODE_OK ends a back-off. KODE_IO_ERROR latches @c lost and abandons the
+ * frame block, never freed. Any other status backs off for
+ * KODE_GLASS_RETRY_MS and has the next frame drawn whole. A flip owed sets
+ * @c posted, on every answer but KODE_IO_ERROR.
+ *
+ * @param g      The glass.
+ * @param rc     The answer.
+ * @param owed   The frame's @c owed: a flip whose completion is to be waited for.
+ * @param now_us Now, khal_time_us() cut to 32 bits.
+ */
+void kode_glass_after(kode_glass_t *g, kode_status_t rc, bool owed, uint32_t now_us);
+
+/* ---- kode_glass.c: the calls, on the target ---- */
+
+/**
+ * @brief Subscribe the screen's AO to the panel (DISPLAY_STATE_SIG,
+ *        DISPLAY_REPAINT_SIG, DISPLAY_PARK_SIG), to POWER_CRITICAL_SIG and to
+ *        the touch feed, then ask for the panel's state.
+ *
+ * Call it only once kode_init() has returned: before, AO_Display has no
+ * queue and the ask asserts.
+ *
+ * @param g  The glass, zeroed; the subscriptions are @p ao's, and nothing of it changes.
+ * @param ao The screen's Active Object.
+ */
+void kode_glass_start(const kode_glass_t *g, QActive const *ao);
+
+/**
+ * @brief Take DISPLAY_STATE_SIG: read the panel's two framebuffers
+ *        (kdrv_display_back_buffer(), kdrv_display_front_buffer()). Without a
+ *        panel or both buffers the glass draws nothing, and says why once.
+ * @param g The glass.
+ * @param d The panel's state.
+ * @return true when the glass is open with both framebuffers.
+ */
+bool kode_glass_open(kode_glass_t *g, DisplayStateEvt const *d);
+
+/**
+ * @brief Draw one frame and show it, while the step waits: the flip posted
+ *        before it waited for (KODE_GLASS_SETTLE_MS), the frame built
+ *        (kode_glass_build()) and run by AO_Display (display_compose_run(),
+ *        KODE_GLASS_TAKE_MS to take it). At most KODE_GLASS_WORST_MS.
+ *
+ * The frame block is taken from PSRAM at the first frame. Call it only when
+ * kode_glass_can_draw() holds and kode_glass_waits() does not; otherwise
+ * nothing is drawn. Once a second, at DEBUG under `kode.glass`, the frames'
+ * cost is said (KODE_GLASS_COST_LOG_MS).
+ *
+ * @param g     The glass.
+ * @param parts The parts (kode_glass_parts()).
+ * @param n     How many, 1 to KODE_STAGE_FRAME_PARTS.
+ * @param why   Receives the stage's reason: KODE_STAGE_WHY_NONE for a frame
+ *              made, whatever AO_Display answered; KODE_STAGE_WHY_SAME when
+ *              nothing changed and nothing ran; KODE_STAGE_WHY_MEMORY with no
+ *              frame block.
+ * @return KODE_OK once the flip is posted, or with KODE_STAGE_WHY_SAME;
+ *         KODE_DENIED when the glass may not draw now; the stage's refusal;
+ *         KODE_NO_RESOURCES with no frame block; else AO_Display's answer
+ *         (kode_glass_after()).
+ */
+kode_status_t kode_glass_frame(kode_glass_t *g, const kode_stage_part_t parts[], uint32_t n,
+                               kode_stage_why_t *why);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* KODE_GLASS_H_ */

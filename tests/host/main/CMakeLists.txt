@@ -129,6 +129,8 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kode_screen/src/kode_look.c"
     "${SDK_DIR}/components/kode_screen/engine/src/kode_stage.c"
     "${SDK_DIR}/components/kode_screen/engine/src/kode_stage_frame.c"
+    # The glass's decisions; its calls into AO_Display (kode_glass.c) are the target's.
+    "${SDK_DIR}/components/kode_screen/engine/src/kode_glass_rule.c"
     "${SDK_DIR}/components/kode_screen/src/kode_stage_screen.c"
     "${SDK_DIR}/components/kode_screen/src/kode_stage_app.c"
     "${SDK_DIR}/components/kode_screen/src/kode_stage_nodes.c"
