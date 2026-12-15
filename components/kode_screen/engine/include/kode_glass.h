@@ -270,6 +270,16 @@ typedef enum {
  */
 bool kode_glass_lifts(kode_glass_change_t what, uint32_t slot, uint32_t shown);
 
+/**
+ * @brief Whether the critical battery notice is asked of the system stage:
+ *        owed and the panel up. A notice owed while the panel is down is
+ *        asked when it comes up.
+ * @param g    The glass.
+ * @param owed The cell said critical and no tap closed the notice since.
+ * @return true when the notice is asked.
+ */
+bool kode_glass_notice(const kode_glass_t *g, bool owed);
+
 /* ---- kode_glass.c: the calls, on the target ---- */
 
 /**

@@ -107,7 +107,9 @@ typedef struct {
     kode_stage_t        *black;                  /**< An empty black stage, under the system stage with no screen shown; NULL when none could be made. */
     kode_press_t         press;                  /**< The one contact of the touch feed. */
     kode_system_t       *sys;                    /**< The system stage; NULL while nothing of it is asked. */
-    bool                 asked_notice;           /**< The critical battery notice is asked for; kode_system_notice_up() says whether it shows. */
+    bool                 notice_owed;            /**< The cell said critical and no tap closed the notice since;
+                                                  *   kode_glass_notice() says whether it is asked,
+                                                  *   kode_system_notice_up() whether it shows. */
     compass_t            compass;                /**< The compass page as asked; kode_system_compass_up() says whether it shows. */
     bool                 said_sys;               /**< A refusal of the system stage was said; said again once all that is asked showed. */
     bool                 retry_armed;            /**< Something refused waits for retry_at to be asked again. */
@@ -756,6 +758,16 @@ static void screen_stages_free(glass_t *g, screen_t *s)
 /* ---- What the system shows over the screens ---- */
 
 /**
+ * @brief Whether the critical battery notice is asked for: owed, on an open glass.
+ * @param g The glass.
+ * @return true while it is.
+ */
+static bool notice_asked(const glass_t *g)
+{
+    return kode_glass_notice(&g->glass, g->notice_owed);
+}
+
+/**
  * @brief Whether the compass page is asked for.
  * @param g The glass.
  * @return true while its last request had a line.
@@ -773,7 +785,7 @@ static bool compass_asked(const glass_t *g)
  */
 static bool system_short(const glass_t *g)
 {
-    const bool notice = g->asked_notice && (!kode_system_notice_up(g->sys));
+    const bool notice = notice_asked(g) && (!kode_system_notice_up(g->sys));
     const bool page   = compass_asked(g) && (!kode_system_compass_up(g->sys));
 
     return notice || page;
@@ -790,7 +802,7 @@ static bool system_short(const glass_t *g)
  */
 static void system_apply(glass_t *g, bool page)
 {
-    const bool asked = g->asked_notice || compass_asked(g);
+    const bool asked = notice_asked(g) || compass_asked(g);
 
     if ( asked && (NULL == g->sys) )
     {
@@ -798,9 +810,9 @@ static void system_apply(glass_t *g, bool page)
     }
     if ( NULL != g->sys )
     {
-        if ( g->asked_notice != kode_system_notice_up(g->sys) )
+        if ( notice_asked(g) != kode_system_notice_up(g->sys) )
         {
-            (void)kode_system_critical(g->sys, g->asked_notice);
+            (void)kode_system_critical(g->sys, notice_asked(g));
         }
         if ( compass_asked(g) && (page || (!kode_system_compass_up(g->sys))) )
         {
@@ -845,18 +857,15 @@ static void system_apply(glass_t *g, bool page)
  */
 static void critical_take(glass_t *g, bool up)
 {
-    bool show = up;
-
-    if ( show && (!g->glass.open) )
+    if ( up && (!g->notice_owed) && (!g->glass.open) )
     {
-        KLOG_W(TAG, "critical battery said before the glass is open; no notice");
-        show = false;
+        KLOG_N(TAG, "critical battery said before the glass is open; the notice rises when it opens");
     }
-    else if ( show && (!g->asked_notice) )
+    else if ( up && (!g->notice_owed) )
     {
         KLOG_N(TAG, "critical battery: notice up");
     }
-    else if ( (!show) && g->asked_notice )
+    else if ( (!up) && g->notice_owed )
     {
         KLOG_N(TAG, "critical battery over: notice down");
     }
@@ -864,22 +873,29 @@ static void critical_take(glass_t *g, bool up)
     {
         /* as it was */
     }
-    g->asked_notice = show;
+    g->notice_owed = up;
     glass_change(g, KODE_GLASS_CHANGE_GLASS, KODE_SLOT_NONE);
     system_apply(g, false);
 }
 
 /**
- * @brief The glass closed: the critical battery notice, shown only on an
- *        open glass, is taken down and said so.
- * @param g The glass.
+ * @brief The panel came up or went down: an owed critical battery notice
+ *        rises with it or goes down with it, and is said so.
+ * @param g   The glass.
+ * @param was Whether the panel was up before the event.
  */
-static void glass_closed(glass_t *g)
+static void panel_turned(glass_t *g, bool was)
 {
-    if ( (!g->glass.open) && g->asked_notice )
+    if ( g->notice_owed && (was != g->glass.open) )
     {
-        KLOG_N(TAG, "the glass closed: notice down");
-        g->asked_notice = false;
+        if ( g->glass.open )
+        {
+            KLOG_N(TAG, "the glass opened: notice up");
+        }
+        else
+        {
+            KLOG_N(TAG, "the glass closed: notice down");
+        }
         system_apply(g, false);
     }
 }
@@ -1000,10 +1016,10 @@ static void press_act(glass_t *g, const kode_press_out_t *o, TouchEvt const *t)
             break;
         }
         case KODE_PRESS_DO_CLOSE: {
-            if ( g->asked_notice )
+            if ( g->notice_owed )
             {
                 KLOG_I(TAG, "critical battery: notice closed by a tap");
-                g->asked_notice = false;
+                g->notice_owed = false;
                 system_apply(g, false);
             }
             break;
@@ -1818,7 +1834,7 @@ static bool glass_short(const glass_t *g)
     const screen_t *const s       = screen_shown(g);
     bool                  missing = system_short(g);
 
-    if ( (NULL == g->black) && (g->asked_notice || compass_asked(g)) )
+    if ( (NULL == g->black) && (notice_asked(g) || compass_asked(g)) )
     {
         missing = true;
     }
@@ -2474,11 +2490,13 @@ static bool screen_event(QEvt const *e)
     switch ( e->sig )
     {
         case DISPLAY_STATE_SIG: {
+            const bool was = g->glass.open;
+
             if ( kode_glass_open(&g->glass, Q_EVT_CAST(DisplayStateEvt)) && (NULL != screen_shown(g)) )
             {
                 screen_glass(g, screen_shown(g));
             }
-            glass_closed(g);
+            panel_turned(g, was);
             break;
         }
         case TOUCH_EVT_SIG: {

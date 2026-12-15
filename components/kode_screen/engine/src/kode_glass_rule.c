@@ -59,6 +59,11 @@ bool kode_glass_lifts(kode_glass_change_t what, uint32_t slot, uint32_t shown)
     return lifts;
 }
 
+bool kode_glass_notice(const kode_glass_t *g, bool owed)
+{
+    return owed && g->open;
+}
+
 bool kode_glass_offer(kode_glass_t *g, bool up, bool back, bool front)
 {
     bool say = false;

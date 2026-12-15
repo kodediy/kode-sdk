@@ -136,6 +136,20 @@ TEST_CASE("the panel up again owes a whole frame; up while up owes nothing", "[k
     TEST_ASSERT_TRUE(g->whole);
 }
 
+TEST_CASE("a notice owed before the panel is up is asked when it comes up, and again after it went down", "[kode_glass]")
+{
+    (void)memset(&s_glass, 0, sizeof(s_glass));
+    fake_psram_reset();
+    TEST_ASSERT_FALSE(kode_glass_notice(&s_glass, true));
+    TEST_ASSERT_FALSE(kode_glass_offer(&s_glass, true, true, true));
+    TEST_ASSERT_TRUE(kode_glass_notice(&s_glass, true));
+    TEST_ASSERT_FALSE(kode_glass_notice(&s_glass, false));
+    TEST_ASSERT_TRUE(kode_glass_offer(&s_glass, false, true, true));
+    TEST_ASSERT_FALSE(kode_glass_notice(&s_glass, true));
+    TEST_ASSERT_FALSE(kode_glass_offer(&s_glass, true, true, true));
+    TEST_ASSERT_TRUE(kode_glass_notice(&s_glass, true));
+}
+
 TEST_CASE("parked: nothing is drawn; repaint draws again", "[kode_glass]")
 {
     kode_glass_t *const g = glass_open();
