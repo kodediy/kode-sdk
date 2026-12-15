@@ -12,12 +12,15 @@
  * it and five lines, each at the
  * place, in the face and the colour kui_sheet_create() gives that part of
  * the sheet, worded as kui_notice.h says. Every node of the notice takes a
- * touch, so the notice takes every landing.
+ * touch, so the notice takes every landing, and stands on
+ * KODE_SYSTEM_NOTICE_LAYER, in front of every other node of the stage.
  *
  * A text's mask is a PSRAM block the system stage holds and its label names
  * by reference; the glyph's is the engine's shared copy (kode_stage_glyph()).
  * A text whose mask PSRAM refuses is left out and the rest of the notice
- * shows, said once in the log with the bytes asked. No call may come between
+ * shows, said once in the log with the bytes asked; the disc, the glyph or a
+ * text whose node the stage refuses is left out likewise, said once with how
+ * many. No call may come between
  * a frame that names the system stage and its answer, as for every stage
  * (kode_stage.h), so a mask is freed with its label and no frame can still
  * name it.
@@ -39,6 +42,8 @@ extern "C" {
 
 #define KODE_SYSTEM_PASSES_MOST  12U /**< The notice's and the compass page's passes together. */
 #define KODE_SYSTEM_NOTICE_PASSES 8U /**< The notice's passes: the sheet, the disc, the glyph and five lines. */
+
+#define KODE_SYSTEM_NOTICE_LAYER INT32_MAX /**< The notice's layer: in front of every other node of the stage. */
 
 _Static_assert(KODE_SYSTEM_NOTICE_PASSES <= KODE_SYSTEM_PASSES_MOST, "the notice fits the system stage's passes");
 
@@ -97,12 +102,14 @@ kode_stage_t *kode_system_stage(kode_system_t *s);
  * KODE_SYSTEM_NOTICE_PASSES passes; raised while up, nothing changes.
  * Taken down, its nodes and its texts' masks go; taken down while down,
  * nothing changes. A text whose mask PSRAM refuses is left out, said once in
- * the log with the bytes asked, and the rest shows.
+ * the log with the bytes asked, and the rest shows; the disc, the glyph and
+ * a text whose node the stage refuses are left out, said once with how many.
  *
  * @param s  The system stage.
  * @param up true to raise it, false to take it down.
  * @return KODE_OK; KODE_DENIED for a NULL one; KODE_NO_RESOURCES when the
- *         sheet's nodes are refused, with nothing of the notice left.
+ *         stage refuses the notice's group or its sheet, with nothing of the
+ *         notice left.
  */
 kode_status_t kode_system_critical(kode_system_t *s, bool up);
 

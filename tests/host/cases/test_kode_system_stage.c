@@ -323,6 +323,62 @@ TEST_CASE("a line whose mask PSRAM refuses is left out, the rest shows, said onc
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
 }
 
+TEST_CASE("a disc and lines the stage has no room for are left out, said once", "[kode_system]")
+{
+    fake_psram_reset();
+
+    kode_stages_t *const e    = kode_stages_create();
+    kode_system_t *const s    = kode_system_create(e);
+    kode_stage_t *const  sys  = kode_system_stage(s);
+    uint32_t             node = KSTAGE_NODE_NONE;
+
+    /* Two places left: the group and the sheet. */
+    while ( (kode_stage_read(sys)->count + 2U) < KSTAGE_NODES_MAX )
+    {
+        TEST_ASSERT_EQUAL(KODE_OK, kode_stage_add(sys, KSTAGE_NODE_GROUP, KSTAGE_NODE_NONE, &node));
+    }
+    fake_klog_reset();
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_critical(s, true));
+    TEST_ASSERT_TRUE(kode_system_notice_up(s));
+
+    seen_t const n = seen(s);
+
+    TEST_ASSERT_EQUAL_UINT32(1U, n.rects);
+    TEST_ASSERT_EQUAL_UINT32(0U, n.discs);
+    TEST_ASSERT_EQUAL_UINT32(0U, n.glyphs);
+    for ( uint32_t i = 0U; i < LINES; i++ )
+    {
+        TEST_ASSERT_FALSE_MESSAGE(n.line[i], LINE[i].text);
+    }
+
+    /* The disc, the glyph and the five lines: said once, with how many. */
+    TEST_ASSERT_EQUAL_UINT(1U, fake_klog_count());
+    TEST_ASSERT_NOT_NULL(strstr(fake_klog_last(), "7 of its nodes"));
+
+    /* Taken down, every line's mask given back: none was kept. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_critical(s, false));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODES_MAX - 2U, kode_stage_read(sys)->count);
+    kode_system_free(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("the notice stands in front of every other node of the stage", "[kode_system]")
+{
+    fake_psram_reset();
+
+    kode_stages_t *const e     = kode_stages_create();
+    kode_system_t *const s     = kode_system_create(e);
+    kode_stage_t *const  sys   = kode_system_stage(s);
+    uint32_t             under = KSTAGE_NODE_NONE;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_critical(s, true));
+    /* Made after the notice, on the layer a new node takes. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_add(sys, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE, &under));
+    TEST_ASSERT_EQUAL(under, kstage_node_at(kode_stage_read(sys), 0U));
+    kode_system_free(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
 TEST_CASE("the system stage refuses a NULL engine and a NULL stage", "[kode_system]")
 {
     TEST_ASSERT_NULL(kode_system_create(NULL));

@@ -46,6 +46,29 @@ struct kode_system {
 };
 
 /**
+ * @brief Add a node under the notice's group, on the notice's layer.
+ * @param s    The system stage; its notice's group exists.
+ * @param kind What it is.
+ * @param node Receives its handle; KSTAGE_NODE_NONE on a refusal.
+ * @return KODE_OK, or the first refusal, with no node left.
+ */
+static kode_status_t notice_add(kode_system_t *s, kstage_kind_t kind, uint32_t *node)
+{
+    kode_status_t st = kode_stage_add(s->stage, kind, s->notice, node);
+
+    if ( KODE_OK == st )
+    {
+        st = kode_stage_set_layer(s->stage, *node, KODE_SYSTEM_NOTICE_LAYER);
+        if ( KODE_OK != st )
+        {
+            (void)kode_stage_remove(s->stage, *node);
+            *node = KSTAGE_NODE_NONE;
+        }
+    }
+    return st;
+}
+
+/**
  * @brief Add a label under the notice's group, at a place, in a colour, drawing a mask.
  * @param s   The system stage; its notice's group exists.
  * @param m   The mask, by reference.
@@ -54,13 +77,13 @@ struct kode_system {
  * @param ox  Columns from there to the mask's left edge.
  * @param oy  Rows from there to its top edge.
  * @param rgb Its colour, 0xRRGGBB.
- * @return KODE_OK, or the first refusal.
+ * @return KODE_OK, or the first refusal, with no node left.
  */
 static kode_status_t notice_node(kode_system_t *s, const kstage_mask_t *m, int32_t x, int32_t y, int32_t ox,
                                  int32_t oy, uint32_t rgb)
 {
     uint32_t      n  = KSTAGE_NODE_NONE;
-    kode_status_t st = kode_stage_add(s->stage, KSTAGE_NODE_LABEL, s->notice, &n);
+    kode_status_t st = notice_add(s, KSTAGE_NODE_LABEL, &n);
 
     if ( KODE_OK == st )
     {
@@ -88,14 +111,16 @@ static kode_status_t notice_node(kode_system_t *s, const kstage_mask_t *m, int32
  * engine cannot copy is said in the log by the engine, with the bytes.
  *
  * @param s The system stage; its notice's group exists.
+ * @return 1 when the stage refused its node, else 0.
  */
-static void notice_glyph(kode_system_t *s)
+static uint32_t notice_glyph(kode_system_t *s)
 {
     const void *const image  = kui_notice_glyph();
     const uint8_t    *a8     = NULL;
     uint32_t          w      = 0U;
     uint32_t          h      = 0U;
     uint32_t          stride = 0U;
+    uint32_t          nodes  = 0U;
     kstage_mask_t     m;
 
     if ( KODE_OK != kui_text_glyph(image, &a8, &w, &h, &stride) )
@@ -108,23 +133,28 @@ static void notice_glyph(kode_system_t *s)
         const int32_t x    = (KODE_SYSTEM_DISC_X + half) - ((int32_t)w / SYSTEM_HALVES);
         const int32_t y    = (KODE_SYSTEM_DISC_Y + half) - ((int32_t)h / SYSTEM_HALVES);
 
-        (void)notice_node(s, &m, x, y, 0, 0, KODE_SYSTEM_DANGER_RGB);
+        if ( KODE_OK != notice_node(s, &m, x, y, 0, 0, KODE_SYSTEM_DANGER_RGB) )
+        {
+            nodes = 1U;
+        }
     }
     else
     {
         /* said by the engine, with the bytes */
     }
+    return nodes;
 }
 
 /**
  * @brief One line of the notice, its mask cut to the part's box as LVGL cuts
  *        a label to its own: the part's width, and its height or its lines'.
- * @param s The system stage; its notice's group exists.
- * @param i The line.
+ * @param s     The system stage; its notice's group exists.
+ * @param i     The line.
+ * @param nodes Counts 1 more when the stage refused the line's node.
  * @return The bytes PSRAM refused for its mask; 0 when it was given them, or
  *         when the line writes nothing.
  */
-static uint32_t notice_line(kode_system_t *s, uint32_t i)
+static uint32_t notice_line(kode_system_t *s, uint32_t i, uint32_t *nodes)
 {
     /* The notice's lines, in the faces kui_styles.c gives the sheet's parts and kscreen's colours. */
     static const notice_line_t NOTICE[NOTICE_LINES] = {
@@ -203,6 +233,10 @@ static uint32_t notice_line(kode_system_t *s, uint32_t i)
                         s->mask[i] = mask;
                         mask       = NULL;
                     }
+                    else
+                    {
+                        *nodes += 1U;
+                    }
                 }
                 khal_free(mask);
             }
@@ -213,7 +247,7 @@ static uint32_t notice_line(kode_system_t *s, uint32_t i)
 
 /**
  * @brief Take the notice down: its nodes, then its lines' masks, which no
- *        node and no frame names any more.
+ *        node names and, between two frames, no frame names.
  * @param s The system stage.
  */
 static void notice_down(kode_system_t *s)
@@ -239,12 +273,12 @@ static void notice_down(kode_system_t *s)
  * @param h   Its height.
  * @param r   Its corners' radius; the walk clamps it to half the shorter side.
  * @param rgb Its colour, 0xRRGGBB.
- * @return KODE_OK, or the first refusal.
+ * @return KODE_OK, or the first refusal, with no node left.
  */
 static kode_status_t notice_rect(kode_system_t *s, float x, float y, float w, float h, float r, uint32_t rgb)
 {
     uint32_t      n  = KSTAGE_NODE_NONE;
-    kode_status_t st = kode_stage_add(s->stage, KSTAGE_NODE_RECT, s->notice, &n);
+    kode_status_t st = notice_add(s, KSTAGE_NODE_RECT, &n);
 
     if ( KODE_OK == st )
     {
@@ -262,32 +296,35 @@ static kode_status_t notice_rect(kode_system_t *s, float x, float y, float w, fl
     {
         st = kode_stage_set_rgb(s->stage, n, rgb);
     }
-    return st;
-}
-
-/**
- * @brief The notice's sheet: a black rectangle the glass's size with the
- *        glass's corners, and the header's disc on it.
- * @param s The system stage; its notice's group exists.
- * @return KODE_OK, or the first refusal.
- */
-static kode_status_t notice_sheet(kode_system_t *s)
-{
-    kode_status_t st = notice_rect(s, 0.0f, 0.0f, (float)KBSP_LCD_H_RES, (float)KBSP_LCD_V_RES,
-                                   KODE_SYSTEM_SHEET_RADIUS, KODE_SYSTEM_SHEET_RGB);
-
-    if ( KODE_OK == st )
+    if ( (KODE_OK != st) && (KSTAGE_NODE_NONE != n) )
     {
-        st = notice_rect(s, (float)KODE_SYSTEM_DISC_X, (float)KODE_SYSTEM_DISC_Y, (float)KODE_SYSTEM_DISC_SIDE,
-                         (float)KODE_SYSTEM_DISC_SIDE, KODE_SYSTEM_DISC_RADIUS, KODE_SYSTEM_DISC_RGB);
+        (void)kode_stage_remove(s->stage, n);
     }
     return st;
 }
 
 /**
- * @brief Build the notice: the group, the sheet and its disc, the glyph and the lines.
+ * @brief The header's disc, behind the glyph.
+ * @param s The system stage; its notice's group exists.
+ * @return 1 when the stage refused its node, else 0.
+ */
+static uint32_t notice_disc(kode_system_t *s)
+{
+    uint32_t nodes = 0U;
+
+    if ( KODE_OK != notice_rect(s, (float)KODE_SYSTEM_DISC_X, (float)KODE_SYSTEM_DISC_Y, (float)KODE_SYSTEM_DISC_SIDE,
+                                (float)KODE_SYSTEM_DISC_SIDE, KODE_SYSTEM_DISC_RADIUS, KODE_SYSTEM_DISC_RGB) )
+    {
+        nodes = 1U;
+    }
+    return nodes;
+}
+
+/**
+ * @brief Build the notice: the group and the sheet, then the disc, the glyph
+ *        and the lines, each left out when the stage or PSRAM refuses it.
  * @param s The system stage; the notice is down.
- * @return KODE_OK; KODE_NO_RESOURCES when the group, the sheet or the disc is refused,
+ * @return KODE_OK; KODE_NO_RESOURCES when the group or the sheet is refused,
  *         with nothing of the notice left.
  */
 static kode_status_t notice_up(kode_system_t *s)
@@ -296,16 +333,27 @@ static kode_status_t notice_up(kode_system_t *s)
 
     if ( KODE_OK == st )
     {
-        st = notice_sheet(s);
+        st = kode_stage_set_layer(s->stage, s->notice, KODE_SYSTEM_NOTICE_LAYER);
+    }
+    if ( KODE_OK == st )
+    {
+        /* The sheet: a black rectangle the glass's size with the glass's corners. */
+        st = notice_rect(s, 0.0f, 0.0f, (float)KBSP_LCD_H_RES, (float)KBSP_LCD_V_RES, KODE_SYSTEM_SHEET_RADIUS,
+                         KODE_SYSTEM_SHEET_RGB);
     }
     if ( KODE_OK == st )
     {
         uint32_t refused = 0U;
+        uint32_t nodes   = notice_disc(s);
 
-        notice_glyph(s);
+        nodes += notice_glyph(s);
         for ( uint32_t i = 0U; i < NOTICE_LINES; i++ )
         {
-            refused += notice_line(s, i);
+            refused += notice_line(s, i, &nodes);
+        }
+        if ( 0U != nodes )
+        {
+            KLOG_W(TAG, "critical notice: the stage refused %" PRIu32 " of its nodes; it shows without them", nodes);
         }
         if ( 0U != refused )
         {
