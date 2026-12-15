@@ -7,7 +7,8 @@
  *
  * The kit's faces are LVGL fonts, which the host build has none of. The
  * lines are kui_text_lay()'s, the real breaker's, with a fixed advance, so
- * a case sees where each character lands and which mask takes it.
+ * a case sees where each character lands and which mask takes it. Every
+ * glyph image reads as one blank square of FAKE_GLYPH_PX.
  */
 #include <stdbool.h>
 #include <stddef.h>

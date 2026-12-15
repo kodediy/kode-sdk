@@ -29,7 +29,7 @@
 /** @brief Each face's font, in kui_text_face_t's order. */
 static const lv_font_t *const FACES[KUI_TEXT_FACE_COUNT] = {
     &kui_font_body, &kui_font_name, &kui_font_title, &kui_font_display_40,
-    &kui_font_code, &kui_font_code_80, &kui_font_hero_160
+    &kui_font_code, &kui_font_code_80, &kui_font_hero_160, &kui_font_caption
 };
 
 /** @brief Each face, its fallbacks included, keeps plain bitmaps; read once kui_text_prepare() has run. */

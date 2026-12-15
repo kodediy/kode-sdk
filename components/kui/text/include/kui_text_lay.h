@@ -38,6 +38,7 @@ typedef enum {
     KUI_TEXT_FACE_NUMBER_64,   /**< The 64 px number face; it falls back to the title face. */
     KUI_TEXT_FACE_NUMBER_80,   /**< The 80 px number face. */
     KUI_TEXT_FACE_NUMBER_160,  /**< The 160 px number face. */
+    KUI_TEXT_FACE_CAPTION,     /**< The caption face: a sheet's sub-title and small print. */
     KUI_TEXT_FACE_COUNT        /**< How many faces there are; also "no face". */
 } kui_text_face_t;
 

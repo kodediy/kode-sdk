@@ -17,6 +17,7 @@
 #include "khal_time.h"
 #include "kode_log.h"
 #include "kui.h"
+#include "kui_notice.h"
 #if CONFIG_KODE_TEST_DOT
 #include "kui_test_dot.h"
 #endif
@@ -85,14 +86,8 @@ _Static_assert((KSCREEN_BUF_BYTES - KSCREEN_BUF_ROW_BYTES) < ((size_t)KBSP_LCD_H
 
 _Static_assert(KSCREEN_STAGE_SETTLE_MS == KSCREEN_FLUSH_TIMEOUT_MS, "a stage's frame waits for a flip as a flush does");
 
-/* The critical battery notice, worded as kodeOS's own critical card. Every
- * line was measured against the kit's faces to fit its place on one line. */
-#define KSCREEN_CRIT_TITLE      "Battery"                 /**< The card's title.                  */
-#define KSCREEN_CRIT_SUB        "Critical"                /**< Under it, in the danger colour.    */
-#define KSCREEN_CRIT_LINE1      "Plug in the cable"       /**< What it asks for...                */
-#define KSCREEN_CRIT_LINE2      "before it switches off." /**< ...and why.                        */
-#define KSCREEN_CRIT_NOTE       "Tap to close."           /**< How it goes without a cable.       */
-#define KSCREEN_CRIT_SHIELD_PCT 100                       /**< The shield covers the whole notice. */
+/* The critical battery notice's words and glyph are kui_notice.h's. */
+#define KSCREEN_CRIT_SHIELD_PCT 100 /**< The shield covers the whole notice. */
 
 #if defined(CONFIG_KODE_COMPOSE)
 /** @brief The renderer kscreen_open() bound to a display: one per image. */
@@ -788,7 +783,7 @@ static void critical_show(kscreen_t *s)
     {
         lv_obj_t * const handle = lv_obj_find_by_name(card, "handle");
         lv_obj_t * const img    = lv_obj_find_by_name(card, "hdr_img");
-        lv_obj_t * const sub    = critical_line(card, "hdr_sub", KSCREEN_CRIT_SUB);
+        lv_obj_t * const sub    = critical_line(card, "hdr_sub", KUI_NOTICE_CRIT_SUB);
 
         /* Nothing on the card drags or answers: the shield over it does. */
         if ( NULL != handle )
@@ -797,7 +792,7 @@ static void critical_show(kscreen_t *s)
         }
         if ( NULL != img )
         {
-            lv_image_set_src(img, &kui_glyph_power_40);
+            lv_image_set_src(img, kui_notice_glyph());
             lv_obj_set_style_image_recolor(img, KUI_COLOR_DANGER, 0);
             lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
             lv_obj_set_hidden(img, false);
@@ -806,10 +801,10 @@ static void critical_show(kscreen_t *s)
         {
             lv_obj_set_style_text_color(sub, KUI_COLOR_DANGER, 0);
         }
-        (void)critical_line(card, "hdr_title", KSCREEN_CRIT_TITLE);
-        (void)critical_line(card, "line1", KSCREEN_CRIT_LINE1);
-        (void)critical_line(card, "line2", KSCREEN_CRIT_LINE2);
-        (void)critical_line(card, "note", KSCREEN_CRIT_NOTE);
+        (void)critical_line(card, "hdr_title", KUI_NOTICE_CRIT_TITLE);
+        (void)critical_line(card, "line1", KUI_NOTICE_CRIT_LINE1);
+        (void)critical_line(card, "line2", KUI_NOTICE_CRIT_LINE2);
+        (void)critical_line(card, "note", KUI_NOTICE_CRIT_NOTE);
     }
 
     /* Last, so it lies over the card and every press lands on it: a tap

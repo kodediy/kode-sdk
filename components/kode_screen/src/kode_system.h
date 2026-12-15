@@ -1,0 +1,117 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/**
+ * @file kode_system.h
+ * @brief The system stage: what the system shows over an app's screen,
+ *        drawn as nodes with no LVGL. Private to kode_screen.
+ *
+ * The system stage is a stage of the glass's size, the last part of a frame
+ * (kode_stage_frame()), so it paints no background and lies over the app's
+ * stage and the widgets'. It holds the critical battery notice: a group of
+ * the kit's sheet, a black rectangle the glass's size with the glass's
+ * corners, the power glyph in the danger colour and five lines, each at the
+ * place, in the face and the colour kui_sheet_create() gives that part of
+ * the sheet, worded as kui_notice.h says. Every node of the notice takes a
+ * touch, so the notice takes every landing.
+ *
+ * A text's mask is a PSRAM block the system stage holds and its label names
+ * by reference; the glyph's is the engine's shared copy (kode_stage_glyph()).
+ * A text whose mask PSRAM refuses is left out and the rest of the notice
+ * shows, said once in the log with the bytes asked. No call may come between
+ * a frame that names the system stage and its answer, as for every stage
+ * (kode_stage.h), so a mask is freed with its label and no frame can still
+ * name it.
+ */
+#ifndef KODE_SYSTEM_H_
+#define KODE_SYSTEM_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "kbsp_board.h"
+#include "kode_defs.h"
+#include "kode_stage.h"
+#include "kui_tokens.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define KODE_SYSTEM_PASSES_MOST  12U /**< The notice's and the compass page's passes together. */
+#define KODE_SYSTEM_NOTICE_PASSES 7U /**< The notice's passes: the sheet, the glyph and five lines. */
+
+_Static_assert(KODE_SYSTEM_NOTICE_PASSES <= KODE_SYSTEM_PASSES_MOST, "the notice fits the system stage's passes");
+
+/* The notice's places, read by hand from kui_sheet_create(): each names the sheet's part. */
+#define KODE_SYSTEM_SHEET_RADIUS ((float)KBSP_LCD_CORNER_R_PX) /**< `card`: its corners are the glass's. */
+#define KODE_SYSTEM_SHEET_RGB    KUI_PALETTE_PAGE              /**< `card`: KUI_COLOR_SHEET, the page itself. */
+#define KODE_SYSTEM_DISC_X       32                            /**< `hdr_disc`'s left edge: `hdr_img` is centred in it. */
+#define KODE_SYSTEM_DISC_Y       56                            /**< `hdr_disc`'s top edge. */
+#define KODE_SYSTEM_DISC_SIDE    KUI_HDR_DISC                  /**< `hdr_disc`'s side. */
+#define KODE_SYSTEM_HDR_X        160                           /**< `hdr_title`'s and `hdr_sub`'s left edge. */
+#define KODE_SYSTEM_HDR_W        218                           /**< `hdr_title`'s and `hdr_sub`'s width. */
+#define KODE_SYSTEM_TITLE_Y      80                            /**< `hdr_title`'s top edge. */
+#define KODE_SYSTEM_TITLE_H      35                            /**< `hdr_title`'s height: one line. */
+#define KODE_SYSTEM_SUB_Y        121                           /**< `hdr_sub`'s top edge. */
+#define KODE_SYSTEM_SUB_H        22                            /**< `hdr_sub`'s height: one line. */
+#define KODE_SYSTEM_LINE_X       32                            /**< `line1`'s, `line2`'s and `note`'s left edge. */
+#define KODE_SYSTEM_LINE_W       KUI_PILL_W                    /**< `line1`'s, `line2`'s and `note`'s width. */
+#define KODE_SYSTEM_LINE1_Y      188                           /**< `line1`'s top edge. */
+#define KODE_SYSTEM_LINE2_Y      218                           /**< `line2`'s top edge. */
+#define KODE_SYSTEM_NOTE_Y       262                           /**< `note`'s top edge. */
+
+/* The notice's colours, 0xRRGGBB, as the sheet's styles and kscreen's notice give them. */
+#define KODE_SYSTEM_DANGER_RGB KUI_PALETTE_DANGER_RED  /**< The glyph and `hdr_sub`: KUI_COLOR_DANGER. */
+#define KODE_SYSTEM_TEXT_RGB   KUI_PALETTE_LIGHT_GREY  /**< `hdr_title`, `line1`, `line2`: KUI_COLOR_TEXT_ON_BG. */
+#define KODE_SYSTEM_MUTED_RGB  KUI_PALETTE_MEDIUM_GREY /**< `note`: KUI_COLOR_TEXT_MUTED. */
+
+/** @brief The system stage and what it shows. */
+typedef struct kode_system kode_system_t;
+
+/**
+ * @brief Make the system stage: of the glass's size, empty.
+ * @param e The engine its stage and the glyph's copy belong to.
+ * @return It, a PSRAM block; NULL for a NULL engine or no PSRAM.
+ */
+kode_system_t *kode_system_create(kode_stages_t *e);
+
+/**
+ * @brief Free the system stage, what it shows and every mask it holds.
+ * @param s It; NULL does nothing.
+ */
+void kode_system_free(kode_system_t *s);
+
+/**
+ * @brief The system stage, to make a frame's last part of it and to hit-test it.
+ * @param s It.
+ * @return Its stage; NULL for a NULL one.
+ */
+kode_stage_t *kode_system_stage(kode_system_t *s);
+
+/**
+ * @brief Raise the critical battery notice, or take it down.
+ *
+ * Raised, it is built whole on the system stage, at most
+ * KODE_SYSTEM_NOTICE_PASSES passes; raised while up, nothing changes.
+ * Taken down, its nodes and its texts' masks go; taken down while down,
+ * nothing changes. A text whose mask PSRAM refuses is left out, said once in
+ * the log with the bytes asked, and the rest shows.
+ *
+ * @param s  The system stage.
+ * @param up true to raise it, false to take it down.
+ * @return KODE_OK; KODE_DENIED for a NULL one; KODE_NO_RESOURCES when the
+ *         sheet's nodes are refused, with nothing of the notice left.
+ */
+kode_status_t kode_system_critical(kode_system_t *s, bool up);
+
+/**
+ * @brief Whether the critical battery notice is up.
+ * @param s The system stage.
+ * @return true while it is; false for a NULL one.
+ */
+bool kode_system_notice_up(const kode_system_t *s);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* KODE_SYSTEM_H_ */
