@@ -1103,6 +1103,7 @@ TEST_CASE("a list cut shorter or emptied mid-press sends no row past its new end
     TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
     s_rows[0].count = ROWS_FEW;
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    kode_wstage_settle(s_w, &s_d);
     kui_scroll_set_max(&s_scroll[i], kode_wstage_scroll_max(s_w, i), s_t);
     TEST_ASSERT_EQUAL_UINT32(0U, up(x, y));
 
@@ -1113,6 +1114,7 @@ TEST_CASE("a list cut shorter or emptied mid-press sends no row past its new end
     TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
     s_rows[0].count = 0U;
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_EQUAL_UINT32(0U, up(x, y));
     done();
 }
@@ -1168,6 +1170,7 @@ TEST_CASE("a stepper's half tapped steps, and at either end sends nothing", "[ko
     (void)down(right, y);
     s_rows[0].count = 0U;
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_EQUAL_UINT32(0U, up(right, y));
     done();
 }
@@ -1401,6 +1404,7 @@ TEST_CASE("a tap sends the row the finger landed on, though the text above grew 
     /* The text wraps to more lines and the list moves down: the point is over another row at the lift. */
     (void)strncpy(s_d.text[above], "a text above the list that wraps to three lines or more, so that the list under it moves down by more than a row", KODE_SCREEN_TEXT_MAX - 1U);
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, above));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_NOT_EQUAL((int32_t)ROW_PICK, kode_wstage_row_at(s_w, &s_d, i, y));
     TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
     act_is(0U, KODE_PRESS_DO_ROW, i);

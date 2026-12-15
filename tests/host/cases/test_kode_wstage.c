@@ -240,6 +240,7 @@ TEST_CASE("a value with its unit beside, and under in the 64 px face", "[kode_ws
     (void)strcpy(s_d.text[v], "123456789012345678901234567890123");
     (void)strcpy(s_d.unit[v], "km");
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, v));
+    kode_wstage_settle(s_w, &s_d);
     num  = part_of(v, KODE_WSTAGE_PART_NUMBER);
     unit = part_of(v, KODE_WSTAGE_PART_UNIT);
     TEST_ASSERT_EQUAL_FLOAT(num->y + (float)LINE_H, unit->y);
@@ -472,6 +473,7 @@ TEST_CASE("a changed text sets only its label's mask, no node is made or removed
     wstage_count(s_w, &before, NULL);
     (void)strcpy(s_d.text[1], "a longer text");
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, 1U));
+    kode_wstage_settle(s_w, &s_d);
     wstage_count(s_w, &after, NULL);
     TEST_ASSERT_EQUAL_UINT32(before, after);
     TEST_ASSERT_EQUAL_UINT32(ink, part_node(1U, KODE_WSTAGE_PART_INK));
@@ -493,6 +495,7 @@ TEST_CASE("the same text said again writes no mask", "[kode_wstage]")
     const uint32_t gen    = part_of(0U, KODE_WSTAGE_PART_INK)->mask_gen;
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, 0U));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
     TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
     TEST_ASSERT_EQUAL_UINT(frees, fake_psram_free_count());
@@ -516,11 +519,13 @@ TEST_CASE("a text whose mask cannot be allocated leaves the label empty and says
     (void)strcpy(s_d.text[t], "world");
     fake_psram_refuse(1U);
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, t));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_NULL(part_of(t, KODE_WSTAGE_PART_INK)->mask.a8);
     TEST_ASSERT_EQUAL_UINT(said, fake_klog_count());
 
     (void)strcpy(s_d.text[t], "again");
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, t));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_NOT_NULL(part_of(t, KODE_WSTAGE_PART_INK)->mask.a8);
     done();
 }
@@ -694,6 +699,7 @@ TEST_CASE("a widget said keeps the column where a pull past its end left it; a b
     kode_wstage_scroll_to(s_w, KODE_WSTAGE_COLUMN, -SCROLL_TO);
     (void)strcpy(s_d.text[0], "row 1");
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, 0U));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_EQUAL_FLOAT(SCROLL_TO, part_of(KODE_WSTAGE_COLUMN, KODE_WSTAGE_PART_CONTENT)->y);
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
     TEST_ASSERT_EQUAL_FLOAT(0.0f, part_of(KODE_WSTAGE_COLUMN, KODE_WSTAGE_PART_CONTENT)->y);
@@ -760,6 +766,7 @@ TEST_CASE("a button is three nodes and two passes; pressed, its pill turns REST 
     TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_SOFT_BLACK, part_of(b, KODE_WSTAGE_PART_NAME)->rgb);
     /* A property said while the finger is down keeps the press. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, b));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_REST_GREY, part_of(b, KODE_WSTAGE_PART_PILL)->rgb);
     kode_wstage_press_look(s_w, &s_d, b, false);
     TEST_ASSERT_EQUAL_HEX32(YELLOW, part_of(b, KODE_WSTAGE_PART_PILL)->rgb);
@@ -818,6 +825,7 @@ TEST_CASE("a switch on and off moves its knob and changes the track", "[kode_wst
 
     s_d.value[i] = 0;
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    kode_wstage_settle(s_w, &s_d);
     track = part_of(i, KODE_WSTAGE_PART_TRACK);
     knob  = knob_of(i);
     TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_REST_GREY, track->rgb);
@@ -855,6 +863,7 @@ TEST_CASE("a slider at its low and high ends puts the fill at 0 and the whole tr
 
     s_d.value[i] = SLIDE_HI;
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    kode_wstage_settle(s_w, &s_d);
     track = part_of(i, KODE_WSTAGE_PART_TRACK);
     fill  = part_of(i, KODE_WSTAGE_PART_FILL);
     TEST_ASSERT_EQUAL_FLOAT(track->w, fill->w);
@@ -881,7 +890,9 @@ TEST_CASE("a value below lo or above hi is drawn at the end", "[kode_wstage]")
     s_d.value[s] = 3 * SLIDE_HI;
     s_d.value[b] = -SLIDE_HI;
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, s));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, b));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_EQUAL_FLOAT(part_of(s, KODE_WSTAGE_PART_TRACK)->w, part_of(s, KODE_WSTAGE_PART_FILL)->w);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, part_of(b, KODE_WSTAGE_PART_FILL)->w);
     done();
@@ -931,10 +942,12 @@ TEST_CASE("a progress bar at 0 and 100 %", "[kode_wstage]")
 
     s_d.value[i] = SLIDE_HI;
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_EQUAL_FLOAT(track->w / 2.0f, part_of(i, KODE_WSTAGE_PART_FILL)->w);
 
     s_d.value[i] = 2 * SLIDE_HI;
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_EQUAL_FLOAT(track->w, part_of(i, KODE_WSTAGE_PART_FILL)->w);
     TEST_ASSERT_EQUAL_UINT32(3U * (uint32_t)CHAR_W, part_of(i, KODE_WSTAGE_PART_NUMBER)->mask.w);
     done();
@@ -1173,6 +1186,7 @@ static void short_slider_fills(uint32_t count)
     {
         s_d.value[i] = ws[k];
         TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+        kode_wstage_settle(s_w, &s_d);
 
         const kstage_node_t *const fill = part_of(i, KODE_WSTAGE_PART_FILL);
 
@@ -1208,6 +1222,7 @@ TEST_CASE("a bar's fill shorter than its bar is high is a dot inside the bar", "
         {
             s_d.value[i] = pct;
             TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+            kode_wstage_settle(s_w, &s_d);
             assert_inside(part_of(i, KODE_WSTAGE_PART_TRACK), part_of(i, KODE_WSTAGE_PART_FILL));
         }
         done();
@@ -1245,6 +1260,7 @@ TEST_CASE("a stacked slider's knob is whole at both ends, the column scrolled to
             assert_knob_whole(k);
             s_d.value[k] = SLIDE_HI;
             TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, k));
+            kode_wstage_settle(s_w, &s_d);
             assert_knob_whole(k);
         }
         done();
@@ -1711,6 +1727,7 @@ TEST_CASE("a stepper with none chosen is dimmed and shows the first row", "[kode
 
     s_d.value[i] = 2;
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    kode_wstage_settle(s_w, &s_d);
     row  = part_of(i, KODE_WSTAGE_PART_ROW);
     word = part_of(i, KODE_WSTAGE_PART_INK);
     TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_BOLD_YELLOW, row->rgb);
@@ -1805,6 +1822,7 @@ TEST_CASE("rows removed while the list is scrolled past the new end clamp it", "
     kode_wstage_scroll_to(s_w, i, (float)list_over(LIST_ROWS));
     s_rows[0].count = LIST_CUT;
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_EQUAL_FLOAT((float)list_over(LIST_CUT), kode_wstage_scroll_max(s_w, i));
     TEST_ASSERT_EQUAL_FLOAT(-(float)list_over(LIST_CUT), part_of(i, KODE_WSTAGE_PART_CONTENT)->y);
     TEST_ASSERT_EQUAL_UINT32(LIST_CUT, parts_of(i, KODE_WSTAGE_PART_ROW));
@@ -1813,6 +1831,7 @@ TEST_CASE("rows removed while the list is scrolled past the new end clamp it", "
     /* Rows added back stand behind the fade and the bar. */
     s_rows[0].count = LIST_ROWS;
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_EQUAL_UINT32(LIST_ROWS, parts_of(i, KODE_WSTAGE_PART_ROW));
     TEST_ASSERT_TRUE(order_of(part_node(i, KODE_WSTAGE_PART_FADE)) > order_of(row_node(i, KODE_WSTAGE_PART_INK, LIST_ROWS - 1U)));
     TEST_ASSERT_TRUE(order_of(part_node(i, KODE_WSTAGE_PART_BAR)) > order_of(part_node(i, KODE_WSTAGE_PART_FADE)));
@@ -1849,6 +1868,7 @@ TEST_CASE("a list that shrinks while its scroller settles agrees with it on the 
     /* The list shrinks to rows that fit: both rest at the top. */
     s_rows[0].count = LIST_SHORT;
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    kode_wstage_settle(s_w, &s_d);
     kui_scroll_set_max(&s, kode_wstage_scroll_max(s_w, i), t);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_wstage_scroll_max(s_w, i));
     TEST_ASSERT_EQUAL_FLOAT(-kui_scroll_pos(&s), part_of(i, KODE_WSTAGE_PART_CONTENT)->y);
@@ -1868,6 +1888,7 @@ TEST_CASE("a list that shrinks while its scroller settles agrees with it on the 
     kode_wstage_scroll_to(s_w, j, kui_scroll_pos(&s));
     s_rows[0].count = LIST_CUT;
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, j));
+    kode_wstage_settle(s_w, &s_d);
     kui_scroll_set_max(&s, kode_wstage_scroll_max(s_w, j), t);
     TEST_ASSERT_EQUAL_FLOAT(-kui_scroll_pos(&s), part_of(j, KODE_WSTAGE_PART_CONTENT)->y);
     TEST_ASSERT_EQUAL_FLOAT((float)list_over(LIST_CUT), kui_scroll_pos(&s));
@@ -1886,6 +1907,7 @@ TEST_CASE("a build writes only the rows whose text changed; choosing a row write
 
     (void)strcpy(s_rows[0].text[5], "a longer row");
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_EQUAL_UINT(allocs + 1U, fake_psram_alloc_count());
     TEST_ASSERT_EQUAL_UINT(frees + 1U, fake_psram_free_count());
 
@@ -1893,6 +1915,7 @@ TEST_CASE("a build writes only the rows whose text changed; choosing a row write
     frees  = fake_psram_free_count();
     s_d.value[i] = LIST_CHOSEN;
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
     TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
     TEST_ASSERT_EQUAL_UINT(frees, fake_psram_free_count());
@@ -1938,6 +1961,7 @@ TEST_CASE("lists and their rows give every block back: rows removed, the list dr
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
     s_rows[0].count = LIST_SHORT;
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, a));
+    kode_wstage_settle(s_w, &s_d);
     s_d.flag[a] = (uint8_t)KODE_LOOK_WIDGET_GONE;
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
     TEST_ASSERT_EQUAL_UINT32(KODE_WSTAGE_NONE, kode_wstage_widget_of(s_w, row_node(a, KODE_WSTAGE_PART_ROW, 0U), NULL));
@@ -1959,6 +1983,7 @@ TEST_CASE("a list whose block PSRAM refuses stays empty and says the bytes once"
 
     /* The next say finds the memory. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    kode_wstage_settle(s_w, &s_d);
     TEST_ASSERT_EQUAL_UINT32(LIST_ROWS, parts_of(i, KODE_WSTAGE_PART_ROW));
     done();
 }
@@ -2063,4 +2088,74 @@ TEST_CASE("every worked case is within KODE_WSTAGE_NODES_MOST and KODE_WSTAGE_PA
     TEST_ASSERT_EQUAL_UINT32(196U, KODE_WSTAGE_PASSES_MOST);
     TEST_ASSERT_TRUE(KODE_WSTAGE_NODES_MOST <= KSTAGE_NODES_MAX);
     TEST_ASSERT_TRUE(KODE_WSTAGE_PASSES_MOST <= KODE_GLASS_WIDGET_PASSES);
+}
+
+/* ---- The column laid out once a step ---- */
+
+/** @brief A text that wraps to more lines than a one-word text in the fake's column. */
+#define WRAPS "a text that is long enough to wrap to one more line in the column"
+
+TEST_CASE("every slider's value said in one step lays out no column", "[kode_wstage]")
+{
+    fresh();
+    for ( uint32_t k = 0U; k < KODE_WIDGETS_MAX; k++ )
+    {
+        (void)add_ranged(KODE_WIDGET_KIND_SLIDER, "s", 0, 100, 0);
+    }
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const uint32_t lays = kode_wstage_lays(s_w);
+
+    for ( uint32_t k = 0U; k < KODE_WIDGETS_MAX; k++ )
+    {
+        s_d.value[k] = 50;
+        TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, k));
+    }
+    kode_wstage_settle(s_w, &s_d);
+    TEST_ASSERT_EQUAL_UINT32(lays, kode_wstage_lays(s_w));
+    done();
+}
+
+TEST_CASE("a text that wraps to one more line lays the column out once, when the step settles", "[kode_wstage]")
+{
+    fresh();
+
+    const uint32_t a = add(KODE_WIDGET_KIND_TEXT, "a");
+    const uint32_t b = add(KODE_WIDGET_KIND_TEXT, "b");
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const uint32_t lays = kode_wstage_lays(s_w);
+    const float    was  = part_of(b, KODE_WSTAGE_PART_GROUP)->y;
+
+    (void)strncpy(s_d.text[a], WRAPS, KODE_SCREEN_TEXT_MAX - 1U);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, a));
+    TEST_ASSERT_EQUAL_UINT32(lays, kode_wstage_lays(s_w));
+    kode_wstage_settle(s_w, &s_d);
+    TEST_ASSERT_EQUAL_UINT32(lays + 1U, kode_wstage_lays(s_w));
+    TEST_ASSERT_TRUE(part_of(b, KODE_WSTAGE_PART_GROUP)->y > was);
+    kode_wstage_settle(s_w, &s_d);
+    TEST_ASSERT_EQUAL_UINT32(lays + 1U, kode_wstage_lays(s_w));
+    done();
+}
+
+TEST_CASE("two texts that wrap in one step lay the column out once", "[kode_wstage]")
+{
+    fresh();
+
+    const uint32_t a = add(KODE_WIDGET_KIND_TEXT, "a");
+    const uint32_t b = add(KODE_WIDGET_KIND_TEXT, "b");
+
+    (void)add(KODE_WIDGET_KIND_TEXT, "c");
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const uint32_t lays = kode_wstage_lays(s_w);
+
+    (void)strncpy(s_d.text[a], WRAPS, KODE_SCREEN_TEXT_MAX - 1U);
+    (void)strncpy(s_d.text[b], WRAPS, KODE_SCREEN_TEXT_MAX - 1U);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, a));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, b));
+    kode_wstage_settle(s_w, &s_d);
+    TEST_ASSERT_EQUAL_UINT32(lays + 1U, kode_wstage_lays(s_w));
+    done();
 }

@@ -239,6 +239,9 @@ struct kode_wstage {
     char             marked[KODE_LOOK_MARKED_MAX];      /**< A text with its numbers marked, read for where they stand. */
     size_t           span_at[WSTAGE_SPANS_MAX];      /**< Where each number of a text starts. */
     size_t           span_len[WSTAGE_SPANS_MAX];     /**< Its bytes. */
+    int32_t          stood[KODE_WIDGETS_MAX];        /**< By place: the layer a widget that hangs from the root stands on. */
+    uint32_t         lays;                           /**< The column's layouts since the stage was made. */
+    bool             column_owed;                    /**< A widget said grew or shrank: the column is laid out when the step settles. */
     bool             nodes_told;                     /**< A widget left out for want of nodes was said. */
     bool             mem_told;                       /**< A mask PSRAM refused was said. */
 };
@@ -3202,6 +3205,7 @@ static void ws_root_stand(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, i
     const uint32_t         group = wd->node[KODE_WSTAGE_PART_GROUP];
     wroom_t                room;
 
+    w->stood[i] = layer;
     ws_room_of(d, i, &wd->form, &room);
     if ( wd->form.whole )
     {
@@ -3248,6 +3252,8 @@ static void ws_column_lay(kode_wstage_t *w, const kode_wdesc_t *d, bool hold)
     uint32_t           count = d->count;
     uint32_t           m     = 0U;
 
+    w->lays++;
+    w->column_owed = false;
     (void)memset(order, 0, sizeof(order));
     (void)memset(stacked, 0, sizeof(stacked));
     (void)memset(hs, 0, sizeof(hs));
@@ -3532,8 +3538,23 @@ kode_status_t kode_wstage_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t 
             ws_form_of(d, i, w->mode, &f);
             if ( ws_form_same(&w->widget[i].form, &f) )
             {
+                wwidget_t *const wd = &w->widget[i];
+                const int32_t    h  = wd->h;
+
                 ws_widget_say(w, d, i);
-                ws_column_lay(w, d, false);
+                if ( wd->form.placed || wd->form.whole )
+                {
+                    /* Over the column: its own place and layer, the others untouched. */
+                    ws_root_stand(w, d, i, w->stood[i]);
+                }
+                else if ( h != wd->h )
+                {
+                    w->column_owed = true;
+                }
+                else
+                {
+                    /* Its height and place as they were: the column stands as it is. */
+                }
             }
             else
             {
@@ -3542,6 +3563,25 @@ kode_status_t kode_wstage_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t 
         }
     }
     return st;
+}
+
+void kode_wstage_settle(kode_wstage_t *w, const kode_wdesc_t *d)
+{
+    if ( (NULL != w) && (NULL != d) && w->column_owed )
+    {
+        ws_column_lay(w, d, false);
+    }
+}
+
+uint32_t kode_wstage_lays(const kode_wstage_t *w)
+{
+    uint32_t lays = 0U;
+
+    if ( NULL != w )
+    {
+        lays = w->lays;
+    }
+    return lays;
 }
 
 uint32_t kode_wstage_widget_of(const kode_wstage_t *w, uint32_t node, uint32_t *part)

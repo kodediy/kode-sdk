@@ -88,6 +88,7 @@ typedef struct {
     bool                 glassed; /**< It was shown on an open glass: its widget stage is laid out, or tried again. */
     bool                 refused; /**< Its widget stage's stage was refused, said once until it is laid out. */
     bool                 stage_refused; /**< Its stage was refused on the glass, said once until it is made. */
+    bool                 fit_owed; /**< A widget was said: its scrollers are fitted when the step settles. */
     kui_scroll_t         scroll[KODE_PRESS_SCROLLS]; /**< Its scrollers by widget place, the column's at KODE_WSTAGE_COLUMN. */
 } screen_t;
 
@@ -276,7 +277,7 @@ static void widget_changed(screen_t *s, uint32_t i)
     if ( s->built )
     {
         (void)kode_wstage_say(s->ws, &s->d, i);
-        scrollers_fit(s);
+        s->fit_owed = true;
     }
     else if ( s->glassed )
     {
@@ -285,6 +286,30 @@ static void widget_changed(screen_t *s, uint32_t i)
     else
     {
         /* said when it is laid out */
+    }
+}
+
+/**
+ * @brief Settle what a step's widgets said on each kept screen: its column
+ *        laid out once when a widget grew or shrank, its scrollers fitted
+ *        once, so every place read after the step is the one laid out.
+ * @param g The glass.
+ */
+static void screens_settle(const glass_t *g)
+{
+    for ( uint32_t slot = 0U; slot < KODE_SCREENS_MAX; slot++ )
+    {
+        screen_t *const s = g->kept[slot];
+
+        if ( (NULL != s) && s->fit_owed )
+        {
+            s->fit_owed = false;
+            if ( s->built )
+            {
+                kode_wstage_settle(s->ws, &s->d);
+                scrollers_fit(s);
+            }
+        }
     }
 }
 
@@ -2416,6 +2441,7 @@ static bool screen_event(QEvt const *e)
     }
     if ( handled )
     {
+        screens_settle(g);
         glass_owe(g);
         g->glass.asks_us += (uint32_t)khal_time_us() - g->step_at;
     }

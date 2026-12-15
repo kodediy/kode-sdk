@@ -164,8 +164,10 @@ void kode_wstage_canvases(kode_wstage_t *w, kode_wdesc_t *d);
 /**
  * @brief Say a widget's property: its text, its colour, its pixels.
  *
- * Sets the widget's nodes and makes or removes none, then restacks the
- * column, since a text that wraps to more lines is taller. A list makes and
+ * Sets the widget's nodes and makes or removes none. A widget whose height
+ * changes, a text that wraps to more lines, leaves the column owed: it is
+ * restacked once by kode_wstage_settle(), however many widgets grew, and
+ * every place read before that is the last one laid out. A list makes and
  * removes its rows' nodes to hold as many as its description, and keeps how
  * far it is scrolled, held within its new overflow as kui_scroll_set_max()
  * holds a scroller: given the new kode_wstage_scroll_max() after a build or
@@ -182,6 +184,22 @@ void kode_wstage_canvases(kode_wstage_t *w, kode_wdesc_t *d);
  *         KODE_WIDGETS_MAX.
  */
 kode_status_t kode_wstage_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i);
+
+/**
+ * @brief Restack the column when a widget said since the last layout grew
+ *        or shrank; the column held within its new overflow is not, as after
+ *        a say.
+ * @param w The widget stage; NULL does nothing.
+ * @param d The screen's description; NULL does nothing.
+ */
+void kode_wstage_settle(kode_wstage_t *w, const kode_wdesc_t *d);
+
+/**
+ * @brief How many times the column was laid out, by a build or a settle.
+ * @param w The widget stage.
+ * @return The count; 0 for NULL.
+ */
+uint32_t kode_wstage_lays(const kode_wstage_t *w);
 
 /**
  * @brief The widget a node is part of.
