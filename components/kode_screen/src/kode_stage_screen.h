@@ -432,14 +432,31 @@ const kstage_tex_t *kode_stage_screen_bg_pic(const kode_stage_screen_t *s);
 typedef bool (*kode_stage_widget_at_t)(const void *ctx, int32_t x, int32_t y);
 
 /**
+ * @brief The stage node at a glass point, as the app holds it.
+ *
+ * The point goes from glass pixels to stage pixels by the fit a frame puts
+ * the stage on the glass with (kstage_fit(), kstage_to_stage()), and
+ * kstage_hit() finds the node drawn in the pixel there.
+ *
+ * @param s       The shown screen's holder; NULL for none.
+ * @param gx      The point's column on the glass.
+ * @param gy      Its row.
+ * @param glass_w The glass's width.
+ * @param glass_h Its height.
+ * @return The node's handle, kode_stage_node_make() of its screen, the
+ *         generation the app gave it and its place; 0 for none: no stage, a
+ *         point beside the stage's picture, or no shown node there.
+ */
+uint32_t kode_stage_screen_hit(const kode_stage_screen_t *s, int32_t gx, int32_t gy, uint32_t glass_w,
+                              uint32_t glass_h);
+
+/**
  * @brief The stage node a touch sample lands on, as the app holds it.
  *
  * A landing is a sample pressed whose last one was not: the travel and the
  * lift land on nothing, and remote samples count as a thumb's. On a landing
  * the widget layer is asked first; when it takes the point nothing more is
- * done. Else the point goes from glass pixels to stage pixels by the fit a
- * frame puts the stage on the glass with (kstage_fit(), kstage_to_stage()),
- * and kstage_hit() finds the node drawn in the pixel there.
+ * done. Else kode_stage_screen_hit() finds the node at the point.
  *
  * @param s           The shown screen's holder; NULL for none.
  * @param t           The sample.

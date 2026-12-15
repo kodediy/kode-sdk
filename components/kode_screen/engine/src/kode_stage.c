@@ -546,6 +546,17 @@ const kstage_t *kode_stage_read(const kode_stage_t *s)
     return k;
 }
 
+uint32_t kode_stage_hit(const kode_stage_t *s, float x, float y)
+{
+    uint32_t hit = KSTAGE_NODE_NONE;
+
+    if ( NULL != s )
+    {
+        hit = kstage_hit(s->stage, kode_stages_tex(s->e), x, y);
+    }
+    return hit;
+}
+
 void kode_stage_redraw_all(kode_stage_t *s)
 {
     if ( NULL != s )

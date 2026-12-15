@@ -20,6 +20,8 @@
 # stage nodes, with no LVGL.
 # src/kode_system_stage.c is the system stage: the critical battery notice as
 # nodes over an app's screen, with no LVGL.
+# src/kode_press.c is the touch: one hit test over the system stage, the
+# widgets and the app's stage, and one press per contact, with no LVGL.
 #
 # kode is public because an app that names this component writes against
 # kode.h. kscreen and kui are private: the screen is built with them, and an
@@ -28,7 +30,8 @@ idf_component_register(
     SRCS "src/kode_widget.c" "src/kode_canvas.c" "src/kode_png.c" "src/kode_compass.c" "src/kode_look.c"
          "engine/src/kode_stage.c" "engine/src/kode_stage_frame.c" "engine/src/kode_glass_rule.c"
          "engine/src/kode_glass.c" "src/kode_wstage.c" "src/kode_stage_screen.c" "src/kode_screen_stage.c"
-         "src/kode_stage_app.c" "src/kode_stage_nodes.c" "src/kode_system_stage.c" "src/kode_screen.c"
+         "src/kode_stage_app.c" "src/kode_stage_nodes.c" "src/kode_system_stage.c" "src/kode_press.c"
+         "src/kode_screen.c"
     PRIV_INCLUDE_DIRS "src" "engine/include"
     REQUIRES kode
     PRIV_REQUIRES kscreen kstage kui kbsp kdrv kaos khal klog kqp

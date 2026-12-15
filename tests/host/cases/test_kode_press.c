@@ -1,0 +1,628 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/**
+ * @file test_kode_press.c
+ * @brief One hit test over the system stage, the widgets and the app's
+ *        stage, and one press per contact: what each touch sample asks.
+ *
+ * The widget stage is a real one; kui_text is the fake: every character
+ * 10 px wide, every line 34 px tall.
+ */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "unity.h"
+
+#include "fakes.h"
+#include "kode_look.h"
+#include "kode_press.h"
+#include "kode_screen_priv.h"
+#include "kode_stage.h"
+#include "kode_stage_screen.h"
+#include "kode_wdesc.h"
+#include "kode_wstage.h"
+#include "kstage_fit.h"
+#include "kstage_item.h"
+#include "kstage_node.h"
+#include "kui_gesture.h"
+#include "kui_scroll.h"
+
+#define GLASS_W   410U  /**< The glass's width. */
+#define GLASS_H   502U  /**< The glass's height. */
+#define SLOT_A    0U    /**< The shown screen's slot. */
+#define SLOT_B    1U    /**< Another screen's. */
+#define GEN_A     3U    /**< The shown screen's generation. */
+#define NODE_GEN  5U    /**< The generation the app gave its stage node. */
+#define PLACE_0   0U    /**< The app's node's place. */
+#define BUTTONS   10U   /**< Buttons under a title that overflow the body. */
+#define NUDGE     5     /**< A finger's travel well inside a tap. */
+#define DRAG      30    /**< A finger's travel well past a claim. */
+#define SMALL     200U  /**< A smaller stage's side. */
+#define T0        1000U /**< The clock at a landing. */
+#define STEP_MS   16U   /**< Between two samples. */
+#define SLIDE_LO  (-10) /**< A slider's lowest value. */
+#define SLIDE_HI  10    /**< Its highest. */
+
+/** @brief The case's engine, widget stage, description, app stage and scrollers. */
+static kode_stages_t       *s_e;
+static kode_wstage_t       *s_w;
+static kode_wdesc_t         s_d;
+static kode_stage_screen_t *s_app;
+static kui_scroll_t         s_scroll[KODE_PRESS_SCROLLS];
+static kode_press_glass_t   s_g;
+static kode_press_t         s_p;
+static kode_press_out_t     s_out[KODE_PRESS_OUT_MAX];
+static uint32_t             s_t;
+
+/** @brief A fresh engine, widget stage, empty description, app stage and contact. */
+static void fresh(void)
+{
+    fake_psram_reset();
+    fake_klog_reset();
+    s_e = kode_stages_create();
+    TEST_ASSERT_NOT_NULL(s_e);
+    s_w = kode_wstage_create(s_e);
+    TEST_ASSERT_NOT_NULL(s_w);
+    s_app = kode_stage_screen_make(s_e, SLOT_A, GLASS_W, GLASS_H);
+    TEST_ASSERT_NOT_NULL(s_app);
+    (void)memset(&s_d, 0, sizeof(s_d));
+    for ( uint32_t i = 0U; i < KODE_WIDGETS_MAX; i++ )
+    {
+        s_d.color[i] = KODE_WIDGET_COLOR_KIT;
+    }
+    for ( uint32_t i = 0U; i < KODE_PRESS_SCROLLS; i++ )
+    {
+        kui_scroll_init(&s_scroll[i], 0.0f);
+    }
+    (void)memset(&s_p, 0, sizeof(s_p));
+    (void)memset(&s_g, 0, sizeof(s_g));
+    s_g.ws      = s_w;
+    s_g.d       = &s_d;
+    s_g.app     = s_app;
+    s_g.scroll  = s_scroll;
+    s_g.slot    = SLOT_A;
+    s_g.gen     = GEN_A;
+    s_g.glass_w = GLASS_W;
+    s_g.glass_h = GLASS_H;
+    s_t         = T0;
+}
+
+/** @brief Free the case's stages and engine. */
+static void done(void)
+{
+    kode_stage_screen_free(s_app);
+    kode_wstage_free(s_w);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(s_e));
+    s_app = NULL;
+    s_w   = NULL;
+    s_e   = NULL;
+}
+
+/** @brief Add a widget of @p kind saying @p text; the mode follows the widgets. */
+static uint32_t add(uint8_t kind, const char *text)
+{
+    const uint32_t i = s_d.count;
+
+    s_d.kind[i] = kind;
+    (void)strncpy(s_d.text[i], text, KODE_SCREEN_TEXT_MAX - 1U);
+    s_d.count++;
+    s_d.mode = kode_look_mode_of(s_d.flag, s_d.count);
+    return i;
+}
+
+/** @brief Lay the screen out and give the column's scroller its overflow, as the caller does. */
+static void build(void)
+{
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    kui_scroll_set_max(&s_scroll[KODE_WSTAGE_COLUMN], kode_wstage_scroll_max(s_w, KODE_WSTAGE_COLUMN), s_t);
+}
+
+/** @brief The node of widget @p i that is its part @p part; KSTAGE_NODE_NONE for none. */
+static uint32_t part_node(uint32_t i, uint32_t part)
+{
+    const kstage_t *const k     = kode_stage_read(kode_wstage_stage(s_w));
+    uint32_t              found = KSTAGE_NODE_NONE;
+
+    for ( uint32_t j = 0U; j < kstage_count(k); j++ )
+    {
+        const uint32_t n = kstage_node_at(k, j);
+        uint32_t       p = KODE_WSTAGE_PARTS;
+
+        if ( (i == kode_wstage_widget_of(s_w, n, &p)) && (part == p) )
+        {
+            found = n;
+        }
+    }
+    return found;
+}
+
+/** @brief The glass point at the middle of widget @p i's part @p part. */
+static void middle(uint32_t i, uint32_t part, int16_t *x, int16_t *y)
+{
+    kstage_box_t box;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_box(kode_stage_read(kode_wstage_stage(s_w)), part_node(i, part), &box));
+    *x = (int16_t)(box.x + (box.w / 2.0f));
+    *y = (int16_t)(box.y + (box.h / 2.0f));
+}
+
+/** @brief One sample at a glass point; the acts land in s_out. */
+static uint32_t sample(int16_t x, int16_t y, bool pressed, bool stale)
+{
+    TouchEvt t;
+
+    (void)memset(&t, 0, sizeof(t));
+    t.x       = x;
+    t.y       = y;
+    t.pressed = pressed;
+    t.stale   = stale;
+    s_t += STEP_MS;
+    t.t_ms = s_t;
+    (void)memset(s_out, 0, sizeof(s_out));
+    return kode_press_sample(&s_p, &s_g, &t, s_t, s_out, KODE_PRESS_OUT_MAX);
+}
+
+/** @brief A finger pressed at a point. */
+static uint32_t down(int16_t x, int16_t y)
+{
+    return sample(x, y, true, false);
+}
+
+/** @brief A finger lifted at a point. */
+static uint32_t up(int16_t x, int16_t y)
+{
+    return sample(x, y, false, false);
+}
+
+/** @brief Act @p k says @p act for @p widget. */
+static void act_is(uint32_t k, kode_press_do_t act, uint32_t widget)
+{
+    TEST_ASSERT_EQUAL(act, s_out[k].act);
+    TEST_ASSERT_EQUAL_UINT32(widget, s_out[k].widget);
+}
+
+/** @brief A rectangle of the app's stage over a box, as the app holds it. */
+static uint32_t app_rect(float x, float y, float w, float h)
+{
+    const uint32_t n = kode_stage_node_make(SLOT_A, NODE_GEN, PLACE_0);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(s_app, PLACE_0, NODE_GEN, KSTAGE_NODE_RECT, 0U,
+                                                     KSTAGE_TEX_NONE));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(s_app, n, KODE_NODE_PROP_SIZE, kode_f32_bits(w),
+                                                     kode_f32_bits(h)));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(s_app, n, KODE_NODE_PROP_POSITION, kode_f32_bits(x),
+                                                     kode_f32_bits(y)));
+    return n;
+}
+
+TEST_CASE("the notice takes a landing over a button and a tap closes it", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t b = add(KODE_WIDGET_KIND_BUTTON, "Go");
+
+    build();
+    middle(b, KODE_WSTAGE_PART_PILL, &x, &y);
+    s_g.notice = true;
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL(KODE_PRESS_ON_SYSTEM, s_p.on);
+    TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
+    TEST_ASSERT_EQUAL(KODE_PRESS_DO_CLOSE, s_out[0].act);
+
+    /* Over the compass page too, and a drag closes nothing. */
+    s_g.compass = true;
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
+    TEST_ASSERT_EQUAL(KODE_PRESS_DO_CLOSE, s_out[0].act);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y + DRAG));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y + DRAG));
+    done();
+}
+
+TEST_CASE("the compass page takes every landing; the widgets under it get none", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t b = add(KODE_WIDGET_KIND_BUTTON, "Go");
+
+    build();
+    (void)app_rect(0.0f, 0.0f, (float)GLASS_W, (float)GLASS_H);
+    middle(b, KODE_WSTAGE_PART_PILL, &x, &y);
+    s_g.compass = true;
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL(KODE_PRESS_ON_SYSTEM, s_p.on);
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y));
+    /* Beside the button, the app's stage gets nothing either. */
+    TEST_ASSERT_EQUAL_UINT32(0U, down(1, 1));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(1, 1));
+
+    /* The notice risen over a landing on the page closes nothing at the lift. */
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    s_g.notice = true;
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y));
+    done();
+}
+
+TEST_CASE("a landing on words passes to the app's stage node under them", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t t = add(KODE_WIDGET_KIND_TEXT, "hello there");
+
+    build();
+    const uint32_t n = app_rect(0.0f, 0.0f, (float)GLASS_W, (float)GLASS_H);
+
+    middle(t, KODE_WSTAGE_PART_INK, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    TEST_ASSERT_EQUAL(KODE_PRESS_DO_TOUCHED, s_out[0].act);
+    TEST_ASSERT_EQUAL_UINT32(n, s_out[0].node);
+    TEST_ASSERT_TRUE(s_out[0].down);
+    TEST_ASSERT_EQUAL(KODE_PRESS_ON_STAGE, s_p.on);
+    /* The landing alone is sent: the travel and the lift send nothing. */
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x + NUDGE, y));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x + NUDGE, y));
+    done();
+}
+
+TEST_CASE("a button tapped: look down, look up and a tap at the lift", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t b = add(KODE_WIDGET_KIND_BUTTON, "Go");
+
+    build();
+    middle(b, KODE_WSTAGE_PART_PILL, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    act_is(0U, KODE_PRESS_DO_LOOK, b);
+    TEST_ASSERT_TRUE(s_out[0].down);
+    TEST_ASSERT_EQUAL(KODE_PRESS_ON_WIDGET, s_p.on);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x + NUDGE, y + NUDGE));
+    TEST_ASSERT_EQUAL_UINT32(2U, up(x + NUDGE, y + NUDGE));
+    act_is(0U, KODE_PRESS_DO_LOOK, b);
+    TEST_ASSERT_FALSE(s_out[0].down);
+    act_is(1U, KODE_PRESS_DO_TAP, b);
+
+    /* A finger that slid past the tap's travel looks up and taps nothing. */
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x + (int16_t)KUI_GESTURE_TAP_PX + 1, y));
+    TEST_ASSERT_EQUAL_UINT32(1U, up(x + (int16_t)KUI_GESTURE_TAP_PX + 1, y));
+    act_is(0U, KODE_PRESS_DO_LOOK, b);
+
+    /* A remote sample counts as a thumb's. */
+    TouchEvt t;
+
+    (void)memset(&t, 0, sizeof(t));
+    t.x       = x;
+    t.y       = y;
+    t.pressed = true;
+    t.remote  = true;
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_press_sample(&s_p, &s_g, &t, s_t, s_out, KODE_PRESS_OUT_MAX));
+    t.pressed = false;
+    TEST_ASSERT_EQUAL_UINT32(2U, kode_press_sample(&s_p, &s_g, &t, s_t, s_out, KODE_PRESS_OUT_MAX));
+    act_is(1U, KODE_PRESS_DO_TAP, b);
+    done();
+}
+
+TEST_CASE("a switch flips at the lift, not at the landing", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t s = add(KODE_WIDGET_KIND_SWITCH, "Light");
+
+    build();
+    middle(s, KODE_WSTAGE_PART_TRACK, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
+    act_is(0U, KODE_PRESS_DO_VALUE, s);
+    TEST_ASSERT_EQUAL_INT32(1, s_out[0].value);
+    s_d.value[s] = 1;
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
+    TEST_ASSERT_EQUAL_INT32(0, s_out[0].value);
+    done();
+}
+
+TEST_CASE("a button pressed then dragged vertically in a scrolling column: the column scrolls, the look comes back up, no tap", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    (void)strcpy(s_d.title, "Many");
+    for ( uint32_t i = 0U; i < BUTTONS; i++ )
+    {
+        (void)add(KODE_WIDGET_KIND_BUTTON, "Go");
+    }
+    build();
+    TEST_ASSERT_TRUE(0.0f < kode_wstage_scroll_max(s_w, KODE_WSTAGE_COLUMN));
+    middle(0U, KODE_WSTAGE_PART_PILL, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    act_is(0U, KODE_PRESS_DO_LOOK, 0U);
+    TEST_ASSERT_TRUE(s_out[0].down);
+    /* The finger goes up: the drag is claimed, the column follows it. */
+    TEST_ASSERT_EQUAL_UINT32(2U, down(x, y - DRAG));
+    act_is(0U, KODE_PRESS_DO_LOOK, 0U);
+    TEST_ASSERT_FALSE(s_out[0].down);
+    act_is(1U, KODE_PRESS_DO_SCROLL, KODE_WSTAGE_COLUMN);
+    TEST_ASSERT_EQUAL_FLOAT((float)DRAG, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y - (2 * DRAG)));
+    act_is(0U, KODE_PRESS_DO_SCROLL, KODE_WSTAGE_COLUMN);
+    TEST_ASSERT_EQUAL_FLOAT((float)(2 * DRAG), kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+    /* Back where it landed: still no tap. */
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y));
+
+    /* The same button in a column that fits takes no scroll: the column stays. */
+    fresh();
+    const uint32_t b = add(KODE_WIDGET_KIND_BUTTON, "Go");
+
+    build();
+    middle(b, KODE_WSTAGE_PART_PILL, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y - DRAG));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+    TEST_ASSERT_EQUAL_UINT32(1U, up(x, y - DRAG));
+    act_is(0U, KODE_PRESS_DO_LOOK, b);
+    done();
+}
+
+TEST_CASE("a slider pressed and dragged sideways sends a value each move, none for a vertical drag", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    (void)strcpy(s_d.title, "Level");
+    const uint32_t i = add(KODE_WIDGET_KIND_SLIDER, "Gain");
+
+    s_d.lo[i] = SLIDE_LO;
+    s_d.hi[i] = SLIDE_HI;
+    build();
+    middle(i, KODE_WSTAGE_PART_TRACK, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x + NUDGE, y));
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x + DRAG, y));
+    act_is(0U, KODE_PRESS_DO_VALUE, i);
+    TEST_ASSERT_EQUAL_INT32(kode_wstage_slider_value(s_w, &s_d, i, x + DRAG), s_out[0].value);
+    TEST_ASSERT_NOT_EQUAL(0, s_out[0].value);
+    s_d.value[i] = s_out[0].value;
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x + (2 * DRAG), y));
+    act_is(0U, KODE_PRESS_DO_VALUE, i);
+    TEST_ASSERT_EQUAL_INT32(kode_wstage_slider_value(s_w, &s_d, i, x + (2 * DRAG)), s_out[0].value);
+    s_d.value[i] = s_out[0].value;
+    /* A move that changes no whole number sends nothing; nor does the lift there. */
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x + (2 * DRAG), y + NUDGE));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x + (2 * DRAG), y + NUDGE));
+
+    /* A vertical drag sends no value, moving or lifting. */
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y + DRAG));
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y + (2 * DRAG)));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y + (2 * DRAG)));
+
+    /* A tap on the track takes the value under the lift. */
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
+    act_is(0U, KODE_PRESS_DO_VALUE, i);
+    TEST_ASSERT_EQUAL_INT32(kode_wstage_slider_value(s_w, &s_d, i, x), s_out[0].value);
+    done();
+}
+
+TEST_CASE("the screen replaced mid-press taps nothing", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t b = add(KODE_WIDGET_KIND_BUTTON, "Go");
+
+    build();
+    middle(b, KODE_WSTAGE_PART_PILL, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    s_g.slot = SLOT_B;
+    TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
+    act_is(0U, KODE_PRESS_DO_LOOK, b);
+    TEST_ASSERT_FALSE(s_out[0].down);
+
+    /* The same slot made again is another screen. */
+    s_g.slot = SLOT_A;
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    s_g.gen = GEN_A + 1U;
+    TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
+    act_is(0U, KODE_PRESS_DO_LOOK, b);
+
+    /* The notice risen mid-press taps nothing. */
+    s_g.gen = GEN_A;
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    s_g.notice = true;
+    TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
+    act_is(0U, KODE_PRESS_DO_LOOK, b);
+
+    /* The glass parked mid-press taps nothing. */
+    s_g.notice = false;
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    s_g.parked = true;
+    TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
+    act_is(0U, KODE_PRESS_DO_LOOK, b);
+    done();
+}
+
+TEST_CASE("the widget removed mid-press taps nothing", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t b = add(KODE_WIDGET_KIND_BUTTON, "Go");
+
+    build();
+    middle(b, KODE_WSTAGE_PART_PILL, &x, &y);
+
+    /* Hidden. */
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    s_d.flag[b] = (uint8_t)KODE_LOOK_WIDGET_HIDDEN;
+    build();
+    TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
+    act_is(0U, KODE_PRESS_DO_LOOK, b);
+
+    /* Hidden and shown again before the lift: its nodes stayed, and it taps. */
+    s_d.flag[b] = 0U;
+    build();
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    s_d.flag[b] = (uint8_t)KODE_LOOK_WIDGET_HIDDEN;
+    build();
+    s_d.flag[b] = 0U;
+    build();
+    TEST_ASSERT_EQUAL_UINT32(2U, up(x, y));
+    act_is(1U, KODE_PRESS_DO_TAP, b);
+
+    /* Removed, and a widget made again at its place: the node found is gone. */
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    s_d.flag[b] = (uint8_t)KODE_LOOK_WIDGET_GONE;
+    build();
+    s_d.flag[b] = 0U;
+    build();
+    TEST_ASSERT_NOT_EQUAL(KSTAGE_NODE_NONE, part_node(b, KODE_WSTAGE_PART_PILL));
+    TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
+    act_is(0U, KODE_PRESS_DO_LOOK, b);
+    done();
+}
+
+TEST_CASE("a stale sample lifts with no tap", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t b = add(KODE_WIDGET_KIND_BUTTON, "Go");
+
+    build();
+    middle(b, KODE_WSTAGE_PART_PILL, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(1U, sample(x, y, false, true));
+    act_is(0U, KODE_PRESS_DO_LOOK, b);
+    TEST_ASSERT_FALSE(s_out[0].down);
+    /* The notice is not closed by a stale lift either. */
+    s_g.notice = true;
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(0U, sample(x, y, false, true));
+    done();
+}
+
+TEST_CASE("a landing on a parked glass wakes and its lift taps nothing", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t b = add(KODE_WIDGET_KIND_BUTTON, "Go");
+
+    build();
+    middle(b, KODE_WSTAGE_PART_PILL, &x, &y);
+    s_g.parked = true;
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    TEST_ASSERT_EQUAL(KODE_PRESS_DO_WAKE, s_out[0].act);
+    TEST_ASSERT_EQUAL(KODE_PRESS_ON_NONE, s_p.on);
+    /* The glass woke under the finger: it still taps nothing. */
+    s_g.parked = false;
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y));
+    /* The next contact acts. */
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(2U, up(x, y));
+    act_is(1U, KODE_PRESS_DO_TAP, b);
+    done();
+}
+
+TEST_CASE("a landing beside a smaller stage's picture finds no node", "[kode_press]")
+{
+    kstage_fit_t f;
+
+    fresh();
+    build();
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_size(s_app, SMALL, SMALL));
+    const uint32_t n = app_rect(0.0f, 0.0f, (float)SMALL, (float)SMALL);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_fit(SMALL, SMALL, GLASS_W, GLASS_H, &f));
+    TEST_ASSERT_TRUE(0 < f.y);
+
+    const int16_t mid_x = (int16_t)(GLASS_W / 2U);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, down(mid_x, (int16_t)(f.y - 1)));
+    TEST_ASSERT_EQUAL(KODE_PRESS_ON_NONE, s_p.on);
+    TEST_ASSERT_EQUAL_UINT32(0U, up(mid_x, (int16_t)(f.y - 1)));
+    TEST_ASSERT_EQUAL_UINT32(1U, down(mid_x, (int16_t)f.y));
+    TEST_ASSERT_EQUAL(KODE_PRESS_DO_TOUCHED, s_out[0].act);
+    TEST_ASSERT_EQUAL_UINT32(n, s_out[0].node);
+    TEST_ASSERT_EQUAL_UINT32(0U, up(mid_x, (int16_t)f.y));
+
+    /* The holder's hit test alone, as the press asks it. */
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_screen_hit(s_app, mid_x, (int32_t)f.y - 1, GLASS_W, GLASS_H));
+    TEST_ASSERT_EQUAL_UINT32(n, kode_stage_screen_hit(s_app, mid_x, (int32_t)f.y, GLASS_W, GLASS_H));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_screen_hit(NULL, mid_x, (int32_t)f.y, GLASS_W, GLASS_H));
+    done();
+}
+
+TEST_CASE("one press per contact: a second finger's samples do not start another", "[kode_press]")
+{
+    int16_t ax = 0;
+    int16_t ay = 0;
+    int16_t bx = 0;
+    int16_t by = 0;
+
+    fresh();
+    const uint32_t a = add(KODE_WIDGET_KIND_BUTTON, "One");
+    const uint32_t b = add(KODE_WIDGET_KIND_BUTTON, "Two");
+
+    build();
+    middle(a, KODE_WSTAGE_PART_PILL, &ax, &ay);
+    middle(b, KODE_WSTAGE_PART_PILL, &bx, &by);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(ax, ay));
+    act_is(0U, KODE_PRESS_DO_LOOK, a);
+    /* A pressed sample on the other button is the same contact moving. */
+    TEST_ASSERT_EQUAL_UINT32(0U, down(bx, by));
+    TEST_ASSERT_EQUAL_UINT32(1U, up(bx, by));
+    act_is(0U, KODE_PRESS_DO_LOOK, a);
+    TEST_ASSERT_FALSE(s_out[0].down);
+    /* A release with no finger down asks nothing. */
+    TEST_ASSERT_EQUAL_UINT32(0U, up(bx, by));
+    done();
+}
+
+TEST_CASE("the acts are cut to the room given, and a NULL argument asks nothing", "[kode_press]")
+{
+    int16_t  x = 0;
+    int16_t  y = 0;
+    TouchEvt t;
+
+    fresh();
+    const uint32_t b = add(KODE_WIDGET_KIND_BUTTON, "Go");
+
+    build();
+    middle(b, KODE_WSTAGE_PART_PILL, &x, &y);
+    (void)memset(&t, 0, sizeof(t));
+    t.x       = x;
+    t.y       = y;
+    t.pressed = true;
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_press_sample(NULL, &s_g, &t, s_t, s_out, KODE_PRESS_OUT_MAX));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_press_sample(&s_p, NULL, &t, s_t, s_out, KODE_PRESS_OUT_MAX));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_press_sample(&s_p, &s_g, NULL, s_t, s_out, KODE_PRESS_OUT_MAX));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_press_sample(&s_p, &s_g, &t, s_t, NULL, KODE_PRESS_OUT_MAX));
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_press_sample(&s_p, &s_g, &t, s_t, s_out, KODE_PRESS_OUT_MAX));
+    t.pressed = false;
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_press_sample(&s_p, &s_g, &t, s_t, s_out, 1U));
+    act_is(0U, KODE_PRESS_DO_LOOK, b);
+    done();
+}

@@ -1,0 +1,147 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/**
+ * @file kode_press.h
+ * @brief One hit test over the system stage, the widgets and the app's
+ *        stage, and one press per contact, with no LVGL and no Active
+ *        Object call. Private to kode_screen; never installed.
+ *
+ * Given what the glass shows and a touch sample, kode_press_sample() answers
+ * the acts the sample asks, in order; the caller turns each into what the
+ * screen does (an app's event, a look, a scroll). The feed has one contact: a
+ * sample pressed after one pressed is the same finger moving, wherever it is,
+ * and a remote sample counts as a thumb's.
+ *
+ * A landing is tested once, in this order, and what it finds holds the
+ * contact until the lift:
+ *
+ * 1. A parked glass: the landing wakes it and its contact acts on nothing,
+ *    the wake included.
+ * 2. The system stage: the critical notice takes every landing and a tap
+ *    closes it; the compass page takes every landing and acts on nothing.
+ *    The page's nodes do not take a landing themselves: this rule gives it
+ *    to the page. The notice covers the page.
+ * 3. The widget stage, unless the compass page shows: the node kstage_hit()
+ *    finds at the glass point, mapped to its widget by
+ *    kode_wstage_widget_of(). A node that takes no touch is passed over.
+ * 4. The app's stage: kode_stage_screen_hit(), whose node is sent at the
+ *    landing (KODE_PRESS_DO_TOUCHED).
+ *
+ * A widget's press is a kui_gesture_t started at the landing with the
+ * directions its place allows: vertical where its column scrolls,
+ * horizontal for a slider. A claimed vertical drag goes to the column's
+ * scroller and ends the widget's press with no tap; a claimed horizontal
+ * drag on a slider sends its value at each sample that changes it. A lift
+ * within KUI_GESTURE_TAP_PX of the landing that no drag claimed is a tap: a
+ * button taps, a switch flips, a slider takes the value at the lift. A button
+ * looks pressed from the landing until the lift or the claim.
+ *
+ * A contact taps and sends nothing more once its screen (slot, gen) is no
+ * longer the one shown, once its widget's node is gone (a widget removed and
+ * another made at its place does not inherit it) or its widget is hidden or
+ * removed, once the notice or the compass page rose over it, or once the
+ * glass parked; a lift the touch feed calls stale taps nothing. A button
+ * whose look went down always gets it back at the lift.
+ */
+#ifndef KODE_PRESS_H_
+#define KODE_PRESS_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "kode_stage_screen.h"
+#include "kode_wdesc.h"
+#include "kode_wstage.h"
+#include "kqp_signals.h"
+#include "kui_gesture.h"
+#include "kui_scroll.h"
+
+#define KODE_PRESS_OUT_MAX 2U                        /**< Acts one sample can ask: a press look and a value, or a look and a tap. */
+#define KODE_PRESS_SCROLLS (KODE_WSTAGE_COLUMN + 1U) /**< A screen's scrollers, by widget place, the column's at KODE_WSTAGE_COLUMN. */
+
+#define KODE_PRESS_PART_NOTICE  0U /**< A contact the system stage holds: the critical notice took it. */
+#define KODE_PRESS_PART_COMPASS 1U /**< A contact the system stage holds: the compass page took it.    */
+
+/** @brief What holds a contact. */
+typedef enum {
+    KODE_PRESS_ON_NONE = 0, /**< Nothing: no contact, a landing on nothing, or one that only woke the glass. */
+    KODE_PRESS_ON_SYSTEM,   /**< The system stage: the notice or the compass page. */
+    KODE_PRESS_ON_WIDGET,   /**< A widget of the widget stage. */
+    KODE_PRESS_ON_STAGE     /**< A node of the app's stage. */
+} kode_press_on_t;
+
+/** @brief What one act asks of the screen. */
+typedef enum {
+    KODE_PRESS_DO_NONE = 0, /**< Nothing. */
+    KODE_PRESS_DO_WAKE,     /**< Wake the parked glass. */
+    KODE_PRESS_DO_TAP,      /**< Button @c widget was tapped. */
+    KODE_PRESS_DO_VALUE,    /**< Widget @c widget takes @c value: a switch flipped, a slider moved. */
+    KODE_PRESS_DO_ROW,      /**< List @c widget chose row @c value. */
+    KODE_PRESS_DO_LOOK,     /**< Button @c widget looks pressed while @c down, of the contact's own screen. */
+    KODE_PRESS_DO_SCROLL,   /**< Scroller @c widget moved: its content goes to kui_scroll_pos(). */
+    KODE_PRESS_DO_CLOSE,    /**< Close the critical notice. */
+    KODE_PRESS_DO_TOUCHED   /**< Stage node @c node was landed on: send KODE_EVENT_NODE_TOUCHED at the sample's point. */
+} kode_press_do_t;
+
+/** @brief One act a sample asks. */
+typedef struct {
+    kode_press_do_t act;    /**< What to do. */
+    uint32_t        widget; /**< The widget's place, or KODE_WSTAGE_COLUMN for the column's scroller. */
+    int32_t         value;  /**< The value a widget takes; the row a list chose. */
+    uint32_t        node;   /**< The app's stage node, as the app holds it (kode_stage_node_make()). */
+    bool            down;   /**< The press look: true while down. */
+} kode_press_out_t;
+
+/** @brief What the glass shows, handed with every sample. */
+typedef struct {
+    bool                       parked;  /**< The glass is dark: a landing only wakes it. */
+    bool                       notice;  /**< The critical notice is up. */
+    bool                       compass; /**< The compass page is up. */
+    kode_wstage_t             *ws;      /**< The shown screen's widget stage; NULL for none. */
+    const kode_wdesc_t        *d;       /**< Its description; NULL for none. */
+    const kode_stage_screen_t *app;     /**< The shown screen's stage holder; NULL for none. */
+    kui_scroll_t              *scroll;  /**< Its scrollers, KODE_PRESS_SCROLLS of them by widget place; NULL for none. */
+    uint32_t                   slot;    /**< The shown screen's slot. */
+    uint32_t                   gen;     /**< Its generation. */
+    uint32_t                   glass_w; /**< The glass's width. */
+    uint32_t                   glass_h; /**< Its height. */
+} kode_press_glass_t;
+
+/** @brief One contact, from its landing to its lift. Zero it before the first sample. */
+typedef struct kode_press {
+    kode_press_on_t on;       /**< What holds it. */
+    uint32_t        slot;     /**< The screen shown at the landing. */
+    uint32_t        gen;      /**< Its generation. */
+    uint32_t        widget;   /**< The widget's place; KODE_WSTAGE_NONE for none. */
+    uint32_t        part;     /**< The widget's part (KODE_WSTAGE_PART_*), or KODE_PRESS_PART_* on the system stage. */
+    uint32_t        node;     /**< The node found: the widget stage's handle, or the app's stage node as the app holds it. */
+    kui_gesture_t   gesture;  /**< The finger's gesture since the landing. */
+    kui_scroll_t   *scroll;   /**< The scroller a vertical drag feeds; NULL for none. */
+    uint32_t        scroller; /**< Its place among the glass's scrollers; KODE_WSTAGE_NONE for none. */
+    bool            claimed;  /**< A drag was claimed. */
+    bool            looked;   /**< The button's look is down. */
+    bool            live;     /**< A finger is down. */
+} kode_press_t;
+
+/**
+ * @brief Take one touch sample and say the acts it asks.
+ *
+ * A sample pressed with no finger down is a landing, tested as the file says;
+ * pressed with one down, a move; released with one down, the lift. A release
+ * with no finger down asks nothing. The press calls the scroller's grab,
+ * follow and release itself; every other change is the caller's, by the
+ * acts. While the contact's screen is no longer shown its scroller is left
+ * as it is.
+ *
+ * @param p    The contact.
+ * @param g    What the glass shows now.
+ * @param t    The sample.
+ * @param t_ms The clock now.
+ * @param out  Receives the acts, in order.
+ * @param cap  Room in @p out; acts past it are dropped. A sample asks
+ *             KODE_PRESS_OUT_MAX at most, and no more are written.
+ * @return How many acts were written; 0 for a NULL argument.
+ */
+uint32_t kode_press_sample(kode_press_t *p, const kode_press_glass_t *g, TouchEvt const *t, uint32_t t_ms,
+                           kode_press_out_t out[], uint32_t cap);
+
+#endif /* KODE_PRESS_H_ */

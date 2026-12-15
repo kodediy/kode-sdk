@@ -237,6 +237,16 @@ void kode_stage_free(kode_stage_t *s);
 const kstage_t *kode_stage_read(const kode_stage_t *s);
 
 /**
+ * @brief The node drawn at a point of the stage, as kstage_hit() finds it
+ *        with the engine's texture table.
+ * @param s The stage.
+ * @param x Column on the stage.
+ * @param y Row on the stage.
+ * @return The node's handle; KSTAGE_NODE_NONE for none, or for a NULL stage.
+ */
+uint32_t kode_stage_hit(const kode_stage_t *s, float x, float y);
+
+/**
  * @brief Have the next frame made even when nothing changed: the stage's
  *        screen comes back to the glass.
  * @param s The stage; NULL does nothing.

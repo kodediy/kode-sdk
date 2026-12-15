@@ -1049,7 +1049,7 @@ kode_status_t kode_stage_screen_frame(kode_stage_screen_t *s, const kdrv_compose
  */
 static uint32_t hit_at(const kode_stage_screen_t *s, float x, float y)
 {
-    const uint32_t hit   = kstage_hit(kode_stage_read(s->stage), kode_stages_tex(s->e), x, y);
+    const uint32_t hit   = kode_stage_hit(s->stage, x, y);
     uint32_t       found = 0U;
 
     for ( uint32_t i = 0U; (KSTAGE_NODE_NONE != hit) && (0U == found) && (i < KSTAGE_NODES_MAX); i++ )
@@ -1057,6 +1057,34 @@ static uint32_t hit_at(const kode_stage_screen_t *s, float x, float y)
         if ( (0U != s->place[i].gen) && (hit == s->place[i].node) )
         {
             found = kode_stage_node_make(s->slot, s->place[i].gen, i);
+        }
+    }
+    return found;
+}
+
+uint32_t kode_stage_screen_hit(const kode_stage_screen_t *s, int32_t gx, int32_t gy, uint32_t glass_w,
+                              uint32_t glass_h)
+{
+    uint32_t found = 0U;
+
+    if ( (NULL != s) && (NULL != s->stage) )
+    {
+        const kstage_t *const k = kode_stage_read(s->stage);
+        kstage_fit_t          fit;
+        float                 x = 0.0f;
+        float                 y = 0.0f;
+
+        if ( KODE_OK != kstage_fit(k->w, k->h, glass_w, glass_h, &fit) )
+        {
+            /* a stage the glass cannot show touches nothing */
+        }
+        else if ( kstage_to_stage(&fit, gx, gy, &x, &y) )
+        {
+            found = hit_at(s, x, y);
+        }
+        else
+        {
+            /* beside the stage's picture */
         }
     }
     return found;
@@ -1070,26 +1098,13 @@ uint32_t kode_stage_screen_touched(const kode_stage_screen_t *s, TouchEvt const 
 
     if ( (NULL != s) && (NULL != s->stage) && (NULL != t) && (NULL != widget_at) && t->pressed && !was_pressed )
     {
-        const kstage_t *const k = kode_stage_read(s->stage);
-        kstage_fit_t          fit;
-        float                 x = 0.0f;
-        float                 y = 0.0f;
-
         if ( widget_at(ctx, (int32_t)t->x, (int32_t)t->y) )
         {
             /* the widget layer takes it */
         }
-        else if ( KODE_OK != kstage_fit(k->w, k->h, glass_w, glass_h, &fit) )
-        {
-            /* a stage the glass cannot show touches nothing */
-        }
-        else if ( kstage_to_stage(&fit, (int32_t)t->x, (int32_t)t->y, &x, &y) )
-        {
-            found = hit_at(s, x, y);
-        }
         else
         {
-            /* beside the stage's picture */
+            found = kode_stage_screen_hit(s, (int32_t)t->x, (int32_t)t->y, glass_w, glass_h);
         }
     }
     return found;
