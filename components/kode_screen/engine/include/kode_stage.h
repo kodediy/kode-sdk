@@ -361,6 +361,24 @@ kode_status_t kode_stage_set_texture(kode_stage_t *s, uint32_t node, uint32_t id
  */
 kode_status_t kode_stage_set_mask(kode_stage_t *s, uint32_t node, const kstage_mask_t *m, int32_t ox, int32_t oy);
 
+/**
+ * @brief As kstage_node_set_clip().
+ * @param s    The stage.
+ * @param node A group.
+ * @param clip true to cut its children to its box.
+ * @return As kstage_node_set_clip(); KODE_DENIED for a NULL stage.
+ */
+kode_status_t kode_stage_set_clip(kode_stage_t *s, uint32_t node, bool clip);
+
+/**
+ * @brief As kstage_node_set_touch().
+ * @param s     The stage.
+ * @param node  The node.
+ * @param takes false to let a touch through to what lies under it.
+ * @return As kstage_node_set_touch(); KODE_DENIED for a NULL stage.
+ */
+kode_status_t kode_stage_set_touch(kode_stage_t *s, uint32_t node, bool takes);
+
 /** @brief As kstage_node_set_canvas(). @param s The stage. @param node A canvas. @param c Its owner's pixels. @return As it. */
 kode_status_t kode_stage_set_canvas(kode_stage_t *s, uint32_t node, const kstage_canvas_t *c);
 

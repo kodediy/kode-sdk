@@ -2,7 +2,8 @@
 /**
  * @file fake_kui_text.c
  * @brief kui_text with no font: every face 10 px a character and 34 px a
- *        line, every character's cell written whole.
+ *        line, every character's cell written whole; every glyph image a
+ *        24 px square.
  *
  * The kit's faces are LVGL fonts, which the host build has none of. The
  * lines are kui_text_lay()'s, the real breaker's, with a fixed advance, so
@@ -18,6 +19,10 @@
 #define FAKE_CHAR_PX 10  /**< Every character's advance, px. */
 #define FAKE_LINE_H  34  /**< Every face's line height, px. */
 #define FAKE_CELL    0xFFU /**< What a character's cell is written with. */
+#define FAKE_GLYPH   24U   /**< Every glyph image's side, px. */
+
+/** @brief The coverage every glyph image answers. */
+static const uint8_t s_glyph[FAKE_GLYPH * FAKE_GLYPH];
 
 /**
  * @brief The fake's advance.
@@ -149,10 +154,15 @@ int32_t kui_text_line_h(kui_text_face_t face)
 
 kode_status_t kui_text_glyph(const void *image, const uint8_t **a8, uint32_t *w, uint32_t *h, uint32_t *stride)
 {
-    (void)image;
-    (void)a8;
-    (void)w;
-    (void)h;
-    (void)stride;
-    return KODE_DENIED;
+    kode_status_t st = KODE_DENIED;
+
+    if ( (NULL != image) && (NULL != a8) && (NULL != w) && (NULL != h) && (NULL != stride) )
+    {
+        *a8     = s_glyph;
+        *w      = FAKE_GLYPH;
+        *h      = FAKE_GLYPH;
+        *stride = FAKE_GLYPH;
+        st      = KODE_OK;
+    }
+    return st;
 }

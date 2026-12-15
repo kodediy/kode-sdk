@@ -1,0 +1,1827 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/**
+ * @file kode_wstage.c
+ * @brief A kept screen's widgets as stage nodes: the title, the column, and
+ *        the widgets that take no input - texts, values, icons, pictures and
+ *        canvases.
+ *
+ * Each widget is drawn as kode_screen.c's LVGL page draws it: the same faces,
+ * colours, sizes and places, decided by kode_look and measured by kui_text.
+ */
+#include "kode_wstage.h"
+
+#include <inttypes.h>
+#include <stddef.h>
+#include <string.h>
+
+#include "kdrv_compose.h"
+#include "khal_system.h"
+#include "kode_log.h"
+#include "kode_look.h"
+#include "kode_screen_priv.h"
+#include "kstage_item.h"
+#include "kui_glyph_names.h"
+#include "kui_text.h"
+#include "kui_tokens.h"
+
+#define TAG "kode.wstage"
+
+#define WSTAGE_ALIGN 8U /**< Alignment asked for the widget stage's block. */
+
+/* ---- The colours, by the kit's palette: each role's KUI_PALETTE_* ---- */
+
+#define KODE_WSTAGE_RGB_ACTION     KUI_PALETTE_BOLD_YELLOW /**< KUI_COLOR_ACTION: a title, a line's numbers, a unit. */
+#define KODE_WSTAGE_RGB_SURFACE    KUI_PALETTE_ROW_DARK    /**< KUI_COLOR_SURFACE: a row. */
+#define KODE_WSTAGE_RGB_TEXT_ON_BG KUI_PALETTE_LIGHT_GREY  /**< KUI_COLOR_TEXT_ON_BG: text on the page or a row, an icon. */
+#define KODE_WSTAGE_RGB_TEXT_MUTED KUI_PALETTE_MEDIUM_GREY /**< KUI_COLOR_TEXT_MUTED: the name over a number. */
+
+/* ---- The table of nodes ---- */
+
+#define WSTAGE_BYTE_NONE 0xFFU /**< A place of the table that names no widget, or the title's. */
+
+_Static_assert(KODE_WSTAGE_COLUMN < WSTAGE_BYTE_NONE, "the column and every widget fit a byte of the table");
+_Static_assert(KODE_WSTAGE_PARTS < WSTAGE_BYTE_NONE, "every part fits a byte of the table");
+_Static_assert(0U == KSTAGE_NODE_NONE, "a zeroed handle names no node");
+
+/* ---- A widget's labels: one key and its masks each ---- */
+
+#define WSTAGE_LABEL_LINE   0U /**< A line of text: its ink and its mark, one text. */
+#define WSTAGE_LABEL_NAME   1U /**< The name over a number. */
+#define WSTAGE_LABEL_NUMBER 2U /**< A number. */
+#define WSTAGE_LABEL_UNIT   3U /**< Its unit. */
+#define WSTAGE_LABELS       4U /**< Labels a widget holds at most. */
+
+/* ---- Where things stand, px ---- */
+
+#define WSTAGE_HALVES        ((int32_t)2)  /**< A centred thing stands half the room left over in. */
+#define WSTAGE_CENTRE_SLACK  ((int32_t)2)  /**< Columns a centred mask is widened by: one each side. */
+#define WSTAGE_TWO_MASKS     2U            /**< A line with numbers in it holds an ink and a mark mask. */
+#define WSTAGE_TITLE_LINES   1U            /**< The title is one line, cut with dots. */
+#define WSTAGE_LAYER_ROOT    ((int32_t)1)  /**< The layer of the first widget over the column; each later one is one more. */
+#define WSTAGE_ROW_TEXT_W    ((int32_t)KODE_LOOK_BODY_W - (WSTAGE_HALVES * (int32_t)KODE_LOOK_ROW_PAD_H)) /**< A row's text: 294. */
+#define WSTAGE_TITLE_X       (((int32_t)KODE_CANVAS_WIDTH_MAX / WSTAGE_HALVES) - ((int32_t)KODE_LOOK_TITLE_W / WSTAGE_HALVES)) /**< Its left: 55. */
+
+/* ---- A text's numbers, as kode_look_mark() writes them ---- */
+
+#define WSTAGE_MARK_CHAR  ((char)0x23)                 /**< What opens and closes a marked number: '#'. */
+#define WSTAGE_MARK_OPEN  (KODE_LOOK_MARK_BYTES - 1U)  /**< Bytes that open one: '#', six hex digits and a space. */
+#define WSTAGE_MARKED_MAX (KODE_SCREEN_TEXT_MAX + ((KODE_SCREEN_TEXT_MAX / 2U) * KODE_LOOK_MARK_BYTES)) /**< A text with every other byte a number. */
+#define WSTAGE_SPANS_MAX  (KODE_SCREEN_TEXT_MAX / 2U)  /**< Numbers a text holds at most. */
+#define WSTAGE_SPACE      ' '                          /**< What parts two words. */
+#define WSTAGE_NEWLINE    '\n'                         /**< What ends a line and parts two words. */
+
+/** @brief What a label writes: a text and how. */
+typedef struct {
+    const char      *text;  /**< Its first byte. */
+    size_t           len;   /**< Its bytes. */
+    kui_text_face_t  face;  /**< The face. */
+    int32_t          wrap;  /**< The width it wraps to, px; 0 for none. */
+    uint32_t         lines; /**< Its lines at most; 0 for any. */
+    kui_text_align_t align; /**< Where its lines sit. */
+    int32_t          box_w; /**< The width its lines sit across, px; 0 for the text's own. */
+    bool             marks; /**< Its numbers are written in the mark, in the look's colour. */
+} wjob_t;
+
+/** @brief A label's text as its masks hold it, and the masks. */
+typedef struct {
+    char             text[KODE_SCREEN_TEXT_MAX]; /**< The bytes written. */
+    size_t           len;   /**< How many. */
+    kui_text_face_t  face;  /**< As wjob_t. */
+    int32_t          wrap;  /**< As wjob_t. */
+    uint32_t         lines; /**< As wjob_t. */
+    kui_text_align_t align; /**< As wjob_t. */
+    int32_t          box_w; /**< As wjob_t. */
+    bool             marks; /**< As wjob_t. */
+    bool             held;  /**< The masks hold this text: the same text a second time writes nothing. */
+    kui_text_box_t   box;   /**< The text's boxes, as kui_text_measure() gave them. */
+    uint8_t         *px;    /**< The masks, the ink's then the mark's, from khal_alloc_psram(); NULL for none. */
+} wlabel_t;
+
+/** @brief What a widget is drawn as: its nodes are kept while this stays the same. */
+typedef struct {
+    uint8_t           kind;   /**< KODE_WIDGET_KIND_*. */
+    kode_look_mode_t  mode;   /**< The mode it is drawn in: plain when placed by hand. */
+    kode_look_shape_t shape;  /**< A text's shape as drawn. */
+    bool              placed; /**< Placed by hand: it hangs from the root, at its place. */
+    bool              whole;  /**< A canvas or a picture of the glass's size: from the root, at (0, 0). */
+} wform_t;
+
+/** @brief One widget's nodes. */
+typedef struct {
+    bool                    made;                      /**< Its nodes are on the stage. */
+    wform_t                 form;                      /**< What they were made for. */
+    uint32_t                node[KODE_WSTAGE_PARTS];   /**< By part; KSTAGE_NODE_NONE for a part it lacks. */
+    wlabel_t                label[WSTAGE_LABELS];      /**< Its labels' texts and masks. */
+    const void             *glyph;                     /**< The glyph image its label shows; NULL for none. */
+    const kode_canvasbuf_t *buf;                       /**< The pixels its canvas shows; NULL for none. */
+    int32_t                 h;                         /**< Its height, px. */
+} wwidget_t;
+
+/** @brief A value's number and unit, and where and how they are drawn. */
+typedef struct {
+    kode_look_mode_t mode;     /**< The mode the face is searched from. */
+    const char      *number;   /**< The number's first byte. */
+    size_t           num_len;  /**< Its bytes. */
+    const char      *unit;     /**< The unit's first byte. */
+    size_t           unit_len; /**< Its bytes; 0 for none. */
+    int32_t          top;      /**< Its box's top in the widget, px. */
+    int32_t          box_w;    /**< Its box's width; 0 for what it holds. */
+    bool             row;      /**< In a row's pill: padded over and under. */
+    uint32_t         num_rgb;  /**< The number's colour. */
+    uint32_t         unit_rgb; /**< The unit's colour. */
+} wvalue_t;
+
+struct kode_wstage {
+    kode_stages_t   *e;                              /**< The engine. */
+    kode_stage_t    *stage;                          /**< The stage, the glass's size. */
+    wwidget_t        title;                          /**< The title: a group and a label. */
+    wwidget_t        widget[KODE_WIDGETS_MAX];       /**< The widgets by place. */
+    uint32_t         clip;                           /**< The column's group that clips to the body. */
+    uint32_t         content;                        /**< The column's group that scrolls. */
+    kode_look_mode_t mode;                           /**< The screen's mode at the last build. */
+    int32_t          top;                            /**< The body's top, glass pixels. */
+    int32_t          body_h;                         /**< Its height. */
+    int32_t          pad;                            /**< Its padding on each side: the column's widgets stand there. */
+    int32_t          over;                           /**< How far the column is taller than the body; 0 when it fits. */
+    float            pos;                            /**< How far it is scrolled. */
+    uint8_t          widget_of[KSTAGE_NODES_MAX];    /**< By place: the widget a node is part of; WSTAGE_BYTE_NONE for none. */
+    uint8_t          part_of[KSTAGE_NODES_MAX];      /**< By place: its part. */
+    char             marked[WSTAGE_MARKED_MAX];      /**< A text with its numbers marked, read for where they stand. */
+    size_t           span_at[WSTAGE_SPANS_MAX];      /**< Where each number of a text starts. */
+    size_t           span_len[WSTAGE_SPANS_MAX];     /**< Its bytes. */
+    bool             nodes_told;                     /**< A widget left out for want of nodes was said. */
+    bool             mem_told;                       /**< A mask PSRAM refused was said. */
+};
+
+/* ---- The table of nodes ---- */
+
+/**
+ * @brief A node's place on the stage.
+ * @param w    The widget stage.
+ * @param node The node's handle.
+ * @return Its place; KSTAGE_NODES_MAX for a handle that names no node.
+ */
+static uint32_t ws_place_of(const kode_wstage_t *w, uint32_t node)
+{
+    const kstage_t *const      k  = kode_stage_read(w->stage);
+    const kstage_node_t *const n  = kstage_node_get(k, node);
+    uint32_t                   at = KSTAGE_NODES_MAX;
+
+    for ( uint32_t p = 0U; (NULL != n) && (KSTAGE_NODES_MAX == at) && (p < KSTAGE_NODES_MAX); p++ )
+    {
+        if ( n == &k->node[p] )
+        {
+            at = p;
+        }
+    }
+    return at;
+}
+
+/**
+ * @brief Add a node and note it in the table.
+ * @param w      The widget stage.
+ * @param kind   What it is.
+ * @param parent Its parent, or KSTAGE_NODE_NONE for the root.
+ * @param owner  The widget's place, KODE_WSTAGE_COLUMN, or WSTAGE_BYTE_NONE for the title.
+ * @param part   Its part.
+ * @param node   Receives its handle; KSTAGE_NODE_NONE on a refusal.
+ * @return As kode_stage_add().
+ */
+static kode_status_t ws_node_add(kode_wstage_t *w, kstage_kind_t kind, uint32_t parent, uint32_t owner, uint32_t part,
+                              uint32_t *node)
+{
+    const kode_status_t st = kode_stage_add(w->stage, kind, parent, node);
+
+    if ( KODE_OK == st )
+    {
+        const uint32_t at = ws_place_of(w, *node);
+
+        if ( KSTAGE_NODES_MAX > at )
+        {
+            w->widget_of[at] = (uint8_t)owner;
+            w->part_of[at]   = (uint8_t)part;
+        }
+    }
+    return st;
+}
+
+/**
+ * @brief Take a node out of the table, before it is removed.
+ * @param w    The widget stage.
+ * @param node The node; KSTAGE_NODE_NONE does nothing.
+ */
+static void ws_node_forget(kode_wstage_t *w, uint32_t node)
+{
+    const uint32_t at = ws_place_of(w, node);
+
+    if ( KSTAGE_NODES_MAX > at )
+    {
+        w->widget_of[at] = (uint8_t)WSTAGE_BYTE_NONE;
+        w->part_of[at]   = (uint8_t)WSTAGE_BYTE_NONE;
+    }
+}
+
+/* ---- Text ---- */
+
+/**
+ * @brief The bytes of a text kept for a screen, its NUL not counted.
+ * @param text The text.
+ * @param cap  Its room, bytes, its NUL included.
+ * @return Its bytes, at most @p cap - 1.
+ */
+static size_t ws_text_len(const char *text, size_t cap)
+{
+    size_t n = 0U;
+
+    while ( ((n + 1U) < cap) && ('\0' != text[n]) )
+    {
+        n++;
+    }
+    return n;
+}
+
+/**
+ * @brief The width of one line of text in a face.
+ * @param face The face.
+ * @param text The line's first byte.
+ * @param len  Its bytes.
+ * @return Pixels, the glyphs' advances; 0 when it cannot be measured.
+ */
+static int32_t ws_text_width(kui_text_face_t face, const char *text, size_t len)
+{
+    const kui_text_style_t style = { face, 0, 0U, KUI_TEXT_LEFT, 0U, 0U };
+    kui_text_box_t         box   = { 0, 0, 0, 0, 0, 0, 0 };
+    int32_t                width = 0;
+
+    if ( KODE_OK == kui_text_measure(text, len, &style, &box) )
+    {
+        width = box.w;
+    }
+    return width;
+}
+
+/**
+ * @brief The width of a text's widest word in a face.
+ * @param face The face.
+ * @param text The text; its words are parted by spaces and new-lines.
+ * @param len  Its bytes.
+ * @return Pixels; 0 for a text with no word.
+ */
+static int32_t ws_word_widest(kui_text_face_t face, const char *text, size_t len)
+{
+    int32_t widest = 0;
+    size_t  at     = 0U;
+
+    while ( at < len )
+    {
+        size_t end = at;
+
+        while ( (end < len) && (WSTAGE_SPACE != text[end]) && (WSTAGE_NEWLINE != text[end]) )
+        {
+            end++;
+        }
+
+        const int32_t width = ws_text_width(face, &text[at], end - at);
+
+        if ( width > widest )
+        {
+            widest = width;
+        }
+        at = end + 1U;
+    }
+    return widest;
+}
+
+/**
+ * @brief The face of a sentence alone on its screen: the 40 px display face
+ *        when no word of it is wider than the body and its lines are no
+ *        taller than the body, else the title face.
+ * @param text   The sentence.
+ * @param len    Its bytes.
+ * @param body_h The body's height, px.
+ * @return The face.
+ */
+static kui_text_face_t ws_sentence_face(const char *text, size_t len, int32_t body_h)
+{
+    kui_text_face_t face = KUI_TEXT_FACE_TITLE;
+
+    if ( ws_word_widest(KUI_TEXT_FACE_DISPLAY_40, text, len) <= (int32_t)KODE_LOOK_BODY_W )
+    {
+        const kui_text_style_t style = { KUI_TEXT_FACE_DISPLAY_40, (int32_t)KODE_LOOK_BODY_W, 0U, KUI_TEXT_CENTRE, 0U, 0U };
+        kui_text_box_t         box   = { 0, 0, 0, 0, 0, 0, 0 };
+
+        if ( (KODE_OK == kui_text_measure(text, len, &style, &box)) && (box.h <= body_h) )
+        {
+            face = KUI_TEXT_FACE_DISPLAY_40;
+        }
+    }
+    return face;
+}
+
+/**
+ * @brief The kit's face a number is drawn in.
+ * @param face Which of kode_look's three.
+ * @return The face.
+ */
+static kui_text_face_t ws_number_face(kode_look_face_t face)
+{
+    kui_text_face_t f = KUI_TEXT_FACE_NUMBER_64;
+
+    if ( KODE_LOOK_FACE_160 == face )
+    {
+        f = KUI_TEXT_FACE_NUMBER_160;
+    }
+    else if ( KODE_LOOK_FACE_80 == face )
+    {
+        f = KUI_TEXT_FACE_NUMBER_80;
+    }
+    else
+    {
+        /* the 64 px face */
+    }
+    return f;
+}
+
+/**
+ * @brief The kit's face of the unit by a number.
+ * @param face The number's face.
+ * @return The unit's.
+ */
+static kui_text_face_t ws_unit_face(kode_look_face_t face)
+{
+    kui_text_face_t f = KUI_TEXT_FACE_NAME;
+
+    if ( KODE_LOOK_FACE_160 == face )
+    {
+        f = KUI_TEXT_FACE_DISPLAY_40;
+    }
+    return f;
+}
+
+/**
+ * @brief How a number and its unit are drawn in the body's width.
+ * @param mode     The screen's mode: where the search for a face starts.
+ * @param number   The number's first byte.
+ * @param num_len  Its bytes.
+ * @param unit     The unit's first byte.
+ * @param unit_len Its bytes; 0 for none.
+ * @return The number's face, and whether the unit fits beside it.
+ */
+static kode_look_fit_t ws_number_fit(kode_look_mode_t mode, const char *number, size_t num_len, const char *unit,
+                                  size_t unit_len)
+{
+    static const kode_look_face_t FACES[KODE_LOOK_FACE_COUNT] = { KODE_LOOK_FACE_160, KODE_LOOK_FACE_80,
+                                                                  KODE_LOOK_FACE_64 };
+    int32_t need[KODE_LOOK_FACE_COUNT];
+
+    for ( uint32_t f = 0U; f < (uint32_t)KODE_LOOK_FACE_COUNT; f++ )
+    {
+        need[FACES[f]] = ws_text_width(ws_number_face(FACES[f]), number, num_len);
+        if ( 0U < unit_len )
+        {
+            need[FACES[f]] += (int32_t)KODE_LOOK_UNIT_GAP + ws_text_width(ws_unit_face(FACES[f]), unit, unit_len);
+        }
+    }
+    return kode_look_fit(mode, number, num_len, need, (int32_t)KODE_CANVAS_BODY_W);
+}
+
+/**
+ * @brief What a text alone is drawn as: a sentence, unless it is alone on
+ *        its screen and reads as a number that fits the body in the smallest
+ *        number face.
+ * @param text The text.
+ * @param mode The mode it is drawn in.
+ * @param t    Out: what it reads as, its shape the one drawn.
+ */
+static void ws_text_drawn(const char *text, kode_look_mode_t mode, kode_look_text_t *t)
+{
+    kode_look_read(text, t);
+    if ( KODE_LOOK_ONE != mode )
+    {
+        t->shape = KODE_LOOK_SENTENCE;
+    }
+    else if ( (KODE_LOOK_SENTENCE != t->shape)
+              && (ws_text_width(KUI_TEXT_FACE_NUMBER_64, &text[t->number_at], t->number_len) > (int32_t)KODE_LOOK_BODY_W) )
+    {
+        t->shape = KODE_LOOK_SENTENCE;
+    }
+    else
+    {
+        /* a number that fits, or a sentence */
+    }
+}
+
+/* ---- A label's masks ---- */
+
+/**
+ * @brief Whether a label's masks hold what a job writes.
+ * @param lab The label.
+ * @param job The job.
+ * @return true when they do.
+ */
+static bool ws_label_same(const wlabel_t *lab, const wjob_t *job)
+{
+    bool same = lab->held && (lab->len == job->len) && (lab->face == job->face) && (lab->wrap == job->wrap)
+                && (lab->lines == job->lines) && (lab->align == job->align) && (lab->box_w == job->box_w)
+                && (lab->marks == job->marks);
+
+    for ( size_t b = 0U; same && (b < job->len); b++ )
+    {
+        same = (lab->text[b] == job->text[b]);
+    }
+    return same;
+}
+
+/**
+ * @brief Take a label's masks off its nodes and free them.
+ *
+ * Between two frames, so no frame names them.
+ *
+ * @param w    The widget stage.
+ * @param lab  The label.
+ * @param ink  Its ink node; KSTAGE_NODE_NONE for none.
+ * @param mark Its mark node; KSTAGE_NODE_NONE for none.
+ */
+static void ws_label_off(kode_wstage_t *w, wlabel_t *lab, uint32_t ink, uint32_t mark)
+{
+    if ( NULL != lab->px )
+    {
+        if ( KSTAGE_NODE_NONE != ink )
+        {
+            (void)kode_stage_set_mask(w->stage, ink, NULL, 0, 0);
+        }
+        if ( KSTAGE_NODE_NONE != mark )
+        {
+            (void)kode_stage_set_mask(w->stage, mark, NULL, 0, 0);
+        }
+        khal_free(lab->px);
+        lab->px = NULL;
+    }
+    lab->held = false;
+}
+
+/**
+ * @brief Say once that PSRAM refused a mask.
+ * @param w     The widget stage.
+ * @param bytes The bytes asked.
+ */
+static void ws_mem_tell(kode_wstage_t *w, size_t bytes)
+{
+    if ( !w->mem_told )
+    {
+        KLOG_W(TAG, "PSRAM refused %" PRIu32 " bytes for a label's mask: the label stays empty", (uint32_t)bytes);
+        w->mem_told = true;
+    }
+}
+
+/**
+ * @brief Find where a text's numbers stand, as kode_look_mark() marks them.
+ * @param w    The widget stage: its room for the marked text and the spans.
+ * @param text The text, NUL terminated.
+ * @return How many numbers; their spans are in w's span_at and span_len.
+ */
+static uint32_t ws_marks_find(kode_wstage_t *w, const char *text)
+{
+    const size_t marked = kode_look_mark(text, KODE_WSTAGE_RGB_ACTION, w->marked, sizeof(w->marked));
+    uint32_t     n      = 0U;
+    size_t       at     = 0U;
+    size_t       j      = 0U;
+
+    while ( (j < marked) && (n < WSTAGE_SPANS_MAX) )
+    {
+        if ( WSTAGE_MARK_CHAR == w->marked[j] )
+        {
+            j            += WSTAGE_MARK_OPEN;
+            w->span_at[n] = at;
+            while ( (j < marked) && (WSTAGE_MARK_CHAR != w->marked[j]) )
+            {
+                j++;
+                at++;
+            }
+            w->span_len[n] = at - w->span_at[n];
+            n++;
+            j++;
+        }
+        else
+        {
+            j++;
+            at++;
+        }
+    }
+    return n;
+}
+
+/**
+ * @brief Write a text into its masks: its numbers into the mark, the rest
+ *        and the dots of a cut line into the ink.
+ *
+ * kui_text_write() writes one span in the second colour; a text with more
+ * numbers is written a span at a time, everything else of each pass going to
+ * a sink: each gap between numbers into the ink, the tail and the dots into
+ * the ink, each number into the mark.
+ *
+ * @param w    The widget stage: the spans.
+ * @param job  The text and how.
+ * @param box  Where, as kui_text_write() takes it.
+ * @param ink  The ink mask.
+ * @param mark The mark mask; NULL with @p n 0.
+ * @param sink A mask as large, written and thrown away; NULL with @p n 0.
+ * @param n    The numbers.
+ * @return As kui_text_write().
+ */
+static kode_status_t ws_label_write(const kode_wstage_t *w, const wjob_t *job, const kui_text_box_t *box, uint8_t *ink,
+                                 uint8_t *mark, uint8_t *sink, uint32_t n)
+{
+    kui_text_style_t style  = { job->face, job->wrap, job->lines, job->align, 0U, 0U };
+    const uint32_t   stride = (uint32_t)box->ink_w;
+    kode_status_t    st     = KODE_OK;
+
+    if ( 0U == n )
+    {
+        st = kui_text_write(job->text, job->len, &style, box, ink, NULL, stride);
+    }
+    else
+    {
+        size_t tail = 0U;
+
+        for ( uint32_t j = 0U; (j < n) && (KODE_OK == st); j++ )
+        {
+            if ( w->span_at[j] > tail )
+            {
+                style.mark_at  = tail;
+                style.mark_len = w->span_at[j] - tail;
+                st             = kui_text_write(job->text, job->len, &style, box, sink, ink, stride);
+            }
+            tail = w->span_at[j] + w->span_len[j];
+        }
+        if ( KODE_OK == st )
+        {
+            style.mark_at  = 0U;
+            style.mark_len = tail;
+            st             = kui_text_write(job->text, job->len, &style, box, ink, sink, stride);
+        }
+        for ( uint32_t j = 0U; (j < n) && (KODE_OK == st); j++ )
+        {
+            style.mark_at  = w->span_at[j];
+            style.mark_len = w->span_len[j];
+            st             = kui_text_write(job->text, job->len, &style, box, sink, mark, stride);
+        }
+    }
+    return st;
+}
+
+/**
+ * @brief The box a label's masks are written in.
+ *
+ * A centred text written across a box wider or narrower than its own puts
+ * each line half the room over: a line moves by half the difference, a pixel
+ * more or less by its own width's parity, so its ink box widens by a column
+ * on each side. A mask past KSTAGE_SIDE_MAX keeps its first rows and columns.
+ *
+ * @param job The job.
+ * @param box In: the text's boxes; out: the ones its masks are written in.
+ */
+static void ws_label_across(const wjob_t *job, kui_text_box_t *box)
+{
+    if ( (KUI_TEXT_CENTRE == job->align) && (0 < job->box_w) && (job->box_w != box->w) )
+    {
+        box->ink_x += ((job->box_w - box->w) / WSTAGE_HALVES) - (WSTAGE_CENTRE_SLACK / WSTAGE_HALVES);
+        box->ink_w += WSTAGE_CENTRE_SLACK;
+        box->w      = job->box_w;
+    }
+    if ( box->ink_w > (int32_t)KSTAGE_SIDE_MAX )
+    {
+        box->ink_w = (int32_t)KSTAGE_SIDE_MAX;
+    }
+    if ( box->ink_h > (int32_t)KSTAGE_SIDE_MAX )
+    {
+        box->ink_h = (int32_t)KSTAGE_SIDE_MAX;
+    }
+}
+
+/**
+ * @brief Write a label's masks and give them to its nodes; its box is measured.
+ * @param w    The widget stage.
+ * @param lab  The label, its masks off.
+ * @param ink  Its ink node.
+ * @param mark Its mark node; KSTAGE_NODE_NONE for none.
+ * @param job  What it writes.
+ */
+static void ws_label_masks(kode_wstage_t *w, wlabel_t *lab, uint32_t ink, uint32_t mark, const wjob_t *job)
+{
+    kui_text_box_t box = lab->box;
+    uint32_t       n   = 0U;
+
+    ws_label_across(job, &box);
+    if ( job->marks && (KSTAGE_NODE_NONE != mark) )
+    {
+        n = ws_marks_find(w, job->text);
+    }
+    if ( (0 >= box.ink_w) || (0 >= box.ink_h) )
+    {
+        /* Nothing to draw: the labels hold no mask. */
+        lab->held = true;
+    }
+    else
+    {
+        const size_t bytes = (size_t)box.ink_w * (size_t)box.ink_h;
+        size_t       sum   = bytes;
+        uint8_t     *sink  = NULL;
+
+        if ( 0U < n )
+        {
+            sum = bytes * WSTAGE_TWO_MASKS;
+        }
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the masks are bytes */
+        lab->px = (uint8_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, sum);
+        if ( NULL == lab->px )
+        {
+            ws_mem_tell(w, sum);
+        }
+        else if ( 0U < n )
+        {
+            /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the sink is bytes */
+            sink = (uint8_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, bytes);
+            if ( NULL == sink )
+            {
+                ws_mem_tell(w, bytes);
+                khal_free(lab->px);
+                lab->px = NULL;
+            }
+        }
+        else
+        {
+            /* one colour: no sink */
+        }
+        if ( NULL != lab->px )
+        {
+            uint8_t *mk = NULL;
+
+            if ( 0U < n )
+            {
+                mk = &lab->px[bytes];
+            }
+            if ( KODE_OK == ws_label_write(w, job, &box, lab->px, mk, sink, n) )
+            {
+                const kstage_mask_t m = { lab->px, (uint32_t)box.ink_w, (uint32_t)box.ink_h, (uint32_t)box.ink_w };
+
+                (void)kode_stage_set_mask(w->stage, ink, &m, box.ink_x, box.ink_y);
+                if ( NULL != mk )
+                {
+                    const kstage_mask_t k = { mk, (uint32_t)box.ink_w, (uint32_t)box.ink_h, (uint32_t)box.ink_w };
+
+                    (void)kode_stage_set_mask(w->stage, mark, &k, box.ink_x, box.ink_y);
+                }
+                lab->held = true;
+            }
+            else
+            {
+                /* The face writes nothing: the label stays empty. */
+                khal_free(lab->px);
+                lab->px = NULL;
+            }
+        }
+        if ( NULL != sink )
+        {
+            khal_free(sink);
+        }
+    }
+}
+
+/**
+ * @brief Make a label say a text: its box measured and its masks written,
+ *        only when what it says, its face or its width changed.
+ * @param w    The widget stage.
+ * @param lab  The label.
+ * @param ink  Its ink node.
+ * @param mark Its mark node; KSTAGE_NODE_NONE for none.
+ * @param job  What it writes.
+ */
+static void ws_label_say(kode_wstage_t *w, wlabel_t *lab, uint32_t ink, uint32_t mark, const wjob_t *job)
+{
+    if ( !ws_label_same(lab, job) )
+    {
+        const kui_text_style_t style = { job->face, job->wrap, job->lines, job->align, 0U, 0U };
+
+        ws_label_off(w, lab, ink, mark);
+        (void)memset(lab->text, 0, sizeof(lab->text));
+        if ( (0U < job->len) && (job->len < sizeof(lab->text)) )
+        {
+            (void)memcpy(lab->text, job->text, job->len);
+        }
+        lab->len   = job->len;
+        lab->face  = job->face;
+        lab->wrap  = job->wrap;
+        lab->lines = job->lines;
+        lab->align = job->align;
+        lab->box_w = job->box_w;
+        lab->marks = job->marks;
+        (void)memset(&lab->box, 0, sizeof(lab->box));
+        if ( KODE_OK == kui_text_measure(job->text, job->len, &style, &lab->box) )
+        {
+            ws_label_masks(w, lab, ink, mark, job);
+        }
+    }
+}
+
+/* ---- A widget's nodes ---- */
+
+/**
+ * @brief Give a widget back its empty state: no node, no mask.
+ * @param wd The widget.
+ */
+static void ws_widget_clear(wwidget_t *wd)
+{
+    (void)memset(wd, 0, sizeof(*wd));
+    for ( uint32_t p = 0U; p < KODE_WSTAGE_PARTS; p++ )
+    {
+        wd->node[p] = KSTAGE_NODE_NONE;
+    }
+}
+
+/**
+ * @brief Remove a widget's nodes, then free its masks: the stage names them
+ *        no more, and no frame does between two frames.
+ * @param w  The widget stage.
+ * @param wd The widget.
+ */
+static void ws_widget_drop(kode_wstage_t *w, wwidget_t *wd)
+{
+    if ( wd->made )
+    {
+        for ( uint32_t p = 0U; p < KODE_WSTAGE_PARTS; p++ )
+        {
+            if ( KSTAGE_NODE_NONE != wd->node[p] )
+            {
+                ws_node_forget(w, wd->node[p]);
+            }
+        }
+        (void)kode_stage_remove(w->stage, wd->node[KODE_WSTAGE_PART_GROUP]);
+        for ( uint32_t l = 0U; l < WSTAGE_LABELS; l++ )
+        {
+            if ( NULL != wd->label[l].px )
+            {
+                khal_free(wd->label[l].px);
+            }
+        }
+    }
+    ws_widget_clear(wd);
+}
+
+/**
+ * @brief The parts a widget is drawn with, back to front, the group first.
+ * @param f     What it is drawn as.
+ * @param parts Out: KODE_WSTAGE_PART_* of each, room for KODE_WSTAGE_PARTS.
+ * @param kinds Out: the node kind of each.
+ * @return How many; 0 for a kind this stage draws none of.
+ */
+static uint32_t ws_widget_parts(const wform_t *f, uint32_t *parts, kstage_kind_t *kinds)
+{
+    uint32_t  n   = 0U;
+    const bool row = (KODE_LOOK_MANY == f->mode);
+
+    parts[n] = KODE_WSTAGE_PART_GROUP;
+    kinds[n] = KSTAGE_NODE_GROUP;
+    n++;
+    if ( ((uint8_t)KODE_WIDGET_KIND_TEXT == f->kind) && (KODE_LOOK_SENTENCE == f->shape) )
+    {
+        if ( row )
+        {
+            parts[n] = KODE_WSTAGE_PART_ROW;
+            kinds[n] = KSTAGE_NODE_RECT;
+            n++;
+        }
+        parts[n]      = KODE_WSTAGE_PART_INK;
+        kinds[n]      = KSTAGE_NODE_LABEL;
+        parts[n + 1U] = KODE_WSTAGE_PART_MARK;
+        kinds[n + 1U] = KSTAGE_NODE_LABEL;
+        n += 2U;
+    }
+    else if ( ((uint8_t)KODE_WIDGET_KIND_TEXT == f->kind) || ((uint8_t)KODE_WIDGET_KIND_VALUE == f->kind) )
+    {
+        if ( KODE_LOOK_NAMED == f->shape )
+        {
+            parts[n] = KODE_WSTAGE_PART_NAME;
+            kinds[n] = KSTAGE_NODE_LABEL;
+            n++;
+        }
+        else if ( row && ((uint8_t)KODE_WIDGET_KIND_VALUE == f->kind) )
+        {
+            parts[n] = KODE_WSTAGE_PART_ROW;
+            kinds[n] = KSTAGE_NODE_RECT;
+            n++;
+        }
+        else
+        {
+            /* a number alone, or a value off a row */
+        }
+        parts[n]      = KODE_WSTAGE_PART_NUMBER;
+        kinds[n]      = KSTAGE_NODE_LABEL;
+        parts[n + 1U] = KODE_WSTAGE_PART_UNIT;
+        kinds[n + 1U] = KSTAGE_NODE_LABEL;
+        n += 2U;
+    }
+    else if ( (uint8_t)KODE_WIDGET_KIND_ICON == f->kind )
+    {
+        parts[n] = KODE_WSTAGE_PART_GLYPH;
+        kinds[n] = KSTAGE_NODE_LABEL;
+        n++;
+    }
+    else if ( ((uint8_t)KODE_WIDGET_KIND_CANVAS == f->kind) || ((uint8_t)KODE_WIDGET_KIND_IMAGE == f->kind) )
+    {
+        parts[n] = KODE_WSTAGE_PART_PIXELS;
+        kinds[n] = KSTAGE_NODE_CANVAS;
+        n++;
+    }
+    else
+    {
+        n = 0U;
+    }
+    return n;
+}
+
+/**
+ * @brief Make a widget's nodes: its group, from the column or the root, and
+ *        its parts under it. With no room for all of them it has none, and
+ *        that is said once.
+ * @param w  The widget stage.
+ * @param i  The widget's place.
+ * @param f  What it is drawn as.
+ */
+static void ws_widget_make(kode_wstage_t *w, uint32_t i, const wform_t *f)
+{
+    wwidget_t *const wd = &w->widget[i];
+    uint32_t         parts[KODE_WSTAGE_PARTS];
+    kstage_kind_t    kinds[KODE_WSTAGE_PARTS];
+    const uint32_t   n      = ws_widget_parts(f, parts, kinds);
+    uint32_t         parent = w->content;
+    kode_status_t    st     = KODE_OK;
+
+    ws_widget_clear(wd);
+    if ( f->placed || f->whole )
+    {
+        parent = KSTAGE_NODE_NONE;
+    }
+    for ( uint32_t p = 0U; (p < n) && (KODE_OK == st); p++ )
+    {
+        uint32_t node = KSTAGE_NODE_NONE;
+
+        st = ws_node_add(w, kinds[p], parent, i, parts[p], &node);
+        if ( KODE_OK == st )
+        {
+            wd->node[parts[p]] = node;
+            parent             = wd->node[KODE_WSTAGE_PART_GROUP];
+        }
+    }
+    if ( 0U < n )
+    {
+        wd->made = true;
+        wd->form = *f;
+    }
+    if ( KODE_OK != st )
+    {
+        if ( !w->nodes_told )
+        {
+            KLOG_W(TAG, "the widget stage has no room for widget %" PRIu32 "'s nodes (%" PRIu32 " held): it is left out",
+                   i, kstage_count(kode_stage_read(w->stage)));
+            w->nodes_told = true;
+        }
+        ws_widget_drop(w, wd);
+    }
+}
+
+/**
+ * @brief Whether a canvas or a picture is the glass's size.
+ * @param b Its pixels; NULL for none.
+ * @return true when it is.
+ */
+static bool ws_pixels_whole(const kode_canvasbuf_t *b)
+{
+    bool whole = false;
+
+    if ( NULL != b )
+    {
+        uint32_t  w  = 0U;
+        uint32_t  h  = 0U;
+        const uint8_t *px = kode_canvasbuf_image_view(b, &w, &h);
+
+        if ( NULL == px )
+        {
+            const kode_raster_t r = kode_canvasbuf_view(b);
+
+            w = r.w;
+            h = r.h;
+        }
+        whole = (KODE_CANVAS_WIDTH_MAX == w) && (KODE_CANVAS_HEIGHT_MAX == h);
+    }
+    return whole;
+}
+
+/**
+ * @brief What widget @p i is drawn as in a mode.
+ * @param d    The description.
+ * @param i    The widget's place.
+ * @param mode The screen's mode.
+ * @param f    Out: its form.
+ */
+static void ws_form_of(const kode_wdesc_t *d, uint32_t i, kode_look_mode_t mode, wform_t *f)
+{
+    (void)memset(f, 0, sizeof(*f));
+    f->kind   = d->kind[i];
+    f->mode   = mode;
+    f->shape  = KODE_LOOK_SENTENCE;
+    f->placed = (0U != (d->flag[i] & KODE_LOOK_WIDGET_PLACED));
+    if ( f->placed )
+    {
+        f->mode = KODE_LOOK_PLAIN;
+    }
+    if ( ((uint8_t)KODE_WIDGET_KIND_CANVAS == f->kind) || ((uint8_t)KODE_WIDGET_KIND_IMAGE == f->kind) )
+    {
+        f->whole = ws_pixels_whole(d->buf[i]);
+    }
+    if ( (uint8_t)KODE_WIDGET_KIND_TEXT == f->kind )
+    {
+        kode_look_text_t t;
+
+        ws_text_drawn(d->text[i], f->mode, &t);
+        f->shape = t.shape;
+    }
+}
+
+/**
+ * @brief Whether two forms are the same.
+ * @param a One.
+ * @param b The other.
+ * @return true when nodes made for one draw the other.
+ */
+static bool ws_form_same(const wform_t *a, const wform_t *b)
+{
+    return (a->kind == b->kind) && (a->mode == b->mode) && (a->shape == b->shape) && (a->placed == b->placed)
+           && (a->whole == b->whole);
+}
+
+/**
+ * @brief Move a node to whole pixels from its parent.
+ * @param w    The widget stage.
+ * @param node The node.
+ * @param x    Its left, px.
+ * @param y    Its top, px.
+ */
+static void ws_move(kode_wstage_t *w, uint32_t node, int32_t x, int32_t y)
+{
+    (void)kode_stage_set_pos(w->stage, node, (float)x, (float)y);
+}
+
+/**
+ * @brief Give a node its colour and whether it takes a touch.
+ * @param w     The widget stage.
+ * @param node  The node; KSTAGE_NODE_NONE does nothing.
+ * @param rgb   0xRRGGBB.
+ * @param takes Whether it takes a touch.
+ */
+static void ws_node_dress(kode_wstage_t *w, uint32_t node, uint32_t rgb, bool takes)
+{
+    if ( KSTAGE_NODE_NONE != node )
+    {
+        (void)kode_stage_set_rgb(w->stage, node, rgb);
+        (void)kode_stage_set_touch(w->stage, node, takes);
+    }
+}
+
+/**
+ * @brief Give a row's pill its box and look.
+ * @param w     The widget stage.
+ * @param node  The pill.
+ * @param h     Its height; it is the body's width.
+ * @param takes Whether it takes a touch.
+ */
+static void ws_row_dress(kode_wstage_t *w, uint32_t node, int32_t h, bool takes)
+{
+    (void)kode_stage_set_pos(w->stage, node, 0.0f, 0.0f);
+    (void)kode_stage_set_shape(w->stage, node, (float)KODE_LOOK_BODY_W, (float)h);
+    (void)kode_stage_set_radius(w->stage, node, (float)KODE_LOOK_ROW_RADIUS);
+    ws_node_dress(w, node, KODE_WSTAGE_RGB_SURFACE, takes);
+}
+
+/* ---- What each widget says ---- */
+
+/**
+ * @brief Lay a value's number and unit in their box and write them.
+ * @param w  The widget stage.
+ * @param wd The widget: its number and unit labels.
+ * @param v  What they say, where and how.
+ * @return The box's height, px, its row's padding included.
+ */
+static int32_t ws_value_dress(kode_wstage_t *w, wwidget_t *wd, const wvalue_t *v)
+{
+    const kode_look_fit_t fit = ws_number_fit(v->mode, v->number, v->num_len, v->unit, v->unit_len);
+    const wjob_t num_job  = { v->number, v->num_len, ws_number_face(fit.face), 0, 0U, KUI_TEXT_LEFT, 0, false };
+    const wjob_t unit_job = { v->unit, v->unit_len, ws_unit_face(fit.face), 0, 0U, KUI_TEXT_LEFT, 0, false };
+    const kui_text_box_t *nb;
+    const kui_text_box_t *ub;
+    kode_look_value_at_t  at;
+    int32_t               box_w = v->box_w;
+    int32_t               pad   = 0;
+    int32_t               h     = 0;
+    int32_t               uw    = 0;
+
+    ws_label_say(w, &wd->label[WSTAGE_LABEL_NUMBER], wd->node[KODE_WSTAGE_PART_NUMBER], KSTAGE_NODE_NONE, &num_job);
+    ws_label_say(w, &wd->label[WSTAGE_LABEL_UNIT], wd->node[KODE_WSTAGE_PART_UNIT], KSTAGE_NODE_NONE, &unit_job);
+    nb = &wd->label[WSTAGE_LABEL_NUMBER].box;
+    ub = &wd->label[WSTAGE_LABEL_UNIT].box;
+    if ( 0U < v->unit_len )
+    {
+        uw = ub->w;
+    }
+    if ( 0 >= box_w )
+    {
+        box_w = nb->w;
+        if ( fit.beside && (0 < uw) )
+        {
+            box_w += (int32_t)KODE_LOOK_UNIT_GAP + uw;
+        }
+        else if ( uw > box_w )
+        {
+            box_w = uw;
+        }
+        else
+        {
+            /* the number is the widest */
+        }
+    }
+    kode_look_value_place(fit, box_w, nb->w, nb->h, nb->baseline, uw, ub->baseline, &at);
+    if ( v->row )
+    {
+        /* A row's content is its tallest label; KODE_LOOK_VALUE_PAD_V over and under it holds a unit's move. */
+        pad = (int32_t)KODE_LOOK_VALUE_PAD_V;
+        h   = nb->h;
+        if ( (0 < uw) && !fit.beside )
+        {
+            h += ub->h;
+        }
+        else if ( (0 < uw) && (ub->h > h) )
+        {
+            h = ub->h;
+        }
+        else
+        {
+            /* the number is the tallest */
+        }
+    }
+    else
+    {
+        /* Off a row the box reaches down to its lowest label: a unit that moves down on the baseline grows it. */
+        h = at.num_y + nb->h;
+        if ( (0 < uw) && ((at.unit_y + ub->h) > h) )
+        {
+            h = at.unit_y + ub->h;
+        }
+    }
+    ws_move(w, wd->node[KODE_WSTAGE_PART_NUMBER], at.num_x, v->top + pad + at.num_y);
+    ws_move(w, wd->node[KODE_WSTAGE_PART_UNIT], at.unit_x, v->top + pad + at.unit_y);
+    ws_node_dress(w, wd->node[KODE_WSTAGE_PART_NUMBER], v->num_rgb, true);
+    ws_node_dress(w, wd->node[KODE_WSTAGE_PART_UNIT], v->unit_rgb, true);
+    return h + (WSTAGE_HALVES * pad);
+}
+
+/**
+ * @brief Make a line of text say what it holds: in the mode's face, wrapped
+ *        and cut with dots in its box, its numbers in the look's colour
+ *        unless the app gave it a colour.
+ * @param w  The widget stage.
+ * @param d  The description.
+ * @param i  The text's place.
+ * @param wd Its nodes.
+ */
+static void ws_line_dress(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd)
+{
+    const kode_look_mode_t mode    = wd->form.mode;
+    const size_t           len     = ws_text_len(d->text[i], KODE_SCREEN_TEXT_MAX);
+    const bool             painted = (KODE_WIDGET_COLOR_KIT != d->color[i]);
+    wjob_t                 job     = { d->text[i], len, KUI_TEXT_FACE_BODY, (int32_t)KODE_LOOK_BODY_W, 0U,
+                                       KUI_TEXT_CENTRE, (int32_t)KODE_LOOK_BODY_W, !painted };
+    kode_look_text_t       read;
+    uint32_t               ink_rgb = KODE_WSTAGE_RGB_TEXT_ON_BG;
+    float                  x       = 0.0f;
+    float                  y       = 0.0f;
+
+    kode_look_read(d->text[i], &read);
+    if ( KODE_LOOK_MANY == mode )
+    {
+        job.face  = KUI_TEXT_FACE_NAME;
+        job.wrap  = WSTAGE_ROW_TEXT_W;
+        job.align = KUI_TEXT_LEFT;
+        job.box_w = 0;
+        x         = (float)KODE_LOOK_ROW_PAD_H;
+        y         = (float)KODE_LOOK_ROW_PAD_V;
+    }
+    else if ( KODE_LOOK_FEW == mode )
+    {
+        job.face = KUI_TEXT_FACE_TITLE;
+    }
+    else if ( KODE_LOOK_ONE == mode )
+    {
+        job.face = ws_sentence_face(d->text[i], len, w->body_h);
+    }
+    else if ( wd->form.placed )
+    {
+        /* Placed, a text is as wide as it is, or as the size it was given. */
+        job.wrap  = 0;
+        job.box_w = 0;
+        if ( 0 < d->size_w[i] )
+        {
+            job.wrap  = d->size_w[i];
+            job.box_w = d->size_w[i];
+        }
+    }
+    else
+    {
+        /* plain, in the column: the body face, centred */
+    }
+    if ( painted )
+    {
+        ink_rgb = d->color[i];
+    }
+    ws_label_say(w, &wd->label[WSTAGE_LABEL_LINE], wd->node[KODE_WSTAGE_PART_INK], wd->node[KODE_WSTAGE_PART_MARK], &job);
+    wd->h = wd->label[WSTAGE_LABEL_LINE].box.h;
+    (void)kode_stage_set_pos(w->stage, wd->node[KODE_WSTAGE_PART_INK], x, y);
+    (void)kode_stage_set_pos(w->stage, wd->node[KODE_WSTAGE_PART_MARK], x, y);
+    ws_node_dress(w, wd->node[KODE_WSTAGE_PART_INK], ink_rgb, KODE_LOOK_SENTENCE != read.shape);
+    ws_node_dress(w, wd->node[KODE_WSTAGE_PART_MARK], KODE_WSTAGE_RGB_ACTION, KODE_LOOK_SENTENCE != read.shape);
+    if ( KODE_LOOK_MANY == mode )
+    {
+        wd->h += WSTAGE_HALVES * (int32_t)KODE_LOOK_ROW_PAD_V;
+        ws_row_dress(w, wd->node[KODE_WSTAGE_PART_ROW], wd->h, KODE_LOOK_SENTENCE != read.shape);
+    }
+    if ( wd->form.placed && (0 < d->size_h[i]) )
+    {
+        wd->h = d->size_h[i];
+    }
+}
+
+/**
+ * @brief Make a text alone that reads as a number say it: its name over it,
+ *        then the number and its unit as a value.
+ * @param w  The widget stage.
+ * @param d  The description.
+ * @param i  The text's place.
+ * @param wd Its nodes.
+ */
+static void ws_stack_dress(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd)
+{
+    const char *const text    = d->text[i];
+    const bool        painted = (KODE_WIDGET_COLOR_KIT != d->color[i]);
+    kode_look_text_t  t;
+    wvalue_t          v;
+
+    kode_look_read(text, &t);
+    (void)memset(&v, 0, sizeof(v));
+    v.mode     = wd->form.mode;
+    v.number   = &text[t.number_at];
+    v.num_len  = t.number_len;
+    v.unit     = &text[t.unit_at];
+    v.unit_len = t.unit_len;
+    v.box_w    = (int32_t)KODE_LOOK_BODY_W;
+    v.num_rgb  = KODE_WSTAGE_RGB_TEXT_ON_BG;
+    v.unit_rgb = KODE_WSTAGE_RGB_ACTION;
+    if ( painted )
+    {
+        v.num_rgb  = d->color[i];
+        v.unit_rgb = d->color[i];
+    }
+    if ( KODE_LOOK_NAMED == t.shape )
+    {
+        const wjob_t job = { text, t.name_len, KUI_TEXT_FACE_NAME, (int32_t)KODE_LOOK_BODY_W, 0U, KUI_TEXT_CENTRE,
+                             (int32_t)KODE_LOOK_BODY_W, false };
+
+        ws_label_say(w, &wd->label[WSTAGE_LABEL_NAME], wd->node[KODE_WSTAGE_PART_NAME], KSTAGE_NODE_NONE, &job);
+        (void)kode_stage_set_pos(w->stage, wd->node[KODE_WSTAGE_PART_NAME], 0.0f, 0.0f);
+        ws_node_dress(w, wd->node[KODE_WSTAGE_PART_NAME], KODE_WSTAGE_RGB_TEXT_MUTED, true);
+        v.top = wd->label[WSTAGE_LABEL_NAME].box.h + (int32_t)KODE_LOOK_NAME_GAP;
+    }
+    wd->h = v.top + ws_value_dress(w, wd, &v);
+}
+
+/**
+ * @brief Make a value say its number and unit: in the biggest face that
+ *        fits, the unit beside it on its baseline or under it; in a row's
+ *        pill among many.
+ * @param w  The widget stage.
+ * @param d  The description.
+ * @param i  The value's place.
+ * @param wd Its nodes.
+ */
+static void ws_value_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd)
+{
+    wvalue_t v;
+
+    (void)memset(&v, 0, sizeof(v));
+    v.mode     = wd->form.mode;
+    v.number   = d->text[i];
+    v.num_len  = ws_text_len(d->text[i], KODE_SCREEN_TEXT_MAX);
+    v.unit     = d->unit[i];
+    v.unit_len = ws_text_len(d->unit[i], KODE_VALUE_UNIT_MAX);
+    v.box_w    = (int32_t)KODE_LOOK_BODY_W;
+    v.row      = (KODE_LOOK_MANY == wd->form.mode);
+    v.num_rgb  = KODE_WSTAGE_RGB_TEXT_ON_BG;
+    v.unit_rgb = KODE_WSTAGE_RGB_ACTION;
+    if ( KODE_WIDGET_COLOR_KIT != d->color[i] )
+    {
+        v.num_rgb = d->color[i];
+    }
+    if ( wd->form.placed )
+    {
+        v.box_w = d->size_w[i];
+    }
+    wd->h = ws_value_dress(w, wd, &v);
+    if ( v.row )
+    {
+        ws_row_dress(w, wd->node[KODE_WSTAGE_PART_ROW], wd->h, true);
+    }
+    if ( wd->form.placed && (0 < d->size_h[i]) )
+    {
+        wd->h = d->size_h[i];
+    }
+}
+
+/**
+ * @brief Make an icon show its glyph: light grey, centred in the room its
+ *        mode gives it, at the largest size the kit draws it up to that room.
+ *        The glyph is the engine's shared copy.
+ * @param w  The widget stage.
+ * @param d  The description.
+ * @param i  The icon's place.
+ * @param wd Its nodes.
+ */
+static void ws_icon_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd)
+{
+    const uint32_t   node  = wd->node[KODE_WSTAGE_PART_GLYPH];
+    const void      *glyph = NULL;
+    kode_look_icon_t ic;
+
+    kode_look_icon(wd->form.mode, &ic);
+    if ( NULL != d->icon[i] )
+    {
+        /* cppcheck-suppress misra-c2012-11.5 ; the description keeps kui_glyph_row()'s array of image pointers as void */
+        const void *const *const row   = (const void *const *)d->icon[i];
+        uint8_t                  drawn = 0U;
+
+        for ( uint32_t z = 0U; z < KUI_GLYPH_SIZE_COUNT; z++ )
+        {
+            if ( NULL != row[z] )
+            {
+                drawn |= (uint8_t)(1U << z);
+            }
+        }
+
+        const int32_t at = kode_look_icon_pick(drawn, kui_glyph_sizes, KUI_GLYPH_SIZE_COUNT, ic.at_most);
+
+        if ( 0 <= at )
+        {
+            glyph = row[at];
+        }
+    }
+    if ( glyph != wd->glyph )
+    {
+        const uint8_t *a8     = NULL;
+        uint32_t       gw     = 0U;
+        uint32_t       gh     = 0U;
+        uint32_t       stride = 0U;
+        kstage_mask_t  m;
+
+        (void)kode_stage_set_mask(w->stage, node, NULL, 0, 0);
+        wd->glyph = NULL;
+        if ( NULL == glyph )
+        {
+            KLOG_W(TAG, "icon %" PRIu32 " names no glyph; it stays empty", i);
+        }
+        else if ( (KODE_OK == kui_text_glyph(glyph, &a8, &gw, &gh, &stride))
+                  && (KODE_OK == kode_stage_glyph(w->e, glyph, a8, gw, gh, stride, &m)) )
+        {
+            (void)kode_stage_set_mask(w->stage, node, &m, 0, 0);
+            wd->glyph = glyph;
+        }
+        else
+        {
+            /* The engine said why once: the icon stays empty. */
+        }
+    }
+
+    const kstage_node_t *const k  = kstage_node_get(kode_stage_read(w->stage), node);
+    int32_t                    gw = 0;
+    int32_t                    gh = 0;
+    int32_t                    bw = (int32_t)KODE_LOOK_BODY_W;
+
+    if ( NULL != k )
+    {
+        gw = (int32_t)k->w;
+        gh = (int32_t)k->h;
+    }
+    wd->h = ic.h;
+    if ( wd->form.placed )
+    {
+        bw = gw;
+        if ( 0 < d->size_w[i] )
+        {
+            bw = d->size_w[i];
+        }
+        if ( 0 < d->size_h[i] )
+        {
+            wd->h = d->size_h[i];
+        }
+    }
+    ws_move(w, node, (bw / WSTAGE_HALVES) - (gw / WSTAGE_HALVES), (wd->h / WSTAGE_HALVES) - (gh / WSTAGE_HALVES));
+    ws_node_dress(w, node, KODE_WSTAGE_RGB_TEXT_ON_BG, false);
+}
+
+/**
+ * @brief Make a canvas or a picture show its pixels, at their own size:
+ *        RGB565 for a canvas, BGRA8888 for a picture, centred in the column.
+ * @param w  The widget stage.
+ * @param d  The description.
+ * @param i  The widget's place.
+ * @param wd Its nodes.
+ */
+static void ws_pixels_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd)
+{
+    const uint32_t node = wd->node[KODE_WSTAGE_PART_PIXELS];
+    kstage_canvas_t c;
+
+    (void)memset(&c, 0, sizeof(c));
+    if ( NULL != d->buf[i] )
+    {
+        c.px  = kode_canvasbuf_image_view(d->buf[i], &c.w, &c.h);
+        c.fmt = KSTAGE_FMT_BGRA8888;
+        if ( NULL == c.px )
+        {
+            const kode_raster_t r = kode_canvasbuf_view(d->buf[i]);
+
+            c.px  = r.px;
+            c.w   = r.w;
+            c.h   = r.h;
+            c.fmt = KSTAGE_FMT_RGB565;
+        }
+        c.stride = c.w;
+        c.lock   = &kode_canvasbuf_hold;
+        c.ctx    = d->buf[i];
+    }
+    if ( (d->buf[i] != wd->buf) && (NULL != c.px) )
+    {
+        if ( KODE_OK == kode_stage_set_canvas(w->stage, node, &c) )
+        {
+            wd->buf = d->buf[i];
+        }
+    }
+    wd->h = (int32_t)c.h;
+    if ( wd->form.placed || wd->form.whole )
+    {
+        (void)kode_stage_set_pos(w->stage, node, 0.0f, 0.0f);
+    }
+    else
+    {
+        ws_move(w, node, ((int32_t)KODE_LOOK_BODY_W - (int32_t)c.w) / WSTAGE_HALVES, 0);
+    }
+    (void)kode_stage_set_touch(w->stage, node, false);
+}
+
+/**
+ * @brief Make a widget say what it holds, its height noted for the column.
+ * @param w The widget stage.
+ * @param d The description.
+ * @param i The widget's place; its nodes are made.
+ */
+static void ws_widget_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i)
+{
+    wwidget_t *const wd = &w->widget[i];
+
+    if ( (uint8_t)KODE_WIDGET_KIND_TEXT == wd->form.kind )
+    {
+        if ( KODE_LOOK_SENTENCE == wd->form.shape )
+        {
+            ws_line_dress(w, d, i, wd);
+        }
+        else
+        {
+            ws_stack_dress(w, d, i, wd);
+        }
+    }
+    else if ( (uint8_t)KODE_WIDGET_KIND_VALUE == wd->form.kind )
+    {
+        ws_value_say(w, d, i, wd);
+    }
+    else if ( (uint8_t)KODE_WIDGET_KIND_ICON == wd->form.kind )
+    {
+        ws_icon_say(w, d, i, wd);
+    }
+    else
+    {
+        ws_pixels_say(w, d, i, wd);
+    }
+}
+
+/* ---- The title and the column ---- */
+
+/**
+ * @brief Make the title say the screen's: one line in the name face, yellow,
+ *        centred in KODE_LOOK_TITLE_W at KODE_LOOK_TITLE_Y and cut with dots;
+ *        a screen with none has no title nodes.
+ * @param w The widget stage.
+ * @param d The description.
+ */
+static void ws_title_say(kode_wstage_t *w, const kode_wdesc_t *d)
+{
+    wwidget_t *const t = &w->title;
+
+    if ( '\0' == d->title[0] )
+    {
+        ws_widget_drop(w, t);
+    }
+    else
+    {
+        if ( !t->made )
+        {
+            uint32_t      group = KSTAGE_NODE_NONE;
+            uint32_t      ink   = KSTAGE_NODE_NONE;
+            kode_status_t st    = ws_node_add(w, KSTAGE_NODE_GROUP, KSTAGE_NODE_NONE, WSTAGE_BYTE_NONE,
+                                           KODE_WSTAGE_PART_GROUP, &group);
+
+            if ( KODE_OK == st )
+            {
+                t->made                          = true;
+                t->node[KODE_WSTAGE_PART_GROUP] = group;
+                st = ws_node_add(w, KSTAGE_NODE_LABEL, group, WSTAGE_BYTE_NONE, KODE_WSTAGE_PART_INK, &ink);
+                t->node[KODE_WSTAGE_PART_INK] = ink;
+            }
+            if ( KODE_OK != st )
+            {
+                ws_widget_drop(w, t);
+            }
+        }
+        if ( t->made )
+        {
+            const wjob_t job = { d->title, ws_text_len(d->title, KODE_SCREEN_TEXT_MAX), KUI_TEXT_FACE_NAME, (int32_t)KODE_LOOK_TITLE_W,
+                                 WSTAGE_TITLE_LINES, KUI_TEXT_CENTRE, (int32_t)KODE_LOOK_TITLE_W, false };
+
+            ws_move(w, t->node[KODE_WSTAGE_PART_GROUP], WSTAGE_TITLE_X, (int32_t)KODE_LOOK_TITLE_Y);
+            ws_label_say(w, &t->label[WSTAGE_LABEL_LINE], t->node[KODE_WSTAGE_PART_INK], KSTAGE_NODE_NONE, &job);
+            ws_node_dress(w, t->node[KODE_WSTAGE_PART_INK], KODE_WSTAGE_RGB_ACTION, false);
+        }
+    }
+}
+
+/**
+ * @brief Stand a widget that hangs from the root: at its place, or a canvas
+ *        of the glass's size at (0, 0), each of its nodes on its layer.
+ * @param w     The widget stage.
+ * @param d     The description.
+ * @param i     The widget's place.
+ * @param layer Its layer.
+ */
+static void ws_root_stand(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, int32_t layer)
+{
+    const wwidget_t *const wd = &w->widget[i];
+    float            x  = 0.0f;
+    float            y  = 0.0f;
+
+    if ( !wd->form.whole )
+    {
+        x = (float)d->place_x[i];
+        y = (float)d->place_y[i];
+    }
+    (void)kode_stage_set_pos(w->stage, wd->node[KODE_WSTAGE_PART_GROUP], x, y);
+    for ( uint32_t p = 0U; p < KODE_WSTAGE_PARTS; p++ )
+    {
+        if ( KSTAGE_NODE_NONE != wd->node[p] )
+        {
+            (void)kode_stage_set_layer(w->stage, wd->node[p], layer);
+        }
+    }
+}
+
+/**
+ * @brief Stack the column's widgets and stand the others over it.
+ *
+ * The widgets that are seen, in kode_look_order()'s order: one that hangs
+ * from the root goes over the column, in front of the ones before it; the
+ * rest are stacked by kode_look_column(). The column keeps how far it is
+ * scrolled, held within its overflow.
+ *
+ * @param w The widget stage.
+ * @param d The description.
+ */
+static void ws_column_lay(kode_wstage_t *w, const kode_wdesc_t *d)
+{
+    uint8_t            order[KODE_WIDGETS_MAX];
+    uint8_t            stacked[KODE_WIDGETS_MAX];
+    int32_t            hs[KODE_WIDGETS_MAX];
+    kode_look_column_t places;
+    uint32_t           count = d->count;
+    uint32_t           m     = 0U;
+
+    (void)memset(order, 0, sizeof(order));
+    (void)memset(stacked, 0, sizeof(stacked));
+    (void)memset(hs, 0, sizeof(hs));
+
+    if ( KODE_WIDGETS_MAX < count )
+    {
+        count = KODE_WIDGETS_MAX;
+    }
+
+    const uint32_t n = kode_look_order(d->layer, d->flag, count, order);
+
+    for ( uint32_t k = 0U; k < n; k++ )
+    {
+        const wwidget_t *const wd = &w->widget[order[k]];
+
+        if ( !wd->made )
+        {
+            /* a kind this stage draws none of, or one left out: no room */
+        }
+        else if ( wd->form.placed || wd->form.whole )
+        {
+            ws_root_stand(w, d, order[k], WSTAGE_LAYER_ROOT + (int32_t)k);
+        }
+        else
+        {
+            hs[m]      = wd->h;
+            stacked[m] = order[k];
+            m++;
+        }
+    }
+    kode_look_column(w->mode, w->top, w->body_h, hs, m, &places);
+    for ( uint32_t j = 0U; j < m; j++ )
+    {
+        ws_move(w, w->widget[stacked[j]].node[KODE_WSTAGE_PART_GROUP], w->pad, places.y[j] - w->top);
+    }
+    w->over = 0;
+    if ( places.overflows )
+    {
+        w->over = places.content_h - w->body_h;
+    }
+    if ( w->pos > (float)w->over )
+    {
+        w->pos = (float)w->over;
+    }
+    if ( w->pos < 0.0f )
+    {
+        w->pos = 0.0f;
+    }
+    (void)kode_stage_set_pos(w->stage, w->content, 0.0f, -w->pos);
+}
+
+/**
+ * @brief Keep widget @p i's nodes in step with what it is: removed, hidden,
+ *        or seen and made for its form, saying what it holds.
+ * @param w The widget stage.
+ * @param d The description.
+ * @param i The widget's place.
+ */
+static void ws_widget_keep(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i)
+{
+    wwidget_t *const wd = &w->widget[i];
+
+    if ( (i >= d->count) || (0U != (d->flag[i] & KODE_LOOK_WIDGET_GONE)) )
+    {
+        ws_widget_drop(w, wd);
+    }
+    else if ( 0U != (d->flag[i] & KODE_LOOK_WIDGET_HIDDEN) )
+    {
+        if ( wd->made )
+        {
+            (void)kode_stage_set_visible(w->stage, wd->node[KODE_WSTAGE_PART_GROUP], false);
+        }
+    }
+    else
+    {
+        wform_t f;
+
+        ws_form_of(d, i, w->mode, &f);
+        if ( wd->made && !ws_form_same(&wd->form, &f) )
+        {
+            ws_widget_drop(w, wd);
+        }
+        if ( !wd->made )
+        {
+            ws_widget_make(w, i, &f);
+        }
+        if ( wd->made )
+        {
+            (void)kode_stage_set_visible(w->stage, wd->node[KODE_WSTAGE_PART_GROUP], true);
+            ws_widget_say(w, d, i);
+        }
+    }
+}
+
+/* ---- The calls ---- */
+
+kode_wstage_t *kode_wstage_create(kode_stages_t *e)
+{
+    kode_wstage_t *w = NULL;
+
+    if ( NULL != e )
+    {
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a widget stage */
+        w = (kode_wstage_t *)khal_alloc_psram(WSTAGE_ALIGN, sizeof(kode_wstage_t));
+    }
+    if ( NULL != w )
+    {
+        kode_status_t st = KODE_NO_RESOURCES;
+
+        (void)memset(w, 0, sizeof(*w));
+        (void)memset(w->widget_of, (int32_t)WSTAGE_BYTE_NONE, sizeof(w->widget_of));
+        (void)memset(w->part_of, (int32_t)WSTAGE_BYTE_NONE, sizeof(w->part_of));
+        ws_widget_clear(&w->title);
+        for ( uint32_t i = 0U; i < KODE_WIDGETS_MAX; i++ )
+        {
+            ws_widget_clear(&w->widget[i]);
+        }
+        w->e     = e;
+        w->stage = kode_stage_make(e, KODE_CANVAS_WIDTH_MAX, KODE_CANVAS_HEIGHT_MAX);
+        if ( NULL != w->stage )
+        {
+            st = ws_node_add(w, KSTAGE_NODE_GROUP, KSTAGE_NODE_NONE, KODE_WSTAGE_COLUMN, KODE_WSTAGE_PART_GROUP,
+                          &w->clip);
+        }
+        if ( KODE_OK == st )
+        {
+            st = ws_node_add(w, KSTAGE_NODE_GROUP, w->clip, KODE_WSTAGE_COLUMN, KODE_WSTAGE_PART_CONTENT, &w->content);
+        }
+        if ( KODE_OK == st )
+        {
+            st = kode_stage_set_clip(w->stage, w->clip, true);
+        }
+        if ( KODE_OK != st )
+        {
+            kode_stage_free(w->stage);
+            khal_free(w);
+            w = NULL;
+        }
+    }
+    return w;
+}
+
+void kode_wstage_free(kode_wstage_t *w)
+{
+    if ( NULL != w )
+    {
+        /* Between two frames: no frame names a mask freed here. */
+        kode_stage_free(w->stage);
+        for ( uint32_t l = 0U; l < WSTAGE_LABELS; l++ )
+        {
+            if ( NULL != w->title.label[l].px )
+            {
+                khal_free(w->title.label[l].px);
+            }
+            for ( uint32_t i = 0U; i < KODE_WIDGETS_MAX; i++ )
+            {
+                if ( NULL != w->widget[i].label[l].px )
+                {
+                    khal_free(w->widget[i].label[l].px);
+                }
+            }
+        }
+        khal_free(w);
+    }
+}
+
+kode_stage_t *kode_wstage_stage(kode_wstage_t *w)
+{
+    kode_stage_t *s = NULL;
+
+    if ( NULL != w )
+    {
+        s = w->stage;
+    }
+    return s;
+}
+
+kode_status_t kode_wstage_build(kode_wstage_t *w, const kode_wdesc_t *d)
+{
+    kode_status_t st = KODE_DENIED;
+
+    if ( (NULL != w) && (NULL != d) )
+    {
+        kode_look_body_t across;
+
+        w->mode   = d->mode;
+        w->top    = KUI_SCREEN_TOP;
+        w->body_h = (int32_t)KODE_CANVAS_BODY_H_BARE;
+        if ( '\0' != d->title[0] )
+        {
+            w->top    = (int32_t)KODE_LOOK_BODY_Y;
+            w->body_h = (int32_t)KODE_LOOK_BODY_H;
+        }
+        kode_look_body(w->mode, &across);
+        w->pad = across.pad;
+        (void)kode_stage_set_pos(w->stage, w->clip, (float)across.x, (float)w->top);
+        (void)kode_stage_set_shape(w->stage, w->clip, (float)across.w, (float)w->body_h);
+        ws_title_say(w, d);
+        for ( uint32_t i = 0U; i < KODE_WIDGETS_MAX; i++ )
+        {
+            ws_widget_keep(w, d, i);
+        }
+        ws_column_lay(w, d);
+        st = KODE_OK;
+    }
+    return st;
+}
+
+kode_status_t kode_wstage_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i)
+{
+    kode_status_t st = KODE_DENIED;
+
+    if ( (NULL != w) && (NULL != d) && (KODE_WIDGETS_MAX > i) )
+    {
+        const bool live = (i < d->count) && (0U == (d->flag[i] & (KODE_LOOK_WIDGET_HIDDEN | KODE_LOOK_WIDGET_GONE)));
+
+        st = KODE_OK;
+        if ( live && w->widget[i].made )
+        {
+            wform_t f;
+
+            ws_form_of(d, i, w->mode, &f);
+            if ( ws_form_same(&w->widget[i].form, &f) )
+            {
+                ws_widget_say(w, d, i);
+                ws_column_lay(w, d);
+            }
+            else
+            {
+                st = kode_wstage_build(w, d);
+            }
+        }
+    }
+    return st;
+}
+
+uint32_t kode_wstage_widget_of(const kode_wstage_t *w, uint32_t node, uint32_t *part)
+{
+    uint32_t found = KODE_WSTAGE_NONE;
+
+    if ( NULL != w )
+    {
+        const uint32_t at = ws_place_of(w, node);
+
+        if ( (KSTAGE_NODES_MAX > at) && ((uint8_t)WSTAGE_BYTE_NONE != w->widget_of[at]) )
+        {
+            found = w->widget_of[at];
+            if ( NULL != part )
+            {
+                *part = w->part_of[at];
+            }
+        }
+    }
+    return found;
+}
+
+void kode_wstage_count(const kode_wstage_t *w, uint32_t *nodes, uint32_t *passes)
+{
+    uint32_t held  = 0U;
+    uint32_t drawn = 0U;
+
+    if ( NULL != w )
+    {
+        const kstage_t *const k  = kode_stage_read(w->stage);
+        uint32_t              at = KSTAGE_ITEM_START;
+        kstage_item_t         item;
+
+        held = kstage_count(k);
+        while ( kstage_item_next(k, kode_stages_tex(w->e), &at, &item) )
+        {
+            if ( KSTAGE_NODE_NONE != item.node )
+            {
+                drawn++;
+            }
+        }
+    }
+    if ( NULL != nodes )
+    {
+        *nodes = held;
+    }
+    if ( NULL != passes )
+    {
+        *passes = drawn;
+    }
+}
+
+float kode_wstage_scroll_max(const kode_wstage_t *w, uint32_t i)
+{
+    float over = 0.0f;
+
+    if ( (NULL != w) && (KODE_WSTAGE_COLUMN == i) )
+    {
+        over = (float)w->over;
+    }
+    return over;
+}
+
+void kode_wstage_scroll_to(kode_wstage_t *w, uint32_t i, float pos)
+{
+    if ( (NULL != w) && (KODE_WSTAGE_COLUMN == i) )
+    {
+        if ( KODE_OK == kode_stage_set_pos(w->stage, w->content, 0.0f, -pos) )
+        {
+            w->pos = pos;
+        }
+    }
+}

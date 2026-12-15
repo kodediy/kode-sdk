@@ -1,0 +1,451 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/**
+ * @file test_kode_wstage.c
+ * @brief The widget stage: a kept screen's title, column and still widgets
+ *        as stage nodes, the masks its labels hold, and the table that maps
+ *        a node back to its widget.
+ *
+ * kui_text is the fake: every character 10 px wide, every line 34 px tall,
+ * its baseline at the line's foot, every glyph image a 24 px square.
+ */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "unity.h"
+
+#include "fakes.h"
+#include "khal_system.h"
+#include "kode_look.h"
+#include "kode_screen_priv.h"
+#include "kode_stage.h"
+#include "kode_wdesc.h"
+#include "kode_wstage.h"
+#include "kstage_node.h"
+#include "kui_glyph_names.h"
+#include "kui_tokens.h"
+#include "stage_support.h"
+
+#define CHAR_W     10     /**< The fake's advance. */
+#define LINE_H     34     /**< The fake's line. */
+#define YELLOW     KUI_PALETTE_BOLD_YELLOW /**< The look's colour. */
+#define ROWS_OVER  10U    /**< Texts that overflow a titled body among many. */
+#define PIC_W      40U    /**< A picture's width. */
+#define PIC_H      30U    /**< Its height. */
+#define CAN_W      100U   /**< A canvas's width. */
+#define CAN_H      50U    /**< Its height. */
+#define ARGB_BYTES 4U     /**< Bytes of an ARGB8888 pixel. */
+#define SCROLL_TO  100.0f /**< How far a case scrolls the column. */
+
+/** @brief Two images a glyph is drawn as: the fake reads none of their bytes. */
+static const uint8_t s_glyph_img[2];
+
+/** @brief A glyph's row of images, as kui_glyph_row() hands one: drawn at two sizes. */
+static const void *const s_glyph_row[KUI_GLYPH_SIZE_COUNT] = { NULL, &s_glyph_img[0], NULL, &s_glyph_img[1], NULL, NULL };
+
+/** @brief The case's engine, widget stage and description. */
+static kode_stages_t *s_e;
+static kode_wstage_t *s_w;
+static kode_wdesc_t   s_d;
+
+/** @brief A fresh engine, widget stage and empty description, the fakes reset. */
+static void fresh(void)
+{
+    fake_psram_reset();
+    fake_klog_reset();
+    s_e = kode_stages_create();
+    TEST_ASSERT_NOT_NULL(s_e);
+    s_w = kode_wstage_create(s_e);
+    TEST_ASSERT_NOT_NULL(s_w);
+    (void)memset(&s_d, 0, sizeof(s_d));
+    for ( uint32_t i = 0U; i < KODE_WIDGETS_MAX; i++ )
+    {
+        s_d.color[i] = KODE_WIDGET_COLOR_KIT;
+    }
+}
+
+/** @brief Free the case's widget stage and engine. */
+static void done(void)
+{
+    kode_wstage_free(s_w);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(s_e));
+    s_w = NULL;
+    s_e = NULL;
+}
+
+/** @brief Add a widget of @p kind saying @p text; the mode follows the widgets. */
+static uint32_t add(uint8_t kind, const char *text)
+{
+    const uint32_t i = s_d.count;
+
+    s_d.kind[i] = kind;
+    (void)strncpy(s_d.text[i], text, KODE_SCREEN_TEXT_MAX - 1U);
+    s_d.count++;
+    s_d.mode = kode_look_mode_of(s_d.flag, s_d.count);
+    return i;
+}
+
+/** @brief The stage the widget stage keeps. */
+static const kstage_t *nodes(void)
+{
+    return kode_stage_read(kode_wstage_stage(s_w));
+}
+
+/** @brief The node of widget @p i that is its part @p part; KSTAGE_NODE_NONE for none. */
+static uint32_t part_node(uint32_t i, uint32_t part)
+{
+    const kstage_t *const k     = nodes();
+    uint32_t              found = KSTAGE_NODE_NONE;
+
+    for ( uint32_t j = 0U; j < kstage_count(k); j++ )
+    {
+        const uint32_t n = kstage_node_at(k, j);
+        uint32_t       p = KODE_WSTAGE_PARTS;
+
+        if ( (i == kode_wstage_widget_of(s_w, n, &p)) && (part == p) )
+        {
+            found = n;
+        }
+    }
+    return found;
+}
+
+/** @brief The node of widget @p i that is its part @p part, which must exist. */
+static const kstage_node_t *part_of(uint32_t i, uint32_t part)
+{
+    const kstage_node_t *const n = kstage_node_get(nodes(), part_node(i, part));
+
+    TEST_ASSERT_NOT_NULL(n);
+    return n;
+}
+
+TEST_CASE("a title-only screen is a group and a label, one pass", "[kode_wstage]")
+{
+    uint32_t n = 0U;
+    uint32_t p = 0U;
+
+    fresh();
+    (void)strcpy(s_d.title, "Hi");
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    kode_wstage_count(s_w, &n, &p);
+    /* The title's group and label, and the column's two groups. */
+    TEST_ASSERT_EQUAL_UINT32(4U, n);
+    TEST_ASSERT_EQUAL_UINT32(1U, p);
+    done();
+}
+
+TEST_CASE("a word text takes no touch, a named text takes it", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t words = add(KODE_WIDGET_KIND_TEXT, "hello there");
+    const uint32_t named = add(KODE_WIDGET_KIND_TEXT, "Temp: 21 C");
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_FALSE(part_of(words, KODE_WSTAGE_PART_INK)->touch);
+    TEST_ASSERT_FALSE(part_of(words, KODE_WSTAGE_PART_MARK)->touch);
+    TEST_ASSERT_TRUE(part_of(named, KODE_WSTAGE_PART_INK)->touch);
+    TEST_ASSERT_TRUE(part_of(named, KODE_WSTAGE_PART_MARK)->touch);
+    done();
+}
+
+TEST_CASE("a named text's number is a second label in yellow over the same box", "[kode_wstage]")
+{
+    fresh();
+    (void)add(KODE_WIDGET_KIND_TEXT, "hello there");
+    const uint32_t named = add(KODE_WIDGET_KIND_TEXT, "Temp: 21 C");
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const kstage_node_t *const ink  = part_of(named, KODE_WSTAGE_PART_INK);
+    const kstage_node_t *const mark = part_of(named, KODE_WSTAGE_PART_MARK);
+
+    TEST_ASSERT_EQUAL_HEX32(YELLOW, mark->rgb);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_LIGHT_GREY, ink->rgb);
+    TEST_ASSERT_NOT_NULL(ink->mask.a8);
+    TEST_ASSERT_NOT_NULL(mark->mask.a8);
+    TEST_ASSERT_EQUAL_FLOAT(ink->x, mark->x);
+    TEST_ASSERT_EQUAL_FLOAT(ink->y, mark->y);
+    TEST_ASSERT_EQUAL_INT32(ink->ox, mark->ox);
+    TEST_ASSERT_EQUAL_INT32(ink->oy, mark->oy);
+    TEST_ASSERT_EQUAL_UINT32(ink->mask.w, mark->mask.w);
+
+    /* Centred across the body, the line starts a column into its mask: T at 1, "21" at 61, C at 91. */
+    const uint32_t T  = 1U;
+    const uint32_t N  = T + (6U * (uint32_t)CHAR_W);
+    const uint32_t C  = T + (9U * (uint32_t)CHAR_W);
+
+    TEST_ASSERT_EQUAL_HEX8(0xFFU, ink->mask.a8[T]);
+    TEST_ASSERT_EQUAL_HEX8(0x00U, mark->mask.a8[T]);
+    TEST_ASSERT_EQUAL_HEX8(0x00U, ink->mask.a8[N]);
+    TEST_ASSERT_EQUAL_HEX8(0xFFU, mark->mask.a8[N]);
+    TEST_ASSERT_EQUAL_HEX8(0xFFU, ink->mask.a8[C]);
+    TEST_ASSERT_EQUAL_HEX8(0x00U, mark->mask.a8[C]);
+    done();
+}
+
+TEST_CASE("a value with its unit beside, and under in the 64 px face", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t v = add(KODE_WIDGET_KIND_VALUE, "21");
+
+    (void)strcpy(s_d.unit[v], "C");
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const kstage_node_t *num  = part_of(v, KODE_WSTAGE_PART_NUMBER);
+    const kstage_node_t *unit = part_of(v, KODE_WSTAGE_PART_UNIT);
+
+    TEST_ASSERT_EQUAL_FLOAT(num->y, unit->y);
+    TEST_ASSERT_EQUAL_FLOAT(num->x + (float)(2 * CHAR_W) + (float)KODE_LOOK_UNIT_GAP, unit->x);
+    TEST_ASSERT_EQUAL_HEX32(YELLOW, unit->rgb);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_LIGHT_GREY, num->rgb);
+
+    /* 33 digits and a unit are wider than the body in every face: the unit goes under, centred. */
+    (void)strcpy(s_d.text[v], "123456789012345678901234567890123");
+    (void)strcpy(s_d.unit[v], "km");
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, v));
+    num  = part_of(v, KODE_WSTAGE_PART_NUMBER);
+    unit = part_of(v, KODE_WSTAGE_PART_UNIT);
+    TEST_ASSERT_EQUAL_FLOAT(num->y + (float)LINE_H, unit->y);
+    TEST_ASSERT_EQUAL_FLOAT((float)((KODE_LOOK_BODY_W - (33 * CHAR_W)) / 2), num->x);
+    TEST_ASSERT_EQUAL_FLOAT((float)((KODE_LOOK_BODY_W - (2 * CHAR_W)) / 2), unit->x);
+    done();
+}
+
+TEST_CASE("an icon names the shared glyph copy: two icons of one glyph make one copy", "[kode_wstage]")
+{
+    fresh();
+    const void *const row = (const void *)s_glyph_row;
+    const uint32_t    a   = add(KODE_WIDGET_KIND_ICON, "");
+    const uint32_t    b   = add(KODE_WIDGET_KIND_ICON, "");
+
+    s_d.icon[a] = row;
+    s_d.icon[b] = row;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_EQUAL_UINT32(1U, stage_support_shapes(s_e, KODE_STAGE_SHAPE_GLYPH));
+
+    const kstage_node_t *const ga = part_of(a, KODE_WSTAGE_PART_GLYPH);
+    const kstage_node_t *const gb = part_of(b, KODE_WSTAGE_PART_GLYPH);
+
+    TEST_ASSERT_NOT_NULL(ga->mask.a8);
+    TEST_ASSERT_EQUAL_PTR(ga->mask.a8, gb->mask.a8);
+    TEST_ASSERT_FALSE(ga->touch);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_LIGHT_GREY, ga->rgb);
+    done();
+}
+
+TEST_CASE("a picture is a BGRA canvas, a canvas RGB565; a whole-glass canvas sits at (0, 0) outside the column", "[kode_wstage]")
+{
+    fresh();
+    kode_canvasbuf_screen_changed(0U, 1U);
+
+    const uint32_t pic   = add(KODE_WIDGET_KIND_IMAGE, "");
+    const uint32_t can   = add(KODE_WIDGET_KIND_CANVAS, "");
+    const uint32_t whole = add(KODE_WIDGET_KIND_CANVAS, "");
+    uint8_t *const argb  = (uint8_t *)khal_alloc_psram(KODE_CANVAS_ALIGN, PIC_W * PIC_H * ARGB_BYTES);
+
+    TEST_ASSERT_NOT_NULL(argb);
+    s_d.buf[pic]   = kode_canvasbuf_adopt(kode_node_make(0U, 1U, pic), argb, PIC_W, PIC_H);
+    s_d.buf[can]   = kode_canvasbuf_open(kode_node_make(0U, 1U, can), CAN_W, CAN_H, NULL);
+    s_d.buf[whole] = kode_canvasbuf_open(kode_node_make(0U, 1U, whole), KODE_CANVAS_WIDTH_MAX,
+                                         KODE_CANVAS_HEIGHT_MAX, NULL);
+    TEST_ASSERT_NOT_NULL(s_d.buf[pic]);
+    TEST_ASSERT_NOT_NULL(s_d.buf[can]);
+    TEST_ASSERT_NOT_NULL(s_d.buf[whole]);
+    for ( uint32_t i = 0U; i < s_d.count; i++ )
+    {
+        s_d.flag[i] = (uint8_t)KODE_LOOK_WIDGET_PIXELS;
+    }
+    s_d.mode = kode_look_mode_of(s_d.flag, s_d.count);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const kstage_node_t *const p = part_of(pic, KODE_WSTAGE_PART_PIXELS);
+    const kstage_node_t *const c = part_of(can, KODE_WSTAGE_PART_PIXELS);
+    const kstage_node_t *const g = part_of(whole, KODE_WSTAGE_PART_GROUP);
+
+    TEST_ASSERT_EQUAL(KSTAGE_FMT_BGRA8888, p->canvas.fmt);
+    TEST_ASSERT_EQUAL_UINT32(PIC_W, p->canvas.w);
+    TEST_ASSERT_EQUAL(KSTAGE_FMT_RGB565, c->canvas.fmt);
+    TEST_ASSERT_EQUAL_UINT32(CAN_W, c->canvas.w);
+    TEST_ASSERT_FALSE(p->touch);
+    TEST_ASSERT_FALSE(c->touch);
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, g->parent);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->x);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->y);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, part_of(whole, KODE_WSTAGE_PART_PIXELS)->x);
+    TEST_ASSERT_NOT_EQUAL(KSTAGE_NODE_NONE, part_of(pic, KODE_WSTAGE_PART_GROUP)->parent);
+    TEST_ASSERT_GREATER_THAN_INT32(part_of(pic, KODE_WSTAGE_PART_PIXELS)->layer, g->layer);
+    done();
+    kode_canvasbuf_retire(0U, 1U);
+}
+
+TEST_CASE("a column that overflows the body clips to it and scroll_max is the overflow", "[kode_wstage]")
+{
+    fresh();
+    (void)strcpy(s_d.title, "List");
+    for ( uint32_t i = 0U; i < ROWS_OVER; i++ )
+    {
+        (void)add(KODE_WIDGET_KIND_TEXT, "row");
+    }
+    TEST_ASSERT_EQUAL(KODE_LOOK_MANY, s_d.mode);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const kstage_node_t *const clip = part_of(KODE_WSTAGE_COLUMN, KODE_WSTAGE_PART_GROUP);
+    kode_look_body_t           across;
+    /* A row is a line and its padding; ten of them and nine gaps. */
+    const int32_t row  = LINE_H + (2 * (int32_t)KODE_LOOK_ROW_PAD_V);
+    const int32_t all  = ((int32_t)ROWS_OVER * row) + (((int32_t)ROWS_OVER - 1) * (int32_t)KODE_LOOK_ROW_GAP);
+
+    kode_look_body(KODE_LOOK_MANY, &across);
+    TEST_ASSERT_TRUE(clip->clip);
+    TEST_ASSERT_EQUAL_FLOAT((float)across.x, clip->x);
+    TEST_ASSERT_EQUAL_FLOAT((float)KODE_LOOK_BODY_Y, clip->y);
+    TEST_ASSERT_EQUAL_FLOAT((float)across.w, clip->w);
+    TEST_ASSERT_EQUAL_FLOAT((float)KODE_LOOK_BODY_H, clip->h);
+    TEST_ASSERT_EQUAL_FLOAT((float)(all - (int32_t)KODE_LOOK_BODY_H), kode_wstage_scroll_max(s_w, KODE_WSTAGE_COLUMN));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_wstage_scroll_max(s_w, 0U));
+
+    kode_wstage_scroll_to(s_w, KODE_WSTAGE_COLUMN, SCROLL_TO);
+    TEST_ASSERT_EQUAL_FLOAT(-SCROLL_TO, part_of(KODE_WSTAGE_COLUMN, KODE_WSTAGE_PART_CONTENT)->y);
+    TEST_ASSERT_EQUAL_FLOAT((float)across.pad, part_of(0U, KODE_WSTAGE_PART_GROUP)->x);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, part_of(0U, KODE_WSTAGE_PART_GROUP)->y);
+    TEST_ASSERT_EQUAL_FLOAT((float)(row + (int32_t)KODE_LOOK_ROW_GAP), part_of(1U, KODE_WSTAGE_PART_GROUP)->y);
+    done();
+}
+
+TEST_CASE("a hidden widget's group is hidden and the column laid again without it", "[kode_wstage]")
+{
+    fresh();
+    (void)add(KODE_WIDGET_KIND_TEXT, "one");
+    (void)add(KODE_WIDGET_KIND_TEXT, "two");
+    (void)add(KODE_WIDGET_KIND_TEXT, "three");
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_EQUAL_FLOAT(2.0f * (float)(LINE_H + (int32_t)KODE_SCREEN_GAP_H),
+                            part_of(2U, KODE_WSTAGE_PART_GROUP)->y - part_of(0U, KODE_WSTAGE_PART_GROUP)->y);
+
+    s_d.flag[1] = (uint8_t)KODE_LOOK_WIDGET_HIDDEN;
+    s_d.mode    = kode_look_mode_of(s_d.flag, s_d.count);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_FALSE(part_of(1U, KODE_WSTAGE_PART_GROUP)->visible);
+    TEST_ASSERT_TRUE(part_of(2U, KODE_WSTAGE_PART_GROUP)->visible);
+    TEST_ASSERT_EQUAL_FLOAT((float)(LINE_H + (int32_t)KODE_SCREEN_GAP_H),
+                            part_of(2U, KODE_WSTAGE_PART_GROUP)->y - part_of(0U, KODE_WSTAGE_PART_GROUP)->y);
+    done();
+}
+
+TEST_CASE("a changed text sets only its label's mask, no node is made or removed", "[kode_wstage]")
+{
+    fresh();
+    (void)add(KODE_WIDGET_KIND_TEXT, "one");
+    (void)add(KODE_WIDGET_KIND_TEXT, "two");
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    uint32_t       before = 0U;
+    uint32_t       after  = 0U;
+    const uint32_t ink    = part_node(1U, KODE_WSTAGE_PART_INK);
+    const uint32_t gen    = kstage_node_get(nodes(), ink)->mask_gen;
+    const uint32_t other  = part_of(0U, KODE_WSTAGE_PART_INK)->mask_gen;
+
+    kode_wstage_count(s_w, &before, NULL);
+    (void)strcpy(s_d.text[1], "a longer text");
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, 1U));
+    kode_wstage_count(s_w, &after, NULL);
+    TEST_ASSERT_EQUAL_UINT32(before, after);
+    TEST_ASSERT_EQUAL_UINT32(ink, part_node(1U, KODE_WSTAGE_PART_INK));
+    TEST_ASSERT_NOT_EQUAL(gen, kstage_node_get(nodes(), ink)->mask_gen);
+    TEST_ASSERT_EQUAL_UINT32(other, part_of(0U, KODE_WSTAGE_PART_INK)->mask_gen);
+    TEST_ASSERT_EQUAL_UINT32(13U * (uint32_t)CHAR_W + 2U, kstage_node_get(nodes(), ink)->mask.w);
+    done();
+}
+
+TEST_CASE("the same text said again writes no mask", "[kode_wstage]")
+{
+    fresh();
+    (void)add(KODE_WIDGET_KIND_TEXT, "one 2");
+    (void)add(KODE_WIDGET_KIND_TEXT, "two");
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const unsigned allocs = fake_psram_alloc_count();
+    const unsigned frees  = fake_psram_free_count();
+    const uint32_t gen    = part_of(0U, KODE_WSTAGE_PART_INK)->mask_gen;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, 0U));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_UINT(frees, fake_psram_free_count());
+    TEST_ASSERT_EQUAL_UINT32(gen, part_of(0U, KODE_WSTAGE_PART_INK)->mask_gen);
+    done();
+}
+
+TEST_CASE("a text whose mask cannot be allocated leaves the label empty and says the bytes once", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t t = add(KODE_WIDGET_KIND_TEXT, "hello");
+
+    fake_psram_refuse(1U);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_NULL(part_of(t, KODE_WSTAGE_PART_INK)->mask.a8);
+    /* "hello" across the 346 px body, a column each side: 52 by 34. */
+    TEST_ASSERT_NOT_NULL(strstr(fake_klog_last(), "refused 1768 bytes"));
+
+    const unsigned said = fake_klog_count();
+
+    (void)strcpy(s_d.text[t], "world");
+    fake_psram_refuse(1U);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, t));
+    TEST_ASSERT_NULL(part_of(t, KODE_WSTAGE_PART_INK)->mask.a8);
+    TEST_ASSERT_EQUAL_UINT(said, fake_klog_count());
+
+    (void)strcpy(s_d.text[t], "again");
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, t));
+    TEST_ASSERT_NOT_NULL(part_of(t, KODE_WSTAGE_PART_INK)->mask.a8);
+    done();
+}
+
+TEST_CASE("widget_of maps every node of a widget to it and its part, and the title's to NONE", "[kode_wstage]")
+{
+    fresh();
+    (void)strcpy(s_d.title, "Two");
+    (void)add(KODE_WIDGET_KIND_TEXT, "one");
+    (void)add(KODE_WIDGET_KIND_TEXT, "two");
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const kstage_t *const k = nodes();
+    uint32_t              by[KODE_WSTAGE_COLUMN + 1U];
+    uint32_t              none = 0U;
+
+    (void)memset(by, 0, sizeof(by));
+    for ( uint32_t j = 0U; j < kstage_count(k); j++ )
+    {
+        const uint32_t n    = kstage_node_at(k, j);
+        uint32_t       part = KODE_WSTAGE_PARTS;
+        const uint32_t i    = kode_wstage_widget_of(s_w, n, &part);
+
+        if ( KODE_WSTAGE_NONE == i )
+        {
+            none++;
+            TEST_ASSERT_EQUAL_UINT32(KODE_WSTAGE_PARTS, part);
+        }
+        else
+        {
+            TEST_ASSERT_TRUE(i <= KODE_WSTAGE_COLUMN);
+            TEST_ASSERT_TRUE(part < KODE_WSTAGE_PARTS);
+            by[i]++;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(2U, none);
+    TEST_ASSERT_EQUAL_UINT32(2U, by[KODE_WSTAGE_COLUMN]);
+    TEST_ASSERT_EQUAL_UINT32(3U, by[0]);
+    TEST_ASSERT_EQUAL_UINT32(3U, by[1]);
+    TEST_ASSERT_EQUAL_UINT32(KODE_WSTAGE_NONE, kode_wstage_widget_of(s_w, KSTAGE_NODE_NONE, NULL));
+
+    /* A removed widget's nodes leave the table with it. */
+    const uint32_t gone = part_node(1U, KODE_WSTAGE_PART_INK);
+
+    s_d.flag[1] = (uint8_t)KODE_LOOK_WIDGET_GONE;
+    s_d.mode    = kode_look_mode_of(s_d.flag, s_d.count);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_EQUAL_UINT32(KODE_WSTAGE_NONE, kode_wstage_widget_of(s_w, gone, NULL));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, part_node(1U, KODE_WSTAGE_PART_GROUP));
+    done();
+}

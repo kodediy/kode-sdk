@@ -859,12 +859,13 @@ int32_t kode_look_list_shown(int32_t chosen, uint32_t rows, bool *dim)
     return shown;
 }
 
-void kode_look_column(kode_look_mode_t mode, const int32_t *h, uint32_t count, kode_look_column_t *out)
+void kode_look_column(kode_look_mode_t mode, int32_t top, int32_t body_h, const int32_t *h, uint32_t count,
+                      kode_look_column_t *out)
 {
     uint32_t n   = count;
     int32_t  gap = (int32_t)KODE_SCREEN_GAP_H;
     int32_t  sum = 0;
-    int32_t  top = (int32_t)KODE_LOOK_BODY_Y;
+    int32_t  at  = top;
 
     if ( KODE_WIDGETS_MAX < n )
     {
@@ -883,15 +884,15 @@ void kode_look_column(kode_look_mode_t mode, const int32_t *h, uint32_t count, k
         sum += h[i];
     }
     out->content_h = sum;
-    out->overflows = (sum > (int32_t)KODE_LOOK_BODY_H);
+    out->overflows = (sum > body_h);
     if ( !out->overflows )
     {
-        top += ((int32_t)KODE_LOOK_BODY_H - sum) / LOOK_HALVES;
+        at += (body_h - sum) / LOOK_HALVES;
     }
     for ( uint32_t i = 0U; i < n; i++ )
     {
-        out->y[i] = top;
-        top      += h[i] + gap;
+        out->y[i] = at;
+        at       += h[i] + gap;
     }
 }
 

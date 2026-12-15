@@ -705,6 +705,16 @@ kode_status_t kode_stage_set_mask(kode_stage_t *s, uint32_t node, const kstage_m
     return kstage_node_set_mask(stage_of(s), node, m, ox, oy);
 }
 
+kode_status_t kode_stage_set_clip(kode_stage_t *s, uint32_t node, bool clip)
+{
+    return kstage_node_set_clip(stage_of(s), node, clip);
+}
+
+kode_status_t kode_stage_set_touch(kode_stage_t *s, uint32_t node, bool takes)
+{
+    return kstage_node_set_touch(stage_of(s), node, takes);
+}
+
 kode_status_t kode_stage_set_canvas(kode_stage_t *s, uint32_t node, const kstage_canvas_t *c)
 {
     kode_status_t const st = kstage_node_set_canvas(stage_of(s), node, c);

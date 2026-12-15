@@ -535,22 +535,27 @@ typedef struct {
 } kode_look_column_t;
 
 /**
- * @brief Stack a column's widgets in the body under a title.
+ * @brief Stack a column's widgets in the body.
  *
- * The widgets stand from KODE_LOOK_BODY_Y one under another, the mode's gap
- * between two (KODE_LOOK_ROW_GAP among many, KODE_SCREEN_GAP_H otherwise).
- * A column that fits KODE_LOOK_BODY_H is centred in it, the room left over
- * split above and under, an odd pixel under; one taller starts at the body's
- * top and overflows by content_h less KODE_LOOK_BODY_H.
+ * The widgets stand from @p top one under another, the mode's gap between
+ * two (KODE_LOOK_ROW_GAP among many, KODE_SCREEN_GAP_H otherwise). A column
+ * that fits @p body_h is centred in it, the room left over split above and
+ * under, an odd pixel under; one taller starts at the body's top and
+ * overflows by content_h less @p body_h. Under a title the body is
+ * KODE_LOOK_BODY_Y and KODE_LOOK_BODY_H; with none, KUI_SCREEN_TOP and
+ * KODE_CANVAS_BODY_H_BARE.
  *
- * @param mode  The screen's mode.
- * @param h     Each widget's height, px, in the column's order; NULL only
- *              with @p count 0.
- * @param count The widgets; past KODE_WIDGETS_MAX only the first
- *              KODE_WIDGETS_MAX are stacked.
- * @param out   The places; y past @p count is left alone.
+ * @param mode   The screen's mode.
+ * @param top    The body's top, glass pixels.
+ * @param body_h The body's height, px.
+ * @param h      Each widget's height, px, in the column's order; NULL only
+ *               with @p count 0.
+ * @param count  The widgets; past KODE_WIDGETS_MAX only the first
+ *               KODE_WIDGETS_MAX are stacked.
+ * @param out    The places; y past @p count is left alone.
  */
-void kode_look_column(kode_look_mode_t mode, const int32_t *h, uint32_t count, kode_look_column_t *out);
+void kode_look_column(kode_look_mode_t mode, int32_t top, int32_t body_h, const int32_t *h, uint32_t count,
+                      kode_look_column_t *out);
 
 /** @brief Where a value's number and unit stand in its box, from the box's top left, px. */
 typedef struct {

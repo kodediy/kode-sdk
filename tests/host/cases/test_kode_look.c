@@ -13,6 +13,7 @@
 #include "kode_look.h"
 #include "kode_screen_priv.h"
 #include "kui_glyph_names.h"
+#include "kui_tokens.h"
 
 /** @brief Bytes of the marked text a case asks for. */
 #define MARKED_BYTES 96U
@@ -883,6 +884,14 @@ TEST_CASE("a stepping list shows its chosen row, its first one dimmed before any
 #define COL_ROW_H  64
 #define COL_ROWS   8U
 
+/** @brief The body under a title: its top and height. */
+#define COL_TOP    ((int32_t)KODE_LOOK_BODY_Y)
+#define COL_BODY_H ((int32_t)KODE_LOOK_BODY_H)
+
+/** @brief The body of a screen with no title: its top and height. */
+#define COL_BARE_TOP ((int32_t)KUI_SCREEN_TOP)
+#define COL_BARE_H   ((int32_t)KODE_CANVAS_BODY_H_BARE)
+
 TEST_CASE("three widgets that fit are centred in the body with the FEW gap", "[kode_look]")
 {
     const int32_t      h[3]  = { COL_VALUE_H, COL_BUTTON_H, COL_TEXT_H };
@@ -891,7 +900,7 @@ TEST_CASE("three widgets that fit are centred in the body with the FEW gap", "[k
     const int32_t      top   = (int32_t)KODE_LOOK_BODY_Y + (((int32_t)KODE_LOOK_BODY_H - tall) / 2);
     kode_look_column_t col;
 
-    kode_look_column(KODE_LOOK_FEW, h, 3U, &col);
+    kode_look_column(KODE_LOOK_FEW, COL_TOP, COL_BODY_H, h, 3U, &col);
     TEST_ASSERT_EQUAL_INT32(tall, col.content_h);
     TEST_ASSERT_FALSE(col.overflows);
     TEST_ASSERT_EQUAL_INT32(top, col.y[0]);
@@ -903,12 +912,12 @@ TEST_CASE("three widgets that fit are centred in the body with the FEW gap", "[k
     /* An odd pixel left over goes under. */
     const int32_t odd[1] = { (int32_t)KODE_LOOK_BODY_H - 1 };
 
-    kode_look_column(KODE_LOOK_ONE, odd, 1U, &col);
+    kode_look_column(KODE_LOOK_ONE, COL_TOP, COL_BODY_H, odd, 1U, &col);
     TEST_ASSERT_EQUAL_INT32((int32_t)KODE_LOOK_BODY_Y, col.y[0]);
     TEST_ASSERT_FALSE(col.overflows);
 
     /* Nothing in it: nothing tall, nothing over. */
-    kode_look_column(KODE_LOOK_FEW, NULL, 0U, &col);
+    kode_look_column(KODE_LOOK_FEW, COL_TOP, COL_BODY_H, NULL, 0U, &col);
     TEST_ASSERT_EQUAL_INT32(0, col.content_h);
     TEST_ASSERT_FALSE(col.overflows);
 }
@@ -924,7 +933,7 @@ TEST_CASE("a column taller than the body starts at the body's top and overflows 
     {
         h[n] = COL_ROW_H;
     }
-    kode_look_column(KODE_LOOK_MANY, h, COL_ROWS, &col);
+    kode_look_column(KODE_LOOK_MANY, COL_TOP, COL_BODY_H, h, COL_ROWS, &col);
     TEST_ASSERT_TRUE(col.overflows);
     TEST_ASSERT_EQUAL_INT32(tall, col.content_h);
     TEST_ASSERT_EQUAL_INT32(186, col.content_h - (int32_t)KODE_LOOK_BODY_H);
@@ -936,9 +945,35 @@ TEST_CASE("a column taller than the body starts at the body's top and overflows 
     /* Exactly the body: it fits, at the top. */
     const int32_t whole[1] = { (int32_t)KODE_LOOK_BODY_H };
 
-    kode_look_column(KODE_LOOK_ONE, whole, 1U, &col);
+    kode_look_column(KODE_LOOK_ONE, COL_TOP, COL_BODY_H, whole, 1U, &col);
     TEST_ASSERT_FALSE(col.overflows);
     TEST_ASSERT_EQUAL_INT32((int32_t)KODE_LOOK_BODY_Y, col.y[0]);
+}
+
+TEST_CASE("a screen with no title stacks its column in the bare body", "[kode_look]")
+{
+    const int32_t      h[3] = { COL_VALUE_H, COL_BUTTON_H, COL_TEXT_H };
+    const int32_t      gap  = (int32_t)KODE_SCREEN_GAP_H;
+    const int32_t      tall = COL_VALUE_H + COL_BUTTON_H + COL_TEXT_H + (2 * gap);
+    kode_look_column_t col;
+
+    kode_look_column(KODE_LOOK_FEW, COL_BARE_TOP, COL_BARE_H, h, 3U, &col);
+    TEST_ASSERT_FALSE(col.overflows);
+    /* 422 less 182 is 240: 120 above, from 40. */
+    TEST_ASSERT_EQUAL_INT32(160, col.y[0]);
+    TEST_ASSERT_EQUAL_INT32(COL_BARE_TOP + ((COL_BARE_H - tall) / 2), col.y[0]);
+
+    /* Taller than the bare body: from its top, over by the difference. */
+    int32_t rows[COL_ROWS];
+
+    for ( uint32_t n = 0U; n < COL_ROWS; n++ )
+    {
+        rows[n] = COL_ROW_H;
+    }
+    kode_look_column(KODE_LOOK_MANY, COL_BARE_TOP, COL_BARE_H, rows, COL_ROWS, &col);
+    TEST_ASSERT_TRUE(col.overflows);
+    TEST_ASSERT_EQUAL_INT32(COL_BARE_TOP, col.y[0]);
+    TEST_ASSERT_EQUAL_INT32(146, col.content_h - COL_BARE_H);
 }
 
 /** @brief The value cases' box: the body's width, px. */
