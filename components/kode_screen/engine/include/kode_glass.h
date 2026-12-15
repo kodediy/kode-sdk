@@ -85,6 +85,7 @@ typedef struct {
     uint32_t run;    /**< Microseconds AO_Display spent in their passes, summed. */
     uint32_t most;   /**< The dearest frame's build and run, us. */
     uint32_t late;   /**< The longest from a frame's due time to its build's start, us. */
+    uint32_t asks;   /**< Microseconds the screen's steps spent outside the frames, summed. */
 } kode_glass_cost_t;
 
 /** @brief The glass's state: a field of the screen's own PSRAM block, zeroed before the first call. */
@@ -111,6 +112,8 @@ typedef struct {
     uint32_t              late_us;        /**< The last frame built: from its due time to its build's start, us. */
     uint32_t              build_us;       /**< The last frame's build alone, after the wait for the flip, us. */
     uint32_t              run_us;         /**< AO_Display's time in its passes, us. */
+    uint32_t              asks_us;        /**< The screen's steps outside the frames since the last frame run: its
+                                           *   requests, their layout and what it owes, us; added by the screen. */
     kode_glass_cost_t     cost;           /**< The cost window. */
 } kode_glass_t;
 
@@ -323,7 +326,8 @@ kode_status_t kode_glass_frame_build(kode_glass_t *g, uint32_t due_us, kode_stag
  *        waits (display_compose_run(), KODE_GLASS_TAKE_MS to take it), then
  *        take its answer (kode_glass_after()). Once a second, at DEBUG under
  *        `kode.glass`, the frames' cost is said (KODE_GLASS_COST_LOG_MS),
- *        with the longest from a frame's due time to its build's start.
+ *        with the longest from a frame's due time to its build's start and
+ *        the steps' time outside the frames (@c asks_us, taken here).
  *
  * @param g   The glass.
  * @param app The app's stage the frame was built of.

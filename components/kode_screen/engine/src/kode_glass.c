@@ -37,10 +37,11 @@ static uint32_t glass_now(void)
  * @param build  Its build, us.
  * @param run    AO_Display's time in its passes, us.
  * @param late   From its due time to its build's start, us.
+ * @param asks   The screen's steps outside the frames since the last, us.
  * @param now    Now, us.
  */
 static void glass_cost(kode_glass_cost_t *c, uint32_t passes, uint32_t build, uint32_t run, uint32_t late,
-                       uint32_t now)
+                       uint32_t asks, uint32_t now)
 {
     const uint32_t both = build + run;
 
@@ -52,6 +53,7 @@ static void glass_cost(kode_glass_cost_t *c, uint32_t passes, uint32_t build, ui
     c->passes += passes;
     c->build += build;
     c->run += run;
+    c->asks += asks;
     if ( c->most < both )
     {
         c->most = both;
@@ -63,14 +65,16 @@ static void glass_cost(kode_glass_cost_t *c, uint32_t passes, uint32_t build, ui
     if ( (now - c->since) >= GLASS_COST_US )
     {
         KLOG_D(TAG, "frame: %" PRIu32 " frames, %" PRIu32 " passes avg, build %" PRIu32 " us avg, run %" PRIu32
-               " us avg, max %" PRIu32 " us, late %" PRIu32 " us most", c->frames, c->passes / c->frames,
-               c->build / c->frames, c->run / c->frames, c->most, c->late);
+               " us avg, max %" PRIu32 " us, late %" PRIu32 " us most, asks %" PRIu32 " us avg", c->frames,
+               c->passes / c->frames, c->build / c->frames, c->run / c->frames, c->most, c->late,
+               c->asks / c->frames);
         c->frames = 0U;
         c->passes = 0U;
         c->build  = 0U;
         c->run    = 0U;
         c->most   = 0U;
         c->late   = 0U;
+        c->asks   = 0U;
     }
 }
 
@@ -231,8 +235,10 @@ kode_status_t kode_glass_frame_run(kode_glass_t *g, const kode_stage_t *app)
             g->run_us = g->fr->us;
             if ( KODE_OK == rc )
             {
-                glass_cost(&g->cost, (uint32_t)g->fr->count, g->build_us, g->run_us, g->late_us, glass_now());
+                glass_cost(&g->cost, (uint32_t)g->fr->count, g->build_us, g->run_us, g->late_us, g->asks_us,
+                           glass_now());
             }
+            g->asks_us = 0U;
         }
         kode_glass_after(g, app, rc, owed, glass_now());
     }

@@ -120,6 +120,7 @@ typedef struct {
     uint32_t             frame_last;             /**< When the last frame answered was due, khal_time_us() cut to 32 bits. */
     uint32_t             frame_due;              /**< While armed: when the next frame is due, the same way. */
     uint32_t             waiters;                /**< Callers waiting for the next frame.                    */
+    uint32_t             step_at;                /**< When the step's work outside a frame last began, khal_time_us() cut to 32 bits. */
     uint32_t             waiter[KODE_WAIT_SLOTS]; /**< Their wait words, as their requests carried them; the last is the caller posted last. */
 } glass_t;
 
@@ -1209,6 +1210,11 @@ static void screen_show(glass_t *g, uint32_t slot)
         const uint32_t left_slot = g->shown;
         const uint32_t left_gen  = shown_gen(g);
 
+        if ( (left_slot != slot) || (left_gen != s->gen) )
+        {
+            /* Another screen's frames say nothing of this one's cost. */
+            kode_look_pace_init(&g->pace);
+        }
         g->shown = slot;
         glass_turned(left_slot, left_gen, slot, s->gen);
         screen_glass(g, s);
@@ -2018,8 +2024,7 @@ static kode_stage_t *screen_frame_build(glass_t *g)
 
         if ( KODE_STAGE_WHY_SAME == why )
         {
-            /* Nothing changed: the glass shows it already, and the step fits any pace. */
-            (void)kode_look_pace_note(&g->pace, kode_stage_step_cost(why, 0U, 0U), KBSP_LCD_FRAME_US);
+            /* Nothing changed: the glass shows it already. */
         }
         else if ( KODE_STAGE_WHY_NONE != why )
         {
@@ -2182,6 +2187,8 @@ static void frame_fired(glass_t *g)
     }
     else
     {
+        /* The step's work so far is between two frames: the cost line's asks. */
+        g->glass.asks_us += (uint32_t)khal_time_us() - g->step_at;
         g->frame_armed = false;
         g->frame_last  = g->frame_due;
         g->frame_once  = true;
@@ -2195,8 +2202,15 @@ static void frame_fired(glass_t *g)
          * step runs beside the drawing and its changes reach the next frame. */
         const kode_stage_t *const built = screen_frame_build(g);
 
+        if ( NULL == built )
+        {
+            /* Nothing drawn, for whatever reason: the step fits one refresh. */
+            (void)kode_look_pace_note(&g->pace, kode_stage_step_cost(KODE_STAGE_WHY_SAME, 0U, 0U),
+                                      KBSP_LCD_FRAME_US);
+        }
         glass_frame_answer(g);
         screen_frame_run(g, built);
+        g->step_at = (uint32_t)khal_time_us();
     }
 }
 
@@ -2360,6 +2374,7 @@ static bool screen_event(QEvt const *e)
     glass_t *const g       = s_glass;
     bool           handled = true;
 
+    g->step_at = (uint32_t)khal_time_us();
     switch ( e->sig )
     {
         case DISPLAY_STATE_SIG: {
@@ -2402,6 +2417,7 @@ static bool screen_event(QEvt const *e)
     if ( handled )
     {
         glass_owe(g);
+        g->glass.asks_us += (uint32_t)khal_time_us() - g->step_at;
     }
     return handled;
 }
