@@ -16,7 +16,7 @@
 #include "kbsp_board.h"
 #include "kdrv_compose.h"
 #include "kode_stage.h"
-#include "kode_system.h"
+#include "kode_system_stage.h"
 #include "kstage_node.h"
 #include "kstage_px.h"
 #include "kui_notice.h"
@@ -110,11 +110,15 @@ static uint32_t line_of(const kstage_node_t *n)
 typedef struct {
     uint32_t             groups;        /**< Groups. */
     uint32_t             rects;         /**< Rectangles. */
+    uint32_t             discs;         /**< The sheet's disc: a dark rectangle 112 px square. */
     uint32_t             glyphs;        /**< Labels in the danger colour as big as the glyph. */
     uint32_t             other;         /**< Any other node. */
     bool                 line[LINES];   /**< Each line shown. */
     uint32_t             mask_w[LINES]; /**< Each line's mask's width. */
-    const kstage_node_t *rect;          /**< The rectangle. */
+    const kstage_node_t *rect;          /**< The sheet's rectangle. */
+    const kstage_node_t *disc;          /**< The disc's. */
+    uint32_t             disc_at;       /**< The disc's place in draw order. */
+    uint32_t             glyph_at;      /**< The glyph's. */
 } seen_t;
 
 /**
@@ -138,6 +142,12 @@ static seen_t seen(kode_system_t *s)
         {
             out.groups++;
         }
+        else if ( (KSTAGE_NODE_RECT == n->kind) && (112.0f == n->w) )
+        {
+            out.discs++;
+            out.disc    = n;
+            out.disc_at = i;
+        }
         else if ( KSTAGE_NODE_RECT == n->kind )
         {
             out.rects++;
@@ -149,6 +159,7 @@ static seen_t seen(kode_system_t *s)
             TEST_ASSERT_EQUAL_FLOAT(68.0f, n->x);
             TEST_ASSERT_EQUAL_FLOAT(92.0f, n->y);
             out.glyphs++;
+            out.glyph_at = i;
         }
         else if ( (KSTAGE_NODE_LABEL == n->kind) && (NO_LINE != at) && (NULL != n->mask.a8) )
         {
@@ -163,7 +174,7 @@ static seen_t seen(kode_system_t *s)
     return out;
 }
 
-TEST_CASE("the notice is a sheet, a glyph and five lines, 7 passes", "[kode_system]")
+TEST_CASE("the notice is a sheet, a disc, a glyph and five lines, 8 passes", "[kode_system]")
 {
     fake_psram_reset();
 
@@ -181,6 +192,7 @@ TEST_CASE("the notice is a sheet, a glyph and five lines, 7 passes", "[kode_syst
 
     TEST_ASSERT_EQUAL_UINT32(1U, n.groups);
     TEST_ASSERT_EQUAL_UINT32(1U, n.rects);
+    TEST_ASSERT_EQUAL_UINT32(1U, n.discs);
     TEST_ASSERT_EQUAL_UINT32(1U, n.glyphs);
     TEST_ASSERT_EQUAL_UINT32(0U, n.other);
     for ( uint32_t i = 0U; i < LINES; i++ )
@@ -195,7 +207,16 @@ TEST_CASE("the notice is a sheet, a glyph and five lines, 7 passes", "[kode_syst
     TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_PAGE, n.rect->rgb);
     TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, n.rect->opacity);
 
-    /* The app's background is one pass; the notice takes seven, and not one more. */
+    /* The disc behind the glyph: 112 px at (32, 56), a row's dark grey, round, made before the glyph. */
+    TEST_ASSERT_EQUAL_FLOAT(32.0f, n.disc->x);
+    TEST_ASSERT_EQUAL_FLOAT(56.0f, n.disc->y);
+    TEST_ASSERT_EQUAL_FLOAT(112.0f, n.disc->h);
+    TEST_ASSERT_TRUE(n.disc->r >= 56.0f);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_ROW_DARK, n.disc->rgb);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, n.disc->opacity);
+    TEST_ASSERT_LESS_THAN_UINT32(n.glyph_at, n.disc_at);
+
+    /* The app's background is one pass; the notice takes eight, and not one more. */
     TEST_ASSERT_EQUAL(KODE_OK, frame_with(app, kode_system_stage(s), (uint16_t)KODE_SYSTEM_NOTICE_PASSES, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
     TEST_ASSERT_EQUAL_UINT16(1U + KODE_SYSTEM_NOTICE_PASSES, s_frame.count);
@@ -205,7 +226,7 @@ TEST_CASE("the notice is a sheet, a glyph and five lines, 7 passes", "[kode_syst
 
     /* Raised while up: nothing changes. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_system_critical(s, true));
-    TEST_ASSERT_EQUAL_UINT32(1U + 1U + 1U + LINES, kode_stage_read(kode_system_stage(s))->count);
+    TEST_ASSERT_EQUAL_UINT32(1U + 2U + 1U + LINES, kode_stage_read(kode_system_stage(s))->count);
 
     kode_system_free(s);
     kode_stage_free(app);
@@ -253,7 +274,7 @@ TEST_CASE("taking the notice down leaves the stage empty and frees its masks", "
 
     /* Raised a second time, it is whole. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_system_critical(s, true));
-    TEST_ASSERT_EQUAL_UINT32(1U + 1U + 1U + LINES, kode_stage_read(kode_system_stage(s))->count);
+    TEST_ASSERT_EQUAL_UINT32(1U + 2U + 1U + LINES, kode_stage_read(kode_system_stage(s))->count);
     kode_system_free(s);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
 }
@@ -279,6 +300,7 @@ TEST_CASE("a line whose mask PSRAM refuses is left out, the rest shows, said onc
     seen_t const n = seen(s);
 
     TEST_ASSERT_EQUAL_UINT32(1U, n.rects);
+    TEST_ASSERT_EQUAL_UINT32(1U, n.discs);
     TEST_ASSERT_EQUAL_UINT32(1U, n.glyphs);
     TEST_ASSERT_FALSE(n.line[0]);
     for ( uint32_t i = 1U; i < LINES; i++ )
@@ -290,7 +312,7 @@ TEST_CASE("a line whose mask PSRAM refuses is left out, the rest shows, said onc
     TEST_ASSERT_EQUAL_UINT(1U, fake_klog_count());
     TEST_ASSERT_NOT_NULL(strstr(fake_klog_last(), "2380 bytes"));
 
-    /* The notice less a line: six passes. */
+    /* The notice less a line: seven passes. */
     TEST_ASSERT_EQUAL(KODE_OK, frame_with(app, kode_system_stage(s), (uint16_t)KODE_SYSTEM_NOTICE_PASSES, &why));
     TEST_ASSERT_EQUAL_UINT16(KODE_SYSTEM_NOTICE_PASSES, s_frame.count);
 

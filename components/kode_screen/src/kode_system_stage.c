@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
- * @file kode_system.c
- * @brief The system stage and the critical battery notice as nodes (kode_system.h).
+ * @file kode_system_stage.c
+ * @brief The system stage and the critical battery notice as nodes (kode_system_stage.h).
  */
-#include "kode_system.h"
+#include "kode_system_stage.h"
 
 #include <inttypes.h>
 #include <stddef.h>
@@ -231,34 +231,63 @@ static void notice_down(kode_system_t *s)
 }
 
 /**
- * @brief The notice's sheet: a black rectangle the glass's size with the glass's corners.
- * @param s The system stage; its notice's group exists.
+ * @brief A rectangle under the notice's group, opaque, with rounded corners.
+ * @param s   The system stage; its notice's group exists.
+ * @param x   Its left edge on the glass.
+ * @param y   Its top edge.
+ * @param w   Its width.
+ * @param h   Its height.
+ * @param r   Its corners' radius; the walk clamps it to half the shorter side.
+ * @param rgb Its colour, 0xRRGGBB.
  * @return KODE_OK, or the first refusal.
  */
-static kode_status_t notice_sheet(kode_system_t *s)
+static kode_status_t notice_rect(kode_system_t *s, float x, float y, float w, float h, float r, uint32_t rgb)
 {
-    uint32_t      sheet = KSTAGE_NODE_NONE;
-    kode_status_t st    = kode_stage_add(s->stage, KSTAGE_NODE_RECT, s->notice, &sheet);
+    uint32_t      n  = KSTAGE_NODE_NONE;
+    kode_status_t st = kode_stage_add(s->stage, KSTAGE_NODE_RECT, s->notice, &n);
 
     if ( KODE_OK == st )
     {
-        st = kode_stage_set_shape(s->stage, sheet, (float)KBSP_LCD_H_RES, (float)KBSP_LCD_V_RES);
+        st = kode_stage_set_pos(s->stage, n, x, y);
     }
     if ( KODE_OK == st )
     {
-        st = kode_stage_set_radius(s->stage, sheet, KODE_SYSTEM_SHEET_RADIUS);
+        st = kode_stage_set_shape(s->stage, n, w, h);
     }
     if ( KODE_OK == st )
     {
-        st = kode_stage_set_rgb(s->stage, sheet, KODE_SYSTEM_SHEET_RGB);
+        st = kode_stage_set_radius(s->stage, n, r);
+    }
+    if ( KODE_OK == st )
+    {
+        st = kode_stage_set_rgb(s->stage, n, rgb);
     }
     return st;
 }
 
 /**
- * @brief Build the notice: the group, the sheet, the glyph and the lines.
+ * @brief The notice's sheet: a black rectangle the glass's size with the
+ *        glass's corners, and the header's disc on it.
+ * @param s The system stage; its notice's group exists.
+ * @return KODE_OK, or the first refusal.
+ */
+static kode_status_t notice_sheet(kode_system_t *s)
+{
+    kode_status_t st = notice_rect(s, 0.0f, 0.0f, (float)KBSP_LCD_H_RES, (float)KBSP_LCD_V_RES,
+                                   KODE_SYSTEM_SHEET_RADIUS, KODE_SYSTEM_SHEET_RGB);
+
+    if ( KODE_OK == st )
+    {
+        st = notice_rect(s, (float)KODE_SYSTEM_DISC_X, (float)KODE_SYSTEM_DISC_Y, (float)KODE_SYSTEM_DISC_SIDE,
+                         (float)KODE_SYSTEM_DISC_SIDE, KODE_SYSTEM_DISC_RADIUS, KODE_SYSTEM_DISC_RGB);
+    }
+    return st;
+}
+
+/**
+ * @brief Build the notice: the group, the sheet and its disc, the glyph and the lines.
  * @param s The system stage; the notice is down.
- * @return KODE_OK; KODE_NO_RESOURCES when the group or the sheet is refused,
+ * @return KODE_OK; KODE_NO_RESOURCES when the group, the sheet or the disc is refused,
  *         with nothing of the notice left.
  */
 static kode_status_t notice_up(kode_system_t *s)

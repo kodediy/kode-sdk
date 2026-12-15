@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
- * @file kode_system.h
+ * @file kode_system_stage.h
  * @brief The system stage: what the system shows over an app's screen,
  *        drawn as nodes with no LVGL. Private to kode_screen.
  *
@@ -8,7 +8,8 @@
  * (kode_stage_frame()), so it paints no background and lies over the app's
  * stage and the widgets'. It holds the critical battery notice: a group of
  * the kit's sheet, a black rectangle the glass's size with the glass's
- * corners, the power glyph in the danger colour and five lines, each at the
+ * corners, the header's dark disc, the power glyph in the danger colour on
+ * it and five lines, each at the
  * place, in the face and the colour kui_sheet_create() gives that part of
  * the sheet, worded as kui_notice.h says. Every node of the notice takes a
  * touch, so the notice takes every landing.
@@ -21,8 +22,8 @@
  * (kode_stage.h), so a mask is freed with its label and no frame can still
  * name it.
  */
-#ifndef KODE_SYSTEM_H_
-#define KODE_SYSTEM_H_
+#ifndef KODE_SYSTEM_STAGE_H_
+#define KODE_SYSTEM_STAGE_H_
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -37,7 +38,7 @@ extern "C" {
 #endif
 
 #define KODE_SYSTEM_PASSES_MOST  12U /**< The notice's and the compass page's passes together. */
-#define KODE_SYSTEM_NOTICE_PASSES 7U /**< The notice's passes: the sheet, the glyph and five lines. */
+#define KODE_SYSTEM_NOTICE_PASSES 8U /**< The notice's passes: the sheet, the disc, the glyph and five lines. */
 
 _Static_assert(KODE_SYSTEM_NOTICE_PASSES <= KODE_SYSTEM_PASSES_MOST, "the notice fits the system stage's passes");
 
@@ -47,6 +48,8 @@ _Static_assert(KODE_SYSTEM_NOTICE_PASSES <= KODE_SYSTEM_PASSES_MOST, "the notice
 #define KODE_SYSTEM_DISC_X       32                            /**< `hdr_disc`'s left edge: `hdr_img` is centred in it. */
 #define KODE_SYSTEM_DISC_Y       56                            /**< `hdr_disc`'s top edge. */
 #define KODE_SYSTEM_DISC_SIDE    KUI_HDR_DISC                  /**< `hdr_disc`'s side. */
+#define KODE_SYSTEM_DISC_RADIUS  ((float)KBSP_LCD_CORNER_R_PX) /**< `hdr_disc`: KUI_RADIUS_GLASS, a circle at its side. */
+#define KODE_SYSTEM_DISC_RGB     KUI_PALETTE_ROW_DARK          /**< `hdr_disc`: KUI_COLOR_SURFACE, a row at rest. */
 #define KODE_SYSTEM_HDR_X        160                           /**< `hdr_title`'s and `hdr_sub`'s left edge. */
 #define KODE_SYSTEM_HDR_W        218                           /**< `hdr_title`'s and `hdr_sub`'s width. */
 #define KODE_SYSTEM_TITLE_Y      80                            /**< `hdr_title`'s top edge. */
@@ -114,4 +117,4 @@ bool kode_system_notice_up(const kode_system_t *s);
 }
 #endif
 
-#endif /* KODE_SYSTEM_H_ */
+#endif /* KODE_SYSTEM_STAGE_H_ */
