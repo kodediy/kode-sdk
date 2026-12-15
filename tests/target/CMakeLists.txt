@@ -27,6 +27,16 @@ set(SDKCONFIG_DEFAULTS
 #
 # The variant `arduino` then reads the SDK's own lines for Arduino's core
 # (arduino/sdkconfig.sdk), so they are written once.
+#
+# The minimal variants build without kode_screen: KODE_TARGET_SCREEN says
+# which, for main/idf_component.yml, the one place the component manager
+# reads it. It is always y or n, because the manager stops on a variable that
+# is not set, and CMake cannot set one to the full build's empty name.
+if("$ENV{KODE_TARGET_VARIANT}" MATCHES "^minimal")
+    set(ENV{KODE_TARGET_SCREEN} "n")
+else()
+    set(ENV{KODE_TARGET_SCREEN} "y")
+endif()
 if(NOT "$ENV{KODE_TARGET_VARIANT}" STREQUAL "")
     list(APPEND SDKCONFIG_DEFAULTS
          "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.$ENV{KODE_TARGET_VARIANT}")

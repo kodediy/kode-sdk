@@ -7,8 +7,9 @@
 # same reason: naming it compiles it for the chip, though no call reaches it.
 #
 # The variants `minimal`, `minimal_noradio` and `minimal_ble`
-# (KODE_TARGET_VARIANT) build minimal.c instead: the LED and the buttons on an
-# app's default configuration, the image that says what an app using two
+# (KODE_TARGET_VARIANT) build minimal.c instead, with no kode_screen: the LED
+# and the buttons on an app's default configuration (the first with the
+# console on), the image that says what an app using two
 # owners links (tools/check_starts.sh --absent); the second with the radio
 # compiled out, which builds the C5's reset line alone (kdrv_c5_hold.c); the
 # third with Bluetooth on and no BLE console, which builds the Bluetooth
