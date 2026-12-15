@@ -1185,6 +1185,29 @@ static uint32_t shown_gen(const glass_t *g)
 }
 
 /**
+ * @brief Put a kept screen on the glass, for kode_screen_new() and
+ *        kode_screen_show() alike: another screen than the one shown starts
+ *        at a pace of one and lifts a build refusal's back-off.
+ * @param g The glass.
+ * @param s The screen.
+ */
+static void screen_onto_glass(glass_t *g, screen_t *s)
+{
+    const uint32_t left_slot = g->shown;
+    const uint32_t left_gen  = shown_gen(g);
+
+    if ( (left_slot != s->slot) || (left_gen != s->gen) )
+    {
+        /* Another screen's frames say nothing of this one's cost. */
+        kode_look_pace_init(&g->pace);
+        glass_change(g, KODE_GLASS_CHANGE_GLASS, KODE_SLOT_NONE);
+    }
+    g->shown = s->slot;
+    glass_turned(left_slot, left_gen, s->slot, s->gen);
+    screen_glass(g, s);
+}
+
+/**
  * @brief kode_screen_new(): the screen at the request's slot starts over as a
  *        new one and goes on the glass, and what the slot held is let go.
  * @param g The glass.
@@ -1192,15 +1215,11 @@ static uint32_t shown_gen(const glass_t *g)
  */
 static void screen_new(glass_t *g, KodeScreenReqEvt const *r)
 {
-    screen_t *const s         = screen_take(g, r->slot);
-    const uint32_t  left      = s->gen;
-    const uint32_t  left_slot = g->shown;
-    const uint32_t  left_gen  = shown_gen(g);
+    screen_t *const s    = screen_take(g, r->slot);
+    const uint32_t  left = s->gen;
 
     screen_start(g, s, r);
-    g->shown = r->slot;
-    glass_turned(left_slot, left_gen, r->slot, s->gen);
-    screen_glass(g, s);
+    screen_onto_glass(g, s);
     /* The old widget stage is freed: no node shows its pixels, which go. */
     kode_canvasbuf_retire(r->slot, left);
     (void)memset(s->d.buf, 0, sizeof(s->d.buf));
@@ -1240,17 +1259,7 @@ static void screen_show(glass_t *g, uint32_t slot)
     }
     else
     {
-        const uint32_t left_slot = g->shown;
-        const uint32_t left_gen  = shown_gen(g);
-
-        if ( (left_slot != slot) || (left_gen != s->gen) )
-        {
-            /* Another screen's frames say nothing of this one's cost. */
-            kode_look_pace_init(&g->pace);
-        }
-        g->shown = slot;
-        glass_turned(left_slot, left_gen, slot, s->gen);
-        screen_glass(g, s);
+        screen_onto_glass(g, s);
     }
 }
 
@@ -2297,7 +2306,11 @@ static void frame_lifts(glass_t *g, const kode_frame_t *f)
  */
 static void request_apply(glass_t *g, KodeScreenReqEvt const *r)
 {
-    if ( ((uint8_t)KODE_SCREEN_OP_SHOW == r->op) || ((uint8_t)KODE_SCREEN_OP_COMPASS == r->op) )
+    if ( ((uint8_t)KODE_SCREEN_OP_SHOW == r->op) || ((uint8_t)KODE_SCREEN_OP_NEW == r->op) )
+    {
+        /* screen_onto_glass() decides: only another screen on the glass changes it. */
+    }
+    else if ( (uint8_t)KODE_SCREEN_OP_COMPASS == r->op )
     {
         glass_change(g, KODE_GLASS_CHANGE_GLASS, KODE_SLOT_NONE);
     }
