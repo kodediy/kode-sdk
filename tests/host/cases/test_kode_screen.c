@@ -5481,7 +5481,7 @@ TEST_CASE("a plain screen's background picture is its holder's, with no stage no
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_NULL(kode_stage_screen_stage(s_fake_hold[slot]));
 
-    const kstage_tex_t *const pic = kode_stage_screen_bg_pic(s_fake_hold[slot]);
+    const kstage_tex_t *const pic = kstage_tex_get(kode_stages_tex(s_fake_engine), s_fake_hold[slot]->bg_tex);
 
     TEST_ASSERT_NOT_NULL(pic);
     TEST_ASSERT_EQUAL_UINT32(10U, pic->w);

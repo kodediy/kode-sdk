@@ -27,6 +27,7 @@
 #include "kode_stage.h"
 #include "kode_wdesc.h"
 #include "kode_wstage.h"
+#include "kstage_item.h"
 #include "kstage_node.h"
 #include "kui_glyph_names.h"
 #include "kui_scroll.h"
@@ -54,6 +55,35 @@ static const void *const s_glyph_row[KUI_GLYPH_SIZE_COUNT] = { NULL, &s_glyph_im
 static kode_stages_t *s_e;
 static kode_wstage_t *s_w;
 static kode_wdesc_t   s_d;
+
+/**
+ * @brief What a widget stage asks of a frame: its nodes, and the passes the
+ *        walk hands for them (a clip cuts some away; a group, a label with no
+ *        mask and a hidden node take none).
+ */
+static void wstage_count(kode_wstage_t *w, uint32_t *nodes, uint32_t *passes)
+{
+    const kstage_t *const k     = kode_stage_read(kode_wstage_stage(w));
+    uint32_t              at    = KSTAGE_ITEM_START;
+    uint32_t              drawn = 0U;
+    kstage_item_t         item;
+
+    while ( kstage_item_next(k, kode_stages_tex(s_e), &at, &item) )
+    {
+        if ( KSTAGE_NODE_NONE != item.node )
+        {
+            drawn++;
+        }
+    }
+    if ( NULL != nodes )
+    {
+        *nodes = kstage_count(k);
+    }
+    if ( NULL != passes )
+    {
+        *passes = drawn;
+    }
+}
 
 /** @brief A fresh engine, widget stage and empty description, the fakes reset. */
 static void fresh(void)
@@ -134,7 +164,7 @@ TEST_CASE("a title-only screen is a group and a label, one pass", "[kode_wstage]
     fresh();
     (void)strcpy(s_d.title, "Hi");
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
-    kode_wstage_count(s_w, &n, &p);
+    wstage_count(s_w, &n, &p);
     /* The title's group and label, and the column's two groups. */
     TEST_ASSERT_EQUAL_UINT32(4U, n);
     TEST_ASSERT_EQUAL_UINT32(1U, p);
@@ -285,6 +315,93 @@ TEST_CASE("a picture is a BGRA canvas, a canvas RGB565; a whole-glass canvas sit
     kode_canvasbuf_retire(0U, 1U);
 }
 
+/** @brief A frame block for the widget stage's frames. */
+static kdrv_compose_frame_t s_frame;
+
+/** @brief The widget stage framed alone, as the glass would; its changes are drawn. */
+static void frame_ws(void)
+{
+    kode_stage_dst_t  dst;
+    kode_stage_part_t part;
+    kode_stage_why_t  why = KODE_STAGE_WHY_ARGS;
+
+    (void)memset(&dst, 0, sizeof(dst));
+    dst.pic.w   = (uint16_t)KBSP_LCD_H_RES;
+    dst.pic.h   = (uint16_t)KBSP_LCD_V_RES;
+    dst.to      = (uint8_t)KDRV_COMPOSE_TO_BACK;
+    dst.flip    = true;
+    part.stage  = kode_wstage_stage(s_w);
+    part.budget = (uint16_t)KODE_STAGE_APP_PASSES;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_frame(&part, 1U, &dst, &s_frame, &why));
+    TEST_ASSERT_FALSE(kode_stage_owed(kode_wstage_stage(s_w)));
+}
+
+TEST_CASE("a held widget stage has no stage until its first build, which a refusal leaves to the next", "[kode_wstage]")
+{
+    fresh();
+    TEST_ASSERT_NULL(kode_wstage_hold(NULL));
+
+    kode_wstage_t *const w = kode_wstage_hold(s_e);
+
+    TEST_ASSERT_NOT_NULL(w);
+    TEST_ASSERT_NULL(kode_wstage_stage(w));
+    /* Never built: the canvases have no node to mark. */
+    kode_wstage_canvases(w, &s_d);
+    TEST_ASSERT_NULL(kode_wstage_stage(w));
+
+    /* PSRAM refuses the stage: nothing is laid out, and nothing is kept. */
+    (void)add(KODE_WIDGET_KIND_TEXT, "row");
+    fake_psram_refuse(1U);
+    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, kode_wstage_build(w, &s_d));
+    TEST_ASSERT_NULL(kode_wstage_stage(w));
+
+    /* The next build makes it, in the engine the block was held for. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(w, &s_d));
+    TEST_ASSERT_NOT_NULL(kode_wstage_stage(w));
+    TEST_ASSERT_EQUAL_PTR(s_e, kode_stage_engine(kode_wstage_stage(w)));
+    TEST_ASSERT_NULL(kode_stage_engine(NULL));
+    kode_wstage_free(w);
+    done();
+    TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}
+
+TEST_CASE("a canvas drawn on since the last frame owes one; its mark is taken once", "[kode_wstage]")
+{
+    static const uint8_t ink = 0xFFU;
+
+    fresh();
+    kode_canvasbuf_screen_changed(0U, 1U);
+
+    const uint32_t can = add(KODE_WIDGET_KIND_CANVAS, "");
+
+    s_d.buf[can]  = kode_canvasbuf_open(kode_node_make(0U, 1U, can), CAN_W, CAN_H, NULL);
+    TEST_ASSERT_NOT_NULL(s_d.buf[can]);
+    s_d.flag[can] = (uint8_t)KODE_LOOK_WIDGET_PIXELS;
+    s_d.mode      = kode_look_mode_of(s_d.flag, s_d.count);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    kode_wstage_canvases(s_w, &s_d);
+    frame_ws();
+
+    /* Nothing drawn: nothing owed. */
+    kode_wstage_canvases(s_w, &s_d);
+    TEST_ASSERT_FALSE(kode_stage_owed(kode_wstage_stage(s_w)));
+
+    /* Drawn on: owed, and the mark is taken. */
+    TEST_ASSERT_TRUE(kode_canvasbuf_blend_mask(s_d.buf[can], 0, 0, &ink, 1U, 1U, 1U, kode_rgb(ink, ink, ink)));
+    kode_wstage_canvases(s_w, &s_d);
+    TEST_ASSERT_TRUE(kode_stage_owed(kode_wstage_stage(s_w)));
+    TEST_ASSERT_FALSE(kode_canvasbuf_take_dirty(s_d.buf[can]));
+    frame_ws();
+    kode_wstage_canvases(s_w, &s_d);
+    TEST_ASSERT_FALSE(kode_stage_owed(kode_wstage_stage(s_w)));
+
+    /* NULL arguments do nothing. */
+    kode_wstage_canvases(NULL, &s_d);
+    kode_wstage_canvases(s_w, NULL);
+    done();
+    kode_canvasbuf_retire(0U, 1U);
+}
+
 TEST_CASE("a column that overflows the body clips to it and scroll_max is the overflow", "[kode_wstage]")
 {
     fresh();
@@ -352,10 +469,10 @@ TEST_CASE("a changed text sets only its label's mask, no node is made or removed
     const uint32_t gen    = kstage_node_get(nodes(), ink)->mask_gen;
     const uint32_t other  = part_of(0U, KODE_WSTAGE_PART_INK)->mask_gen;
 
-    kode_wstage_count(s_w, &before, NULL);
+    wstage_count(s_w, &before, NULL);
     (void)strcpy(s_d.text[1], "a longer text");
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, 1U));
-    kode_wstage_count(s_w, &after, NULL);
+    wstage_count(s_w, &after, NULL);
     TEST_ASSERT_EQUAL_UINT32(before, after);
     TEST_ASSERT_EQUAL_UINT32(ink, part_node(1U, KODE_WSTAGE_PART_INK));
     TEST_ASSERT_NOT_EQUAL(gen, kstage_node_get(nodes(), ink)->mask_gen);
@@ -621,7 +738,7 @@ TEST_CASE("a button is three nodes and two passes; pressed, its pill turns REST 
     const uint32_t b = add(KODE_WIDGET_KIND_BUTTON, "Go");
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
-    kode_wstage_count(s_w, &n, &p);
+    wstage_count(s_w, &n, &p);
     /* The button's group, pill and label, and the column's two groups. */
     TEST_ASSERT_EQUAL_UINT32(5U, n);
     TEST_ASSERT_EQUAL_UINT32(2U, p);
@@ -841,7 +958,7 @@ TEST_CASE("in a row, each control adds its row pill", "[kode_wstage]")
     kode_look_slider(KODE_LOOK_MANY, &sl);
     kode_look_progress(KODE_LOOK_MANY, &pr);
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
-    kode_wstage_count(s_w, &n, NULL);
+    wstage_count(s_w, &n, NULL);
     /* The column's 2; a switch 5, a slider 7, a bar 6 with their pills; a button 3, a pill of its own. */
     TEST_ASSERT_EQUAL_UINT32(2U + 5U + 7U + 6U + 3U, n);
 
@@ -946,7 +1063,7 @@ static void dense(uint8_t kind, uint32_t *n, uint32_t *p)
     }
     TEST_ASSERT_EQUAL(KODE_LOOK_MANY, s_d.mode);
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
-    kode_wstage_count(s_w, n, p);
+    wstage_count(s_w, n, p);
     TEST_ASSERT_NULL(fake_klog_last());
     TEST_ASSERT_TRUE(*p <= KODE_WSTAGE_PASSES_MOST);
     TEST_ASSERT_TRUE(0U < *p);
@@ -1344,7 +1461,7 @@ TEST_CASE("a list of 32 rows alone is 70 nodes and 66 passes with every row draw
     (void)add_list(LIST_ROWS, 0U);
     TEST_ASSERT_EQUAL(KODE_LOOK_ONE, s_d.mode);
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
-    kode_wstage_count(s_w, &n, &p);
+    wstage_count(s_w, &n, &p);
     /* The column's 2; the list's group, content, fade and bar; 2 a row. */
     TEST_ASSERT_EQUAL_UINT32(2U + 4U + (2U * LIST_ROWS), n);
     TEST_ASSERT_EQUAL_UINT32(70U, n);
@@ -1356,7 +1473,7 @@ TEST_CASE("a list of 32 rows alone is 70 nodes and 66 passes with every row draw
     (void)strcpy(s_d.title, "Pick");
     (void)add_list(LIST_ROWS, 0U);
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
-    kode_wstage_count(s_w, &n, &p);
+    wstage_count(s_w, &n, &p);
     TEST_ASSERT_EQUAL_UINT32(72U, n);
     TEST_ASSERT_EQUAL_UINT32(67U, drawn_all());
     TEST_ASSERT_TRUE(p < drawn_all());
@@ -1372,7 +1489,7 @@ TEST_CASE("rows outside the view give no pass", "[kode_wstage]")
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
 
-    kode_wstage_count(s_w, NULL, &p);
+    wstage_count(s_w, NULL, &p);
     TEST_ASSERT_EQUAL_UINT32((2U * rows_seen(0.0f)) + 2U, p);
     TEST_ASSERT_TRUE(rows_seen(0.0f) < LIST_ROWS);
 
@@ -1381,7 +1498,7 @@ TEST_CASE("rows outside the view give no pass", "[kode_wstage]")
     const float            pos  = (float)(look.row_h + look.gap) + ((float)look.row_h / 2.0f);
 
     kode_wstage_scroll_to(s_w, i, pos);
-    kode_wstage_count(s_w, NULL, &p);
+    wstage_count(s_w, NULL, &p);
     TEST_ASSERT_EQUAL_UINT32((2U * rows_seen(pos)) + 2U, p);
     done();
 }
@@ -1588,7 +1705,7 @@ TEST_CASE("a stepper with none chosen is dimmed and shows the first row", "[kode
     /* "row 0", centred across the row less two chevron spans at each side, a column each side. */
     TEST_ASSERT_EQUAL_UINT32(5U * (uint32_t)CHAR_W + 2U, word->mask.w);
     TEST_ASSERT_EQUAL_FLOAT((float)((look.h / 2) - (LINE_H / 2)), word->y);
-    kode_wstage_count(s_w, &n, &p);
+    wstage_count(s_w, &n, &p);
     /* The column's 2, then 3 rows of texts (2 + 3 each) and the stepper's 5. */
     TEST_ASSERT_EQUAL_UINT32(2U + 5U + (3U * 4U), n);
 
@@ -1859,7 +1976,7 @@ static worked_t worked(void)
     worked_t c = { 0U, 0U, 0U };
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
-    kode_wstage_count(s_w, &c.nodes, &c.walk);
+    wstage_count(s_w, &c.nodes, &c.walk);
     c.all = drawn_all();
     TEST_ASSERT_NULL(fake_klog_last());
     TEST_ASSERT_TRUE(c.nodes <= KODE_WSTAGE_NODES_MOST);
