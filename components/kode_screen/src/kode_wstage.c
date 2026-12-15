@@ -23,7 +23,6 @@
 #include "kode_look.h"
 #include "kode_screen_priv.h"
 #include "kstage_item.h"
-#include "kui_chevron.h"
 #include "kui_glyph_names.h"
 #include "kui_text.h"
 #include "kui_tokens.h"
@@ -103,6 +102,9 @@ _Static_assert(KODE_WSTAGE_PASSES_MOST <= KODE_GLASS_WIDGET_PASSES, "the densest
 #define WSTAGE_FRONT_FADE 2U                      /**< Nodes in front of a list's rows alone: the fade and the bar. */
 #define WSTAGE_FRONT_BAR  1U                      /**< Among few: the bar. */
 #define WSTAGE_ROWS_HALF  0.5f                    /**< Added before a scroll is cut to whole pixels, as LVGL scrolls by them. */
+#define WSTAGE_STEP_INSETS 2                      /**< A stepping row's text keeps this many chevron insets at each side: LVGL's pad_hor. */
+#define WSTAGE_CHEV_L     "chev_l"                /**< The kit's glyph a stepping row shows at its left. */
+#define WSTAGE_CHEV_R     "chev_r"                /**< At its right. */
 
 /* ---- What PSRAM refused ---- */
 
@@ -2665,6 +2667,40 @@ static void ws_list_scroll_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t
 }
 
 /**
+ * @brief A stepping row's chevron as the kit draws it: its glyph's row from
+ *        kui_glyph_row(), by name, at the one size it is drawn at.
+ * @param right The one at the right end.
+ * @return The image, as kui_text_glyph() takes it; NULL when the kit lacks it.
+ */
+static const void *ws_chevron_image(bool right)
+{
+    const char *name  = WSTAGE_CHEV_L;
+    const void *image = NULL;
+
+    if ( right )
+    {
+        name = WSTAGE_CHEV_R;
+    }
+    for ( uint32_t g = 0U; (NULL == image) && (g < KUI_GLYPH_COUNT); g++ )
+    {
+        if ( 0 == strcmp(name, kui_glyph_names[g].name) )
+        {
+            /* Its smallest size: a chevron is drawn at one. */
+            const int32_t at = kode_look_icon_pick(kui_glyph_names[g].drawn, kui_glyph_sizes, KUI_GLYPH_SIZE_COUNT, 0);
+
+            if ( 0 <= at )
+            {
+                /* cppcheck-suppress misra-c2012-11.5 ; kui_glyph_row() hands its array of image pointers as void */
+                const void *const *const row = (const void *const *)kui_glyph_row(g);
+
+                image = row[at];
+            }
+        }
+    }
+    return image;
+}
+
+/**
  * @brief Make a chevron of a stepping row show: the engine's shared copy of
  *        the kit's chevron, its middle KODE_LOOK_LIST_CHEVRON from its end
  *        and centred down, where lv_obj_align() puts it, in the row's ink.
@@ -2679,7 +2715,7 @@ static void ws_list_scroll_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t
 static void ws_chevron(kode_wstage_t *w, uint32_t node, bool right, const kode_look_list_t *look, int32_t bw,
                        int32_t bh, uint32_t rgb)
 {
-    const void *const image  = kui_chevron(right);
+    const void *const image  = ws_chevron_image(right);
     const uint8_t    *a8     = NULL;
     uint32_t          gw     = 0U;
     uint32_t          gh     = 0U;
@@ -2731,8 +2767,8 @@ static void ws_list_step_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i
                              const kode_look_list_t *look)
 {
     const int32_t bw    = ws_control_w(room);
-    const int32_t sides = WSTAGE_HALVES * WSTAGE_HALVES * look->chevron_at;
-    const int32_t inner = ws_one_or_more(bw - sides);
+    const int32_t pad   = WSTAGE_STEP_INSETS * look->chevron_at;
+    const int32_t inner = ws_one_or_more((bw - pad) - pad);
     bool          dim   = false;
     const int32_t shown = kode_look_list_shown(d->value[i], ws_list_count(d, i), &dim);
     int32_t       bh    = look->h;
@@ -2759,7 +2795,7 @@ static void ws_list_step_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i
                           KUI_TEXT_CENTRE, inner, false, 0, 0 };
 
     ws_rect_dress(w, wd->node[KODE_WSTAGE_PART_ROW], &pill, look->h / WSTAGE_HALVES, fill, true);
-    ws_list_put(w, &wd->label[WSTAGE_LABEL_LINE], wd->node[KODE_WSTAGE_PART_INK], &job, sides / WSTAGE_HALVES, 0, bh,
+    ws_list_put(w, &wd->label[WSTAGE_LABEL_LINE], wd->node[KODE_WSTAGE_PART_INK], &job, pad, 0, bh,
                 ink);
     ws_chevron(w, wd->node[KODE_WSTAGE_PART_BEFORE], false, look, bw, bh, ink);
     ws_chevron(w, wd->node[KODE_WSTAGE_PART_AFTER], true, look, bw, bh, ink);
@@ -3595,7 +3631,6 @@ int32_t kode_wstage_slider_value(const kode_wstage_t *w, const kode_wdesc_t *d, 
     return v;
 }
 
-
 int32_t kode_wstage_row_at(const kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, int32_t gy)
 {
     int32_t row = -1;
@@ -3639,12 +3674,14 @@ bool kode_wstage_list_scrolls(const kode_wdesc_t *d, uint32_t i)
 {
     bool scrolls = false;
 
-    if ( (NULL != d) && (KODE_WIDGETS_MAX > i) && (i < d->count) && ((uint8_t)KODE_WIDGET_KIND_LIST == d->kind[i])
-         && (0U == (d->flag[i] & KODE_LOOK_WIDGET_PLACED)) )
+    if ( (NULL != d) && (KODE_WIDGETS_MAX > i) && (i < d->count) && ((uint8_t)KODE_WIDGET_KIND_LIST == d->kind[i]) )
     {
+        wform_t          f;
         kode_look_list_t look;
 
-        kode_look_list(d->mode, 0, &look);
+        /* The form decides, as it does for the nodes: a placed list is drawn in PLAIN. */
+        ws_form_of(d, i, d->mode, &f);
+        kode_look_list(f.mode, 0, &look);
         scrolls = !look.stepper;
     }
     return scrolls;

@@ -233,7 +233,8 @@ void kode_wstage_press_look(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i,
 int32_t kode_wstage_slider_value(const kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, int32_t x);
 
 /**
- * @brief The row of a scrolling list under a point.
+ * @brief The row of a scrolling list under a point the hit test found on
+ *        that list: it reads the list's own view, not the column's clip.
  *
  * @param w  The widget stage.
  * @param d  The screen's description.
@@ -250,6 +251,11 @@ int32_t kode_wstage_row_at(const kode_wstage_t *w, const kode_wdesc_t *d, uint32
  * @brief Whether widget @p i is a list drawn as rows that scroll: alone or
  *        among few, not placed by hand. Among many, on a screen with a
  *        canvas or an image, and placed, a list is one stepping row.
+ *
+ * It says the list's form scrolls, not that a drag moves it. The caller
+ * gives a drag to the list only while the list can move that way -
+ * kode_wstage_scroll_max() above 0 and the list not at that end - and to
+ * the column otherwise, as LVGL chains a scroll from a child to its parent.
  *
  * @param d The screen's description.
  * @param i The widget's place.

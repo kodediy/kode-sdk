@@ -1611,6 +1611,45 @@ TEST_CASE("a stepper with none chosen is dimmed and shows the first row", "[kode
     done();
 }
 
+/** @brief The kit's chevrons are drawn at 30 px. */
+#define CHEVRON_PX 30U
+
+/**
+ * @brief Whether the engine keeps a glyph copy of a kit glyph at a size.
+ * @param name The glyph's name.
+ * @param px   The size.
+ * @return true when a shared glyph entry is keyed by that image.
+ */
+static bool kit_glyph_kept(const char *name, uint32_t px)
+{
+    const void *image = NULL;
+    bool        kept  = false;
+
+    for ( uint32_t g = 0U; g < KUI_GLYPH_COUNT; g++ )
+    {
+        if ( 0 == strcmp(name, kui_glyph_names[g].name) )
+        {
+            const void *const *const row = (const void *const *)kui_glyph_row(g);
+
+            for ( uint32_t z = 0U; z < KUI_GLYPH_SIZE_COUNT; z++ )
+            {
+                if ( px == kui_glyph_sizes[z] )
+                {
+                    image = row[z];
+                }
+            }
+        }
+    }
+    for ( uint32_t i = 0U; (NULL != image) && (i < KODE_STAGE_SHAPES_MAX); i++ )
+    {
+        if ( (KODE_STAGE_SHAPE_GLYPH == s_e->shape[i].kind) && (image == s_e->shape[i].glyph) )
+        {
+            kept = true;
+        }
+    }
+    return kept;
+}
+
 TEST_CASE("chevrons are the two shared glyph copies", "[kode_wstage]")
 {
     fresh();
@@ -1620,6 +1659,8 @@ TEST_CASE("chevrons are the two shared glyph copies", "[kode_wstage]")
     s_d.mode = kode_look_mode_of(s_d.flag, s_d.count);
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
     TEST_ASSERT_EQUAL_UINT32(2U, stage_support_shapes(s_e, KODE_STAGE_SHAPE_GLYPH));
+    TEST_ASSERT_TRUE(kit_glyph_kept("chev_l", CHEVRON_PX));
+    TEST_ASSERT_TRUE(kit_glyph_kept("chev_r", CHEVRON_PX));
 
     const kode_look_list_t     look = list_look();
     const kstage_node_t *const al   = part_of(a, KODE_WSTAGE_PART_BEFORE);
