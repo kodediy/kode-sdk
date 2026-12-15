@@ -39,6 +39,13 @@ menu "kbsp: the app's data folder"
             bool "Internal memory"
             help
                 The internal memory alone.
+
+        config KBSP_APP_FILES_DEST_NONE
+            bool "Nowhere: the app goes alone"
+            help
+                The folder is not looked at and `idf.py flash` sends the bare
+                image: for a project whose data/ is something else, such as
+                the source of a SPIFFS or LittleFS partition.
     endchoice
 
 endmenu

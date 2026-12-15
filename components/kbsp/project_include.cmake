@@ -94,6 +94,14 @@ endif()
 # otherwise. Both names are relative to the build directory.
 function(kbsp_pack_app_files app_bin out_var)
     set(${out_var} "${app_bin}" PARENT_SCOPE)
+    idf_build_get_property(build_dir BUILD_DIR)
+    idf_build_get_property(project PROJECT_NAME)
+    set(package "${project}.kfw")
+    if(CONFIG_KBSP_APP_FILES_DEST_NONE)
+        # A package left from before the choice is not what `flash` sends.
+        file(REMOVE "${build_dir}/${package}")
+        return()
+    endif()
     # Two globs for their CONFIGURE_DEPENDS alone: every build compares what
     # they match now with what they matched, and configures again on a change.
     file(GLOB folder CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/[Dd][Aa][Tt][Aa]")
@@ -115,9 +123,6 @@ function(kbsp_pack_app_files app_bin out_var)
     endif()
     string(REPLACE "\n" ";" files "${listed}")
     list(REMOVE_ITEM files "")
-    idf_build_get_property(build_dir BUILD_DIR)
-    idf_build_get_property(project PROJECT_NAME)
-    set(package "${project}.kfw")
     if(NOT files)
         # A package left from when the folder had files is no longer the app.
         file(REMOVE "${build_dir}/${package}")
