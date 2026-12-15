@@ -2199,8 +2199,9 @@ static void glass_owe(glass_t *g)
 
 /**
  * @brief The frame's one-shot, or a frame due when it was asked for: before
- *        its due time, armed again for it; at or past it, what was refused
- *        tried again once its retry is due, the scrollers stepped, the frame
+ *        its due time, armed again for it; at or past it, the kept screens
+ *        settled (screens_settle()), what was refused tried again once its
+ *        retry is due, the scrollers stepped, the frame
  *        built unless a back-off holds it, the waiters answered, also while
  *        the glass draws nothing, then the frame built run.
  * @param g The glass.
@@ -2222,6 +2223,9 @@ static void frame_fired(glass_t *g)
     }
     else
     {
+        /* A frame is built from settled columns: a request that asked for it
+         * in its own step has not reached screen_event()'s settle yet. */
+        screens_settle(g);
         /* The step's work so far is between two frames: the cost line's asks. */
         g->glass.asks_us += (uint32_t)khal_time_us() - g->step_at;
         g->frame_armed = false;
