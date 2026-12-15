@@ -30,13 +30,21 @@
  *    and taps nothing, so a page of lines that take no touch scrolls.
  *
  * A widget's press is a kui_gesture_t started at the landing with the
- * directions its place allows: vertical where its column scrolls,
- * horizontal for a slider. A claimed vertical drag goes to the column's
- * scroller and ends the widget's press with no tap; a claimed horizontal
- * drag on a slider sends its value at each sample that changes it. A lift
- * within KUI_GESTURE_TAP_PX of the landing that no drag claimed is a tap: a
- * button taps, a switch flips, a slider takes the value at the lift. A button
- * looks pressed from the landing until the lift or the claim.
+ * directions its place allows: vertical where its column or the list itself
+ * scrolls, horizontal for a slider. A claimed vertical drag goes to one
+ * scroller and ends the widget's press with no tap: on a list that scrolls,
+ * the list's when it can move the drag's way (it overflows and is not at
+ * that end), else the column's when the column overflows; the one chosen at
+ * the claim keeps the drag. A list placed by hand is one stepping row and
+ * passes no drag to the column. A claimed horizontal drag on a slider sends
+ * its value at each sample that changes it. A lift within KUI_GESTURE_TAP_PX
+ * of the landing that no drag claimed is a tap: a button taps, a switch
+ * flips, a slider takes the value at the lift, a scrolling list sends the
+ * row the finger landed on (the one chosen already included; a gap between
+ * rows sends nothing), a stepping list steps by the half of its row the
+ * lift is on and sends nothing at either end. No row past the list's rows
+ * as it holds them at the lift is sent. A button looks pressed from the
+ * landing until the lift or the claim.
  *
  * A contact is dropped when its screen (slot, gen) is another than the one
  * shown, when the notice or the compass page is up over it, or when the
@@ -66,6 +74,7 @@
 #define KODE_PRESS_OUT_MAX 2U                        /**< Acts one sample can ask: a look and a tap, or a scroll and a look. */
 #define KODE_PRESS_SCROLLS (KODE_WSTAGE_COLUMN + 1U) /**< A screen's scrollers, by widget place, the column's at KODE_WSTAGE_COLUMN. */
 
+#define KODE_PRESS_ROW_NONE (-1) /**< No row of a list: what a tap on a gap chooses. */
 #define KODE_PRESS_PART_NOTICE  0U /**< A contact the system stage holds: the critical notice took it. */
 #define KODE_PRESS_PART_COMPASS 1U /**< A contact the system stage holds: the compass page took it.    */
 
@@ -128,6 +137,7 @@ typedef struct kode_press {
     kui_gesture_t   gesture;  /**< The finger's gesture since the landing. */
     kui_scroll_t   *scroll;   /**< The scroller a vertical drag feeds; NULL for none. */
     uint32_t        scroller; /**< Its place among the glass's scrollers; KODE_WSTAGE_NONE for none. */
+    kui_scroll_t   *chain;    /**< The column a list's drag may pass to at the claim; NULL for none. */
     bool            claimed;  /**< A drag was claimed. */
     bool            looked;   /**< The button's look is down. */
     bool            live;     /**< A finger is down. */
@@ -142,7 +152,8 @@ typedef struct kode_press {
  * follow and release itself; every other change is the caller's, by the
  * acts. A scroller the press holds stays valid until the lift: the
  * caller keeps a screen's scrollers while one of its contacts is down,
- * whether or not the screen is still shown.
+ * whether or not the screen is still shown, and a caller that frees a
+ * screen mid-contact sends a stale lift first.
  *
  * @param p    The contact.
  * @param g    What the glass shows now.

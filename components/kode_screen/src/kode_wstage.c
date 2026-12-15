@@ -3557,6 +3557,40 @@ uint32_t kode_wstage_widget_of(const kode_wstage_t *w, uint32_t node, uint32_t *
     return found;
 }
 
+uint32_t kode_wstage_part_node(const kode_wstage_t *w, uint32_t i, uint32_t part)
+{
+    uint32_t node = KSTAGE_NODE_NONE;
+
+    if ( (NULL == w) || (KODE_WSTAGE_PARTS <= part) )
+    {
+        /* no such part */
+    }
+    else if ( KODE_WSTAGE_COLUMN == i )
+    {
+        if ( KODE_WSTAGE_PART_GROUP == part )
+        {
+            node = w->clip;
+        }
+        else if ( KODE_WSTAGE_PART_CONTENT == part )
+        {
+            node = w->content;
+        }
+        else
+        {
+            /* the column has its two groups alone */
+        }
+    }
+    else if ( (i < KODE_WIDGETS_MAX) && w->widget[i].made )
+    {
+        node = w->widget[i].node[part];
+    }
+    else
+    {
+        /* no widget there */
+    }
+    return node;
+}
+
 void kode_wstage_count(const kode_wstage_t *w, uint32_t *nodes, uint32_t *passes)
 {
     uint32_t held  = 0U;

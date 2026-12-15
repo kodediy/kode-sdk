@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "unity.h"
@@ -43,6 +44,13 @@
 #define STEP_MS   16U   /**< Between two samples. */
 #define SLIDE_LO  (-10) /**< A slider's lowest value. */
 #define SLIDE_HI  10    /**< Its highest. */
+#define ROWS_MANY 32U   /**< A list's rows that overflow its view. */
+#define ROWS_FEW  3U    /**< A list's rows that fit. */
+#define ROW_PICK  2U    /**< The row a case taps. */
+#define ROW_FAR   5U    /**< A row past a list cut to ROWS_FEW. */
+#define LISTS     3U    /**< Lists among few. */
+#define TEXTS     12U   /**< Lines that make a column overflow under a placed widget. */
+#define EDGE_IN   5     /**< A tap's inset from a stepping row's edge. */
 
 /** @brief The case's engine, widget stage, description, app stage and scrollers. */
 static kode_stages_t       *s_e;
@@ -53,6 +61,7 @@ static kui_scroll_t         s_scroll[KODE_PRESS_SCROLLS];
 static kode_press_glass_t   s_g;
 static kode_press_t         s_p;
 static kode_press_out_t     s_out[KODE_PRESS_OUT_MAX];
+static kode_wrows_t         s_rows[LISTS];
 static uint32_t             s_t;
 
 /** @brief A fresh engine, widget stage, empty description, app stage and contact. */
@@ -116,6 +125,10 @@ static void build(void)
 {
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
     kui_scroll_set_max(&s_scroll[KODE_WSTAGE_COLUMN], kode_wstage_scroll_max(s_w, KODE_WSTAGE_COLUMN), s_t);
+    for ( uint32_t i = 0U; i < s_d.count; i++ )
+    {
+        kui_scroll_set_max(&s_scroll[i], kode_wstage_scroll_max(s_w, i), s_t);
+    }
 }
 
 /** @brief The node of widget @p i that is its part @p part; KSTAGE_NODE_NONE for none. */
@@ -655,6 +668,8 @@ static void drag_column(int16_t x, int16_t y)
     TEST_ASSERT_EQUAL_UINT32(KODE_WSTAGE_COLUMN, s_p.widget);
     TEST_ASSERT_EQUAL_UINT32(1U, down(x, y - DRAG));
     act_is(0U, KODE_PRESS_DO_SCROLL, KODE_WSTAGE_COLUMN);
+    TEST_ASSERT_EQUAL_UINT32(SLOT_A, s_out[0].slot);
+    TEST_ASSERT_EQUAL_UINT32(GEN_A, s_out[0].gen);
 }
 
 TEST_CASE("an overflowing column of lines scrolls from a line and from a gap, and taps nothing", "[kode_press]")
@@ -933,5 +948,334 @@ TEST_CASE("the look goes back to the contact's own screen when another is shown 
     TEST_ASSERT_EQUAL(KUI_SCROLL_IDLE, s_scroll[KODE_WSTAGE_COLUMN].phase);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
     TEST_ASSERT_EQUAL_UINT32(0U, up(x, y - DRAG));
+    done();
+}
+
+/* ---- Lists ---- */
+
+/** @brief Add a list of @p n rows, "row 0" to "row n-1", none chosen; its rows are s_rows[@p k]. */
+static uint32_t add_list(uint32_t n, uint32_t k)
+{
+    const uint32_t i = add(KODE_WIDGET_KIND_LIST, "");
+
+    (void)memset(&s_rows[k], 0, sizeof(s_rows[k]));
+    for ( uint32_t r = 0U; r < n; r++ )
+    {
+        (void)snprintf(s_rows[k].text[r], KODE_SCREEN_TEXT_MAX, "row %u", (unsigned)r);
+    }
+    s_rows[k].count = n;
+    s_d.rows[i]     = &s_rows[k];
+    s_d.value[i]    = -1;
+    return i;
+}
+
+/** @brief The glass point at the middle of list @p i's row @p r, as it is scrolled now. */
+static void row_middle(uint32_t i, uint32_t r, int16_t *x, int16_t *y)
+{
+    const kstage_t *const k    = kode_stage_read(kode_wstage_stage(s_w));
+    uint32_t              seen = 0U;
+    bool                  hit  = false;
+
+    for ( uint32_t j = 0U; (!hit) && (j < kstage_count(k)); j++ )
+    {
+        const uint32_t n = kstage_node_at(k, j);
+        uint32_t       p = KODE_WSTAGE_PARTS;
+
+        if ( (i == kode_wstage_widget_of(s_w, n, &p)) && (KODE_WSTAGE_PART_ROW == p) )
+        {
+            if ( seen == r )
+            {
+                kstage_box_t box;
+
+                TEST_ASSERT_EQUAL(KODE_OK, kstage_node_box(k, n, &box));
+                *x  = (int16_t)(box.x + (box.w / 2.0f));
+                *y  = (int16_t)(box.y + (box.h / 2.0f));
+                hit = true;
+            }
+            seen++;
+        }
+    }
+    TEST_ASSERT_TRUE(hit);
+    TEST_ASSERT_EQUAL_INT32((int32_t)r, kode_wstage_row_at(s_w, &s_d, i, *y));
+}
+
+/** @brief A tap at a point: @p n acts at the lift. */
+static void tap_at(int16_t x, int16_t y, uint32_t n)
+{
+    (void)down(x, y);
+    TEST_ASSERT_EQUAL_UINT32(n, up(x, y));
+}
+
+TEST_CASE("a list row tapped sends the row, the row already chosen again; a gap chooses nothing", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t i = add_list(ROWS_MANY, 0U);
+
+    build();
+    TEST_ASSERT_TRUE(0.0f < kode_wstage_scroll_max(s_w, i));
+    row_middle(i, ROW_PICK, &x, &y);
+    tap_at(x, y, 1U);
+    act_is(0U, KODE_PRESS_DO_ROW, i);
+    TEST_ASSERT_EQUAL_INT32((int32_t)ROW_PICK, s_out[0].value);
+
+    /* Chosen already: LVGL's path sends it again. */
+    s_d.value[i] = (int32_t)ROW_PICK;
+    tap_at(x, y, 1U);
+    act_is(0U, KODE_PRESS_DO_ROW, i);
+    TEST_ASSERT_EQUAL_INT32((int32_t)ROW_PICK, s_out[0].value);
+
+    /* The gap under the row. */
+    int16_t gx = 0;
+    int16_t gy = 0;
+
+    row_middle(i, ROW_PICK + 1U, &gx, &gy);
+    const int16_t gap = (int16_t)((y + gy) / 2);
+
+    TEST_ASSERT_EQUAL_INT32(KODE_PRESS_ROW_NONE, kode_wstage_row_at(s_w, &s_d, i, gap));
+    tap_at(x, gap, 0U);
+    done();
+}
+
+TEST_CASE("a list dragged scrolls and selects nothing", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t i = add_list(ROWS_MANY, 0U);
+
+    build();
+    row_middle(i, ROW_PICK, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y - DRAG));
+    act_is(0U, KODE_PRESS_DO_SCROLL, i);
+    TEST_ASSERT_EQUAL_FLOAT((float)DRAG, kui_scroll_pos(&s_scroll[i]));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y - DRAG));
+    TEST_ASSERT_EQUAL(KUI_SCROLL_THROW, s_scroll[i].phase);
+    done();
+}
+
+TEST_CASE("a landing on a moving list catches it first, then its tap sends the row under the finger", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t i = add_list(ROWS_MANY, 0U);
+
+    build();
+    row_middle(i, ROW_PICK, &x, &y);
+    (void)down(x, y);
+    (void)down(x, y - DRAG);
+    (void)up(x, y - DRAG);
+    TEST_ASSERT_EQUAL(KUI_SCROLL_THROW, s_scroll[i].phase);
+
+    /* The caller draws the throw where it is: the rows move with it. */
+    kode_wstage_scroll_to(s_w, i, kui_scroll_pos(&s_scroll[i]));
+    int16_t rx = 0;
+    int16_t ry = 0;
+
+    row_middle(i, ROW_FAR, &rx, &ry);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(rx, ry));
+    act_is(0U, KODE_PRESS_DO_SCROLL, i);
+    TEST_ASSERT_EQUAL(KUI_SCROLL_FOLLOW, s_scroll[i].phase);
+    TEST_ASSERT_EQUAL_UINT32(1U, up(rx, ry));
+    act_is(0U, KODE_PRESS_DO_ROW, i);
+    TEST_ASSERT_EQUAL_INT32((int32_t)ROW_FAR, s_out[0].value);
+    done();
+}
+
+TEST_CASE("a list cut shorter or emptied mid-press sends no row past its new end", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t i = add_list(ROWS_MANY, 0U);
+
+    build();
+    row_middle(i, ROW_FAR, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    s_rows[0].count = ROWS_FEW;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    kui_scroll_set_max(&s_scroll[i], kode_wstage_scroll_max(s_w, i), s_t);
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y));
+
+    /* Emptied: a row that was there sends nothing. */
+    s_rows[0].count = ROWS_MANY;
+    build();
+    row_middle(i, 0U, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    s_rows[0].count = 0U;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y));
+    done();
+}
+
+/** @brief A screen among many whose first widget is a list of ROWS_FEW rows drawn as one stepping row. */
+static uint32_t stepper(void)
+{
+    const uint32_t i = add_list(ROWS_FEW, 0U);
+
+    (void)add(KODE_WIDGET_KIND_TEXT, "one");
+    (void)add(KODE_WIDGET_KIND_TEXT, "two");
+    (void)add(KODE_WIDGET_KIND_TEXT, "three");
+    TEST_ASSERT_EQUAL(KODE_LOOK_MANY, s_d.mode);
+    TEST_ASSERT_FALSE(kode_wstage_list_scrolls(&s_d, i));
+    build();
+    return i;
+}
+
+TEST_CASE("a stepper's half tapped steps, and at either end sends nothing", "[kode_press]")
+{
+    kstage_box_t box;
+
+    fresh();
+    const uint32_t i = stepper();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_box(kode_stage_read(kode_wstage_stage(s_w)),
+                                               part_node(i, KODE_WSTAGE_PART_ROW), &box));
+    const int16_t left  = (int16_t)(box.x + (float)EDGE_IN);
+    const int16_t right = (int16_t)((box.x + box.w) - (float)EDGE_IN);
+    const int16_t y     = (int16_t)(box.y + (box.h / 2.0f));
+
+    s_d.value[i] = 1;
+    tap_at(left, y, 1U);
+    act_is(0U, KODE_PRESS_DO_ROW, i);
+    TEST_ASSERT_EQUAL_INT32(0, s_out[0].value);
+    tap_at(right, y, 1U);
+    act_is(0U, KODE_PRESS_DO_ROW, i);
+    TEST_ASSERT_EQUAL_INT32(2, s_out[0].value);
+
+    /* At either end the step stays where it is: nothing goes out. */
+    s_d.value[i] = 0;
+    tap_at(left, y, 0U);
+    s_d.value[i] = (int32_t)ROWS_FEW - 1;
+    tap_at(right, y, 0U);
+
+    /* None chosen: a step either way chooses the first. */
+    s_d.value[i] = -1;
+    tap_at(left, y, 1U);
+    TEST_ASSERT_EQUAL_INT32(0, s_out[0].value);
+
+    /* Emptied mid-press: nothing. */
+    s_d.value[i] = 1;
+    (void)down(right, y);
+    s_rows[0].count = 0U;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(right, y));
+    done();
+}
+
+/** @brief LISTS lists of ROWS_MANY rows among few, in a column that overflows. */
+static void lists_column(void)
+{
+    for ( uint32_t k = 0U; k < LISTS; k++ )
+    {
+        (void)add_list(ROWS_MANY, k);
+    }
+    build();
+    TEST_ASSERT_TRUE(kode_wstage_list_scrolls(&s_d, 0U));
+    TEST_ASSERT_TRUE(0.0f < kode_wstage_scroll_max(s_w, 0U));
+    TEST_ASSERT_TRUE(0.0f < kode_wstage_scroll_max(s_w, KODE_WSTAGE_COLUMN));
+}
+
+TEST_CASE("a list that can move takes the drag; at its end the column does; the drag stays with who took it", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    lists_column();
+    row_middle(0U, 0U, &x, &y);
+
+    /* At its top, a finger going up moves the list, and past its end it stays the list's. */
+    (void)down(x, y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y - DRAG));
+    act_is(0U, KODE_PRESS_DO_SCROLL, 0U);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+    const float max = kode_wstage_scroll_max(s_w, 0U);
+
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, (int16_t)(y - DRAG - (int16_t)max)));
+    act_is(0U, KODE_PRESS_DO_SCROLL, 0U);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+    (void)sample(x, y, false, true);
+
+    /* At its top, a finger going down cannot move it: the column takes the drag. */
+    fresh();
+    lists_column();
+    row_middle(0U, 0U, &x, &y);
+    (void)down(x, y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y + DRAG));
+    act_is(0U, KODE_PRESS_DO_SCROLL, KODE_WSTAGE_COLUMN);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kui_scroll_pos(&s_scroll[0]));
+    TEST_ASSERT_EQUAL(KUI_SCROLL_IDLE, s_scroll[0].phase);
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y + DRAG));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kui_scroll_pos(&s_scroll[0]));
+
+    /* At its far end, a finger going up passes to the column; going back down stays the column's. */
+    fresh();
+    lists_column();
+    row_middle(0U, 0U, &x, &y);
+    kui_scroll_init(&s_scroll[0], kode_wstage_scroll_max(s_w, 0U));
+    s_scroll[0].pos = kode_wstage_scroll_max(s_w, 0U);
+    kode_wstage_scroll_to(s_w, 0U, s_scroll[0].pos);
+    row_middle(0U, ROWS_MANY - 1U, &x, &y);
+    (void)down(x, y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y - DRAG));
+    act_is(0U, KODE_PRESS_DO_SCROLL, KODE_WSTAGE_COLUMN);
+    TEST_ASSERT_EQUAL_FLOAT((float)DRAG, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y + DRAG));
+    act_is(0U, KODE_PRESS_DO_SCROLL, KODE_WSTAGE_COLUMN);
+    TEST_ASSERT_EQUAL_FLOAT(kode_wstage_scroll_max(s_w, 0U), kui_scroll_pos(&s_scroll[0]));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y + DRAG));
+    done();
+}
+
+TEST_CASE("a list tapped in an overflowing column leaves the column where it was", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    lists_column();
+    row_middle(0U, ROW_PICK, &x, &y);
+    tap_at(x, y, 1U);
+    act_is(0U, KODE_PRESS_DO_ROW, 0U);
+    TEST_ASSERT_EQUAL(KUI_SCROLL_IDLE, s_scroll[0].phase);
+    TEST_ASSERT_EQUAL(KUI_SCROLL_IDLE, s_scroll[KODE_WSTAGE_COLUMN].phase);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+    done();
+}
+
+TEST_CASE("a placed list chains to nothing: a vertical drag on it scrolls no column", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t i = add_list(ROWS_MANY, 0U);
+
+    s_d.flag[i] |= (uint8_t)KODE_LOOK_WIDGET_PLACED;
+    s_d.place_x[i] = 0;
+    s_d.place_y[i] = 0;
+    for ( uint32_t k = 0U; k < TEXTS; k++ )
+    {
+        (void)add(KODE_WIDGET_KIND_TEXT, "row");
+    }
+    build();
+    TEST_ASSERT_TRUE(0.0f < kode_wstage_scroll_max(s_w, KODE_WSTAGE_COLUMN));
+    middle(i, KODE_WSTAGE_PART_ROW, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL(KODE_PRESS_ON_WIDGET, s_p.on);
+    TEST_ASSERT_EQUAL_UINT32(i, s_p.widget);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y - DRAG));
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y + DRAG));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y + DRAG));
     done();
 }

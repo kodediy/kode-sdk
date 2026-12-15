@@ -108,23 +108,90 @@ static bool press_holds(const kode_press_t *p, const kode_press_glass_t *g)
 static uint8_t press_dirs(kode_press_t *p, const kode_press_glass_t *g)
 {
     const uint8_t kind    = g->d->kind[p->widget];
+    const bool    rows    = kode_wstage_list_scrolls(g->d, p->widget);
+    const float   list    = kode_wstage_scroll_max(g->ws, p->widget);
     const float   column  = kode_wstage_scroll_max(g->ws, KODE_WSTAGE_COLUMN);
+    const bool    laid    = (0U == ((uint32_t)g->d->flag[p->widget] & KODE_LOOK_WIDGET_PLACED));
     uint8_t       allowed = 0U;
+    kui_scroll_t *col     = NULL;
 
     p->scroll   = NULL;
+    p->chain    = NULL;
     p->scroller = KODE_WSTAGE_NONE;
     if ( (uint8_t)KODE_WIDGET_KIND_SLIDER == kind )
     {
         allowed = (uint8_t)KUI_GESTURE_DIR_HORZ;
     }
-    if ( (NULL != g->scroll) && (0U == ((uint32_t)g->d->flag[p->widget] & KODE_LOOK_WIDGET_PLACED))
-         && (0.0f < column) )
+    if ( (NULL != g->scroll) && laid && (0.0f < column) )
     {
-        p->scroll   = &g->scroll[KODE_WSTAGE_COLUMN];
+        col = &g->scroll[KODE_WSTAGE_COLUMN];
+    }
+    if ( (NULL != g->scroll) && ((uint8_t)KODE_WIDGET_KIND_LIST == kind) && rows && (0.0f < list) )
+    {
+        /* A list's own rows take a vertical drag first; the column, when it overflows, may take it at the claim. */
+        p->scroll   = &g->scroll[p->widget];
+        p->scroller = p->widget;
+        p->chain    = col;
+        allowed |= (uint8_t)KUI_GESTURE_DIR_VERT;
+    }
+    else if ( NULL != col )
+    {
+        p->scroll   = col;
         p->scroller = KODE_WSTAGE_COLUMN;
         allowed |= (uint8_t)KUI_GESTURE_DIR_VERT;
     }
+    else
+    {
+        /* no vertical drag is born here */
+    }
     return allowed;
+}
+
+/**
+ * @brief A tap on a list: a scrolling list chooses the row the finger landed
+ *        on, the one already chosen included, as LVGL's path sends it; a
+ *        stepping list steps by the half of its row the finger lifted on, and
+ *        sends nothing at either end. A row past the list's rows, as it holds
+ *        them at the lift, is never sent.
+ * @param p The contact, on a list that holds.
+ * @param g The glass.
+ * @param x The lift's column.
+ * @param a The acts.
+ */
+static void press_list_tap(const kode_press_t *p, const kode_press_glass_t *g, int32_t x, acts_t *a)
+{
+    const kode_wrows_t *const rows = g->d->rows[p->widget];
+    const int32_t             now  = g->d->value[p->widget];
+    int32_t                   row  = KODE_PRESS_ROW_NONE;
+
+    if ( NULL == rows )
+    {
+        /* a list with no memory for its rows chooses nothing */
+    }
+    else if ( kode_wstage_list_scrolls(g->d, p->widget) )
+    {
+        row = kode_wstage_row_at(g->ws, g->d, p->widget, p->gesture.y0);
+    }
+    else
+    {
+        const uint32_t node = kode_wstage_part_node(g->ws, p->widget, KODE_WSTAGE_PART_ROW);
+        kstage_box_t   box;
+
+        if ( KODE_OK == kstage_node_box(kode_stage_read(kode_wstage_stage(g->ws)), node, &box) )
+        {
+            const int32_t dir  = kode_look_list_half((int32_t)box.x, (int32_t)box.w, x);
+            const int32_t next = kode_look_list_step(now, rows->count, dir);
+
+            if ( next != now )
+            {
+                row = next;
+            }
+        }
+    }
+    if ( (NULL != rows) && (0 <= row) && ((uint32_t)row < rows->count) )
+    {
+        act_push(a, KODE_PRESS_DO_ROW, p->widget, row, false);
+    }
 }
 
 /**
@@ -172,6 +239,10 @@ static void press_tap(const kode_press_t *p, const kode_press_glass_t *g, int32_
         }
         case KODE_WIDGET_KIND_SLIDER: {
             press_slide(p, g, x, a);
+            break;
+        }
+        case KODE_WIDGET_KIND_LIST: {
+            press_list_tap(p, g, x, a);
             break;
         }
         default: {
@@ -224,28 +295,15 @@ static bool press_find_column(kode_press_t *p, const kode_press_glass_t *g, Touc
 
     if ( (NULL != g->ws) && (NULL != g->d) && (NULL != g->scroll) )
     {
-        const kstage_t *const k     = kode_stage_read(kode_wstage_stage(g->ws));
-        const bool            over  = (0.0f < kode_wstage_scroll_max(g->ws, KODE_WSTAGE_COLUMN));
-        const uint32_t        count = kstage_count(k);
-        uint32_t              clip  = KSTAGE_NODE_NONE;
-
-        for ( uint32_t j = 0U; over && (KSTAGE_NODE_NONE == clip) && (j < count); j++ )
-        {
-            const uint32_t n    = kstage_node_at(k, j);
-            uint32_t       part = KODE_WSTAGE_PARTS;
-
-            if ( (KODE_WSTAGE_COLUMN == kode_wstage_widget_of(g->ws, n, &part)) && (KODE_WSTAGE_PART_GROUP == part) )
-            {
-                clip = n;
-            }
-        }
-
+        const kstage_t *const k    = kode_stage_read(kode_wstage_stage(g->ws));
+        const bool            over = (0.0f < kode_wstage_scroll_max(g->ws, KODE_WSTAGE_COLUMN));
+        const uint32_t        clip = kode_wstage_part_node(g->ws, KODE_WSTAGE_COLUMN, KODE_WSTAGE_PART_GROUP);
         /* The clipping group hangs from the stage's root: its place is a glass place. */
         const kstage_node_t *const body = kstage_node_get(k, clip);
         const float                x    = (float)t->x;
         const float                y    = (float)t->y;
 
-        if ( (NULL != body) && (body->x <= x) && (x < (body->x + body->w)) && (body->y <= y)
+        if ( over && (NULL != body) && (body->x <= x) && (x < (body->x + body->w)) && (body->y <= y)
              && (y < (body->y + body->h)) )
         {
             p->on       = KODE_PRESS_ON_WIDGET;
@@ -261,41 +319,104 @@ static bool press_find_column(kode_press_t *p, const kode_press_glass_t *g, Touc
 }
 
 /**
- * @brief Grab the contact's scroller at the landing: a finger on content in
- *        flight catches it where it is.
- * @param p    The contact; nothing is done with no scroller.
+ * @brief Grab a scroller at the landing: a finger on content in flight
+ *        catches it where it is, and says so.
+ * @param s     The scroller; NULL does nothing.
+ * @param place Its place among the glass's scrollers.
+ * @param t     The sample.
+ * @param t_ms  The clock now.
+ * @param a     The acts.
+ */
+static void scroll_catch(kui_scroll_t *s, uint32_t place, TouchEvt const *t, uint32_t t_ms, acts_t *a)
+{
+    if ( NULL != s )
+    {
+        const bool moving = (KUI_SCROLL_THROW == s->phase) || (KUI_SCROLL_SETTLE == s->phase);
+
+        kui_scroll_grab(s, (int32_t)t->y, t_ms);
+        if ( moving )
+        {
+            act_push(a, KODE_PRESS_DO_SCROLL, place, 0, false);
+        }
+    }
+}
+
+/**
+ * @brief Grab the contact's scrollers at the landing, a list's before the
+ *        column it chains to.
+ * @param p    The contact.
  * @param t    The sample.
  * @param t_ms The clock now.
  * @param a    The acts.
  */
 static void press_grab(const kode_press_t *p, TouchEvt const *t, uint32_t t_ms, acts_t *a)
 {
-    if ( NULL != p->scroll )
-    {
-        const bool moving = (KUI_SCROLL_THROW == p->scroll->phase) || (KUI_SCROLL_SETTLE == p->scroll->phase);
+    scroll_catch(p->scroll, p->scroller, t, t_ms, a);
+    scroll_catch(p->chain, KODE_WSTAGE_COLUMN, t, t_ms, a);
+}
 
-        kui_scroll_grab(p->scroll, (int32_t)t->y, t_ms);
-        if ( moving )
-        {
-            act_push(a, KODE_PRESS_DO_SCROLL, p->scroller, 0, false);
-        }
+/**
+ * @brief Let a scroller go as a lift with no speed does: it rests where it
+ *        is, or springs back to an end it was pulled past.
+ * @param s    The scroller; NULL does nothing.
+ * @param t_ms The clock now.
+ */
+static void scroll_let_go(kui_scroll_t *s, uint32_t t_ms)
+{
+    if ( NULL != s )
+    {
+        kui_scroll_grab(s, s->last_y, t_ms);
+        kui_scroll_release(s, t_ms);
     }
 }
 
 /**
- * @brief Let the contact's scroller go as a lift with no speed does: it
- *        rests where it is, or springs back to an end it was pulled past.
- *        The contact holds no scroller afterwards.
+ * @brief Let every scroller of the contact go with no speed (scroll_let_go()).
+ *        The contact holds none afterwards.
  * @param p    The contact.
  * @param t_ms The clock now.
  */
 static void press_let_go(kode_press_t *p, uint32_t t_ms)
 {
-    if ( NULL != p->scroll )
+    scroll_let_go(p->scroll, t_ms);
+    scroll_let_go(p->chain, t_ms);
+    p->scroll = NULL;
+    p->chain  = NULL;
+}
+
+/**
+ * @brief A vertical drag claimed on a list that chains to the column: the
+ *        list keeps it when it can move that way (it overflows and is not
+ *        at that end), else the column takes it; the other is let go with
+ *        no speed. Once decided, it stays.
+ * @param p    The contact, its drag just claimed vertical.
+ * @param g    The glass.
+ * @param t_ms The clock now.
+ */
+static void press_chain(kode_press_t *p, const kode_press_glass_t *g, uint32_t t_ms)
+{
+    if ( NULL != p->chain )
     {
-        kui_scroll_grab(p->scroll, p->scroll->last_y, t_ms);
-        kui_scroll_release(p->scroll, t_ms);
-        p->scroll = NULL;
+        const float max   = kode_wstage_scroll_max(g->ws, p->scroller);
+        const float pos   = kui_scroll_pos(p->scroll);
+        bool        moves = (0.0f < pos);
+
+        if ( 0U != ((uint32_t)p->gesture.dir & KUI_GESTURE_DIR_UP) )
+        {
+            /* A finger going up scrolls toward the far end. */
+            moves = (pos < max);
+        }
+        if ( moves && (0.0f < max) )
+        {
+            scroll_let_go(p->chain, t_ms);
+        }
+        else
+        {
+            scroll_let_go(p->scroll, t_ms);
+            p->scroll   = p->chain;
+            p->scroller = KODE_WSTAGE_COLUMN;
+        }
+        p->chain = NULL;
     }
 }
 
@@ -399,6 +520,10 @@ static void press_move(kode_press_t *p, const kode_press_glass_t *g, TouchEvt co
         if ( !p->claimed )
         {
             p->claimed = true;
+            if ( vertical )
+            {
+                press_chain(p, g, t_ms);
+            }
             if ( vertical && p->looked )
             {
                 p->looked = false;
@@ -450,7 +575,9 @@ static void press_lift(kode_press_t *p, const kode_press_glass_t *g, TouchEvt co
     }
     else if ( NULL != p->scroll )
     {
+        /* A column still chained was never claimed: it rests where the landing caught it. */
         kui_scroll_release(p->scroll, t_ms);
+        scroll_let_go(p->chain, t_ms);
     }
     else
     {

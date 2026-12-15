@@ -190,6 +190,19 @@ kode_status_t kode_wstage_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t 
 uint32_t kode_wstage_widget_of(const kode_wstage_t *w, uint32_t node, uint32_t *part);
 
 /**
+ * @brief The node of a widget's part: kode_wstage_widget_of() read the other way.
+ * @param w    The widget stage.
+ * @param i    The widget's place, or KODE_WSTAGE_COLUMN for the column.
+ * @param part KODE_WSTAGE_PART_*: the column has its clipping group
+ *             (KODE_WSTAGE_PART_GROUP) and the group that scrolls
+ *             (KODE_WSTAGE_PART_CONTENT).
+ * @return The node's handle; KSTAGE_NODE_NONE for a part the widget lacks, a
+ *         widget with no nodes, a NULL widget stage, or @p i or @p part out
+ *         of range.
+ */
+uint32_t kode_wstage_part_node(const kode_wstage_t *w, uint32_t i, uint32_t part);
+
+/**
  * @brief What the stage asks of a frame: its nodes, and the passes the walk
  *        hands for them (a clip cuts some away; a group, a label with no
  *        mask and a hidden node take none).
