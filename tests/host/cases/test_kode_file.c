@@ -56,6 +56,7 @@
 
 /** @brief Bytes of the buffer a long path is built in. */
 #define TEST_LONG_BYTES 128U
+#define TEST_WORDS_BYTES 96U /**< The words of a refusal around the name it quotes. */
 
 /* ---- kode_file_path -------------------------------------------------------- */
 
@@ -4056,7 +4057,7 @@ TEST_CASE("the longest data path accepted fits the extended layer's buffer", "[k
 TEST_CASE("one byte more is too long", "[kode_file]")
 {
     char user[TEST_LONG_BYTES];
-    char want[TEST_LONG_BYTES + 32U];
+    char want[TEST_LONG_BYTES + TEST_WORDS_BYTES];
 
     data_fresh(TEST_DATA_PROJECT_LONG);
     data_put(false, TEST_DATA_PROJECT_LONG, "seed.txt", "s");
