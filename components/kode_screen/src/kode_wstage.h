@@ -197,8 +197,8 @@ uint32_t kode_wstage_widget_of(const kode_wstage_t *w, uint32_t node, uint32_t *
  *             (KODE_WSTAGE_PART_GROUP) and the group that scrolls
  *             (KODE_WSTAGE_PART_CONTENT).
  * @return The node's handle; KSTAGE_NODE_NONE for a part the widget lacks, a
- *         widget with no nodes, a NULL widget stage, or @p i or @p part out
- *         of range.
+ *         part held many times (a scrolling list's rows), a widget with no
+ *         nodes, a NULL widget stage, or @p i or @p part out of range.
  */
 uint32_t kode_wstage_part_node(const kode_wstage_t *w, uint32_t i, uint32_t part);
 

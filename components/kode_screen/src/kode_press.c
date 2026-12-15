@@ -13,6 +13,8 @@
 #include "kode_stage.h"
 #include "kstage_node.h"
 
+#define KODE_PRESS_ROW_NONE (-1) /**< No row of a list: what a landing off its rows holds. */
+
 _Static_assert(KODE_WSTAGE_COLUMN < KODE_PRESS_SCROLLS, "the column's scroller is one of the glass's");
 
 /** @brief The acts of one sample, as they are written. */
@@ -170,7 +172,8 @@ static void press_list_tap(const kode_press_t *p, const kode_press_glass_t *g, i
     }
     else if ( kode_wstage_list_scrolls(g->d, p->widget) )
     {
-        row = kode_wstage_row_at(g->ws, g->d, p->widget, p->gesture.y0);
+        /* The row the finger landed on, as LVGL's row object is: a layout moved meanwhile changes nothing. */
+        row = p->row;
     }
     else
     {
@@ -276,35 +279,80 @@ static bool press_find_widget(kode_press_t *p, const kode_press_glass_t *g, Touc
             p->part   = part;
             p->node   = node;
             found     = true;
+            if ( KODE_WSTAGE_PART_ROW == part )
+            {
+                p->row = kode_wstage_row_at(g->ws, g->d, w, (int32_t)t->y);
+            }
         }
     }
     return found;
 }
 
 /**
- * @brief A landing in the shown body of a column that overflows, on no node
- *        that takes a touch: the column holds it for a vertical drag.
- * @param p The contact, fresh.
- * @param g The glass, its compass page down.
- * @param t The sample.
- * @return true when the column took it.
+ * @brief Whether a point is inside a group's clip box.
+ * @param k    The stage.
+ * @param node The group.
+ * @param x    The point's column, glass pixels.
+ * @param y    Its row.
+ * @return true inside; false outside or for a node that is gone.
  */
-static bool press_find_column(kode_press_t *p, const kode_press_glass_t *g, TouchEvt const *t)
+static bool press_in_view(const kstage_t *k, uint32_t node, float x, float y)
+{
+    const kstage_node_t *const n  = kstage_node_get(k, node);
+    kstage_box_t               at = { 0 };
+    bool                       in = false;
+
+    /* A group's box has no size and sits where it is on the glass; its clip box is its w x h from there. */
+    if ( (NULL != n) && (KODE_OK == kstage_node_box(k, node, &at)) )
+    {
+        in = (at.x <= x) && (x < (at.x + n->w)) && (at.y <= y) && (y < (at.y + n->h));
+    }
+    return in;
+}
+
+/**
+ * @brief A landing in the shown body of the column on no node that takes a
+ *        touch: the scrolling list whose view holds the point holds it, as
+ *        a landing on its rows does but choosing nothing; elsewhere in the
+ *        body, the column holds it when it overflows. Either is held for a
+ *        vertical drag alone.
+ * @param p       The contact, fresh.
+ * @param g       The glass, its compass page down.
+ * @param t       The sample.
+ * @param allowed Out: the directions it may claim; written when held.
+ * @return true when a list or the column took it.
+ */
+static bool press_find_body(kode_press_t *p, const kode_press_glass_t *g, TouchEvt const *t, uint8_t *allowed)
 {
     bool found = false;
 
     if ( (NULL != g->ws) && (NULL != g->d) && (NULL != g->scroll) )
     {
         const kstage_t *const k    = kode_stage_read(kode_wstage_stage(g->ws));
-        const bool            over = (0.0f < kode_wstage_scroll_max(g->ws, KODE_WSTAGE_COLUMN));
+        const float           x    = (float)t->x;
+        const float           y    = (float)t->y;
         const uint32_t        clip = kode_wstage_part_node(g->ws, KODE_WSTAGE_COLUMN, KODE_WSTAGE_PART_GROUP);
-        /* The clipping group hangs from the stage's root: its place is a glass place. */
-        const kstage_node_t *const body = kstage_node_get(k, clip);
-        const float                x    = (float)t->x;
-        const float                y    = (float)t->y;
+        const bool            body = press_in_view(k, clip, x, y);
+        const bool            over = (0.0f < kode_wstage_scroll_max(g->ws, KODE_WSTAGE_COLUMN));
 
-        if ( over && (NULL != body) && (body->x <= x) && (x < (body->x + body->w)) && (body->y <= y)
-             && (y < (body->y + body->h)) )
+        for ( uint32_t i = 0U; body && (!found) && (i < g->d->count) && (i < KODE_WIDGETS_MAX); i++ )
+        {
+            const uint32_t view  = kode_wstage_part_node(g->ws, i, KODE_WSTAGE_PART_GROUP);
+            const bool     rows  = kode_wstage_list_scrolls(g->d, i);
+            const bool     shown = (0U == ((uint32_t)g->d->flag[i] & (KODE_LOOK_WIDGET_HIDDEN | KODE_LOOK_WIDGET_GONE)));
+            const bool     in    = press_in_view(k, view, x, y);
+
+            if ( rows && shown && in )
+            {
+                p->on     = KODE_PRESS_ON_WIDGET;
+                p->widget = i;
+                p->part   = KODE_WSTAGE_PART_GROUP;
+                p->node   = view;
+                *allowed  = press_dirs(p, g);
+                found     = true;
+            }
+        }
+        if ( body && over && (!found) )
         {
             p->on       = KODE_PRESS_ON_WIDGET;
             p->widget   = KODE_WSTAGE_COLUMN;
@@ -312,6 +360,7 @@ static bool press_find_column(kode_press_t *p, const kode_press_glass_t *g, Touc
             p->node     = clip;
             p->scroll   = &g->scroll[KODE_WSTAGE_COLUMN];
             p->scroller = KODE_WSTAGE_COLUMN;
+            *allowed    = (uint8_t)KUI_GESTURE_DIR_VERT;
             found       = true;
         }
     }
@@ -390,14 +439,13 @@ static void press_let_go(kode_press_t *p, uint32_t t_ms)
  *        at that end), else the column takes it; the other is let go with
  *        no speed. Once decided, it stays.
  * @param p    The contact, its drag just claimed vertical.
- * @param g    The glass.
  * @param t_ms The clock now.
  */
-static void press_chain(kode_press_t *p, const kode_press_glass_t *g, uint32_t t_ms)
+static void press_chain(kode_press_t *p, uint32_t t_ms)
 {
     if ( NULL != p->chain )
     {
-        const float max   = kode_wstage_scroll_max(g->ws, p->scroller);
+        const float max   = p->scroll->max;
         const float pos   = kui_scroll_pos(p->scroll);
         bool        moves = (0.0f < pos);
 
@@ -451,6 +499,7 @@ static void press_land(kode_press_t *p, const kode_press_glass_t *g, TouchEvt co
     p->gen      = g->gen;
     p->widget   = KODE_WSTAGE_NONE;
     p->scroller = KODE_WSTAGE_NONE;
+    p->row      = KODE_PRESS_ROW_NONE;
     if ( g->parked )
     {
         act_push(a, KODE_PRESS_DO_WAKE, KODE_WSTAGE_NONE, 0, false);
@@ -483,9 +532,8 @@ static void press_land(kode_press_t *p, const kode_press_glass_t *g, TouchEvt co
             p->on = KODE_PRESS_ON_STAGE;
             act_touched(a, p->node);
         }
-        else if ( press_find_column(p, g, t) )
+        else if ( press_find_body(p, g, t, &allowed) )
         {
-            allowed = (uint8_t)KUI_GESTURE_DIR_VERT;
             press_grab(p, t, t_ms, a);
         }
         else
@@ -522,7 +570,7 @@ static void press_move(kode_press_t *p, const kode_press_glass_t *g, TouchEvt co
             p->claimed = true;
             if ( vertical )
             {
-                press_chain(p, g, t_ms);
+                press_chain(p, t_ms);
             }
             if ( vertical && p->looked )
             {

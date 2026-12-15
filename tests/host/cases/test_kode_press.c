@@ -51,6 +51,7 @@
 #define LISTS     3U    /**< Lists among few. */
 #define TEXTS     12U   /**< Lines that make a column overflow under a placed widget. */
 #define EDGE_IN   5     /**< A tap's inset from a stepping row's edge. */
+#define NO_ROW    (-1)  /**< What kode_wstage_row_at() answers off a list's rows. */
 
 /** @brief The case's engine, widget stage, description, app stage and scrollers. */
 static kode_stages_t       *s_e;
@@ -1034,7 +1035,7 @@ TEST_CASE("a list row tapped sends the row, the row already chosen again; a gap 
     row_middle(i, ROW_PICK + 1U, &gx, &gy);
     const int16_t gap = (int16_t)((y + gy) / 2);
 
-    TEST_ASSERT_EQUAL_INT32(KODE_PRESS_ROW_NONE, kode_wstage_row_at(s_w, &s_d, i, gap));
+    TEST_ASSERT_EQUAL_INT32(NO_ROW, kode_wstage_row_at(s_w, &s_d, i, gap));
     tap_at(x, gap, 0U);
     done();
 }
@@ -1277,5 +1278,132 @@ TEST_CASE("a placed list chains to nothing: a vertical drag on it scrolls no col
     TEST_ASSERT_EQUAL_UINT32(0U, down(x, y + DRAG));
     TEST_ASSERT_EQUAL_FLOAT(0.0f, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
     TEST_ASSERT_EQUAL_UINT32(0U, up(x, y + DRAG));
+    done();
+}
+
+/** @brief The glass row halfway between list @p i's rows @p r and @p r + 1: their gap. */
+static int16_t row_gap(uint32_t i, uint32_t r, int16_t *x)
+{
+    int16_t ay = 0;
+    int16_t bx = 0;
+    int16_t by = 0;
+
+    row_middle(i, r, x, &ay);
+    row_middle(i, r + 1U, &bx, &by);
+    const int16_t gap = (int16_t)((ay + by) / 2);
+
+    TEST_ASSERT_EQUAL_INT32(NO_ROW, kode_wstage_row_at(s_w, &s_d, i, gap));
+    return gap;
+}
+
+/** @brief List @p i's view on the glass: top and bottom rows. */
+static void list_view(uint32_t i, float *top, float *bottom)
+{
+    const kstage_t *const      k    = kode_stage_read(kode_wstage_stage(s_w));
+    const uint32_t             node = kode_wstage_part_node(s_w, i, KODE_WSTAGE_PART_GROUP);
+    const kstage_node_t *const n    = kstage_node_get(k, node);
+    kstage_box_t               box;
+
+    TEST_ASSERT_NOT_NULL(n);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_box(k, node, &box));
+    *top    = box.y;
+    *bottom = box.y + n->h;
+}
+
+TEST_CASE("a list's gap holds the list: a tap there chooses nothing, a drag from it scrolls the list", "[kode_press]")
+{
+    int16_t x = 0;
+
+    fresh();
+    const uint32_t i = add_list(ROWS_MANY, 0U);
+
+    build();
+    const int16_t gap = row_gap(i, ROW_PICK, &x);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, gap));
+    TEST_ASSERT_EQUAL(KODE_PRESS_ON_WIDGET, s_p.on);
+    TEST_ASSERT_EQUAL_UINT32(i, s_p.widget);
+    TEST_ASSERT_EQUAL_UINT32(KODE_WSTAGE_PART_GROUP, s_p.part);
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, gap));
+
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, gap));
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, gap - DRAG));
+    act_is(0U, KODE_PRESS_DO_SCROLL, i);
+    TEST_ASSERT_EQUAL_FLOAT((float)DRAG, kui_scroll_pos(&s_scroll[i]));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, gap - DRAG));
+    done();
+}
+
+TEST_CASE("a drag from a list's gap at its far end scrolls the column", "[kode_press]")
+{
+    int16_t x = 0;
+
+    fresh();
+    lists_column();
+    const float max = kode_wstage_scroll_max(s_w, 0U);
+
+    kui_scroll_init(&s_scroll[0], max);
+    s_scroll[0].pos = max;
+    kode_wstage_scroll_to(s_w, 0U, max);
+    const int16_t gap = row_gap(0U, ROWS_MANY - 2U, &x);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, gap));
+    TEST_ASSERT_EQUAL_UINT32(0U, s_p.widget);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, gap - DRAG));
+    act_is(0U, KODE_PRESS_DO_SCROLL, KODE_WSTAGE_COLUMN);
+    TEST_ASSERT_EQUAL_FLOAT((float)DRAG, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+    TEST_ASSERT_EQUAL_FLOAT(max, kui_scroll_pos(&s_scroll[0]));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, gap - DRAG));
+    done();
+}
+
+TEST_CASE("a point in the column's body beside every list goes to the column", "[kode_press]")
+{
+    int16_t x   = 0;
+    int16_t y   = 0;
+    float   top = 0.0f;
+    float   end = 0.0f;
+    float   top1 = 0.0f;
+    float   end1 = 0.0f;
+
+    fresh();
+    lists_column();
+    row_middle(0U, 0U, &x, &y);
+    list_view(0U, &top, &end);
+    list_view(1U, &top1, &end1);
+    TEST_ASSERT_TRUE(end < top1);
+    const int16_t between = (int16_t)((end + top1) / 2.0f);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, between));
+    TEST_ASSERT_EQUAL(KODE_PRESS_ON_WIDGET, s_p.on);
+    TEST_ASSERT_EQUAL_UINT32(KODE_WSTAGE_COLUMN, s_p.widget);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, between - DRAG));
+    act_is(0U, KODE_PRESS_DO_SCROLL, KODE_WSTAGE_COLUMN);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kui_scroll_pos(&s_scroll[0]));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, between - DRAG));
+    done();
+}
+
+TEST_CASE("a tap sends the row the finger landed on, though the text above grew before the lift", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t above = add(KODE_WIDGET_KIND_TEXT, "above");
+    const uint32_t i     = add_list(ROWS_MANY, 0U);
+
+    build();
+    TEST_ASSERT_TRUE(kode_wstage_list_scrolls(&s_d, i));
+    row_middle(i, ROW_PICK, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+
+    /* The text wraps to more lines and the list moves down: the point is over another row at the lift. */
+    (void)strncpy(s_d.text[above], "a text above the list that wraps to three lines or more, so that the list under it moves down by more than a row", KODE_SCREEN_TEXT_MAX - 1U);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, above));
+    TEST_ASSERT_NOT_EQUAL((int32_t)ROW_PICK, kode_wstage_row_at(s_w, &s_d, i, y));
+    TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
+    act_is(0U, KODE_PRESS_DO_ROW, i);
+    TEST_ASSERT_EQUAL_INT32((int32_t)ROW_PICK, s_out[0].value);
     done();
 }

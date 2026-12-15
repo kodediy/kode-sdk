@@ -25,9 +25,12 @@
  *    kode_wstage_widget_of(). A node that takes no touch is passed over.
  * 4. The app's stage: kode_stage_screen_hit(), whose node is sent at the
  *    landing (KODE_PRESS_DO_TOUCHED).
- * 5. The widget stage's column, when the landing is inside its shown body
- *    and the column overflows: it holds the contact for a vertical drag
- *    and taps nothing, so a page of lines that take no touch scrolls.
+ * 5. The widget stage's body, when the landing is inside the column's
+ *    shown body: a scrolling list whose view holds the point (a gap
+ *    between its rows, the room beside them) holds the contact as a landing
+ *    on its rows does, and chooses nothing; elsewhere the column holds it
+ *    when it overflows. Either takes a vertical drag alone and taps
+ *    nothing, so a page of lines that take no touch scrolls.
  *
  * A widget's press is a kui_gesture_t started at the landing with the
  * directions its place allows: vertical where its column or the list itself
@@ -40,8 +43,8 @@
  * its value at each sample that changes it. A lift within KUI_GESTURE_TAP_PX
  * of the landing that no drag claimed is a tap: a button taps, a switch
  * flips, a slider takes the value at the lift, a scrolling list sends the
- * row the finger landed on (the one chosen already included; a gap between
- * rows sends nothing), a stepping list steps by the half of its row the
+ * row the finger landed on (the one chosen already included; a landing
+ * off its rows sends nothing), a stepping list steps by the half of its row the
  * lift is on and sends nothing at either end. No row past the list's rows
  * as it holds them at the lift is sent. A button looks pressed from the
  * landing until the lift or the claim.
@@ -71,10 +74,9 @@
 #include "kui_gesture.h"
 #include "kui_scroll.h"
 
-#define KODE_PRESS_OUT_MAX 2U                        /**< Acts one sample can ask: a look and a tap, or a scroll and a look. */
+#define KODE_PRESS_OUT_MAX 2U                        /**< Acts one sample can ask: a look and a tap, a scroll and a look, or two scrolls (a list and its column caught at one landing). */
 #define KODE_PRESS_SCROLLS (KODE_WSTAGE_COLUMN + 1U) /**< A screen's scrollers, by widget place, the column's at KODE_WSTAGE_COLUMN. */
 
-#define KODE_PRESS_ROW_NONE (-1) /**< No row of a list: what a tap on a gap chooses. */
 #define KODE_PRESS_PART_NOTICE  0U /**< A contact the system stage holds: the critical notice took it. */
 #define KODE_PRESS_PART_COMPASS 1U /**< A contact the system stage holds: the compass page took it.    */
 
@@ -138,6 +140,7 @@ typedef struct kode_press {
     kui_scroll_t   *scroll;   /**< The scroller a vertical drag feeds; NULL for none. */
     uint32_t        scroller; /**< Its place among the glass's scrollers; KODE_WSTAGE_NONE for none. */
     kui_scroll_t   *chain;    /**< The column a list's drag may pass to at the claim; NULL for none. */
+    int32_t         row;      /**< The scrolling list's row the finger landed on, from 0; -1 for none. */
     bool            claimed;  /**< A drag was claimed. */
     bool            looked;   /**< The button's look is down. */
     bool            live;     /**< A finger is down. */
