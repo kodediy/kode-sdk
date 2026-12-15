@@ -25,6 +25,7 @@
 #include "kscreen.h"
 #include "kui.h"
 #include "kui_gesture.h"
+#include "kui_text.h"
 
 #define TAG "kode.screen"
 
@@ -70,12 +71,6 @@ _Static_assert(KODE_LOOK_BODY_H >= KODE_CANVAS_BODY_H_TITLE, "a canvas fits the 
 /** @brief Bytes of a text with its numbers marked: every other character a number of its own. */
 #define LOOK_MARKED_MAX (KODE_SCREEN_TEXT_MAX + ((KODE_SCREEN_TEXT_MAX / 2U) * KODE_LOOK_MARK_BYTES))
 
-/** @brief The top two bits of a UTF-8 continuation byte. */
-#define UTF8_CONT_MASK 0xC0U
-
-/** @brief Their value in a continuation byte. */
-#define UTF8_CONT_BITS 0x80U
-
 /** @brief What a widget is. */
 #define WIDGET_TEXT   0U  /**< A line of text. */
 #define WIDGET_VALUE  1U  /**< A value.        */
@@ -111,40 +106,14 @@ _Static_assert(KODE_LOOK_LEVEL_KNOB_PAD == KUI_LEVEL_KNOB_PAD, "a slider among f
 /** @brief A button's fill at least this light (lv_color_luminance(), 0 to 255) takes dark letters. */
 #define WIDGET_FILL_LIGHT 128U
 
-/** @brief UTF-8: the lead byte's marker bits and masks, per length, and a continuation's. */
-#define UTF8_LEAD2_MARK 0xC0U
-#define UTF8_LEAD2_MASK 0xE0U
-#define UTF8_LEAD2_DATA 0x1FU
-#define UTF8_LEAD3_MARK 0xE0U
-#define UTF8_LEAD3_MASK 0xF0U
-#define UTF8_LEAD3_DATA 0x0FU
-#define UTF8_LEAD4_MARK 0xF0U
-#define UTF8_LEAD4_MASK 0xF8U
-#define UTF8_LEAD4_DATA 0x07U
-#define UTF8_ASCII_MAX  0x80U
-#define UTF8_DATA_BITS  6U
-#define UTF8_DATA_MASK  0x3FU
-
-/** @brief What a byte that starts no character reads as: the replacement character. */
-#define UTF8_BAD 0xFFFDU
-
-/** @brief The highest code point searched for the body font's biggest glyph; the font holds nothing above. */
-#define GLYPH_SCAN_MAX 0xFFU
-
-/** @brief Alignment of the glyph coverage block. */
-#define COVER_ALIGN 16U
-
-/** @brief Bits in a byte. */
-#define COVER_BYTE_BITS 8U
-
-/** @brief The largest value of a coverage byte. */
-#define COVER_FULL 255U
-
-/** @brief The new-line that ends a line of text. */
+/** @brief The new-line that ends a line of text and parts two words. */
 #define TEXT_NEWLINE '\n'
 
 /** @brief The space that parts two words. */
 #define TEXT_SPACE ' '
+
+/** @brief A centred text stands half its width left of its column. */
+#define TEXT_HALVES ((int32_t)2)
 
 #define COMPASS_TITLE "Compass"  /**< The title of the calibration's sheet. */
 #define COMPASS_UNIT  "%"        /**< The unit under its progress.          */
@@ -262,7 +231,6 @@ typedef struct {
     lv_style_t button_text;  /**< Its label.                                                */
 } look_t;
 
-static uint32_t utf8_next(const char *t, size_t end, size_t *i);
 static void value_say(lv_obj_t *num, lv_obj_t *unit, kode_look_mode_t mode, const char *number,
                       const char *words);
 
@@ -378,42 +346,73 @@ static const lv_font_t *unit_font(kode_look_face_t face)
 }
 
 /**
+ * @brief The kit's text face a number is measured in: face_font()'s.
+ * @param face Which of the three.
+ * @return The face.
+ */
+static kui_text_face_t number_face(kode_look_face_t face)
+{
+    kui_text_face_t f = KUI_TEXT_FACE_NUMBER_64;
+
+    if ( KODE_LOOK_FACE_160 == face )
+    {
+        f = KUI_TEXT_FACE_NUMBER_160;
+    }
+    else if ( KODE_LOOK_FACE_80 == face )
+    {
+        f = KUI_TEXT_FACE_NUMBER_80;
+    }
+    else
+    {
+        /* the 64 px face */
+    }
+    return f;
+}
+
+/**
+ * @brief The kit's text face the unit beside a number is measured in: unit_font()'s.
+ * @param face The number's face.
+ * @return The unit's.
+ */
+static kui_text_face_t unit_face(kode_look_face_t face)
+{
+    kui_text_face_t f = KUI_TEXT_FACE_NAME;
+
+    if ( KODE_LOOK_FACE_160 == face )
+    {
+        f = KUI_TEXT_FACE_DISPLAY_40;
+    }
+    return f;
+}
+
+/**
  * @brief The width of one line of text in a face.
- * @param font The face.
+ * @param face The face.
  * @param text The line's first byte.
  * @param len  Its bytes.
  * @return Pixels, the glyphs' advances with their kerning.
  */
-static int32_t text_width(const lv_font_t *font, const char *text, size_t len)
+static int32_t text_width(kui_text_face_t face, const char *text, size_t len)
 {
-    int32_t width = 0;
-    size_t  i     = 0U;
+    const kui_text_style_t style = { face, 0, 0U, KUI_TEXT_LEFT, 0U, 0U };
+    kui_text_box_t         box   = { 0, 0, 0, 0, 0, 0, 0 };
+    int32_t                width = 0;
 
-    while ( i < len )
+    if ( KODE_OK == kui_text_measure(text, len, &style, &box) )
     {
-        const uint32_t letter = utf8_next(text, len, &i);
-        size_t         peek   = i;
-        uint32_t       next   = 0U;
-
-        if ( peek < len )
-        {
-            next = utf8_next(text, len, &peek);
-        }
-        width += (int32_t)lv_font_get_glyph_width(font, letter, next);
+        width = box.w;
     }
     return width;
 }
 
 /**
  * @brief How a number and its unit are drawn in the body's width.
- * @param l      The look.
  * @param mode   The screen's mode: where the search for a face starts.
  * @param number The number.
  * @param unit   Its unit; "" for none.
  * @return The number's face, and whether the unit fits beside it.
  */
-static kode_look_fit_t number_fit(const look_t *l, kode_look_mode_t mode, const char *number,
-                                  const char *unit)
+static kode_look_fit_t number_fit(kode_look_mode_t mode, const char *number, const char *unit)
 {
     static const kode_look_face_t FACES[KODE_LOOK_FACE_COUNT] = { KODE_LOOK_FACE_160, KODE_LOOK_FACE_80,
                                                                   KODE_LOOK_FACE_64 };
@@ -423,10 +422,10 @@ static kode_look_fit_t number_fit(const look_t *l, kode_look_mode_t mode, const 
 
     for ( uint32_t f = 0U; f < (uint32_t)KODE_LOOK_FACE_COUNT; f++ )
     {
-        need[FACES[f]] = text_width(face_font(l, FACES[f]), number, len);
+        need[FACES[f]] = text_width(number_face(FACES[f]), number, len);
         if ( 0U < unit_len )
         {
-            need[FACES[f]] += (int32_t)KODE_LOOK_UNIT_GAP + text_width(unit_font(FACES[f]), unit, unit_len);
+            need[FACES[f]] += (int32_t)KODE_LOOK_UNIT_GAP + text_width(unit_face(FACES[f]), unit, unit_len);
         }
     }
     return kode_look_fit(mode, number, len, need, (int32_t)KODE_CANVAS_BODY_W);
@@ -920,11 +919,11 @@ static lv_obj_t *line_create(lv_obj_t *body, kode_look_mode_t mode)
 
 /**
  * @brief The width of a text's widest word in a face.
- * @param font The face.
+ * @param face The face.
  * @param text The text, NUL terminated; its words are parted by spaces and new-lines.
  * @return Pixels; 0 for a text with no word.
  */
-static int32_t word_widest(const lv_font_t *font, const char *text)
+static int32_t word_widest(kui_text_face_t face, const char *text)
 {
     int32_t widest = 0;
     size_t  at     = 0U;
@@ -938,7 +937,7 @@ static int32_t word_widest(const lv_font_t *font, const char *text)
             end++;
         }
 
-        const int32_t width = text_width(font, &text[at], end - at);
+        const int32_t width = text_width(face, &text[at], end - at);
 
         if ( width > widest )
         {
@@ -965,7 +964,7 @@ static int32_t word_widest(const lv_font_t *font, const char *text)
  */
 static void sentence_fit(const lv_obj_t *body, lv_obj_t *label, const char *text)
 {
-    bool big = (word_widest(&kui_font_display_40, text) <= (int32_t)KODE_CANVAS_BODY_W);
+    bool big = (word_widest(KUI_TEXT_FACE_DISPLAY_40, text) <= (int32_t)KODE_CANVAS_BODY_W);
 
     if ( big )
     {
@@ -1032,7 +1031,7 @@ static void value_say(lv_obj_t *num, lv_obj_t *unit, kode_look_mode_t mode, cons
                       const char *words)
 {
     const look_t *const    l    = look();
-    const kode_look_fit_t  fit  = number_fit(l, mode, number, words);
+    const kode_look_fit_t  fit  = number_fit(mode, number, words);
     const lv_font_t *const nf   = face_font(l, fit.face);
     const lv_font_t *const uf   = unit_font(fit.face);
     lv_obj_t *const        box  = lv_obj_get_parent(num);
@@ -1614,7 +1613,7 @@ static void text_look(const screen_t *s, uint32_t i, kode_look_text_t *t)
         t->shape = KODE_LOOK_SENTENCE;
     }
     else if ( (KODE_LOOK_SENTENCE != t->shape)
-             && (text_width(&look()->number_64, &s->text[i][t->number_at], t->number_len)
+             && (text_width(KUI_TEXT_FACE_NUMBER_64, &s->text[i][t->number_at], t->number_len)
                  > (int32_t)KODE_CANVAS_BODY_W) )
     {
         t->shape = KODE_LOOK_SENTENCE;
@@ -2317,422 +2316,126 @@ static void canvases_invalidate(const screen_t *s)
 }
 
 /**
- * @brief The next character of a text.
- * @param t   The text.
- * @param end Where it ends (the byte after the last).
- * @param i   In: where the character starts; out: where the next one does.
- * @return The code point; UTF8_BAD for bytes that are no character.
- */
-static uint32_t utf8_next(const char *t, size_t end, size_t *i)
-{
-    const uint32_t b0    = (uint8_t)t[*i];
-    uint32_t       cp    = b0;
-    uint32_t       extra = 0U;
-
-    if ( UTF8_ASCII_MAX > b0 )
-    {
-        extra = 0U;
-    }
-    else if ( (b0 & UTF8_LEAD2_MASK) == UTF8_LEAD2_MARK )
-    {
-        cp    = b0 & UTF8_LEAD2_DATA;
-        extra = 1U;
-    }
-    else if ( (b0 & UTF8_LEAD3_MASK) == UTF8_LEAD3_MARK )
-    {
-        cp    = b0 & UTF8_LEAD3_DATA;
-        extra = 2U;
-    }
-    else if ( (b0 & UTF8_LEAD4_MASK) == UTF8_LEAD4_MARK )
-    {
-        cp    = b0 & UTF8_LEAD4_DATA;
-        extra = 3U;
-    }
-    else
-    {
-        cp = UTF8_BAD;
-    }
-    *i += 1U;
-    for ( uint32_t n = 0U; n < extra; n++ )
-    {
-        if ( (*i >= end) || (((uint32_t)(uint8_t)t[*i] & UTF8_CONT_MASK) != UTF8_CONT_BITS) )
-        {
-            cp = UTF8_BAD;
-            break;
-        }
-        cp = (cp << UTF8_DATA_BITS) | ((uint32_t)(uint8_t)t[*i] & UTF8_DATA_MASK);
-        *i += 1U;
-    }
-    return cp;
-}
-
-/**
- * @brief The width of a line of text in the kit's body font.
- * @param line The line.
- * @param n    Its bytes, without the new-line.
- * @return Pixels, the glyphs' advances with their kerning.
- */
-static int32_t line_width(const char *line, size_t n)
-{
-    int32_t width = 0;
-    size_t  i     = 0U;
-
-    while ( i < n )
-    {
-        const uint32_t letter = utf8_next(line, n, &i);
-        size_t         peek   = i;
-        uint32_t       next   = 0U;
-        lv_font_glyph_dsc_t g;
-
-        if ( i < n )
-        {
-            next = utf8_next(line, n, &peek);
-        }
-        if ( lv_font_get_glyph_dsc(&kui_font_body, &g, letter, next) )
-        {
-            width += (int32_t)g.adv_w;
-        }
-    }
-    return width;
-}
-
-/** @brief The block one glyph's coverage is unpacked into, one for all glyphs. */
-typedef struct {
-    uint8_t *px;     /**< w * h bytes of PSRAM; NULL when there is none.       */
-    uint32_t w;      /**< Widest glyph box of the body font.                   */
-    uint32_t h;      /**< Tallest.                                             */
-} cover_t;
-
-/** @brief The coverage block; taken by prepare(), then the Active Object's thread alone uses it. */
-static cover_t s_cover;
-
-/**
- * @brief Whether the body font and its fallbacks are fonts of plain bitmaps this code unpacks.
- * @return true when every one of them is.
- */
-static bool fonts_plain(void)
-{
-    bool ok = true;
-
-    for ( const lv_font_t *f = &kui_font_body; (NULL != f) && ok; f = f->fallback )
-    {
-        /* cppcheck-suppress misra-c2012-11.5 ; a font whose bitmaps are lv_font_get_bitmap_fmt_txt()'s keeps an lv_font_fmt_txt_dsc_t */
-        const lv_font_fmt_txt_dsc_t *const d = (const lv_font_fmt_txt_dsc_t *)f->dsc;
-
-        ok = (0U != f->static_bitmap) && (f->get_glyph_bitmap == &lv_font_get_bitmap_fmt_txt)
-             && (NULL != d) && ((uint32_t)d->bitmap_format == (uint32_t)LV_FONT_FMT_TXT_PLAIN);
-    }
-    return ok;
-}
-
-/**
- * @brief Take the block for glyph coverage, in the caller's task.
- *
- * Sized for the biggest glyph box the body font and its fallbacks hold, found
- * in their tables with no LVGL state, so text written before the panel is up,
- * and before lv_init(), draws. Fonts this code cannot unpack, or with no glyph,
- * leave no block: the screen goes on and a text on a canvas fails "could not be drawn".
- *
- * @return false when PSRAM has no room for it.
- */
-static bool cover_prepare(void)
-{
-    bool ok = true;
-
-    if ( NULL == s_cover.px )
-    {
-        if ( fonts_plain() )
-        {
-            s_cover.w = 0U;
-            s_cover.h = 0U;
-            for ( uint32_t cp = 0U; GLYPH_SCAN_MAX >= cp; cp++ )
-            {
-                lv_font_glyph_dsc_t g;
-
-                if ( lv_font_get_glyph_dsc(&kui_font_body, &g, cp, 0U) )
-                {
-                    if ( g.box_w > s_cover.w )
-                    {
-                        s_cover.w = g.box_w;
-                    }
-                    if ( g.box_h > s_cover.h )
-                    {
-                        s_cover.h = g.box_h;
-                    }
-                }
-            }
-            if ( (s_cover.w * s_cover.h) == 0U )
-            {
-                KLOG_E(TAG, "the body font has no glyph; text on a canvas is dropped");
-            }
-            else
-            {
-                /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is bytes */
-                s_cover.px = (uint8_t *)khal_alloc_psram(COVER_ALIGN, (size_t)s_cover.w * s_cover.h);
-                ok         = (NULL != s_cover.px);
-            }
-        }
-        else
-        {
-            KLOG_E(TAG, "the body font is not plain bitmaps; text on a canvas is dropped");
-        }
-    }
-    return ok;
-}
-
-/**
- * @brief Unpack a glyph's packed bits to eight-bit coverage, rows tight.
- *
- * A glyph with no stride has its rows packed one after the other; with one,
- * each row starts on a byte.
- *
- * @param g   The glyph, found in the font.
- * @param raw Its bitmap, as the font stores it.
- * @param bpp Bits per pixel: 1, 2, 4 or 8.
- */
-static void cover_unpack(const lv_font_glyph_dsc_t *g, const uint8_t *raw, uint32_t bpp)
-{
-    const uint32_t top = (1U << bpp) - 1U;
-
-    for ( uint32_t row = 0U; row < g->box_h; row++ )
-    {
-        for ( uint32_t col = 0U; col < g->box_w; col++ )
-        {
-            uint32_t bit = ((row * g->box_w) + col) * bpp;
-
-            if ( 0U != g->stride )
-            {
-                bit = (row * g->stride * COVER_BYTE_BITS) + (col * bpp);
-            }
-            const uint32_t from = COVER_BYTE_BITS - bpp - (bit % COVER_BYTE_BITS);
-            const uint32_t v    = ((uint32_t)raw[bit / COVER_BYTE_BITS] >> from) & top;
-
-            s_cover.px[(row * g->box_w) + col] = (uint8_t)((v * COVER_FULL) / top);
-        }
-    }
-}
-
-/** @brief What a text is written into: a canvas in a colour, a label's mask, or nothing, to measure its ink. */
-typedef struct {
-    kode_canvasbuf_t *b;     /**< The canvas; NULL for a mask or a measure.       */
-    kode_color_t      color; /**< The canvas's colour.                            */
-    uint8_t          *mask;  /**< The mask, w * h bytes; NULL for a canvas or a measure. */
-    uint32_t          w;     /**< The mask's width.                               */
-    uint32_t          h;     /**< Its height.                                     */
-    int32_t           x0;    /**< A measure: the box's left edge; 0 or less.      */
-    int32_t           y0;    /**< Its top edge; 0 or less.                        */
-    int32_t           x1;    /**< Its right edge, past the last column.           */
-    int32_t           y1;    /**< Its bottom edge, past the last row.             */
-} ink_t;
-
-/**
- * @brief Find the next line of a text.
+ * @brief The bytes of a text a request carries.
  * @param text The text, NUL-terminated within KODE_SCREEN_TEXT_MAX bytes.
- * @param from Where the line starts.
- * @param to   Out: where it ends, at its new-line, its NUL or the limit.
- * @return true when another line follows it, at @p to + 1.
+ * @return Its bytes before the NUL, KODE_SCREEN_TEXT_MAX at most.
  */
-static bool line_next(const char *text, size_t from, size_t *to)
+static size_t request_text_len(const char *text)
 {
-    size_t end = from;
+    size_t n = 0U;
 
-    while ( (KODE_SCREEN_TEXT_MAX > end) && ('\0' != text[end]) && (TEXT_NEWLINE != text[end]) )
+    while ( (KODE_SCREEN_TEXT_MAX > n) && ('\0' != text[n]) )
     {
-        end++;
+        n++;
     }
-    *to = end;
-    return (KODE_SCREEN_TEXT_MAX > end) && (TEXT_NEWLINE == text[end]);
+    return n;
 }
 
 /**
- * @brief Lay the coverage block's glyph into a mask, the stronger coverage
- *        kept where glyphs meet, cut at the mask's edges.
- * @param k  The mask.
- * @param gx Column of the glyph's box.
- * @param gy Row of the glyph's box.
- * @param w  The box's width.
- * @param h  Its height.
- */
-static void cover_mask(const ink_t *k, int32_t gx, int32_t gy, uint32_t w, uint32_t h)
-{
-    for ( uint32_t row = 0U; row < h; row++ )
-    {
-        const int32_t y = gy + (int32_t)row;
-
-        if ( (0 <= y) && (y < (int32_t)k->h) )
-        {
-            for ( uint32_t col = 0U; col < w; col++ )
-            {
-                const int32_t x = gx + (int32_t)col;
-
-                if ( (0 <= x) && (x < (int32_t)k->w) )
-                {
-                    uint8_t *const at = &k->mask[((uint32_t)y * k->w) + (uint32_t)x];
-                    const uint8_t  v  = s_cover.px[(row * w) + col];
-
-                    if ( v > *at )
-                    {
-                        *at = v;
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * @brief Widen a measure's box to take a span.
- * @param k  The measure.
- * @param x0 The span's left edge.
- * @param y0 Its top edge.
- * @param x1 Its right edge, past the last column.
- * @param y1 Its bottom edge, past the last row.
- */
-static void ink_take(ink_t *k, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
-{
-    if ( x0 < k->x0 )
-    {
-        k->x0 = x0;
-    }
-    if ( y0 < k->y0 )
-    {
-        k->y0 = y0;
-    }
-    if ( x1 > k->x1 )
-    {
-        k->x1 = x1;
-    }
-    if ( y1 > k->y1 )
-    {
-        k->y1 = y1;
-    }
-}
-
-/**
- * @brief Write one glyph's coverage, or take its box into a measure.
- * @param k     Where.
- * @param g     The glyph, found in the font.
- * @param pen_x Column where the glyph's advance starts.
- * @param top   Row of the line's top.
- */
-static void glyph_blend(ink_t *k, lv_font_glyph_dsc_t *g, int32_t pen_x, int32_t top)
-{
-    const uint32_t bpp = (uint32_t)g->format;
-    const bool     fits = (0U < g->box_w) && (0U < g->box_h) && (g->box_w <= s_cover.w)
-                          && (g->box_h <= s_cover.h);
-    const bool     packed = (1U == bpp) || (2U == bpp) || (4U == bpp) || (8U == bpp);
-    const int32_t  gx     = pen_x + g->ofs_x;
-    const int32_t  gy     = top + (kui_font_body.line_height - kui_font_body.base_line) - (int32_t)g->box_h
-                            - g->ofs_y;
-
-    if ( (NULL == k->b) && (NULL == k->mask) )
-    {
-        /* A measure: the ink as the font places it, past the advance or above the line too. */
-        if ( fits && packed )
-        {
-            ink_take(k, gx, gy, gx + (int32_t)g->box_w, gy + (int32_t)g->box_h);
-        }
-    }
-    else if ( fits && packed )
-    {
-        /* The bits as the font keeps them: no draw buffer, no LVGL state. */
-        /* cppcheck-suppress misra-c2012-11.5 ; a plain font's bitmap is bytes, returned as void * */
-        const uint8_t *const raw = lv_font_get_glyph_static_bitmap(g);
-
-        if ( NULL != raw )
-        {
-            cover_unpack(g, raw, bpp);
-            if ( NULL != k->b )
-            {
-                (void)kode_canvasbuf_blend_mask(k->b, gx, gy, s_cover.px, g->box_w, g->box_w, g->box_h,
-                                                k->color);
-            }
-            else
-            {
-                cover_mask(k, gx, gy, g->box_w, g->box_h);
-            }
-        }
-    }
-    else
-    {
-        /* a glyph this code does not unpack */
-    }
-}
-
-/**
- * @brief Write one line of text, or measure it.
- * @param k     Where.
- * @param line  The line.
- * @param n     Its bytes, without the new-line.
- * @param x     Column the alignment is measured from.
- * @param top   Row of the line's top.
- * @param align Where x sits on the line.
- */
-static void line_draw(ink_t *k, const char *line, size_t n, int32_t x, int32_t top, kode_align_t align)
-{
-    const int32_t width = line_width(line, n);
-    int32_t       pen   = x;
-    size_t        i     = 0U;
-
-    if ( KODE_ALIGN_CENTER == align )
-    {
-        pen = x - (width / 2);
-    }
-    else if ( KODE_ALIGN_RIGHT == align )
-    {
-        pen = x - width;
-    }
-    else
-    {
-        /* left: the pen starts at x */
-    }
-    if ( (NULL == k->b) && (NULL == k->mask) )
-    {
-        /* The advances count with the ink: a space is part of the label. */
-        ink_take(k, pen, top, pen + width, top + lv_font_get_line_height(&kui_font_body));
-    }
-    while ( i < n )
-    {
-        const uint32_t letter = utf8_next(line, n, &i);
-        size_t         peek   = i;
-        uint32_t       next   = 0U;
-        lv_font_glyph_dsc_t g;
-
-        if ( i < n )
-        {
-            next = utf8_next(line, n, &peek);
-        }
-        if ( lv_font_get_glyph_dsc(&kui_font_body, &g, letter, next) )
-        {
-            glyph_blend(k, &g, pen, top);
-            pen += (int32_t)g.adv_w;
-        }
-    }
-}
-
-/**
- * @brief Write a text a line at a time, or measure it.
- * @param k     Where.
+ * @brief Write a text on a canvas in the kit's body face, a line at a time:
+ *        the part of its ink the canvas shows, through one mask.
+ * @param b     The canvas.
  * @param text  The text, NUL-terminated within KODE_SCREEN_TEXT_MAX bytes.
  * @param x     Column the alignment is measured from.
  * @param y     Row of the first line's top.
- * @param align Where x sits on each line.
+ * @param align Where x sits on the text.
+ * @param color The colour, 0xRRGGBB.
+ * @return true when written, also when none of it falls on the canvas;
+ *         false when the face writes nothing or PSRAM has no room for the mask.
  */
-static void text_write(ink_t *k, const char *text, int32_t x, int32_t y, kode_align_t align)
+static bool canvas_text(kode_canvasbuf_t *b, const char *text, int32_t x, int32_t y, kode_align_t align,
+                        kode_color_t color)
 {
-    int32_t top  = y;
-    size_t  from = 0U;
-    bool    more = true;
+    const size_t        len   = request_text_len(text);
+    const kode_raster_t view  = kode_canvasbuf_view(b);
+    kui_text_style_t    style = { KUI_TEXT_FACE_BODY, 0, 0U, KUI_TEXT_LEFT, 0U, 0U };
+    kui_text_box_t      box   = { 0, 0, 0, 0, 0, 0, 0 };
+    bool                ok    = false;
 
-    while ( more )
+    if ( KODE_ALIGN_CENTER == align )
     {
-        size_t to = from;
-
-        more = line_next(text, from, &to);
-        line_draw(k, &text[from], to - from, x, top, align);
-        from = to + 1U;
-        top += lv_font_get_line_height(&kui_font_body);
+        style.align = KUI_TEXT_CENTRE;
     }
+    else if ( KODE_ALIGN_RIGHT == align )
+    {
+        style.align = KUI_TEXT_RIGHT;
+    }
+    else
+    {
+        /* left: the text starts at x */
+    }
+    if ( KODE_OK == kui_text_measure(text, len, &style, &box) )
+    {
+        int32_t left = x;
+
+        if ( KUI_TEXT_CENTRE == style.align )
+        {
+            left = x - (box.w / TEXT_HALVES);
+        }
+        else if ( KUI_TEXT_RIGHT == style.align )
+        {
+            left = x - box.w;
+        }
+        else
+        {
+            /* left: x is the text's left */
+        }
+
+        /* The ink box on the canvas, cut to the canvas. */
+        int32_t x0 = left + box.ink_x;
+        int32_t y0 = y + box.ink_y;
+        int32_t x1 = x0 + box.ink_w;
+        int32_t y1 = y0 + box.ink_h;
+
+        if ( 0 > x0 )
+        {
+            x0 = 0;
+        }
+        if ( 0 > y0 )
+        {
+            y0 = 0;
+        }
+        if ( x1 > (int32_t)view.w )
+        {
+            x1 = (int32_t)view.w;
+        }
+        if ( y1 > (int32_t)view.h )
+        {
+            y1 = (int32_t)view.h;
+        }
+        if ( (x1 <= x0) || (y1 <= y0) )
+        {
+            ok = true;
+        }
+        else
+        {
+            const int32_t  wide = x1 - x0;
+            const int32_t  high = y1 - y0;
+            const uint32_t w    = (uint32_t)wide;
+            const uint32_t tall = (uint32_t)high;
+            /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the mask is bytes */
+            uint8_t *const mask = (uint8_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, (size_t)w * tall);
+
+            if ( NULL == mask )
+            {
+                KLOG_W(TAG, "no PSRAM for the %" PRIu32 " x %" PRIu32 " mask of a text on a canvas", w, tall);
+            }
+            else
+            {
+                /* Blank from the allocator. The box moves to the part the canvas shows. */
+                box.ink_x = x0 - left;
+                box.ink_y = y0 - y;
+                box.ink_w = (int32_t)w;
+                box.ink_h = (int32_t)tall;
+                if ( KODE_OK == kui_text_write(text, len, &style, &box, mask, NULL, w) )
+                {
+                    ok = kode_canvasbuf_blend_mask(b, x0, y0, mask, w, w, tall, color);
+                }
+                khal_free(mask);
+            }
+        }
+    }
+    return ok;
 }
 
 /**
@@ -2761,19 +2464,17 @@ static void text_request(screen_t *s, KodeScreenReqEvt const *r)
     {
         /* no canvas */
     }
-    if ( (NULL != b) && (NULL != s_cover.px) )
+    if ( NULL != b )
     {
         const uint32_t     shade = (uint32_t)r->num[2];
         const uint32_t     side  = shade >> KODE_TEXT_ALIGN_SHIFT;
         const kode_align_t align = (kode_align_t)side;
-        ink_t              k     = { b, shade & KODE_TEXT_RGB_MASK, NULL, 0U, 0U, 0, 0, 0, 0 };
 
-        text_write(&k, r->text, r->num[0], r->num[1], align);
-        drawn = true;
+        drawn = canvas_text(b, r->text, r->num[0], r->num[1], align, shade & KODE_TEXT_RGB_MASK);
     }
-    else
+    if ( !drawn )
     {
-        KLOG_W(TAG, "no canvas %" PRIu32 " or no text block to write on; dropped", r->widget);
+        KLOG_W(TAG, "no canvas %" PRIu32 ", or its text could not be written; dropped", r->widget);
     }
     /* Drawn or dropped, the caller is waiting, and is told which. */
     kode_widget_text_done((uint32_t)r->num[3], drawn);
@@ -2782,12 +2483,12 @@ static void text_request(screen_t *s, KodeScreenReqEvt const *r)
 /**
  * @brief Give a stage label the mask of its new text.
  *
- * The glyphs come from the body font's own bitmaps, unpacked as a text on a
- * canvas is: no LVGL object and no draw pass, so no screen of LVGL's moves.
- * The mask is the box of the lines' advances and of every glyph's ink, ink
- * left of or above the text's origin included; its corner's offset from the
- * origin goes with it, so the text stays where the app put it. A text with
- * no glyph and no advance takes the mask off. One whose mask is larger than
+ * The glyphs come from the body face's own bitmaps through kui_text: no
+ * LVGL object and no draw pass, so no screen of LVGL's moves. The mask is
+ * the box of the lines' advances and of every glyph's ink, ink left of or
+ * above the text's origin included; its corner's offset from the origin
+ * goes with it, so the text stays where the app put it. A text with no
+ * glyph and no advance takes the mask off. One whose mask is larger than
  * the accelerator reads, or has no PSRAM, is refused with the mask's size.
  *
  * @param g    The glass.
@@ -2797,24 +2498,23 @@ static void text_request(screen_t *s, KodeScreenReqEvt const *r)
  */
 static void label_text(glass_t *g, kode_stage_screen_t *h, uint32_t node, const char *text)
 {
-    ink_t box = { NULL, 0U, NULL, 0U, 0U, 0, 0, 0, 0 };
+    const size_t           len   = request_text_len(text);
+    const kui_text_style_t style = { KUI_TEXT_FACE_BODY, 0, 0U, KUI_TEXT_LEFT, 0U, 0U };
+    kui_text_box_t         box   = { 0, 0, 0, 0, 0, 0, 0 };
 
     if ( !kode_stage_screen_is_label(h, node) )
     {
         /* A label removed since, or of a stage gone: dropped as any change to it is. */
         KLOG_D(TAG, "the text of label %08" PRIx32 " finds no label; dropped", node);
     }
-    else if ( NULL == s_cover.px )
+    else if ( KODE_OK != kui_text_measure(text, len, &style, &box) )
     {
         kode_glass_stage_refuse(&g->st, KODE_STAGE_REFUSED_NODE);
     }
     else
     {
-        text_write(&box, text, 0, 0, KODE_ALIGN_LEFT);
-        const int32_t  wide = box.x1 - box.x0;
-        const int32_t  high = box.y1 - box.y0;
-        const uint32_t w    = (uint32_t)wide;
-        const uint32_t tall = (uint32_t)high;
+        const uint32_t w    = (uint32_t)box.ink_w;
+        const uint32_t tall = (uint32_t)box.ink_h;
         kode_status_t  st   = KODE_OK;
 
         if ( (0U == w) || (0U == tall) )
@@ -2834,13 +2534,16 @@ static void label_text(glass_t *g, kode_stage_screen_t *h, uint32_t node, const 
             {
                 kode_glass_stage_refuse_text(&g->st, w, tall, true);
             }
+            else if ( KODE_OK != kui_text_write(text, len, &style, &box, mask, NULL, w) )
+            {
+                /* The face writes nothing: the label keeps the text it shows. */
+                khal_free(mask);
+                kode_glass_stage_refuse(&g->st, KODE_STAGE_REFUSED_NODE);
+            }
             else
             {
-                ink_t k = { NULL, 0U, mask, w, tall, 0, 0, 0, 0 };
-
-                /* Blank from the allocator. The pen starts where the ink left of the origin fits. */
-                text_write(&k, text, -box.x0, -box.y0, KODE_ALIGN_LEFT);
-                st = kode_stage_screen_label(h, node, mask, w, tall, box.x0, box.y0);
+                /* Blank from the allocator; the text's origin sits at (-ink_x, -ink_y) in it. */
+                st = kode_stage_screen_label(h, node, mask, w, tall, box.ink_x, box.ink_y);
             }
         }
         if ( (KODE_OK != st) && (KODE_ERROR != st) )
@@ -3982,8 +3685,8 @@ static bool screen_prepare(void)
 {
     bool ok = false;
 
-    if ( (lv_font_get_line_height(&kui_font_body) != (int32_t)KODE_SCREEN_LINE_H)
-        || (lv_font_get_line_height(&kui_font_code) != (int32_t)KODE_SCREEN_NUMBER_H) )
+    if ( (kui_text_line_h(KUI_TEXT_FACE_BODY) != (int32_t)KODE_SCREEN_LINE_H)
+        || (kui_text_line_h(KUI_TEXT_FACE_NUMBER_64) != (int32_t)KODE_SCREEN_NUMBER_H) )
     {
         KLOG_E(TAG, "the kit's faces are not %" PRIu32 " and %" PRIu32 " px tall; a canvas under text may scroll",
                (uint32_t)KODE_SCREEN_LINE_H, (uint32_t)KODE_SCREEN_NUMBER_H);
@@ -4014,10 +3717,8 @@ static bool screen_prepare(void)
             }
         }
     }
-    if ( ok )
-    {
-        ok = cover_prepare();
-    }
+    /* A face that fails is said in the log and writes nothing; the screen goes on. */
+    (void)kui_text_prepare();
     return ok;
 }
 
