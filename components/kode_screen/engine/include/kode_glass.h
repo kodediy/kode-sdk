@@ -246,6 +246,15 @@ void kode_glass_start(QActive const *ao);
 bool kode_glass_open(kode_glass_t *g, DisplayStateEvt const *d);
 
 /**
+ * @brief When the panel ended the last refresh (kdrv_display_refresh_us()):
+ *        the frames' grid stands on it.
+ * @param at_us Out: khal_time_us() at that moment, cut to 32 bits; left alone
+ *              when the panel has ended none since the boot.
+ * @return true once the panel has ended a refresh.
+ */
+bool kode_glass_refresh(uint32_t *at_us);
+
+/**
  * @brief Draw one frame and show it, while the step waits: the flip posted
  *        before it waited for (KODE_GLASS_SETTLE_MS), the frame built
  *        (kode_glass_build()) and run by AO_Display (display_compose_run(),

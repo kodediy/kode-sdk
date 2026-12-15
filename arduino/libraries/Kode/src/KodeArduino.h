@@ -5176,12 +5176,10 @@ public:
      * KODE_FRAME_HOLD_MS of its wait and never waits again has stopped: that
      * change waits for the next request that goes at once.
      *
-     * Frames fall one refresh apart, 59.4 a second, on a fixed grid, and two
-     * answers are never less than a refresh apart: a loop that keeps up is
-     * answered at that rate, one that misses a slot is answered at the next, and
-     * one that waits again more than two refreshes after the last frame is
-     * answered at once and starts the grid again. The answer comes after the
-     * frame, also while the glass sleeps. A screen whose frame
+     * Frames fall on the panel's refreshes, 59.4 a second, and two answers
+     * never fall in one refresh: a loop that keeps up is answered at every
+     * refresh, and one that misses a refresh, or waits again after a pause, at
+     * the next. The answer comes after the frame, also while the glass sleeps. A screen whose frame
      * takes longer than a refresh is answered every second, third or fourth
      * refresh instead, the same length each time, and back at every refresh once
      * its frames fit again.

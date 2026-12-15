@@ -474,28 +474,39 @@ int32_t kode_look_icon_pick(uint8_t drawn, const uint16_t sizes[], uint32_t n, i
 /** @brief Half the range of a time in microseconds cut to 32 bits: a difference past it is a time before, not after. */
 #define KODE_LOOK_TIME_HALF 0x80000000U
 
-/** @brief Periods after the last frame's due time past which a wait starts the frames' grid again. */
-#define KODE_LOOK_FRAME_BEHIND 2U
+/** @brief Of a refresh, the part a frame may come early on its pace: half, as the frames' clock and the panel's drift and the stamp jitters. */
+#define KODE_LOOK_REFRESH_TOL_DIV 2U
+
+/** @brief The panel's refreshes, as the frames' grid reads them. */
+typedef struct {
+    uint32_t at;   /**< When the panel ended a refresh, khal_time_us() cut to 32 bits; read only with @c seen. */
+    uint32_t len;  /**< One refresh, us; 0 has every frame due at once. */
+    bool     seen; /**< The panel has ended a refresh: @c at holds one. */
+} kode_look_refresh_t;
 
 /**
  * @brief When the next frame is due to its waiters, us.
  *
- * Frames fall on a fixed grid, one @p period apart from the last one's due
- * time. The next is the first grid point after the last and at or after
- * @p now, so two frames are never due less than a period apart and a loop
- * that misses a slot stays on the grid. When @p now is more than
- * KODE_LOOK_FRAME_BEHIND periods past the last, however long the gap and
- * whatever the clock's wrap, the grid starts again at @p now. The grid is
- * the same whether a pass draws or the glass is parked.
+ * Frames fall on the panel's refreshes, @p r's @c len apart from its @c at.
+ * The next is due at the first refresh at or after @p now that is at least
+ * @p pace refreshes after the last frame's due time, less a refresh over
+ * KODE_LOOK_REFRESH_TOL_DIV: two frames never fall in one refresh, and a
+ * stamp that jitters or a clock that drifts drops none. With no refresh seen
+ * the grid is the last frame's due time, a refresh apart, or @p now for the
+ * first. Every gap is unsigned, so a pause of any length and the clock's
+ * wrap leave the due time less than @p pace refreshes and one more after
+ * @p now; a stamp less than a refresh after @p now, read a moment after it,
+ * is a refresh at or after now.
  *
  * @param last_due When the last frame was due, khal_time_us() cut to 32 bits.
  * @param now      Now, the same way.
  * @param known    A frame has been answered: @p last_due holds one.
- * @param period   One refresh of the panel, us.
- * @return When the next frame is due, never more than a period after
- *         @p now: @p now for the first, or after a gap.
+ * @param r        The panel's refreshes.
+ * @param pace     Refreshes a frame takes (kode_look_pace_note()); 0 is taken as 1.
+ * @return When the next frame is due: @p now with no refresh length.
  */
-uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, uint32_t period);
+uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, const kode_look_refresh_t *r,
+                             uint32_t pace);
 
 /**
  * @brief The ticks a one-shot is armed for so that it fires no earlier than a frame's due time.
@@ -514,7 +525,7 @@ uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick)
 #define KODE_LOOK_PACE_SETTLE 30U
 
 /**
- * @brief How many refreshes a frame takes: the frames' grid is that many periods apart.
+ * @brief How many refreshes a frame takes: the frames fall that many refreshes apart.
  *
  * A frame that fits one refresh keeps the panel's rate; one that takes
  * longer moves the grid at once to the exact division of the refresh it
@@ -540,14 +551,6 @@ void kode_look_pace_init(kode_look_pace_t *p);
  * @return Refreshes a frame takes from now, 1 to KODE_LOOK_PACE_DIV_MAX.
  */
 uint32_t kode_look_pace_note(kode_look_pace_t *p, uint32_t cost_us, uint32_t period);
-
-/**
- * @brief The frames' period at this pace.
- * @param p      The pace.
- * @param period One refresh of the panel, us.
- * @return @p period times the refreshes a frame takes.
- */
-uint32_t kode_look_pace_period(const kode_look_pace_t *p, uint32_t period);
 
 /* ---- What a layout engine decided: the column, a value, a stepper's halves, a fill's ink ---- */
 

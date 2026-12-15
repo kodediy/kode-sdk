@@ -377,20 +377,35 @@ TEST_CASE("a colour is written as six hex digits", "[kode_look]")
 /** @brief Microseconds in a second. */
 #define US_PER_S 1000000.0f
 
-/** @brief Frames a steady loop is followed for. */
+/** @brief Frames a loop is followed for. */
 #define FRAMES 600U
 
-/** @brief What a steady loop does between two waits, us. */
+/** @brief What a quick loop does between two waits, us. */
 #define WORK_US 5000U
 
-/** @brief What a loop that falls behind does between two waits, us: more than two refreshes. */
-#define LATE_US 40000U
+/** @brief A frame that fits a refresh, as the board measured one of widgets over a moving stage, us. */
+#define FIT_FRAME_US 12000U
 
-/** @brief What a loop a little late does between two waits, us: one refresh and a bit. */
-#define SLOW_US 20000U
+/** @brief A frame a little longer than a refresh, us. */
+#define SLOW_FRAME_US 17000U
 
-/** @brief One slow pass between two waits, us: more than a refresh, less than two. */
-#define SLOW_PASS_US 25000U
+/** @brief How far the stamp of a refresh is off its true time at most, us. */
+#define JITTER_US 200U
+
+/** @brief The steps the jitter cases take across -JITTER_US..JITTER_US, us. */
+#define JITTER_STEP_US 25U
+
+/** @brief How far the panel's clock is off the frames' clock, parts per million. */
+#define DRIFT_PPM 100U
+
+/** @brief Parts in a million. */
+#define PPM 1000000U
+
+/** @brief Frames in an hour at the panel's rate. */
+#define FRAMES_HOUR 213840U
+
+/** @brief Refreshes a stale stamp is behind now. */
+#define STALE_REFRESHES 1000U
 
 /** @brief A pause of 40 minutes, us. */
 #define PAUSE_40_MIN_US 2400000000U
@@ -400,6 +415,28 @@ TEST_CASE("a colour is written as six hex digits", "[kode_look]")
 
 /** @brief Where the cases' clock starts, us: not on a tick. */
 #define START_US 7123U
+
+/** @brief Where the simulated panel's first refresh ends, us: the clock wraps 65 ms on. */
+#define WRAP_START_US 0xFFFF0000U
+
+/** @brief The pseudo-random jitter's multiplier and increment (Numerical Recipes' LCG). */
+#define LCG_MUL 1664525U
+#define LCG_ADD 1013904223U
+
+/**
+ * @brief The panel's refreshes with a stamp at @p at.
+ * @param at When it ended a refresh.
+ * @return The refreshes, PERIOD_US apart, seen.
+ */
+static kode_look_refresh_t refresh_at(uint32_t at)
+{
+    const kode_look_refresh_t r = { at, PERIOD_US, true };
+
+    return r;
+}
+
+/** @brief A panel that has ended no refresh. */
+static const kode_look_refresh_t NO_REFRESH = { 0U, PERIOD_US, false };
 
 /**
  * @brief When a one-shot armed for @p due at @p now fires, ticks falling on
@@ -422,7 +459,7 @@ static uint32_t timer_fire(uint32_t due, uint32_t now)
     return t;
 }
 
-/** @brief A loop of waits: the time each was due and answered at. */
+/** @brief A loop of waits with no refresh seen: the time each was due and answered at. */
 typedef struct {
     uint32_t last_due;  /**< When the last frame was due.  */
     bool     known;     /**< A frame has been answered.     */
@@ -431,13 +468,13 @@ typedef struct {
 } loop_t;
 
 /**
- * @brief One wait of a loop, asked at @p now.
+ * @brief One wait of a loop, asked at @p now, with no refresh seen.
  * @param l   The loop.
  * @param now When the wait is asked.
  */
 static void loop_wait(loop_t *l, uint32_t now)
 {
-    l->due      = kode_look_frame_due(l->last_due, now, l->known, PERIOD_US);
+    l->due      = kode_look_frame_due(l->last_due, now, l->known, &NO_REFRESH, 1U);
     l->at       = timer_fire(l->due, now);
     l->last_due = l->due;
     l->known    = true;
@@ -454,7 +491,160 @@ TEST_CASE("a one-shot fires no earlier than a frame's due time", "[kode_look]")
     TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(10U, 0xFFFFFF00U, TICK_US));
 }
 
-TEST_CASE("a steady loop is answered at 59.4 Hz, each frame within a tick of its place", "[kode_look]")
+TEST_CASE("a frame is due at the panel's first refresh at or after the wait", "[kode_look]")
+{
+    const kode_look_refresh_t r = refresh_at(START_US);
+
+    TEST_ASSERT_EQUAL_UINT32(START_US, kode_look_frame_due(0U, START_US, false, &r, 1U));
+    TEST_ASSERT_EQUAL_UINT32(START_US + PERIOD_US, kode_look_frame_due(0U, START_US + 1U, false, &r, 1U));
+    TEST_ASSERT_EQUAL_UINT32(START_US + PERIOD_US, kode_look_frame_due(0U, START_US + WORK_US, false, &r, 1U));
+    TEST_ASSERT_EQUAL_UINT32(START_US + PERIOD_US,
+                             kode_look_frame_due(0U, START_US + PERIOD_US, false, &r, 1U));
+    TEST_ASSERT_EQUAL_UINT32(START_US + (2U * PERIOD_US),
+                             kode_look_frame_due(0U, START_US + PERIOD_US + 1U, false, &r, 1U));
+    /* No refresh length: at once. */
+    const kode_look_refresh_t none = { START_US, 0U, true };
+
+    TEST_ASSERT_EQUAL_UINT32(START_US + WORK_US, kode_look_frame_due(START_US, START_US + WORK_US, true, &none, 1U));
+}
+
+TEST_CASE("a frame is due on the refresh while its stamp jitters by 200 us", "[kode_look]")
+{
+    const uint32_t refresh = START_US + (3U * PERIOD_US);
+
+    for ( uint32_t k = 0U; ((2U * JITTER_US) / JITTER_STEP_US) >= k; k++ )
+    {
+        const uint32_t            stamp = (refresh - JITTER_US) + (k * JITTER_STEP_US);
+        const kode_look_refresh_t r     = refresh_at(stamp);
+        /* The last frame was due at this refresh, as an older stamp put it. */
+        const uint32_t last = (refresh + JITTER_US) - (k * JITTER_STEP_US);
+        const uint32_t due  = kode_look_frame_due(last, refresh + FIT_FRAME_US, true, &r, 1U);
+        const uint32_t off  = due - (refresh + PERIOD_US);
+
+        TEST_ASSERT_TRUE((off <= JITTER_US) || (off >= (0U - JITTER_US)));
+    }
+    /* A stamp taken a moment after the clock was read is a refresh at or after now. */
+    {
+        const kode_look_refresh_t r = refresh_at(refresh + 30U);
+
+        TEST_ASSERT_EQUAL_UINT32(refresh + 30U, kode_look_frame_due(0U, refresh, false, &r, 1U));
+    }
+}
+
+/**
+ * @brief A loop that draws its frame and waits again, against a panel whose
+ *        refreshes run @p ppm_fast parts per million fast or slow, stamped
+ *        with jitter; every frame shows exactly @p step refreshes after the last.
+ * @param work   A frame's cost, from its start to its flip, us.
+ * @param fast   true when the panel's refresh is longer than PERIOD_US by DRIFT_PPM; false shorter.
+ * @param frames Frames the loop is followed for.
+ * @param step   Refreshes expected between two frames shown.
+ */
+static void panel_loop(uint32_t work, bool fast, uint32_t frames, uint32_t step)
+{
+    /* The panel's true refresh, in millionths of a microsecond. */
+    uint64_t true_len = (uint64_t)PERIOD_US * PPM;
+    uint64_t t        = (uint64_t)WRAP_START_US + START_US;
+    uint64_t shown_at = 0U;
+    uint64_t shown_k  = 0U;
+    uint32_t last_due = 0U;
+    bool     known    = false;
+    uint32_t seed     = START_US;
+    kode_look_pace_t p;
+
+    if ( fast )
+    {
+        true_len += (uint64_t)PERIOD_US * DRIFT_PPM;
+    }
+    else
+    {
+        true_len -= (uint64_t)PERIOD_US * DRIFT_PPM;
+    }
+    kode_look_pace_init(&p);
+    for ( uint32_t n = 0U; frames > n; n++ )
+    {
+        /* The last refresh the panel ended by t, stamped up to JITTER_US off. */
+        const uint64_t k_now  = ((t - WRAP_START_US) * PPM) / true_len;
+        const uint64_t r_now  = WRAP_START_US + ((k_now * true_len) / PPM);
+        seed                  = (seed * LCG_MUL) + LCG_ADD;
+        const uint32_t jitter = (seed >> 16U) % ((2U * JITTER_US) + 1U);
+        const kode_look_refresh_t r = refresh_at((uint32_t)(r_now + jitter) - JITTER_US);
+        const uint32_t due    = kode_look_frame_due(last_due, (uint32_t)t, known, &r, p.div);
+        uint64_t       start  = t + ((uint64_t)kode_look_frame_ticks(due, (uint32_t)t, TICK_US) * TICK_US);
+
+        /* The frame waits for the last flip to be shown, draws, and flips. */
+        if ( start < shown_at )
+        {
+            start = shown_at;
+        }
+        const uint64_t post = start + work;
+        const uint64_t k    = ((((post - WRAP_START_US) * PPM) + true_len) - 1U) / true_len;
+
+        if ( 0U != n )
+        {
+            TEST_ASSERT_EQUAL_UINT64(shown_k + step, k);
+        }
+        shown_k  = k;
+        shown_at = WRAP_START_US + ((k * true_len) / PPM);
+        (void)kode_look_pace_note(&p, work, PERIOD_US);
+        last_due = due;
+        known    = true;
+        /* The answer, and the next wait at once. */
+        t = post;
+    }
+}
+
+TEST_CASE("a loop whose frame takes 12 ms is shown at every refresh", "[kode_look]")
+{
+    panel_loop(FIT_FRAME_US, true, FRAMES, 1U);
+}
+
+TEST_CASE("a loop whose frame takes 17 ms is shown at every second refresh", "[kode_look]")
+{
+    panel_loop(SLOW_FRAME_US, true, FRAMES, 2U);
+}
+
+TEST_CASE("a panel 100 ppm off for an hour drops no frame and shows none twice in a refresh", "[kode_look]")
+{
+    panel_loop(FIT_FRAME_US, true, FRAMES_HOUR, 1U);
+    panel_loop(FIT_FRAME_US, false, FRAMES_HOUR, 1U);
+}
+
+TEST_CASE("a pace of two or three refreshes puts the frame that many after the last", "[kode_look]")
+{
+    const kode_look_refresh_t r = refresh_at(START_US);
+    const uint32_t            now = START_US + WORK_US;
+
+    TEST_ASSERT_EQUAL_UINT32(START_US + PERIOD_US, kode_look_frame_due(START_US, now, true, &r, 1U));
+    TEST_ASSERT_EQUAL_UINT32(START_US + (2U * PERIOD_US), kode_look_frame_due(START_US, now, true, &r, 2U));
+    TEST_ASSERT_EQUAL_UINT32(START_US + (3U * PERIOD_US), kode_look_frame_due(START_US, now, true, &r, 3U));
+    /* The last frame due a little after its refresh, as a jittered stamp put it: the same. */
+    TEST_ASSERT_EQUAL_UINT32(START_US + (2U * PERIOD_US),
+                             kode_look_frame_due(START_US + JITTER_US, now, true, &r, 2U));
+    /* A pace of 0 is one refresh. */
+    TEST_ASSERT_EQUAL_UINT32(START_US + PERIOD_US, kode_look_frame_due(START_US, now, true, &r, 0U));
+    /* Already that long after the last: the next refresh. */
+    TEST_ASSERT_EQUAL_UINT32(START_US + (4U * PERIOD_US),
+                             kode_look_frame_due(START_US, START_US + (3U * PERIOD_US) + 1U, true, &r, 2U));
+}
+
+TEST_CASE("a stamp many refreshes old keeps the frames on its refreshes", "[kode_look]")
+{
+    const uint32_t now     = START_US + WORK_US;
+    const uint32_t stamp[] = { now - ((STALE_REFRESHES * PERIOD_US) + 123U), now - PAUSE_40_MIN_US,
+                               now - PAUSE_71_MIN_US, now - KODE_LOOK_TIME_HALF + 1U, now + 1U - 0xFFFFFFFFU };
+
+    for ( uint32_t i = 0U; (sizeof(stamp) / sizeof(stamp[0])) > i; i++ )
+    {
+        const kode_look_refresh_t r   = refresh_at(stamp[i]);
+        const uint32_t            due = kode_look_frame_due(0U, now, false, &r, 1U);
+
+        TEST_ASSERT_TRUE((due - now) < PERIOD_US);
+        TEST_ASSERT_EQUAL_UINT32(0U, (due - stamp[i]) % PERIOD_US);
+    }
+}
+
+TEST_CASE("with no refresh seen, a steady loop is answered at 59.4 Hz", "[kode_look]")
 {
     loop_t   l     = { 0U, false, 0U, 0U };
     uint32_t first = 0U;
@@ -475,7 +665,7 @@ TEST_CASE("a steady loop is answered at 59.4 Hz, each frame within a tick of its
     TEST_ASSERT_FLOAT_WITHIN(PANEL_HZ_TOL, PANEL_HZ, hz);
 }
 
-TEST_CASE("a loop that asks again at once, as one with nothing to draw, is answered a refresh apart", "[kode_look]")
+TEST_CASE("with no refresh seen, a loop that asks again at once is answered a refresh apart", "[kode_look]")
 {
     loop_t   l    = { 0U, false, 0U, 0U };
     uint32_t last = 0U;
@@ -490,90 +680,43 @@ TEST_CASE("a loop that asks again at once, as one with nothing to draw, is answe
     }
 }
 
-TEST_CASE("a loop that falls more than a refresh behind starts the grid again at its wait", "[kode_look]")
-{
-    loop_t l = { 0U, false, 0U, 0U };
-
-    loop_wait(&l, START_US);
-    loop_wait(&l, l.at + WORK_US);
-
-    const uint32_t late = l.at + LATE_US;
-
-    loop_wait(&l, late);
-    TEST_ASSERT_EQUAL_UINT32(late, l.due);
-    TEST_ASSERT_EQUAL_UINT32(late, l.at);
-    loop_wait(&l, l.at + WORK_US);
-    TEST_ASSERT_EQUAL_UINT32(late + PERIOD_US, l.due);
-}
-
-TEST_CASE("a loop less than two refreshes late snaps to the next grid point", "[kode_look]")
-{
-    loop_t l = { 0U, false, 0U, 0U };
-
-    loop_wait(&l, START_US);
-
-    const uint32_t slow = l.at + SLOW_US;
-
-    loop_wait(&l, slow);
-    TEST_ASSERT_EQUAL_UINT32(START_US + (2U * PERIOD_US), l.due);
-    TEST_ASSERT_TRUE(l.at >= slow);
-    loop_wait(&l, l.at + WORK_US);
-    TEST_ASSERT_EQUAL_UINT32(START_US + (3U * PERIOD_US), l.due);
-}
-
-TEST_CASE("one slow frame then quick ones: frames stay a refresh apart and on the grid", "[kode_look]")
-{
-    loop_t   l        = { 0U, false, 0U, 0U };
-    uint32_t last_due = 0U;
-    uint32_t last_at  = 0U;
-
-    loop_wait(&l, START_US);
-    last_due = l.due;
-    last_at  = l.at;
-    loop_wait(&l, l.at + SLOW_PASS_US);
-    for ( uint32_t k = 0U; FRAMES > k; k++ )
-    {
-        TEST_ASSERT_TRUE((l.due - last_due) >= PERIOD_US);
-        TEST_ASSERT_EQUAL_UINT32(0U, (l.due - START_US) % PERIOD_US);
-        /* Answers fall on ticks: a refresh apart, give or take the tick. */
-        TEST_ASSERT_TRUE((l.at - last_at) > (PERIOD_US - TICK_US));
-        last_due = l.due;
-        last_at  = l.at;
-        loop_wait(&l, l.at + WORK_US);
-    }
-}
-
 /**
- * @brief A wait after a pause of @p gap us is due within a period, and armed for no more.
+ * @brief A wait after a pause of @p gap us is due within two refreshes, and armed for no more.
  * @param gap The pause after the last frame's due time.
  */
 static void pause_case(uint32_t gap)
 {
-    const uint32_t last = START_US;
-    const uint32_t now  = last + gap;
-    const uint32_t due  = kode_look_frame_due(last, now, true, PERIOD_US);
+    const uint32_t            last = START_US;
+    const uint32_t            now  = last + gap;
+    const kode_look_refresh_t r    = refresh_at(now - WORK_US);
+    const uint32_t            due  = kode_look_frame_due(last, now, true, &NO_REFRESH, 1U);
+    const uint32_t            seen = kode_look_frame_due(last, now, true, &r, 1U);
 
-    TEST_ASSERT_TRUE((due - now) <= PERIOD_US);
-    TEST_ASSERT_TRUE(kode_look_frame_ticks(due, now, TICK_US) <= (((PERIOD_US + TICK_US) - 1U) / TICK_US));
+    TEST_ASSERT_TRUE((due - now) < (2U * PERIOD_US));
+    TEST_ASSERT_TRUE(kode_look_frame_ticks(due, now, TICK_US) <= (((2U * PERIOD_US) + TICK_US - 1U) / TICK_US));
+    TEST_ASSERT_TRUE((seen - now) < (2U * PERIOD_US));
 }
 
-TEST_CASE("a wait after a pause of any length is due within a refresh", "[kode_look]")
+TEST_CASE("a wait after a pause of any length is due within two refreshes", "[kode_look]")
 {
     pause_case(PAUSE_40_MIN_US);
     pause_case(PAUSE_71_MIN_US);
     pause_case(KODE_LOOK_TIME_HALF);
     pause_case(KODE_LOOK_TIME_HALF - 1U);
     pause_case(0xFFFFFFFFU);
-    pause_case(KODE_LOOK_FRAME_BEHIND * PERIOD_US);
-    pause_case((KODE_LOOK_FRAME_BEHIND * PERIOD_US) + 1U);
+    pause_case(2U * PERIOD_US);
+    pause_case((2U * PERIOD_US) + 1U);
 }
 
-TEST_CASE("the grid runs on across the clock's wrap", "[kode_look]")
+TEST_CASE("the frames run on across the clock's wrap", "[kode_look]")
 {
-    const uint32_t last = 0xFFFFFFFFU - (PERIOD_US / 2U);
+    const uint32_t            last = 0xFFFFFFFFU - (PERIOD_US / 2U);
+    const kode_look_refresh_t r    = refresh_at(last);
 
-    TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last + WORK_US, true, PERIOD_US));
-    TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last, true, PERIOD_US));
+    TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last + WORK_US, true, &NO_REFRESH, 1U));
+    TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last, true, &NO_REFRESH, 1U));
+    TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last + WORK_US, true, &r, 1U));
+    TEST_ASSERT_EQUAL_UINT32(last + (2U * PERIOD_US), kode_look_frame_due(last, last + WORK_US, true, &r, 2U));
 }
 
 /* ---- The new widgets' room in each mode ---------------------------------------- */

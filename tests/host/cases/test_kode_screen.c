@@ -539,10 +539,11 @@ static bool fake_event(QEvt const *e)
         if ( ((uint8_t)KODE_SCREEN_OP_FRAME == s_last.op)
              && (KODE_WAIT_SLOTS > ((uint32_t)s_last.num[3] & KODE_WAIT_SLOT_MASK)) )
         {
-            /* As the real table: a waiter is answered on the frames' grid, at
-             * its frame's due time or, when that is past, now. */
+            /* As the real table with no refresh seen: a waiter is answered a
+             * refresh after the last, at its frame's due time or, when that is past, now. */
             const uint32_t now = (uint32_t)khal_time_us();
-            const uint32_t due = kode_look_frame_due(s_frame_due, now, s_frame_once, KBSP_LCD_FRAME_US);
+            const kode_look_refresh_t r   = { 0U, KBSP_LCD_FRAME_US, false };
+            const uint32_t            due = kode_look_frame_due(s_frame_due, now, s_frame_once, &r, 1U);
             uint32_t       at  = due;
 
             if ( 0U == kode_look_frame_ticks(due, now, 1U) )

@@ -971,12 +971,12 @@ TEST_CASE("after a heavy frame, steps where nothing changed bring the pace back 
 
     kode_look_pace_init(&p);
     (void)kode_look_pace_note(&p, kode_stage_step_cost(KODE_STAGE_WHY_NONE, TWO_US, FIT_US), FRAME_US);
-    TEST_ASSERT_EQUAL_UINT32(2U * FRAME_US, kode_look_pace_period(&p, FRAME_US));
+    TEST_ASSERT_EQUAL_UINT32(2U, p.div);
     for ( uint32_t i = 0U; i < KODE_LOOK_PACE_SETTLE; i++ )
     {
         (void)kode_look_pace_note(&p, kode_stage_step_cost(KODE_STAGE_WHY_SAME, TWO_US, FIT_US), FRAME_US);
     }
-    TEST_ASSERT_EQUAL_UINT32(FRAME_US, kode_look_pace_period(&p, FRAME_US));
+    TEST_ASSERT_EQUAL_UINT32(1U, p.div);
 }
 
 TEST_CASE("the frames' pace steps up at once and back down after frames that fit", "[kode_look]")
@@ -984,14 +984,14 @@ TEST_CASE("the frames' pace steps up at once and back down after frames that fit
     kode_look_pace_t p;
 
     kode_look_pace_init(&p);
-    TEST_ASSERT_EQUAL_UINT32(FRAME_US, kode_look_pace_period(&p, FRAME_US));
+    TEST_ASSERT_EQUAL_UINT32(1U, p.div);
     (void)kode_look_pace_note(&p, TWO_US, FRAME_US);
-    TEST_ASSERT_EQUAL_UINT32(2U * FRAME_US, kode_look_pace_period(&p, FRAME_US));
+    TEST_ASSERT_EQUAL_UINT32(2U, p.div);
 
     for ( uint32_t i = 1U; i < KODE_LOOK_PACE_SETTLE; i++ )
     {
         (void)kode_look_pace_note(&p, FIT_US, FRAME_US);
-        TEST_ASSERT_EQUAL_UINT32(2U * FRAME_US, kode_look_pace_period(&p, FRAME_US));
+        TEST_ASSERT_EQUAL_UINT32(2U, p.div);
     }
     /* One that needs two again starts the count over. */
     (void)kode_look_pace_note(&p, TWO_US, FRAME_US);
@@ -999,13 +999,13 @@ TEST_CASE("the frames' pace steps up at once and back down after frames that fit
     {
         (void)kode_look_pace_note(&p, FIT_US, FRAME_US);
     }
-    TEST_ASSERT_EQUAL_UINT32(2U * FRAME_US, kode_look_pace_period(&p, FRAME_US));
+    TEST_ASSERT_EQUAL_UINT32(2U, p.div);
     (void)kode_look_pace_note(&p, FIT_US, FRAME_US);
-    TEST_ASSERT_EQUAL_UINT32(FRAME_US, kode_look_pace_period(&p, FRAME_US));
+    TEST_ASSERT_EQUAL_UINT32(1U, p.div);
 
     /* Never slower than every fourth refresh. */
     (void)kode_look_pace_note(&p, LONG_US, FRAME_US);
-    TEST_ASSERT_EQUAL_UINT32(KODE_LOOK_PACE_DIV_MAX * FRAME_US, kode_look_pace_period(&p, FRAME_US));
+    TEST_ASSERT_EQUAL_UINT32(KODE_LOOK_PACE_DIV_MAX, p.div);
 }
 
 /* ---- A finger landing on the stage ---- */

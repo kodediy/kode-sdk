@@ -1848,8 +1848,8 @@ static bool time_before(uint32_t a, uint32_t b)
 /**
  * @brief Arm the frame's one-shot for when the next step is due: a caller
  *        waiting, or a frame to draw with no back-off holding it, at the
- *        next due time on the frames' grid (kode_look_frame_due()), a
- *        frame's length apart (kode_look_pace_period()); a frame to draw
+ *        panel's first refresh at or after now that is the pace's refreshes
+ *        after the last frame (kode_look_frame_due()); a frame to draw
  *        that a back-off holds, at the back-off's end; else the retry's time.
  *        One armed later is armed again sooner; one already due is run now.
  * @param g    The glass.
@@ -1857,10 +1857,14 @@ static bool time_before(uint32_t a, uint32_t b)
  */
 static void frame_arm(glass_t *g, bool draw)
 {
-    const uint32_t now = (uint32_t)khal_time_us();
-    uint32_t       due = kode_look_frame_due(g->frame_last, now, g->frame_once,
-                                             kode_look_pace_period(&g->pace, KBSP_LCD_FRAME_US));
+    kode_look_refresh_t r = { 0U, KBSP_LCD_FRAME_US, false };
+    uint32_t            now = 0U;
+    uint32_t            due = 0U;
 
+    /* The stamp before the clock: a refresh that ends between the two reads is still before now. */
+    r.seen = kode_glass_refresh(&r.at);
+    now    = (uint32_t)khal_time_us();
+    due    = kode_look_frame_due(g->frame_last, now, g->frame_once, &r, g->pace.div);
     if ( 0U == g->waiters )
     {
         if ( !draw )

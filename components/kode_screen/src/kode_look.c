@@ -481,25 +481,55 @@ size_t kode_look_mark(const char *text, uint32_t rgb, char *out, size_t cap)
     return n;
 }
 
-uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, uint32_t period)
+uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, const kode_look_refresh_t *r,
+                             uint32_t pace)
 {
-    uint32_t due = now;
+    const uint32_t len = r->len;
+    uint32_t       due = now;
 
-    if ( known && (0U != period) )
+    if ( 0U != len )
     {
-        /* Unsigned: a gap of any length, wrapped or not, is a number of us. */
-        const uint32_t since = now - last_due;
+        uint32_t anchor = now;
+        uint32_t wait   = 0U;
 
-        if ( (KODE_LOOK_FRAME_BEHIND * period) >= since )
+        if ( r->seen )
         {
-            /* The first grid point after the last, at or after now. */
-            uint32_t steps = since / period;
+            anchor = r->at;
+        }
+        else if ( known )
+        {
+            anchor = last_due;
+        }
+        else
+        {
+            /* the first frame, with no refresh seen: now */
+        }
+        if ( (anchor - now) < len )
+        {
+            /* The anchor is now or a moment after: a stamp taken between the two reads. */
+            wait = anchor - now;
+        }
+        else
+        {
+            wait = (len - ((now - anchor) % len)) % len;
+        }
+        due = now + wait;
+        if ( known )
+        {
+            uint32_t refreshes = pace;
 
-            if ( (0U == steps) || (0U != (since % period)) )
+            if ( 0U == refreshes )
             {
-                steps++;
+                refreshes = 1U;
             }
-            due = last_due + (steps * period);
+            /* Unsigned: a gap of any length, wrapped or not, is a number of us. */
+            const uint32_t need = (refreshes * len) - (len / KODE_LOOK_REFRESH_TOL_DIV);
+            const uint32_t gap  = due - last_due;
+
+            if ( gap < need )
+            {
+                due += len * (((need - gap) + (len - 1U)) / len);
+            }
         }
     }
     return due;
@@ -557,11 +587,6 @@ uint32_t kode_look_pace_note(kode_look_pace_t *p, uint32_t cost_us, uint32_t per
         }
     }
     return p->div;
-}
-
-uint32_t kode_look_pace_period(const kode_look_pace_t *p, uint32_t period)
-{
-    return period * p->div;
 }
 
 void kode_look_switch(kode_look_mode_t mode, kode_look_switch_t *out)

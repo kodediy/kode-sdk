@@ -170,6 +170,11 @@ bool kode_glass_open(kode_glass_t *g, DisplayStateEvt const *d)
     return g->open && g->direct;
 }
 
+bool kode_glass_refresh(uint32_t *at_us)
+{
+    return kdrv_display_refresh_us(at_us);
+}
+
 kode_status_t kode_glass_frame(kode_glass_t *g, kode_stage_t *app, kode_stage_t *widgets, kode_stage_t *system,
                                kode_stage_why_t *why)
 {
