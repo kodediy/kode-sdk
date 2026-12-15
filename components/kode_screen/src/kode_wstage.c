@@ -3516,8 +3516,8 @@ kode_status_t kode_wstage_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t 
             ws_form_of(d, i, w->mode, &f);
             if ( ws_form_same(&w->widget[i].form, &f) )
             {
-                wwidget_t *const wd = &w->widget[i];
-                const int32_t    h  = wd->h;
+                const wwidget_t *const wd = &w->widget[i];
+                const int32_t          h  = wd->h;
 
                 ws_widget_say(w, d, i);
                 if ( wd->form.placed || wd->form.whole )
@@ -3551,6 +3551,7 @@ void kode_wstage_settle(kode_wstage_t *w, const kode_wdesc_t *d)
     }
 }
 
+/* cppcheck-suppress misra-c2012-8.7 ; the host cases count the column's layouts */
 uint32_t kode_wstage_lays(const kode_wstage_t *w)
 {
     uint32_t lays = 0U;

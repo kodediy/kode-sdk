@@ -19,6 +19,7 @@
 #include "khal_time.h"
 #include "kbsp_board.h"
 #include "kdrv_compose.h"
+#include "kode_glass.h"
 #include "kode_look.h"
 #include "kode_screen_priv.h"
 #include "kode_stage_screen.h"
@@ -2018,7 +2019,7 @@ static float frame_dt(uint32_t at_us)
             us = s_frame_at - s_frame_before;
         }
     }
-    else if ( KODE_LOOK_TIME_HALF > (at_us - s_frame_at) )
+    else if ( KODE_GLASS_TIME_HALF > (at_us - s_frame_at) )
     {
         us             = at_us - s_frame_at;
         s_frame_before = s_frame_at;

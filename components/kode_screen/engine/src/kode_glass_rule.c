@@ -51,6 +51,25 @@ void kode_glass_changed(kode_glass_t *g)
     }
 }
 
+bool kode_glass_lifts(kode_glass_change_t what, uint32_t slot, uint32_t shown)
+{
+    bool lifts = false;
+
+    if ( KODE_GLASS_CHANGE_GLASS == what )
+    {
+        lifts = true;
+    }
+    else if ( KODE_GLASS_CHANGE_SCREEN == what )
+    {
+        lifts = (slot == shown);
+    }
+    else
+    {
+        /* nothing drawn */
+    }
+    return lifts;
+}
+
 bool kode_glass_offer(kode_glass_t *g, bool up, bool back, bool front)
 {
     bool say = false;

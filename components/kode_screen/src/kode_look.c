@@ -7,6 +7,8 @@
 
 #include <string.h>
 
+#include "kode_glass.h"
+
 /** @brief Halves of a length: what centring splits the room left over in. */
 #define LOOK_HALVES ((int32_t)2)
 
@@ -504,16 +506,8 @@ uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, const 
         {
             /* the first frame, with no refresh seen: now */
         }
-        if ( (anchor - now) < len )
-        {
-            /* The anchor is now or a moment after: a stamp taken between the two reads. */
-            wait = anchor - now;
-        }
-        else
-        {
-            wait = (len - ((now - anchor) % len)) % len;
-        }
-        due = now + wait;
+        wait = (len - ((now - anchor) % len)) % len;
+        due  = now + wait;
         if ( known )
         {
             uint32_t refreshes = pace;
@@ -521,6 +515,10 @@ uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, const 
             if ( 0U == refreshes )
             {
                 refreshes = 1U;
+            }
+            if ( KODE_LOOK_PACE_DIV_MAX < refreshes )
+            {
+                refreshes = KODE_LOOK_PACE_DIV_MAX;
             }
             /* Unsigned: a gap of any length, wrapped or not, is a number of us. */
             const uint32_t need = (refreshes * len) - (len / KODE_LOOK_REFRESH_TOL_DIV);
@@ -540,7 +538,7 @@ uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick)
     const uint32_t wait  = due - now;
     uint32_t       ticks = 0U;
 
-    if ( (0U != wait) && (KODE_LOOK_TIME_HALF > wait) && (0U != us_per_tick) )
+    if ( (0U != wait) && (KODE_GLASS_TIME_HALF > wait) && (0U != us_per_tick) )
     {
         ticks = wait / us_per_tick;
         if ( 0U != (wait % us_per_tick) )
@@ -553,8 +551,10 @@ uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick)
 
 void kode_look_pace_init(kode_look_pace_t *p)
 {
-    p->div  = 1U;
-    p->fits = 0U;
+    p->div   = 1U;
+    p->fits  = 0U;
+    p->rises = 0U;
+    p->low   = 1U;
 }
 
 uint32_t kode_look_pace_note(kode_look_pace_t *p, uint32_t cost_us, uint32_t period)
@@ -571,13 +571,28 @@ uint32_t kode_look_pace_note(kode_look_pace_t *p, uint32_t cost_us, uint32_t per
         {
             need = KODE_LOOK_PACE_DIV_MAX;
         }
-        if ( need >= p->div )
+        if ( need > p->div )
         {
-            p->div  = need;
             p->fits = 0U;
+            if ( (0U == p->rises) || (need < p->low) )
+            {
+                p->low = need;
+            }
+            p->rises++;
+            if ( KODE_LOOK_PACE_RISE <= p->rises )
+            {
+                p->div   = p->low;
+                p->rises = 0U;
+            }
+        }
+        else if ( need == p->div )
+        {
+            p->fits  = 0U;
+            p->rises = 0U;
         }
         else
         {
+            p->rises = 0U;
             p->fits++;
             if ( KODE_LOOK_PACE_SETTLE <= p->fits )
             {

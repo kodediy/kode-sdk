@@ -622,3 +622,16 @@ TEST_CASE("with no screen, the notice is framed alone over a black stage of the 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
     khal_free(g->fr);
 }
+
+TEST_CASE("a change to the shown screen lifts a build refusal's back-off; one to a hidden screen does not", "[kode_glass]")
+{
+    TEST_ASSERT_TRUE(kode_glass_lifts(KODE_GLASS_CHANGE_SCREEN, 2U, 2U));
+    TEST_ASSERT_FALSE(kode_glass_lifts(KODE_GLASS_CHANGE_SCREEN, 1U, 2U));
+    TEST_ASSERT_FALSE(kode_glass_lifts(KODE_GLASS_CHANGE_NONE, 2U, 2U));
+}
+
+TEST_CASE("a scroll, a screen shown and the power notice lift it, as they change what is drawn", "[kode_glass]")
+{
+    TEST_ASSERT_TRUE(kode_glass_lifts(KODE_GLASS_CHANGE_GLASS, 1U, 2U));
+    TEST_ASSERT_TRUE(kode_glass_lifts(KODE_GLASS_CHANGE_GLASS, 2U, 2U));
+}

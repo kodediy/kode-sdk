@@ -970,7 +970,10 @@ TEST_CASE("after a heavy frame, steps where nothing changed bring the pace back 
     kode_look_pace_t p;
 
     kode_look_pace_init(&p);
-    (void)kode_look_pace_note(&p, kode_stage_step_cost(KODE_STAGE_WHY_NONE, TWO_US, FIT_US), FRAME_US);
+    for ( uint32_t i = 0U; i < KODE_LOOK_PACE_RISE; i++ )
+    {
+        (void)kode_look_pace_note(&p, kode_stage_step_cost(KODE_STAGE_WHY_NONE, TWO_US, FIT_US), FRAME_US);
+    }
     TEST_ASSERT_EQUAL_UINT32(2U, p.div);
     for ( uint32_t i = 0U; i < KODE_LOOK_PACE_SETTLE; i++ )
     {
@@ -979,13 +982,55 @@ TEST_CASE("after a heavy frame, steps where nothing changed bring the pace back 
     TEST_ASSERT_EQUAL_UINT32(1U, p.div);
 }
 
-TEST_CASE("the frames' pace steps up at once and back down after frames that fit", "[kode_look]")
+/** @brief Note @p n frames that cost @p cost_us each. */
+static void pace_notes(kode_look_pace_t *p, uint32_t cost_us, uint32_t n)
+{
+    for ( uint32_t i = 0U; i < n; i++ )
+    {
+        (void)kode_look_pace_note(p, cost_us, FRAME_US);
+    }
+}
+
+TEST_CASE("one dear frame in sixty keeps the pace at every refresh", "[kode_look]")
+{
+    kode_look_pace_t p;
+
+    kode_look_pace_init(&p);
+    for ( uint32_t k = 0U; k < 4U; k++ )
+    {
+        (void)kode_look_pace_note(&p, LONG_US, FRAME_US);
+        TEST_ASSERT_EQUAL_UINT32(1U, p.div);
+        pace_notes(&p, FIT_US, 59U);
+        TEST_ASSERT_EQUAL_UINT32(1U, p.div);
+    }
+    /* Two in a row, then one that fits: the count starts over. */
+    pace_notes(&p, LONG_US, KODE_LOOK_PACE_RISE - 1U);
+    pace_notes(&p, FIT_US, 1U);
+    pace_notes(&p, LONG_US, KODE_LOOK_PACE_RISE - 1U);
+    TEST_ASSERT_EQUAL_UINT32(1U, p.div);
+}
+
+TEST_CASE("three dear frames in a row raise the pace to what the cheapest of them needs", "[kode_look]")
+{
+    kode_look_pace_t p;
+
+    kode_look_pace_init(&p);
+    (void)kode_look_pace_note(&p, LONG_US, FRAME_US);
+    (void)kode_look_pace_note(&p, TWO_US, FRAME_US);
+    TEST_ASSERT_EQUAL_UINT32(1U, p.div);
+    (void)kode_look_pace_note(&p, LONG_US, FRAME_US);
+    TEST_ASSERT_EQUAL_UINT32(2U, p.div);
+    pace_notes(&p, LONG_US, KODE_LOOK_PACE_RISE);
+    TEST_ASSERT_EQUAL_UINT32(KODE_LOOK_PACE_DIV_MAX, p.div);
+}
+
+TEST_CASE("the frames' pace steps up after three and back down after frames that fit", "[kode_look]")
 {
     kode_look_pace_t p;
 
     kode_look_pace_init(&p);
     TEST_ASSERT_EQUAL_UINT32(1U, p.div);
-    (void)kode_look_pace_note(&p, TWO_US, FRAME_US);
+    pace_notes(&p, TWO_US, KODE_LOOK_PACE_RISE);
     TEST_ASSERT_EQUAL_UINT32(2U, p.div);
 
     for ( uint32_t i = 1U; i < KODE_LOOK_PACE_SETTLE; i++ )
@@ -1004,7 +1049,7 @@ TEST_CASE("the frames' pace steps up at once and back down after frames that fit
     TEST_ASSERT_EQUAL_UINT32(1U, p.div);
 
     /* Never slower than every fourth refresh. */
-    (void)kode_look_pace_note(&p, LONG_US, FRAME_US);
+    pace_notes(&p, LONG_US, KODE_LOOK_PACE_RISE);
     TEST_ASSERT_EQUAL_UINT32(KODE_LOOK_PACE_DIV_MAX, p.div);
 }
 

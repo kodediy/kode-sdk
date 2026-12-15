@@ -261,6 +261,24 @@ void kode_glass_refused(kode_glass_t *g, uint32_t now_us);
  */
 void kode_glass_changed(kode_glass_t *g);
 
+/** @brief What a step changed, as kode_glass_lifts() weighs it. */
+typedef enum {
+    KODE_GLASS_CHANGE_NONE = 0, /**< Nothing drawn: a frame's wait with no change. */
+    KODE_GLASS_CHANGE_SCREEN,   /**< A kept screen's widgets, nodes or background. */
+    KODE_GLASS_CHANGE_GLASS     /**< What the glass shows whatever the screen: a screen shown, a scroll, a press's
+                                 *   look, the power notice, the compass page. */
+} kode_glass_change_t;
+
+/**
+ * @brief Whether a change lifts a build refusal's back-off: one to what is
+ *        drawn does, one to a screen not on the glass does not.
+ * @param what  What changed.
+ * @param slot  The screen's slot, for KODE_GLASS_CHANGE_SCREEN.
+ * @param shown The slot on the glass.
+ * @return true when the change is drawn at the next frame.
+ */
+bool kode_glass_lifts(kode_glass_change_t what, uint32_t slot, uint32_t shown);
+
 /* ---- kode_glass.c: the calls, on the target ---- */
 
 /**
@@ -315,7 +333,8 @@ bool kode_glass_refresh(uint32_t *at_us);
  * @return KODE_OK with a frame built, or with KODE_STAGE_WHY_SAME;
  *         KODE_DENIED with KODE_STAGE_WHY_NONE when the glass may not draw
  *         now or a back-off holds: no frame was asked for; the stage's
- *         refusal, which backs off until a change (kode_glass_refused());
+ *         refusal, which backs off until a change or KODE_GLASS_RETRY_MS
+ *         (kode_glass_refused());
  *         KODE_NO_RESOURCES with no frame block.
  */
 kode_status_t kode_glass_frame_build(kode_glass_t *g, uint32_t due_us, kode_stage_t *app, kode_stage_t *widgets,

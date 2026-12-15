@@ -196,7 +196,7 @@ kode_status_t kode_glass_frame_build(kode_glass_t *g, uint32_t due_us, kode_stag
                     KLOG_W(TAG, "no memory for the frame block (%u bytes); tried again each second",
                            (unsigned)sizeof(kdrv_compose_frame_t));
                 }
-                kode_glass_after(g, app, KODE_NO_RESOURCES, false, now);
+                kode_glass_refused(g, now);
             }
         }
         if ( NULL == g->fr )

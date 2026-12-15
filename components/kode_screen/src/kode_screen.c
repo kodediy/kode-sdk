@@ -125,6 +125,8 @@ typedef struct {
     uint32_t             waiter[KODE_WAIT_SLOTS]; /**< Their wait words, as their requests carried them; the last is the caller posted last. */
 } glass_t;
 
+static void glass_change(glass_t *g, kode_glass_change_t what, uint32_t slot);
+
 /** @brief The glass; taken by prepare(), then the Active Object's thread alone touches it. */
 static glass_t *s_glass;
 
@@ -869,6 +871,7 @@ static void critical_take(glass_t *g, bool up)
         /* as it was */
     }
     g->asked_notice = show;
+    glass_change(g, KODE_GLASS_CHANGE_GLASS, KODE_SLOT_NONE);
     system_apply(g, false);
 }
 
@@ -1059,6 +1062,11 @@ static void press_feed(glass_t *g, TouchEvt const *t, uint32_t t_ms)
     for ( uint32_t i = 0U; i < n; i++ )
     {
         press_act(g, &out[i], t);
+    }
+    if ( 0U < n )
+    {
+        /* A look, a scroll or the notice closed: drawn at the next frame. */
+        glass_change(g, KODE_GLASS_CHANGE_GLASS, KODE_SLOT_NONE);
     }
 }
 
@@ -2122,7 +2130,7 @@ static bool scrollers_moving(const glass_t *g)
  *        where it is now, its content with it.
  * @param g The glass.
  */
-static void scrollers_step(const glass_t *g)
+static void scrollers_step(glass_t *g)
 {
     screen_t *const s   = screen_shown(g);
     const uint32_t  now = khal_time_ms();
@@ -2132,6 +2140,7 @@ static void scrollers_step(const glass_t *g)
         if ( kui_scroll_step(&s->scroll[i], now) )
         {
             kode_wstage_scroll_to(s->ws, i, kui_scroll_pos(&s->scroll[i]));
+            glass_change(g, KODE_GLASS_CHANGE_GLASS, KODE_SLOT_NONE);
         }
     }
 }
@@ -2240,18 +2249,60 @@ static void frame_fired(glass_t *g)
 }
 
 /**
+ * @brief Lift a build refusal's back-off when kode_glass_lifts() says the
+ *        change is drawn.
+ * @param g    The glass.
+ * @param what What changed.
+ * @param slot The screen's slot, for KODE_GLASS_CHANGE_SCREEN.
+ */
+static void glass_change(glass_t *g, kode_glass_change_t what, uint32_t slot)
+{
+    if ( kode_glass_lifts(what, slot, g->shown) )
+    {
+        kode_glass_changed(&g->glass);
+    }
+}
+
+/**
+ * @brief Weigh a frame's changes: each to its screen's slot, a widget's or a
+ *        stage node's.
+ * @param g The glass.
+ * @param f The frame; NULL for a wait with no change.
+ */
+static void frame_lifts(glass_t *g, const kode_frame_t *f)
+{
+    for ( uint32_t i = 0U; (NULL != f) && (i < f->count); i++ )
+    {
+        uint32_t slot = KODE_SLOT_NONE;
+
+        if ( !kode_stage_node_split(f->change[i].node, &slot, NULL, NULL) )
+        {
+            (void)kode_node_split(f->change[i].node, &slot, NULL, NULL);
+        }
+        glass_change(g, KODE_GLASS_CHANGE_SCREEN, slot);
+    }
+}
+
+/**
  * @brief Apply one request: to the glass, or to the kept screen at its slot.
- *        Any but a frame's wait with no change lifts a build refusal's
- *        back-off (kode_glass_changed()).
+ *        One that changes what is drawn lifts a build refusal's back-off
+ *        (kode_glass_lifts()).
  * @param g The glass.
  * @param r The request.
  */
 static void request_apply(glass_t *g, KodeScreenReqEvt const *r)
 {
-    if ( ((uint8_t)KODE_SCREEN_OP_FRAME != r->op) || ((NULL != r->frame) && (0U != r->frame->count)) )
+    if ( ((uint8_t)KODE_SCREEN_OP_SHOW == r->op) || ((uint8_t)KODE_SCREEN_OP_COMPASS == r->op) )
     {
-        /* A change to the screen: one a build refused may fit now. */
-        kode_glass_changed(&g->glass);
+        glass_change(g, KODE_GLASS_CHANGE_GLASS, KODE_SLOT_NONE);
+    }
+    else if ( (uint8_t)KODE_SCREEN_OP_FRAME == r->op )
+    {
+        frame_lifts(g, r->frame);
+    }
+    else
+    {
+        glass_change(g, KODE_GLASS_CHANGE_SCREEN, (uint32_t)r->slot);
     }
     switch ( r->op )
     {

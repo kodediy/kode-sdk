@@ -10,6 +10,7 @@
 
 #include "unity.h"
 
+#include "kode_glass.h"
 #include "kode_look.h"
 #include "kode_screen_priv.h"
 #include "kui_glyph_names.h"
@@ -523,11 +524,12 @@ TEST_CASE("a frame is due on the refresh while its stamp jitters by 200 us", "[k
 
         TEST_ASSERT_TRUE((off <= JITTER_US) || (off >= (0U - JITTER_US)));
     }
-    /* A stamp taken a moment after the clock was read is a refresh at or after now. */
+    /* A stamp a moment after now, which the read order never gives: still within a refresh. */
     {
-        const kode_look_refresh_t r = refresh_at(refresh + 30U);
+        const kode_look_refresh_t r   = refresh_at(refresh + 30U);
+        const uint32_t            due = kode_look_frame_due(0U, refresh, false, &r, 1U);
 
-        TEST_ASSERT_EQUAL_UINT32(refresh + 30U, kode_look_frame_due(0U, refresh, false, &r, 1U));
+        TEST_ASSERT_TRUE((due - refresh) < PERIOD_US);
     }
 }
 
@@ -580,7 +582,8 @@ static void panel_loop(uint32_t work, bool fast, uint32_t frames, uint32_t step)
         const uint64_t post = start + work;
         const uint64_t k    = ((((post - WRAP_START_US) * PPM) + true_len) - 1U) / true_len;
 
-        if ( 0U != n )
+        /* The pace rises after KODE_LOOK_PACE_RISE frames that need more: from then on. */
+        if ( (0U != n) && ((1U == step) || (KODE_LOOK_PACE_RISE < n)) )
         {
             TEST_ASSERT_EQUAL_UINT64(shown_k + step, k);
         }
@@ -632,7 +635,7 @@ TEST_CASE("a stamp many refreshes old keeps the frames on its refreshes", "[kode
 {
     const uint32_t now     = START_US + WORK_US;
     const uint32_t stamp[] = { now - ((STALE_REFRESHES * PERIOD_US) + 123U), now - PAUSE_40_MIN_US,
-                               now - PAUSE_71_MIN_US, now - KODE_LOOK_TIME_HALF + 1U, now + 1U - 0xFFFFFFFFU };
+                               now - PAUSE_71_MIN_US, now - KODE_GLASS_TIME_HALF + 1U };
 
     for ( uint32_t i = 0U; (sizeof(stamp) / sizeof(stamp[0])) > i; i++ )
     {
@@ -701,8 +704,8 @@ TEST_CASE("a wait after a pause of any length is due within two refreshes", "[ko
 {
     pause_case(PAUSE_40_MIN_US);
     pause_case(PAUSE_71_MIN_US);
-    pause_case(KODE_LOOK_TIME_HALF);
-    pause_case(KODE_LOOK_TIME_HALF - 1U);
+    pause_case(KODE_GLASS_TIME_HALF);
+    pause_case(KODE_GLASS_TIME_HALF - 1U);
     pause_case(0xFFFFFFFFU);
     pause_case(2U * PERIOD_US);
     pause_case((2U * PERIOD_US) + 1U);

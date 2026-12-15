@@ -486,9 +486,6 @@ void kode_look_icon(kode_look_mode_t mode, kode_look_icon_t *out);
  */
 int32_t kode_look_icon_pick(uint8_t drawn, const uint16_t sizes[], uint32_t n, int32_t at_most);
 
-/** @brief Half the range of a time in microseconds cut to 32 bits: a difference past it is a time before, not after. */
-#define KODE_LOOK_TIME_HALF 0x80000000U
-
 /** @brief Of a refresh, the part a frame may come early on its pace: half, as the frames' clock and the panel's drift and the stamp jitters. */
 #define KODE_LOOK_REFRESH_TOL_DIV 2U
 
@@ -510,14 +507,14 @@ typedef struct {
  * the grid is the last frame's due time, a refresh apart, or @p now for the
  * first. Every gap is unsigned, so a pause of any length and the clock's
  * wrap leave the due time less than @p pace refreshes and one more after
- * @p now; a stamp less than a refresh after @p now, read a moment after it,
- * is a refresh at or after now.
+ * @p now. The stamp is read before @p now, so it is never after it.
  *
  * @param last_due When the last frame was due, khal_time_us() cut to 32 bits.
  * @param now      Now, the same way.
  * @param known    A frame has been answered: @p last_due holds one.
  * @param r        The panel's refreshes.
- * @param pace     Refreshes a frame takes (kode_look_pace_note()); 0 is taken as 1.
+ * @param pace     Refreshes a frame takes (kode_look_pace_note()); 0 is taken as
+ *                 1, past KODE_LOOK_PACE_DIV_MAX as KODE_LOOK_PACE_DIV_MAX.
  * @return When the next frame is due: @p now with no refresh length.
  */
 uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, const kode_look_refresh_t *r,
@@ -539,17 +536,24 @@ uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick)
 /** @brief Frames in a row that fit fewer refreshes before the pace steps back to them. */
 #define KODE_LOOK_PACE_SETTLE 30U
 
+/** @brief Frames in a row that need more refreshes before the pace steps up to them. */
+#define KODE_LOOK_PACE_RISE 3U
+
 /**
  * @brief How many refreshes a frame takes: the frames fall that many refreshes apart.
  *
- * A frame that fits one refresh keeps the panel's rate; one that takes
- * longer moves the grid at once to the exact division of the refresh it
- * needs, so every frame stays the same length. The grid steps back only
- * after KODE_LOOK_PACE_SETTLE frames in a row fit a shorter one.
+ * A frame that fits one refresh keeps the panel's rate. After
+ * KODE_LOOK_PACE_RISE frames in a row that take longer, the grid moves to
+ * the exact division of the refresh the cheapest of them needs, so every
+ * frame stays the same length; one dear frame alone costs one refresh. The
+ * grid steps back only after KODE_LOOK_PACE_SETTLE frames in a row fit a
+ * shorter one.
  */
 typedef struct {
-    uint32_t div;  /**< Refreshes a frame takes, 1 to KODE_LOOK_PACE_DIV_MAX. */
-    uint32_t fits; /**< Frames in a row that fit fewer refreshes than @c div. */
+    uint32_t div;   /**< Refreshes a frame takes, 1 to KODE_LOOK_PACE_DIV_MAX. */
+    uint32_t fits;  /**< Frames in a row that fit fewer refreshes than @c div. */
+    uint32_t rises; /**< Frames in a row that need more refreshes than @c div. */
+    uint32_t low;   /**< The fewest refreshes one of those needs. */
 } kode_look_pace_t;
 
 /**
