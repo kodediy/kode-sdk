@@ -39,7 +39,17 @@
  * first names its size and radius, into a free entry or over the rounded
  * rectangle's entry a frame named longest ago, in its own allocation while
  * that holds its bytes; an entry a pass of the frame being built names is
- * never written over. A glyph's copy is kept for the engine's life.
+ * never written over. The table has an entry for every node of every part of
+ * a frame, so no frame of stages within their node counts lacks one. The
+ * rounded masks kept between frames are bounded by
+ * KODE_STAGE_MASK_BYTES_MAX: past it, and when an allocation is refused, the
+ * masks the frame being built does not name are freed, longest ago first. A
+ * frame whose own masks pass it is still drawn; one refused an allocation
+ * with nothing left to free is refused with KODE_STAGE_WHY_MEMORY, the bytes
+ * in the log. A rounded rectangle wider than the accelerator reads, or taller
+ * than KSTAGE_SIDE_MAX, is drawn from the part of its mask on the stage, a
+ * block of its node's. A glyph's copy is kept for the engine's life, in an
+ * allocation of its own size.
  *
  * A frame lends the engine's pictures, its shared masks and the stage's
  * blocks to the accelerator's owner: no call on the engine or any of its
@@ -92,7 +102,12 @@ extern "C" {
 #define KODE_STAGE_FRAME_PARTS 3U  /**< Stages one frame draws: the app's, the widgets', the system's. */
 
 #define KODE_STAGE_GLYPHS_MAX 224U /**< Glyph images the engine copies at most: the kit's 36 glyphs at 6 sizes and its two chevrons. */
-#define KODE_STAGE_SHAPES_MAX (KSTAGE_NODES_MAX + KODE_STAGE_GLYPHS_MAX) /**< Shared masks: every rounded rectangle one frame names, and the glyphs. */
+#define KODE_STAGE_RRECTS_MAX (KODE_STAGE_FRAME_PARTS * KSTAGE_NODES_MAX) /**< Rounded masks one frame names at most: one for each node of each part. */
+#define KODE_STAGE_SHAPES_MAX (KODE_STAGE_RRECTS_MAX + KODE_STAGE_GLYPHS_MAX) /**< Shared masks: every rounded rectangle one frame names, and the glyphs. */
+#define KODE_STAGE_MASK_BYTES_MAX (1024U * 1024U) /**< Bytes of rounded masks kept between frames: PSRAM is shared with Wi-Fi, mbedTLS and BLE. */
+
+_Static_assert(KODE_STAGE_RRECTS_MAX >= (KODE_STAGE_FRAME_PARTS * KSTAGE_NODES_MAX),
+               "every node of every part of a frame may name a rounded mask of its own");
 
 /** @brief Why no frame was made. */
 typedef enum {
@@ -101,15 +116,14 @@ typedef enum {
     KODE_STAGE_WHY_ARGS,     /**< A NULL argument, no part or too many, parts of two engines, or a
                                   destination of no size or of no kind. */
     KODE_STAGE_WHY_SIDE,     /**< The stage, or a canvas, is wider or taller than the accelerator
-                                  reads (KDRV_COMPOSE_SIDE_MAX); a rounded rectangle lands wider
-                                  than it, or taller than KSTAGE_SIDE_MAX; a part after the
-                                  first is not of the glass's size. */
+                                  reads (KDRV_COMPOSE_SIDE_MAX); a part after the first is not of
+                                  the glass's size. */
     KODE_STAGE_WHY_FIT,      /**< A stage the glass cannot show at one sixteenth. */
     KODE_STAGE_WHY_SCALE,    /**< A node scaled past what one pass scales (KDRV_COMPOSE_SCALE_MAX). */
     KODE_STAGE_WHY_PASSES,   /**< More passes than a part's budget, or than the frame holds, its
                                   spare ones left. */
-    KODE_STAGE_WHY_MEMORY    /**< No PSRAM for a node's block, a shared mask, the stage's picture
-                                  or the scratch one, or no entry of the shared mask table to take. */
+    KODE_STAGE_WHY_MEMORY    /**< No PSRAM for a node's block, a shared mask (with no rounded mask
+                                  left to free), the stage's picture or the scratch one. */
 } kode_stage_why_t;
 
 /** @brief Where a frame draws. */
@@ -352,8 +366,8 @@ typedef struct {
 /**
  * @brief A frame of up to KODE_STAGE_FRAME_PARTS stages: their passes, or why there is none.
  *
- * Each part's stage is drawn in turn. Its background is filled, then every
- * draw item lands as one pass or a few:
+ * Each part's stage is drawn in turn: the first part's background is
+ * filled, then every draw item lands as one pass or a few:
  * a fill; a blend of a shared mask for a rectangle that is rounded or not
  * opaque; a blend of a texture, a label's held mask, a node's block or a
  * canvas's copy, RGB565 or BGRA8888 with its own alpha; or a copy

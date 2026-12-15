@@ -85,6 +85,32 @@ static void pic_drop(kode_stage_pic_t *p)
 
 /* ---- The shared mask table ---- */
 
+/**
+ * @brief The rounded rectangle's entry a frame named longest ago, not one
+ *        the frame being built (or, between frames, the last one) named.
+ * @param e The engine.
+ * @return Its index; KODE_STAGE_SHAPES_MAX for none.
+ */
+static uint32_t shape_oldest(const kode_stages_t *e)
+{
+    uint32_t at   = KODE_STAGE_SHAPES_MAX;
+    uint32_t most = 0U;
+
+    for ( uint32_t i = 0U; i < KODE_STAGE_SHAPES_MAX; i++ )
+    {
+        const kode_stage_shape_t *const sh = &e->shape[i];
+        /* Frames since it was named, across the frame number's wrap: 0 for the frame being built. */
+        uint32_t const age = e->frame_no - sh->named;
+
+        if ( (KODE_STAGE_SHAPE_RRECT == sh->kind) && (age > most) )
+        {
+            at   = i;
+            most = age;
+        }
+    }
+    return at;
+}
+
 uint32_t kode_stage_shape_take(const kode_stages_t *e)
 {
     uint32_t at = KODE_STAGE_SHAPES_MAX;
@@ -98,44 +124,83 @@ uint32_t kode_stage_shape_take(const kode_stages_t *e)
     }
     if ( KODE_STAGE_SHAPES_MAX == at )
     {
-        uint32_t most = 0U;
-
-        for ( uint32_t i = 0U; i < KODE_STAGE_SHAPES_MAX; i++ )
-        {
-            const kode_stage_shape_t *const sh = &e->shape[i];
-            /* Frames since it was named, across the frame number's wrap: 0 for the frame being built. */
-            uint32_t const age = e->frame_no - sh->named;
-
-            if ( (KODE_STAGE_SHAPE_RRECT == sh->kind) && (age > most) )
-            {
-                at   = i;
-                most = age;
-            }
-        }
+        at = shape_oldest(e);
     }
     return at;
 }
 
-void kode_stage_shape_drop(kode_stage_shape_t *sh)
+void kode_stage_shape_drop(kode_stages_t *e, uint32_t at)
 {
+    kode_stage_shape_t *const sh = &e->shape[at];
+
+    if ( KODE_STAGE_SHAPE_RRECT == sh->kind )
+    {
+        e->mask_bytes -= sh->bytes;
+    }
     khal_free(sh->px);
     (void)memset(sh, 0, sizeof(*sh));
     sh->kind = KODE_STAGE_SHAPE_FREE;
 }
 
-bool kode_stage_shape_hold(kode_stage_shape_t *sh, uint32_t bytes)
+/**
+ * @brief Free the rounded mask a frame named longest ago, when there is one
+ *        the frame being built does not name.
+ * @param e The engine.
+ * @return true when one was freed.
+ */
+static bool shape_free_oldest(kode_stages_t *e)
 {
-    if ( (NULL == sh->px) || (sh->bytes < bytes) )
+    uint32_t const at = shape_oldest(e);
+    bool const     ok = (KODE_STAGE_SHAPES_MAX > at);
+
+    if ( ok )
     {
-        kode_stage_shape_drop(sh);
-        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a mask's bytes */
-        sh->px = (uint8_t *)khal_alloc_psram(SHAPE_ALIGN, (size_t)bytes);
-        if ( NULL != sh->px )
+        kode_stage_shape_drop(e, at);
+    }
+    return ok;
+}
+
+bool kode_stage_shape_hold(kode_stages_t *e, uint32_t at, uint32_t bytes, kode_stage_shape_kind_t kind)
+{
+    kode_stage_shape_t *const sh = &e->shape[at];
+    bool                      ok = (KODE_STAGE_SHAPE_RRECT == kind) && (KODE_STAGE_SHAPE_RRECT == sh->kind) &&
+                                   (NULL != sh->px) && (sh->bytes >= bytes);
+
+    if ( !ok )
+    {
+        bool more = true;
+
+        /* A glyph takes an allocation of its own size: it is kept for the engine's life. */
+        kode_stage_shape_drop(e, at);
+        if ( KODE_STAGE_SHAPE_RRECT == kind )
         {
+            while ( ((e->mask_bytes + bytes) > KODE_STAGE_MASK_BYTES_MAX) && more )
+            {
+                more = shape_free_oldest(e);
+            }
+        }
+        more = true;
+        while ( !ok && more )
+        {
+            /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a mask's bytes */
+            sh->px = (uint8_t *)khal_alloc_psram(SHAPE_ALIGN, (size_t)bytes);
+            ok     = (NULL != sh->px);
+            if ( !ok )
+            {
+                more = shape_free_oldest(e);
+            }
+        }
+        if ( ok )
+        {
+            sh->kind  = kind;
             sh->bytes = bytes;
+            if ( KODE_STAGE_SHAPE_RRECT == kind )
+            {
+                e->mask_bytes += bytes;
+            }
         }
     }
-    return NULL != sh->px;
+    return ok;
 }
 
 /**
@@ -208,14 +273,13 @@ static const kode_stage_shape_t *glyph_copy(kode_stages_t *e, const void *key, c
 
         /* Unreachable while fewer glyphs than KODE_STAGE_GLYPHS_MAX are held: a
          * frame names at most KSTAGE_NODES_MAX rounded rectangles. */
-        if ( (KODE_STAGE_SHAPES_MAX > at) && kode_stage_shape_hold(&e->shape[at], bytes) )
+        if ( (KODE_STAGE_SHAPES_MAX > at) && kode_stage_shape_hold(e, at, bytes, KODE_STAGE_SHAPE_GLYPH) )
         {
             sh = &e->shape[at];
             for ( uint32_t y = 0U; y < h; y++ )
             {
                 (void)memcpy(&sh->px[(size_t)y * w], &a8[(size_t)y * stride], (size_t)w);
             }
-            sh->kind  = KODE_STAGE_SHAPE_GLYPH;
             sh->w     = w;
             sh->h     = h;
             sh->r     = 0U;
@@ -390,7 +454,7 @@ kode_status_t kode_stages_delete(kode_stages_t *e)
             pic_drop(&e->scratch);
             for ( uint32_t i = 0U; i < KODE_STAGE_SHAPES_MAX; i++ )
             {
-                kode_stage_shape_drop(&e->shape[i]);
+                kode_stage_shape_drop(e, i);
             }
             khal_free(e);
         }

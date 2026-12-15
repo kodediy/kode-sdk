@@ -26,8 +26,10 @@ typedef enum {
     KODE_STAGE_HOLD_BAKED,    /**< A texture mirrored, turned and scaled to its landing: a label's
                                    mask, or a sprite turned by an angle that is no quarter turn. */
     KODE_STAGE_HOLD_CANVAS,   /**< A copy of a canvas's pixels. */
-    KODE_STAGE_HOLD_ROWS      /**< A copy of the rows of a texture drawn plain that the stage shows,
+    KODE_STAGE_HOLD_ROWS,     /**< A copy of the rows of a texture drawn plain that the stage shows,
                                    for a texture wider than the accelerator reads. */
+    KODE_STAGE_HOLD_RRECT     /**< The part on the stage of a rounded rectangle's mask, for one
+                                   wider or taller than its shared mask may be. */
 } kode_stage_hold_t;
 
 /**
@@ -109,6 +111,7 @@ struct kode_stages {
     kode_stage_shape_t shape[KODE_STAGE_SHAPES_MAX]; /**< The shared mask table. */
     uint32_t           frame_no;                     /**< The frame being built, or the last one:
                                                           raised as each frame begins. */
+    uint32_t           mask_bytes;                   /**< Bytes the rounded masks' allocations hold. */
     bool               glyph_told;                   /**< A glyph refused was said in the log: one
                                                           line for the engine's life. */
 };
@@ -144,27 +147,41 @@ kode_stage_block_t *kode_stage_block_hold(kode_stage_t *s, const kstage_item_t *
 
 /**
  * @brief The entry of the shared mask table a new mask takes: a free one,
- *        else the rounded rectangle's that a frame named longest ago and the
- *        frame being built has not named. A glyph's is never taken.
+ *        else the rounded rectangle's that a frame named longest ago and
+ *        whose frame number is not the engine's @c frame_no - the frame
+ *        being built, or between frames the last one. A glyph's is never taken.
  * @param e The engine.
  * @return Its index; KODE_STAGE_SHAPES_MAX for none.
  */
 uint32_t kode_stage_shape_take(const kode_stages_t *e);
 
 /**
- * @brief Hold an entry's pixels for @p bytes: the allocation it has while it
- *        holds them, else a new one, the old freed. Its pixels are not kept.
- * @param sh    The entry.
+ * @brief Hold an entry's pixels for @p bytes and give it a kind.
+ *
+ * A rounded rectangle's entry keeps the allocation it has while that holds
+ * the bytes. Otherwise the entry's allocation is freed and one of exactly
+ * @p bytes taken: for a rounded mask, the rounded masks no longer named by
+ * @c frame_no are first freed, longest ago first, until the masks held and
+ * this one fit KODE_STAGE_MASK_BYTES_MAX or none is left to free; for any
+ * mask, an allocation refused frees them the same way, one at a time, and is
+ * asked again. A mask @c frame_no names is never freed.
+ *
+ * @param e     The engine.
+ * @param at    The entry, from kode_stage_shape_take() or the whole mask's.
  * @param bytes Bytes, 1 or more.
- * @return false with no PSRAM, the entry left free.
+ * @param kind  KODE_STAGE_SHAPE_RRECT or KODE_STAGE_SHAPE_GLYPH.
+ * @return false with no PSRAM and nothing left to free, the entry left free.
+ *         Its pixels are not kept.
  */
-bool kode_stage_shape_hold(kode_stage_shape_t *sh, uint32_t bytes);
+bool kode_stage_shape_hold(kode_stages_t *e, uint32_t at, uint32_t bytes, kode_stage_shape_kind_t kind);
 
 /**
- * @brief Free an entry of the shared mask table: its pixels, and it is free.
- * @param sh The entry.
+ * @brief Free an entry of the shared mask table: its pixels, counted off the
+ *        rounded masks' bytes when it is one, and it is free.
+ * @param e  The engine.
+ * @param at The entry.
  */
-void kode_stage_shape_drop(kode_stage_shape_t *sh);
+void kode_stage_shape_drop(kode_stages_t *e, uint32_t at);
 
 /**
  * @brief Free the block of an item's place, when it has one.

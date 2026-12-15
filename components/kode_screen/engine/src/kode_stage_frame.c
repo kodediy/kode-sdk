@@ -16,11 +16,13 @@
  */
 #include "kode_stage.h"
 
+#include <inttypes.h>
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
 
 #include "kdrv_compose.h"
+#include "kode_log.h"
 #include "kode_stage_int.h"
 #include "kstage_fit.h"
 #include "kstage_item.h"
@@ -37,6 +39,10 @@
 #define LEND_BYTES     (((KDRV_COMPOSE_FRAME_MAX + LEND_BITS) - 1U) / LEND_BITS) /**< Bytes of the lend marks. */
 
 #define COPY_AND_BLEND 2U          /**< Passes of a part drawn through the scratch picture: a copy, then a blend. */
+#define RRECT_RUNS     2U          /**< A rounded rectangle's straight runs: across between its corners, and down. */
+#define RRECT_HALVES   2           /**< A rounded rectangle's corners along a side: its run is the side less two radii. */
+
+#define TAG "kode.stage"
 
 _Static_assert(KODE_STAGE_NODE_PASSES == (SCRATCH_SPLIT * SCRATCH_SPLIT * COPY_AND_BLEND),
                "a node's most: four parts, each a copy and a blend");
@@ -1053,16 +1059,36 @@ static bool shape_is(const kode_stage_shape_t *sh, uint32_t w, uint32_t h, uint3
 }
 
 /**
+ * @brief The rounded masks this frame names, for the log.
+ * @param e The engine.
+ * @return How many entries the frame being built named.
+ */
+static uint32_t shapes_named(const kode_stages_t *e)
+{
+    uint32_t n = 0U;
+
+    for ( uint32_t i = 0U; i < KODE_STAGE_SHAPES_MAX; i++ )
+    {
+        if ( (KODE_STAGE_SHAPE_RRECT == e->shape[i].kind) && (e->frame_no == e->shape[i].named) )
+        {
+            n++;
+        }
+    }
+    return n;
+}
+
+/**
  * @brief The shared mask of a rounded rectangle, named by this frame: the
  *        table's entry when it has one, else written into the entry
- *        kode_stage_shape_take() gives. The whole mask, radius 0, is one
- *        entry, written again larger for a larger stage.
+ *        kode_stage_shape_take() gives, held by kode_stage_shape_hold(). The
+ *        whole mask, radius 0, is one entry, written again larger for a
+ *        larger frame.
  * @param b The frame being built.
  * @param w Width, 1 to KSTAGE_SIDE_MAX.
  * @param h Height, likewise.
  * @param r Radius, 0 to half the shorter side.
- * @return The mask, @p h rows of @p w bytes; NULL, the refusal noted, with no
- *         entry to take or no PSRAM.
+ * @return The mask, @p h rows of @p w bytes; NULL, the refusal noted and
+ *         logged, with no entry to take or no PSRAM.
  */
 static const uint8_t *shape_rrect(build_t *b, uint32_t w, uint32_t h, uint32_t r)
 {
@@ -1100,8 +1126,17 @@ static const uint8_t *shape_rrect(build_t *b, uint32_t w, uint32_t h, uint32_t r
         {
             /* The whole mask, too small: written again larger. */
         }
-        if ( (KODE_STAGE_SHAPES_MAX == at) || !kode_stage_shape_hold(&e->shape[at], need) )
+        if ( KODE_STAGE_SHAPES_MAX == at )
         {
+            /* Unreachable by the table's size: every node of every part may name a mask of its own. */
+            KLOG_W(TAG, "the frame names %" PRIu32 " rounded masks: the table has no entry for one more",
+                   shapes_named(e) + 1U);
+            refuse(b, KODE_STAGE_WHY_MEMORY);
+        }
+        else if ( !kode_stage_shape_hold(e, at, need, KODE_STAGE_SHAPE_RRECT) )
+        {
+            KLOG_W(TAG, "no PSRAM for a rounded mask of %" PRIu32 " bytes, %" PRIu32 " bytes of them held",
+                   need, e->mask_bytes);
             refuse(b, KODE_STAGE_WHY_MEMORY);
         }
         else
@@ -1110,7 +1145,6 @@ static const uint8_t *shape_rrect(build_t *b, uint32_t w, uint32_t h, uint32_t r
 
             /* The size and the radius are the caller's, inside what it takes. */
             (void)kstage_px_rrect_mask(sh->px, w, h, r);
-            sh->kind  = KODE_STAGE_SHAPE_RRECT;
             sh->w     = w;
             sh->h     = h;
             sh->r     = r;
@@ -1123,20 +1157,94 @@ static const uint8_t *shape_rrect(build_t *b, uint32_t w, uint32_t h, uint32_t r
 }
 
 /**
- * @brief A rounded rectangle: one blend, in its colour, of the rows of its
- *        shared mask the stage shows, a picture of their own so a mask taller
- *        than the accelerator reads blends them alone.
+ * @brief Write the part of a rounded rectangle's coverage a block holds:
+ *        the four corners' circles, which kstage_px_rrect_mask() quarters, and
+ *        the cross of the two straight runs between them.
+ * @param px  The block, zeroed, @p key 's @c w by @c h bytes.
+ * @param key Its key: the landing's size, the part's place and size.
+ * @param r   The radius, 1 to half the landing's shorter side.
+ */
+static void rrect_part(uint8_t *px, const kode_stage_key_t *key, uint32_t r)
+{
+    kstage_px_pic_t const mask = { px, key->w, key->h, KSTAGE_FMT_A8 };
+    int32_t const         ri   = (int32_t)r;
+    int32_t const         lw   = (int32_t)key->lw;
+    int32_t const         lh   = (int32_t)key->lh;
+    int32_t const         rf   = ri * KSTAGE_FX_ONE;
+    int32_t const         near = (ri - key->ox) * KSTAGE_FX_ONE;          /* The left corners' centre column. */
+    int32_t const         far  = ((lw - ri) - key->ox) * KSTAGE_FX_ONE;   /* The right corners'. */
+    int32_t const         top  = (ri - key->oy) * KSTAGE_FX_ONE;          /* The top corners' centre row. */
+    int32_t const         low  = ((lh - ri) - key->oy) * KSTAGE_FX_ONE;   /* The bottom corners'. */
+    kstage_px_rect_t      run[RRECT_RUNS];
+
+    kstage_px_ellipse_mask(&mask, near, top, rf, rf);
+    kstage_px_ellipse_mask(&mask, far, top, rf, rf);
+    kstage_px_ellipse_mask(&mask, near, low, rf, rf);
+    kstage_px_ellipse_mask(&mask, far, low, rf, rf);
+    run[0] = px_rect(ri - key->ox, -key->oy, lw - (ri * RRECT_HALVES), lh);
+    run[1] = px_rect(-key->ox, ri - key->oy, lw, lh - (ri * RRECT_HALVES));
+    for ( uint32_t i = 0U; i < RRECT_RUNS; i++ )
+    {
+        if ( rect_cut(&run[i], 0, 0, (int32_t)key->w, (int32_t)key->h) )
+        {
+            for ( int32_t y = run[i].y; y < (run[i].y + run[i].h); y++ )
+            {
+                (void)memset(&px[((size_t)(uint32_t)y * key->w) + (size_t)(uint32_t)run[i].x],
+                             (int32_t)KSTAGE_OPAQUE, (size_t)(uint32_t)run[i].w);
+            }
+        }
+    }
+}
+
+/**
+ * @brief A rounded rectangle wider or taller than its shared mask may be:
+ *        the part of its landing on the stage in a block of its node's, as a
+ *        circle's.
  * @param b    The frame being built.
  * @param item The item, its @c radius 1 or more.
  */
-static void draw_rrect(build_t *b, const kstage_item_t *item)
+static void draw_rrect_part(build_t *b, const kstage_item_t *item)
 {
-    uint32_t const w = (uint32_t)item->to.w;
-    uint32_t const h = (uint32_t)item->to.h;
+    kode_stage_key_t key;
+    bool             fresh = false;
 
-    if ( (KDRV_COMPOSE_SIDE_MAX < w) || (KSTAGE_SIDE_MAX < h) )
+    key_clip(&key, KODE_STAGE_HOLD_RRECT, item);
+    key.a = (int32_t)item->radius;
+
+    kode_stage_block_t *const nb = block_for(b, item, &key, key.w * key.h, &fresh);
+
+    if ( NULL != nb )
     {
-        refuse(b, KODE_STAGE_WHY_SIDE);
+        if ( fresh )
+        {
+            /* cppcheck-suppress misra-c2012-11.5 ; a block's pixels are untyped, and an A8 mask's are bytes */
+            rrect_part((uint8_t *)nb->px, &key, item->radius);
+        }
+        kdrv_compose_pic_t const pic = pic_of(nb->px, key.w, key.h, (uint8_t)KDRV_COMPOSE_FMT_A8);
+
+        blend_clip(b, &pic, item);
+    }
+}
+
+/**
+ * @brief A rounded rectangle: one blend, in its colour, of the rows of its
+ *        shared mask the stage shows, a picture of their own so a mask taller
+ *        than the accelerator reads blends them alone. One wider than the
+ *        accelerator reads, or taller than a mask is made, is drawn from its
+ *        part on the stage (draw_rrect_part()).
+ * @param b    The frame being built.
+ * @param item The item, its @c radius 1 or more.
+ * @return true when it is drawn from a block of its node's.
+ */
+static bool draw_rrect(build_t *b, const kstage_item_t *item)
+{
+    uint32_t const w     = (uint32_t)item->to.w;
+    uint32_t const h     = (uint32_t)item->to.h;
+    bool const     block = (KDRV_COMPOSE_SIDE_MAX < w) || (KSTAGE_SIDE_MAX < h);
+
+    if ( block )
+    {
+        draw_rrect_part(b, item);
     }
     else
     {
@@ -1153,6 +1261,7 @@ static void draw_rrect(build_t *b, const kstage_item_t *item)
             blend(b, &rows, &from, &item->clip, item);
         }
     }
+    return block;
 }
 
 /**
@@ -1162,12 +1271,15 @@ static void draw_rrect(build_t *b, const kstage_item_t *item)
  *        draw_rrect()'s.
  * @param b    The frame being built.
  * @param item The item.
+ * @return true when it is drawn from a block of its node's.
  */
-static void draw_fill(build_t *b, const kstage_item_t *item)
+static bool draw_fill(build_t *b, const kstage_item_t *item)
 {
+    bool block = false;
+
     if ( 0U != item->radius )
     {
-        draw_rrect(b, item);
+        block = draw_rrect(b, item);
     }
     else if ( KSTAGE_OPAQUE == item->opacity )
     {
@@ -1185,6 +1297,7 @@ static void draw_fill(build_t *b, const kstage_item_t *item)
             blend_clip(b, &pic, item);
         }
     }
+    return block;
 }
 
 /**
@@ -1199,8 +1312,7 @@ static void draw_item(build_t *b, const kstage_item_t *item)
     switch ( item->kind )
     {
         case KSTAGE_ITEM_FILL:
-            draw_fill(b, item);
-            block = false;
+            block = draw_fill(b, item);
             break;
         case KSTAGE_ITEM_TEX:
             block = draw_texture(b, item);

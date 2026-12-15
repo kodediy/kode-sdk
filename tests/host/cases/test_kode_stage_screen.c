@@ -51,6 +51,9 @@
 #define LONG_US   70000U  /**< A frame past four. */
 #define WHY_A     3U      /**< A refusal's reason. */
 #define WHY_B     5U      /**< Another. */
+#define GRID_ROW  20U     /**< Sprites in a row of a full app stage. */
+#define GRID_STEP 20.0f   /**< Pixels between them. */
+#define GRID_AT   10.0f   /**< The first one's corner: every one wholly on the glass. */
 
 /** @brief The frame, off the stack: it is tens of kilobytes. */
 static kdrv_compose_frame_t s_frame;
@@ -306,6 +309,56 @@ TEST_CASE("a stage's frame flips the back framebuffer, the layer blended whole l
     kode_stage_redraw_all(kode_stage_screen_stage(h));
     TEST_ASSERT_EQUAL(KODE_DENIED, kode_stage_screen_frame(h, &layer, GLASS_W, GLASS_H, &s_frame, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_ARGS, why);
+
+    khal_free(layer.px);
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("the app at 514 passes plus the layer gives 515, pass[514] is the layer blend", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e     = engine();
+    kode_stage_screen_t *const h     = holder(e, SLOT_A);
+    uint32_t const             id    = texture(e, "sprite");
+    kode_stage_why_t           why   = KODE_STAGE_WHY_ARGS;
+    kode_stage_t              *s     = NULL;
+    kdrv_compose_pic_t         layer;
+
+    for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+    {
+        if ( 0U != i )
+        {
+            TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_ref(kode_stages_tex(e), id));
+        }
+        /* A sprite scaled: two passes, through the scratch picture. */
+        TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(h, i, GEN_A, KSTAGE_NODE_SPRITE, 0U, id));
+        s = kode_stage_screen_stage(h);
+
+        uint32_t const n = h->place[i].node;
+
+        TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, GRID_AT + ((float)(i % GRID_ROW) * GRID_STEP),
+                                                      GRID_AT + ((float)(i / GRID_ROW) * GRID_STEP)));
+        TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.5f, 1.5f));
+    }
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_tex(s, texture(e, "bg")));
+    (void)memset(&layer, 0, sizeof(layer));
+    layer.bytes = GLASS_W * GLASS_H * KSTAGE_BGRA_BYTES;
+    layer.px    = (uint8_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, layer.bytes);
+    layer.w     = (uint16_t)GLASS_W;
+    layer.h     = (uint16_t)GLASS_H;
+    layer.fmt   = (uint8_t)KDRV_COMPOSE_FMT_BGRA8888;
+    TEST_ASSERT_NOT_NULL(layer.px);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_frame(h, &layer, GLASS_W, GLASS_H, &s_frame, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
+    TEST_ASSERT_EQUAL_UINT16(KODE_STAGE_APP_PASSES + 1U, s_frame.count);
+
+    const kdrv_compose_pass_t *const last = &s_frame.pass[KODE_STAGE_APP_PASSES];
+
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, last->kind);
+    TEST_ASSERT_EQUAL_PTR(layer.px, last->src.px);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_W, last->clip.w);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_H, last->clip.h);
 
     khal_free(layer.px);
     kode_stage_screen_free(h);
