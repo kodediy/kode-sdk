@@ -160,8 +160,8 @@ uint32_t kode_stage_shape_take(const kode_stages_t *e);
  *
  * A rounded rectangle's entry keeps the allocation it has while that holds
  * the bytes. Otherwise the entry's allocation is freed and one of exactly
- * @p bytes taken: for a rounded mask, the rounded masks no longer named by
- * @c frame_no are first freed, longest ago first, until the masks held and
+ * @p bytes taken: for a rounded mask, the rounded masks @c frame_no does not
+ * name are first freed, longest ago first, until the masks held and
  * this one fit KODE_STAGE_MASK_BYTES_MAX or none is left to free; for any
  * mask, an allocation refused frees them the same way, one at a time, and is
  * asked again. A mask @c frame_no names is never freed.

@@ -1301,7 +1301,7 @@ static bool draw_fill(build_t *b, const kstage_item_t *item)
 }
 
 /**
- * @brief The passes of one item; a block its node no longer needs is freed.
+ * @brief The passes of one item; a block its node does not need is freed.
  * @param b    The frame being built.
  * @param item The item.
  */

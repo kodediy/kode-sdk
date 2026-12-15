@@ -269,11 +269,16 @@ static const kode_stage_shape_t *glyph_copy(kode_stages_t *e, const void *key, c
     }
     else
     {
-        uint32_t const at = kode_stage_shape_take(e);
+        uint32_t const at   = kode_stage_shape_take(e);
+        bool           held = false;
 
-        /* Unreachable while fewer glyphs than KODE_STAGE_GLYPHS_MAX are held: a
-         * frame names at most KSTAGE_NODES_MAX rounded rectangles. */
-        if ( (KODE_STAGE_SHAPES_MAX > at) && kode_stage_shape_hold(e, at, bytes, KODE_STAGE_SHAPE_GLYPH) )
+        /* An entry is always free while fewer glyphs than KODE_STAGE_GLYPHS_MAX
+         * are held: a frame names at most KODE_STAGE_RRECTS_MAX rounded rectangles. */
+        if ( KODE_STAGE_SHAPES_MAX > at )
+        {
+            held = kode_stage_shape_hold(e, at, bytes, KODE_STAGE_SHAPE_GLYPH);
+        }
+        if ( held )
         {
             sh = &e->shape[at];
             for ( uint32_t y = 0U; y < h; y++ )
