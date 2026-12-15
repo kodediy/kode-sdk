@@ -709,10 +709,6 @@ int32_t kode_look_button_room(int32_t bw, int32_t bh, int32_t need)
     {
         room = bw - bh;
     }
-    if ( 1 > room )
-    {
-        room = 1;
-    }
     return room;
 }
 
@@ -981,20 +977,36 @@ void kode_look_value_place(kode_look_fit_t fit, int32_t box_w, int32_t num_w, in
     }
 }
 
-int32_t kode_look_value_h(kode_look_mode_t mode, bool row, kode_look_fit_t fit, int32_t num_h, int32_t unit_w,
-                          int32_t unit_h, const kode_look_value_at_t *at)
+/**
+ * @brief How far down a value's lowest label reaches, px: the number's line,
+ *        or the unit's where it is drawn, its move included.
+ * @param num_h  The number's line height.
+ * @param unit_w The unit's width; 0 for none.
+ * @param unit_h The unit's line height.
+ * @param at     The places kode_look_value_place() gave.
+ * @return The lowest bottom, from the box's top.
+ */
+static int32_t look_value_low(int32_t num_h, int32_t unit_w, int32_t unit_h, const kode_look_value_at_t *at)
 {
-    const int32_t num_low = at->num_y + num_h;
-    int32_t       low     = num_low;
-    int32_t       h       = 0;
+    int32_t low = at->num_y + num_h;
 
     if ( (0 < unit_w) && ((at->unit_y + unit_h) > low) )
     {
         low = at->unit_y + unit_h;
     }
+    return low;
+}
+
+int32_t kode_look_value_h(kode_look_mode_t mode, bool row, kode_look_fit_t fit, int32_t num_h, int32_t unit_w,
+                          int32_t unit_h, const kode_look_value_at_t *at)
+{
+    const int32_t num_low = at->num_y + num_h;
+    const int32_t low     = look_value_low(num_h, unit_w, unit_h, at);
+    int32_t       h       = low;
+
     if ( row )
     {
-        h = low + (LOOK_HALVES * (int32_t)KODE_LOOK_VALUE_PAD_V);
+        h = kode_look_value_centre_h(row, num_h, unit_w, unit_h, at);
     }
     else if ( (KODE_LOOK_MANY != mode) && fit.beside )
     {
@@ -1003,7 +1015,19 @@ int32_t kode_look_value_h(kode_look_mode_t mode, bool row, kode_look_fit_t fit, 
     }
     else
     {
-        h = low;
+        /* Down to the lowest label, no padding. */
+    }
+    return h;
+}
+
+int32_t kode_look_value_centre_h(bool row, int32_t num_h, int32_t unit_w, int32_t unit_h,
+                                 const kode_look_value_at_t *at)
+{
+    int32_t h = look_value_low(num_h, unit_w, unit_h, at);
+
+    if ( row )
+    {
+        h += LOOK_HALVES * (int32_t)KODE_LOOK_VALUE_PAD_V;
     }
     return h;
 }

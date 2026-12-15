@@ -36,18 +36,20 @@
 #define BYTE_MASK    0xFFU  /**< One 8-bit channel. */
 
 #define SQRT_TOP_BIT 62U    /**< The highest even bit of a 64-bit number, where a square root starts. */
-#define RADII        2      /**< Radii across a diameter. */
 #define ROUND_DIV    2      /**< Half the divisor, added first, rounds a division to nearest. */
 #define ERR_WEIGHT   2      /**< Bresenham's error is weighed doubled against each step. */
 #define RRECT_HALVES 2U     /**< A rounded rectangle's radius reaches at most its shorter side over this. */
 
-#define COVER_ROWS     16                                  /**< Rows a pixel's coverage is measured on: one through the middle of each sixteenth of it. */
-#define COVER_ROW_HALF (KSTAGE_FX_ONE / (COVER_ROWS * RADII)) /**< Half a sixteenth of a pixel, 16.16: the first measuring row's place in the pixel. */
-#define COVER_STEPS    16                                  /**< Steps a measuring row's run is laid in across a pixel. */
-#define COVER_STEP     ((int64_t)KSTAGE_FX_ONE / COVER_STEPS) /**< One of them, 16.16: a circle's run is a whole number of them at each side. */
-#define COVER_HALF_STEP (COVER_STEP / RADII)                /**< Half a step: a run's half width is rounded to the nearest step. */
-#define COVER_WHOLE    ((int64_t)COVER_ROWS * KSTAGE_FX_ONE) /**< A whole pixel's runs summed over its measuring rows. */
-#define COVER_NONE     (-1)                                /**< A half width where the shape misses a measuring row. */
+#define COVER_ROWS      16                                    /**< Rows a pixel's coverage is measured on: one through the middle of each sixteenth of it. */
+#define COVER_HALVES    2                                     /**< Halves of a sixteenth or of a step: half of one is its middle. */
+#define COVER_ROW_STEP  ((int64_t)KSTAGE_FX_ONE / COVER_ROWS) /**< From one measuring row to the next, 16.16. */
+#define COVER_ROW_HALF  (COVER_ROW_STEP / COVER_HALVES)       /**< Half of that, 16.16: the first measuring row's place in the pixel. */
+#define COVER_STEPS     16                                    /**< Steps a measuring row's run is laid in across a pixel. */
+#define COVER_STEP      ((int64_t)KSTAGE_FX_ONE / COVER_STEPS) /**< One of them, 16.16: a circle's run is a whole number of them at each side. */
+#define COVER_HALF_STEP (COVER_STEP / COVER_HALVES)           /**< Half a step: a run's half width is rounded to the nearest step. */
+#define COVER_WALK_MAX  32                                    /**< Steps a half width is walked from the last one at most; past them it is found anew. */
+#define COVER_WHOLE     ((int64_t)COVER_ROWS * KSTAGE_FX_ONE)  /**< A whole pixel's runs summed over its measuring rows. */
+#define COVER_NONE      (-1)                                  /**< A half width where the shape misses a measuring row. */
 
 #define TURN_WHOLE_DEG 360.0f        /**< Degrees of a whole turn. */
 #define TURN_HALF_DEG  180.0f        /**< Degrees of a half turn: pi radians. */
@@ -251,14 +253,99 @@ static int64_t half_of(int64_t d2)
     return half_walk(h - (h % COVER_STEP), d2);
 }
 
+/**
+ * @brief A run's half width from its square, rounded to the nearest
+ *        COVER_STEP, from the last measuring row's: walked to when it lies
+ *        within COVER_WALK_MAX steps of it, found anew past them, where a
+ *        flat ellipse's rows jump far.
+ * @param from The last half width, 16.16, a whole number of COVER_STEP, 0 or more.
+ * @param d2   The square, 16.16 squared, 0 or more.
+ * @return half_walk()'s answer.
+ */
+static int64_t half_next(int64_t from, int64_t d2)
+{
+    int64_t const reach = (int64_t)COVER_WALK_MAX * COVER_STEP;
+    int64_t const up    = (from + reach) - COVER_HALF_STEP;
+    int64_t const down  = (from - reach) + COVER_HALF_STEP;
+    bool          jumps = ((up * up) <= d2);
+    int64_t       h     = 0;
+
+    if ( (from > reach) && ((down * down) > d2) )
+    {
+        jumps = true;
+    }
+    if ( jumps )
+    {
+        h = half_of(d2);
+    }
+    else
+    {
+        h = half_walk(from, d2);
+    }
+    return h;
+}
+
 /** @brief An ellipse being measured, row after row. */
 typedef struct {
-    int64_t cx;   /**< Centre's column, 16.16. */
-    int64_t cy;   /**< Centre's row, 16.16. */
-    int64_t rx;   /**< Radius across, 16.16, above 0. */
-    int64_t ry;   /**< Radius down, 16.16, above 0. */
-    int64_t half; /**< The last measuring row's half width, 16.16; COVER_NONE before the first. */
+    int64_t cx;     /**< Centre's column, 16.16. */
+    int64_t cy;     /**< Centre's row, 16.16. */
+    int64_t rx;     /**< Radius across, 16.16, above 0. */
+    int64_t ry;     /**< Radius down, 16.16, above 0. */
+    int64_t half;   /**< The last measuring row's half width, 16.16; COVER_NONE before the first. */
+    int64_t step_q; /**< COVER_ROW_STEP * rx / ry, rounded down: one measuring row's scaled step. */
+    int64_t step_r; /**< What that division leaves, 0 to ry - 1. */
 } oval_t;
+
+/** @brief A distance down scaled across, |dy| * rx / ry, as a quotient and what is left. */
+typedef struct {
+    int64_t q; /**< The quotient, rounded down. */
+    int64_t r; /**< What is left, 0 to ry - 1. */
+} scaled_t;
+
+/**
+ * @brief Scale a distance down across by one division.
+ * @param o   The ellipse.
+ * @param ady The distance, 16.16, 0 or more.
+ * @param out Out: |dy| * rx / ry.
+ */
+static void scale_seed(const oval_t *o, int64_t ady, scaled_t *out)
+{
+    int64_t const n = ady * o->rx;
+
+    out->q = n / o->ry;
+    out->r = n % o->ry;
+}
+
+/**
+ * @brief Move a scaled distance one measuring row on, with no division: the
+ *        distance grows by COVER_ROW_STEP, or shrinks by it towards the centre.
+ * @param o    The ellipse.
+ * @param grow true when the distance grows.
+ * @param sc   The scaled distance, kept exact.
+ */
+static void scale_step(const oval_t *o, bool grow, scaled_t *sc)
+{
+    if ( grow )
+    {
+        sc->q += o->step_q;
+        sc->r += o->step_r;
+        if ( sc->r >= o->ry )
+        {
+            sc->q += 1;
+            sc->r -= o->ry;
+        }
+    }
+    else
+    {
+        sc->q -= o->step_q;
+        sc->r -= o->step_r;
+        if ( 0 > sc->r )
+        {
+            sc->q -= 1;
+            sc->r += o->ry;
+        }
+    }
+}
 
 /** @brief One pixel row's measure of an ellipse. */
 typedef struct {
@@ -281,24 +368,38 @@ typedef struct {
  */
 static void measure_row(oval_t *o, int32_t y, cover_row_t *m)
 {
-    int64_t const top = (int64_t)y * KSTAGE_FX_ONE;
-    int64_t const r2  = o->rx * o->rx;
+    int64_t const top    = (int64_t)y * KSTAGE_FX_ONE;
+    int64_t const r2     = o->rx * o->rx;
+    bool const    circle = (o->rx == o->ry);
+    int64_t       dy     = (top + COVER_ROW_HALF) - o->cy;
+    bool          seeded = false;
+    scaled_t      sc     = { 0, 0 };
 
     m->least = INT64_MAX;
     m->most  = COVER_NONE;
     for ( int32_t s = 0; s < COVER_ROWS; s++ )
     {
-        int64_t const halves = ((int64_t)s * RADII) + 1;
-        int64_t       ady    = (top + (halves * COVER_ROW_HALF)) - o->cy;
-        int64_t       h      = COVER_NONE;
+        int64_t ady = dy;
+        int64_t h   = COVER_NONE;
 
         if ( 0 > ady )
         {
             ady = -ady;
         }
-        if ( o->rx != o->ry )
+        if ( !circle )
         {
-            ady = (ady * o->rx) / o->ry;
+            /* One division a row, and one more where the rows cross the
+             * centre; between them the scaled distance is stepped exactly. */
+            if ( seeded && ((0 > dy) || (dy >= COVER_ROW_STEP)) )
+            {
+                scale_step(o, (0 <= dy), &sc);
+            }
+            else
+            {
+                scale_seed(o, ady, &sc);
+                seeded = true;
+            }
+            ady = sc.q;
         }
 
         int64_t d2 = COVER_NONE;
@@ -317,7 +418,7 @@ static void measure_row(oval_t *o, int32_t y, cover_row_t *m)
             }
             else
             {
-                o->half = half_walk(o->half, d2);
+                o->half = half_next(o->half, d2);
             }
             h = o->half;
         }
@@ -330,6 +431,7 @@ static void measure_row(oval_t *o, int32_t y, cover_row_t *m)
         {
             m->most = h;
         }
+        dy += COVER_ROW_STEP;
     }
 }
 
@@ -376,11 +478,11 @@ static uint8_t cover_of(const cover_row_t *m, int64_t cx, int32_t x)
 }
 
 /**
- * @brief A pixel column held between two others.
- * @param v  The column.
+ * @brief A pixel's column or row held between two bounds.
+ * @param v  The column or row.
  * @param lo The first allowed.
- * @param hi The last allowed, @p lo or more.
- * @return @p v, or the bound it passes.
+ * @param hi The one past the last allowed, @p lo or more: a span's end.
+ * @return @p v, @p lo when it is less, @p hi when it is @p hi or more.
  */
 static int32_t held(int64_t v, int32_t lo, int32_t hi)
 {
@@ -451,11 +553,13 @@ static void cover_row(const sink_t *k, int32_t y, int64_t cx, const cover_row_t 
  */
 static void ellipse_into(const sink_t *k, int32_t cx, int32_t cy, int32_t rx, int32_t ry)
 {
-    oval_t        o  = { cx, cy, rx, ry, COVER_NONE };
+    oval_t        o  = { cx, cy, rx, ry, COVER_NONE, 0, 0 };
     int32_t const ya = held(floor_px((int64_t)cy - ry), k->bd.y0, k->bd.y1);
     int32_t const yb = held(ceil_px((int64_t)cy + ry), ya, k->bd.y1);
     cover_row_t   m;
 
+    o.step_q = (COVER_ROW_STEP * o.rx) / o.ry;
+    o.step_r = (COVER_ROW_STEP * o.rx) % o.ry;
     for ( int32_t y = ya; y < yb; y++ )
     {
         measure_row(&o, y, &m);

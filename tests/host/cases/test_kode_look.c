@@ -1252,6 +1252,7 @@ TEST_CASE("a yellow fill takes dark ink, a dark blue light ink", "[kode_look]")
 #define BTN_W     90   /**< The button the glass showed "..." on: its width. */
 #define BTN_H     44   /**< Its height. */
 #define BTN_WIDE  300  /**< A button wide enough for any short name. */
+#define BTN_SLIM  10   /**< A button narrower than its own height. */
 #define BTN_SIDES 2    /**< A button's sides, each padded. */
 
 /* The name face's widths, px: Outfit Bold at 28 px, each glyph's advance and
@@ -1290,8 +1291,9 @@ TEST_CASE("a long name is still cut, and a wide or tall button keeps its padding
                             kode_look_button_room(BTN_WIDE, BTN_H, NAME_W_OK));
     /* A button taller than its two paddings: its ends leave less, the padding stays. */
     TEST_ASSERT_EQUAL_INT32(padded, kode_look_button_room(BTN_W, (int32_t)KODE_LOOK_BUTTON_H, NAME_W_LONG));
-    /* Never under one pixel. */
-    TEST_ASSERT_EQUAL_INT32(1, kode_look_button_room(10, BTN_H, NAME_W_LONG));
+    /* Narrower than its height: the wider room, below 0 as it is; the
+     * width a text wraps to is held to 1 where it is laid. */
+    TEST_ASSERT_EQUAL_INT32(BTN_SLIM - BTN_H, kode_look_button_room(BTN_SLIM, BTN_H, NAME_W_LONG));
 }
 
 /* The faces' line heights and baselines from their tops, px (kui_font_*.c:
@@ -1363,4 +1365,35 @@ TEST_CASE("a progress bar alone stacks as LVGL stacked it: screen 5's edges", "[
     TEST_ASSERT_EQUAL_INT32(178, top + pr.name_h + pr.name_gap);
     TEST_ASSERT_EQUAL_INT32(345, top + stack - pr.bar);
     TEST_ASSERT_EQUAL_INT32(361, top + stack);
+}
+
+#define PLACED_W 150 /**< A value placed with a size: its box's width. */
+#define PLACED_H 50  /**< Its box's height, under the value's own. */
+
+/** @brief Where a value placed in a box PLACED_H tall puts its labels' top. */
+static int32_t placed_top(kode_look_fit_t fit, int32_t nh, int32_t nbase, int32_t uh, int32_t ubase)
+{
+    kode_look_value_at_t at;
+
+    kode_look_value_place(fit, PLACED_W, NUM_W, nh, nbase, UNIT_W, ubase, &at);
+    return (PLACED_H - kode_look_value_centre_h(false, nh, UNIT_W, uh, &at)) / CENTRED;
+}
+
+TEST_CASE("a value in a box of the app's height centres its labels, the padding under them left out",
+          "[kode_look]")
+{
+    const kode_look_fit_t f64  = { KODE_LOOK_FACE_64, true };
+    const kode_look_fit_t f160 = { KODE_LOOK_FACE_160, true };
+    kode_look_value_at_t  at;
+
+    /* "12" "V" at 150x50, plain: the number's line and the unit's 4 px move
+     * are 52 px, centred in 50; the 4 px of padding under them is not. */
+    TEST_ASSERT_EQUAL_INT32(-1, placed_top(f64, FACE_64_H, FACE_64_BASE, NAME_H, NAME_BASE));
+    /* With the 160 px face: 117 and the 7 px move, centred in 50. */
+    TEST_ASSERT_EQUAL_INT32(-37, placed_top(f160, FACE_160_H, FACE_160_BASE, D40_H, D40_BASE));
+    /* In a row the row's padding stands over and under, centred with them. */
+    kode_look_value_place(f64, ROW_BOX_W, NUM_W, FACE_64_H, FACE_64_BASE, UNIT_W, NAME_BASE, &at);
+    TEST_ASSERT_EQUAL_INT32(76, kode_look_value_centre_h(true, FACE_64_H, UNIT_W, NAME_H, &at));
+    /* No unit: the number's line alone. */
+    TEST_ASSERT_EQUAL_INT32(FACE_64_H, kode_look_value_centre_h(false, FACE_64_H, 0, NAME_H, &at));
 }

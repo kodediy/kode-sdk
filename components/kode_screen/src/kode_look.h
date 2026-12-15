@@ -241,7 +241,7 @@ void kode_look_switch(kode_look_mode_t mode, kode_look_switch_t *out);
 #define KODE_LOOK_NAME_GAP     4U    /**< Between a name and the number under it.                        */
 #define KODE_LOOK_UNIT_GAP     8U    /**< Between a number and the unit beside it.                       */
 #define KODE_LOOK_BUTTON_H     76U   /**< A button, on a screen with no canvas and no image.             */
-#define KODE_LOOK_BUTTON_PAD_H 24U   /**< At a button's sides: a long label ends in dots inside it.      */
+#define KODE_LOOK_BUTTON_PAD_H 24U   /**< At a button's sides, around a name that fits inside them.      */
 
 /**
  * @brief The room a button's name is laid in, px, centred across the button.
@@ -254,7 +254,7 @@ void kode_look_switch(kode_look_mode_t mode, kode_look_switch_t *out);
  * @param bw   The button's width.
  * @param bh   Its height.
  * @param need The name's width on one line.
- * @return The room, at least 1.
+ * @return The room; 0 or less when neither leaves a pixel.
  */
 int32_t kode_look_button_room(int32_t bw, int32_t bh, int32_t need);
 
@@ -663,6 +663,25 @@ void kode_look_value_place(kode_look_fit_t fit, int32_t box_w, int32_t num_w, in
  */
 int32_t kode_look_value_h(kode_look_mode_t mode, bool row, kode_look_fit_t fit, int32_t num_h, int32_t unit_w,
                           int32_t unit_h, const kode_look_value_at_t *at);
+
+/**
+ * @brief The height a value centres in a box of the app's height, px.
+ *
+ * Its labels down to the lowest where it is drawn, the unit's move included,
+ * and in a row KODE_LOOK_VALUE_PAD_V over and under them. The padding a value
+ * off a row has under it is left out: LVGL centres the value's line in the
+ * box less that padding, which is the move itself.
+ *
+ * @param row    true for a value in a row's box.
+ * @param num_h  The number's line height.
+ * @param unit_w The unit's width; 0 for none.
+ * @param unit_h The unit's line height.
+ * @param at     The places kode_look_value_place() gave.
+ * @return The height, kode_look_value_h()'s less the padding under a value
+ *         off a row.
+ */
+int32_t kode_look_value_centre_h(bool row, int32_t num_h, int32_t unit_w, int32_t unit_h,
+                                 const kode_look_value_at_t *at);
 
 /** @brief A step back along a list's rows, for kode_look_list_step(). */
 #define KODE_LOOK_LIST_STEP_BACK (-1)

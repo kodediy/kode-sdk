@@ -1013,12 +1013,14 @@ static void ws_row_dress(kode_wstage_t *w, uint32_t node, int32_t rw, int32_t h,
 
 /**
  * @brief Lay a value's number and unit in their box and write them.
- * @param w  The widget stage.
- * @param wd The widget: its number and unit labels.
- * @param v  What they say, where and how.
+ * @param w        The widget stage.
+ * @param wd       The widget: its number and unit labels.
+ * @param v        What they say, where and how.
+ * @param centre_h Out: the height it centres in a box of the app's height,
+ *                 kode_look_value_centre_h()'s.
  * @return The box's height, px, its row's padding included.
  */
-static int32_t ws_value_dress(kode_wstage_t *w, wwidget_t *wd, const wvalue_t *v)
+static int32_t ws_value_dress(kode_wstage_t *w, wwidget_t *wd, const wvalue_t *v, int32_t *centre_h)
 {
     const kode_look_fit_t fit = ws_number_fit(v->mode, v->number, v->num_len, v->unit, v->unit_len);
     const wjob_t num_job  = { v->number, v->num_len, ws_number_face(fit.face), 0, 0U, KUI_TEXT_LEFT, 0, false, 0, 0 };
@@ -1064,6 +1066,7 @@ static int32_t ws_value_dress(kode_wstage_t *w, wwidget_t *wd, const wvalue_t *v
     ws_move(w, wd->node[KODE_WSTAGE_PART_UNIT], at.unit_x, v->top + pad + at.unit_y);
     ws_node_dress(w, wd->node[KODE_WSTAGE_PART_NUMBER], v->num_rgb, true);
     ws_node_dress(w, wd->node[KODE_WSTAGE_PART_UNIT], v->unit_rgb, true);
+    *centre_h = kode_look_value_centre_h(v->row, nb->h, uw, ub->h, &at);
     return kode_look_value_h(v->mode, v->row, fit, nb->h, uw, ub->h, &at);
 }
 
@@ -1144,6 +1147,7 @@ static void ws_stack_dress(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, 
     const bool        painted = (KODE_WIDGET_COLOR_KIT != d->color[i]);
     kode_look_text_t  t;
     wvalue_t          v;
+    int32_t           centre_h = 0;
 
     kode_look_read(text, &t);
     (void)memset(&v, 0, sizeof(v));
@@ -1170,7 +1174,7 @@ static void ws_stack_dress(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, 
         ws_node_dress(w, wd->node[KODE_WSTAGE_PART_NAME], KODE_WSTAGE_RGB_TEXT_MUTED, true);
         v.top = wd->label[WSTAGE_LABEL_NAME].box.h + (int32_t)KODE_LOOK_NAME_GAP;
     }
-    wd->h = v.top + ws_value_dress(w, wd, &v);
+    wd->h = v.top + ws_value_dress(w, wd, &v, &centre_h);
 }
 
 /**
@@ -1178,7 +1182,7 @@ static void ws_stack_dress(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, 
  *        fits, the unit beside it on its baseline or under it; in a row's
  *        pill among many.
  *        A box taller or shorter than the value holds it in its middle, as
- *        the flex row's centred track does.
+ *        the flex row's centred track does, the padding under it left out.
  * @param w    The widget stage.
  * @param d    The description.
  * @param i    The value's place.
@@ -1188,6 +1192,7 @@ static void ws_stack_dress(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, 
 static void ws_value_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room)
 {
     wvalue_t v;
+    int32_t  centre_h = 0;
 
     (void)memset(&v, 0, sizeof(v));
     v.mode     = wd->form.mode;
@@ -1203,15 +1208,15 @@ static void ws_value_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, ww
     {
         v.num_rgb = d->color[i];
     }
-    wd->h = ws_value_dress(w, wd, &v);
+    wd->h = ws_value_dress(w, wd, &v, &centre_h);
     if ( v.row )
     {
         ws_row_dress(w, wd->node[KODE_WSTAGE_PART_ROW], (int32_t)KODE_LOOK_BODY_W, wd->h, true);
     }
     if ( 0 < room->h )
     {
-        v.top = (room->h - wd->h) / WSTAGE_HALVES;
-        wd->h = ws_value_dress(w, wd, &v);
+        v.top = (room->h - centre_h) / WSTAGE_HALVES;
+        wd->h = ws_value_dress(w, wd, &v, &centre_h);
     }
 }
 
@@ -1851,7 +1856,7 @@ static void ws_button_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
         /* the kit's ink on its yellow */
     }
 
-    const int32_t inner = kode_look_button_room(bw, bh, need);
+    const int32_t inner = ws_one_or_more(kode_look_button_room(bw, bh, need));
     const wbox_t  shape = { 0, 0, bw, bh };
     wjob_t        job   = { d->text[i], len, KUI_TEXT_FACE_NAME, inner, WSTAGE_CONTROL_LINES, KUI_TEXT_CENTRE,
                             inner, false, 0, 0 };
@@ -1998,6 +2003,7 @@ static int32_t ws_ranged_head(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t 
     wjob_t       job = { d->text[i], ws_text_len(d->text[i], KODE_SCREEN_TEXT_MAX), KUI_TEXT_FACE_NAME, bw,
                          WSTAGE_CONTROL_LINES, KUI_TEXT_CENTRE, bw, false, 0, 0 };
     const wput_t at  = { WSTAGE_LABEL_NAME, KODE_WSTAGE_PART_NAME, KODE_WSTAGE_RGB_TEXT_MUTED, 0, 0, 0, 0, 0 };
+    int32_t      centre_h = 0;
 
     ws_text_put(w, wd, &job, &at);
     v->mode     = KODE_LOOK_ONE;
@@ -2005,7 +2011,7 @@ static int32_t ws_ranged_head(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t 
     v->box_w    = bw;
     v->num_rgb  = KODE_WSTAGE_RGB_TEXT_ON_BG;
     v->unit_rgb = KODE_WSTAGE_RGB_ACTION;
-    return v->top + ws_value_dress(w, wd, v);
+    return v->top + ws_value_dress(w, wd, v, &centre_h);
 }
 
 /**
