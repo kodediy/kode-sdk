@@ -1246,6 +1246,24 @@ _Static_assert((KODE_LEAVE_LOG_MS + KODE_LEAVE_NET_MS + KODE_LEAVE_RADIO_MS)
  *         AO_Storage has in flight to end. It is served when the transfer
  *         does; past this it is refused as busy. */
 #define KODE_STORAGE_TURN_MS         2000U
+/** @brief How long AO_AppMgr waits for AO_Storage's answer to the put of an
+ *         app's files (appfiles_put_request()), in ms: a block of up to
+ *         KFW_FL_BYTES_MAX written one 32 KB chunk a step onto a slow card,
+ *         and the removal of what a failed put made. */
+#define KODE_APPFILES_PUT_MS       120000U
+/** @brief Passes AO_Storage makes at most to remove one app's files folder,
+ *         one pass a step: twice the 64 files a package carries, each in a
+ *         subfolder of its own (a pass finds the subfolder, the next empties
+ *         it), the last pass and one more. What the app wrote past that
+ *         stays, and the log says so. */
+#define KODE_APPFILES_RM_PASSES_MAX  130U
+/** @brief What one pass of that removal is taken to cost on average, in ms:
+ *         an estimate, not a measured value, of the 10 ms pace, a listing of
+ *         one directory and up to eight unlinks. */
+#define KODE_APPFILES_RM_PASS_MS     100U
+/** @brief The longest the removal of one files folder takes, in ms: every
+ *         pass at its average. */
+#define KODE_APPFILES_RM_MS  (KODE_APPFILES_RM_PASSES_MAX * KODE_APPFILES_RM_PASS_MS)
 /** @brief Reads of an app's data folder, and of a manifest, AO_Storage holds in
  *         arrival order while a transfer is in flight; each is answered when
  *         it ends, or after KODE_STORAGE_TURN_MS from the first one held. One
@@ -1794,6 +1812,16 @@ _Static_assert(KODE_MAG_TEST_WAIT_MS < KODE_MAG_TEST_BUDGET_MS,
 #define KODE_APPMGR_PUT_TRIES   3U
 /** @brief The pause before each of those tries, in ms. */
 #define KODE_APPMGR_PUT_RETRY_MS 500U
+/** @brief The pause before AO_AppMgr asks again for an evicted app's folders
+ *         that AO_Storage refused as busy, in ms: it is still removing the
+ *         folders of the app before, whose deadline ran out. */
+#define KODE_APPMGR_RM_RETRY_MS  500U
+/** @brief How many times AO_AppMgr asks again for those folders before it
+ *         leaves them: enough tries, each a turn's wait in AO_Storage and the
+ *         pause, to outlast the removal of one more files folder. */
+#define KODE_APPMGR_RM_TRIES  ((KODE_APPFILES_RM_MS \
+                                + (KODE_STORAGE_TURN_MS + KODE_APPMGR_RM_RETRY_MS) - 1U) \
+                               / (KODE_STORAGE_TURN_MS + KODE_APPMGR_RM_RETRY_MS))
 /** @brief How long the card of a fetch that announced an install
  *         (`appdata_get`, unless it says `install=off`) waits for that
  *         install to begin, in ms: a whole number of seconds, counted on the
@@ -1827,23 +1855,44 @@ _Static_assert(KODE_RESET_FIND_MS > KODE_APPMGR_OPEN_MS,
                                          *   image header and each data
                                          *   folder in turn.                  */
 #define KODE_RESET_FILES_WALKS  3U      /**< Walks AO_Storage makes of each
-                                         *   root, and of the two data
+                                         *   root, and of the four app
                                          *   trees, in the files step: one,
                                          *   and another while the walk
                                          *   before kept all it holds and
                                          *   its pass took something.         */
-#define KODE_RESET_FILES_STEPS  (KODE_RESET_FILES_WALKS * 4U \
-                                 * KODE_APP_LIST_MAX) /**< The files step's
-                                         *   steps at most: a walk keeps
-                                         *   KODE_APP_LIST_MAX images of each
-                                         *   root and twice as many folders
-                                         *   of the two trees, one a step.    */
-#define KODE_RESET_FILES_STEP_MS 100U   /**< What one image or one folder is
+#define KODE_RESET_FILES_PASSES KODE_APPFILES_RM_PASSES_MAX /**< Passes
+                                         *   of files folders a clear makes
+                                         *   past each folder's first, shared
+                                         *   by every folder it meets: one
+                                         *   folder of a package's files
+                                         *   whole. Once they are spent the
+                                         *   folder in hand and every files
+                                         *   folder after it stay, said as
+                                         *   left, and the log counts them.   */
+#define KODE_RESET_FILES_CUT_STEPS 1U   /**< The step of a clear that says
+                                         *   the files folder in hand cut,
+                                         *   once the shared passes are
+                                         *   spent.                           */
+#define KODE_RESET_FILES_STEPS  ((KODE_RESET_FILES_WALKS * 6U \
+                                  * KODE_APP_LIST_MAX) \
+                                 + KODE_RESET_FILES_PASSES \
+                                 + KODE_RESET_FILES_CUT_STEPS) /**< The files
+                                         *   step's steps at most: a walk
+                                         *   keeps KODE_APP_LIST_MAX images of
+                                         *   each root and as many folders of
+                                         *   each of the four trees, one a
+                                         *   step (a files folder's first
+                                         *   pass among them), and the
+                                         *   KODE_RESET_FILES_PASSES the
+                                         *   files folders share, and the
+                                         *   step that cuts the one in hand.  */
+#define KODE_RESET_FILES_STEP_MS 100U   /**< What one image, one folder or
+                                         *   one pass of a files folder is
                                          *   allowed on average: the 10 ms
                                          *   pace and the deletes. A slower
                                          *   card runs out the budget and
                                          *   the reset stops at files.        */
-#define KODE_RESET_FILES_MS     90000U  /**< Every other app's files on both
+#define KODE_RESET_FILES_MS    131000U  /**< Every other app's files on both
                                          *   media: KODE_RESET_FILES_STEPS at
                                          *   KODE_RESET_FILES_STEP_MS each,
                                          *   after up to KODE_STORAGE_TURN_MS
@@ -1852,7 +1901,10 @@ _Static_assert(KODE_RESET_FIND_MS > KODE_APPMGR_OPEN_MS,
 _Static_assert(KODE_RESET_FILES_MS
                >= (KODE_STORAGE_TURN_MS
                    + (KODE_RESET_FILES_STEPS * KODE_RESET_FILES_STEP_MS)),
-               "the files step must hold every step a clear may take");
+               "the files step holds every step a clear takes: one a name a "
+               "walk keeps, and the passes its files folders share");
+_Static_assert(KODE_APPFILES_RM_PASS_MS <= KODE_RESET_FILES_STEP_MS,
+               "a pass of a files folder fits the files step's average");
 #define KODE_RESET_FILES_AGAIN_MS 500U  /**< The pause before the files step
                                          *   asks again for a clear AO_Storage
                                          *   refused for a transfer, inside

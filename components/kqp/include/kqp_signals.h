@@ -736,6 +736,20 @@ enum KodeSignals {
                                  *   step of a put in progress.               */
     APPDATA_PUT_RSP_SIG,        /**< To the asker: how that put ended
                                  *   (AppDataPutRspEvt).                      */
+    APPFILES_PLAN_REQ_SIG,      /**< AO_Storage: say where one app's files
+                                 *   folder would go, writing nothing
+                                 *   (AppFilesPlanEvt). Posted directly,
+                                 *   never published.                         */
+    APPFILES_PLAN_RSP_SIG,      /**< To the asker: where that folder goes,
+                                 *   or why nowhere (AppFilesPlanRspEvt).     */
+    APPFILES_PUT_REQ_SIG,       /**< AO_Storage: write the files a package
+                                 *   carried into one app's files folder, on
+                                 *   the medium its plan chose (AppFilesPutEvt).
+                                 *   Posted directly, never published.        */
+    APPFILES_PUT_NEXT_SIG,      /**< AO_Storage private QTimeEvt: the next
+                                 *   step of the files put in progress.       */
+    APPFILES_PUT_RSP_SIG,       /**< To the asker: how that put ended
+                                 *   (AppFilesPutRspEvt).                     */
     STORAGE_APP_WIPE_REQ_SIG,   /**< AO_Storage: take every file of one app
                                  *   off both media (AppDataReqEvt again): the
                                  *   images at a medium's root whose descriptor
@@ -2498,6 +2512,14 @@ typedef enum {
                        *   written. No app was installed or touched: the
                        *   folder is how an app looks, never what lets it
                        *   install.                                           */
+    KFAIL_FILES_ROOM,  /**< The package's files fit on no medium they may go
+                        *   to. No app was installed.                        */
+    KFAIL_FILES_WRITE, /**< The medium the package's files go to would not
+                        *   take them. No app was installed.                 */
+    KFAIL_FILES_DAMAGED, /**< The package's files are not sound: a file's
+                          *   bytes do not match its CRC, or the block names
+                          *   what a files folder does not take. No app was
+                          *   installed.                                    */
 } kfail_t;
 
 /**
@@ -3037,6 +3059,8 @@ typedef struct {
     QActive *who;
     bool     others;   /**< STORAGE_APP_WIPE_REQ_SIG only: take every app's
                         *   files but @c project's, instead of its own. */
+    bool     files;    /**< APPDATA_RM_REQ_SIG only: take @c project's files
+                        *   folder too, on both media. */
 } AppDataReqEvt;
 
 /** @brief Where an app's folder lives, or that it does not. */
@@ -3078,14 +3102,16 @@ typedef struct {
 } AppDataIconEvt;           /* the icon tier's only tenant */
 
 /**
- * @brief How a delete of one app's data folder ended (APPDATA_RM_RSP_SIG).
+ * @brief How a delete of one app's data folder ended (APPDATA_RM_RSP_SIG),
+ *        its files folder's with it when the request asked for that.
  *
  * Four outcomes, spelled in kode_status_t rather than in an enum of this
  * event's own, because each of them is already one of its members and the
  * console turns every one into the single word an operator reads:
  * KODE_OK the folder is gone, KODE_ERROR there was none, KODE_DENIED a
  * transfer was in flight, KODE_IO_ERROR the folder is there and something
- * in it would not go.
+ * in it would not go. With the files folder: KODE_IO_ERROR when either
+ * folder stayed, else KODE_OK when either went, else KODE_ERROR.
  */
 typedef struct {
     QEvt    super;
@@ -3111,8 +3137,10 @@ typedef struct {
     uint8_t files;     /**< Images removed: the project's, or a clear's.      */
     uint8_t left;      /**< Images the wipe took that would not go; for a
                         *   clear, also those listed that would not read.    */
-    uint8_t folder;    /**< AppWipeFolder; for a clear, LEFT when any folder
-                        *   stayed, else REMOVED when any went.               */
+    uint8_t folder;    /**< AppWipeFolder, of the data folder and the files
+                        *   folder together: LEFT when either stayed, else
+                        *   REMOVED when either went; for a clear, of every
+                        *   folder it took.                                   */
     bool    cut;       /**< Some of the medium was never looked at: its root
                         *   or a tree would not read, held more than the
                         *   wipe walks, or held an image whose name is too
@@ -7442,6 +7470,7 @@ typedef struct {
     uint32_t    size;    /**< STAT: the file's bytes.                       */
     uint32_t    total_kb;  /**< SPACE: the volume's kilobytes.              */
     uint32_t    free_kb;   /**< SPACE: what is left of them.                */
+    AppDataMedium medium;  /**< APPFILES: the medium the folder is on.      */
     StorageRow *rows;    /**< LIST only: at least @c cap entries, filled in
                            *   the order the walk found them.               */
     char       *text;    /**< CAT only: at least @c cap bytes, filled with

@@ -17,6 +17,7 @@
 #include "kdrv_qmc5883p.h"
 #include "kdrv_radio.h"
 #include "kdrv_storage.h"
+#include "kdrv_kfw.h"        /* kfw_fl_dest_t: where a files block asks to go */
 #include "knfc_emulate.h"
 #include "kode_functions.h"  /* function_ticket() and the rest of a function that answers */
 #include "kode_config.h"     /* kode_config_post(), kode_config_answer() */
@@ -3821,6 +3822,11 @@ typedef enum {
                              *   blocked task's waiter only: a request that
                              *   names neither is refused with
                              *   StoragePathRspEvt's KODE_DENIED.            */
+    STORAGE_PATH_APPFILES,  /**< Make an app's files folder where a new one
+                             *   goes, or keep the one that is there; the path
+                             *   is the project's name. Answered to a blocked
+                             *   task's waiter only, with the medium:
+                             *   storage_appfiles_make_wait().               */
 } storage_path_op_t;
 
 /** @brief Ask AO_Storage to do @p op to @p medium. */
@@ -3949,6 +3955,30 @@ void storage_cat_request(QActive *who, const char *path, uint32_t max);
  */
 void storage_path_request_wait(StorageWaiter *wait, uint32_t gen, uint8_t op,
                                const char *path);
+
+/**
+ * @brief Make @p project's files folder, `/.kode/appsfiles/<project>/`, where
+ *        a new one goes, answered into @p wait; a folder that is there is kept.
+ *
+ * A card put in since the last listing is mounted first. A folder that is
+ * there keeps its medium, the internal partition before the card as the
+ * reader chooses. A new one goes where appfiles_plan_request() sends a new
+ * folder with KFW_FL_DEST_AUTO and nothing in it: to a card that took the
+ * write check (kdrv_sd_took_write()) and has room, else to the internal
+ * partition when it keeps KODE_APPDATA_FREE_MIN_BYTES free besides. The
+ * folders above it that the medium lacks are made too. A card that has not
+ * proved it takes a write is never written.
+ *
+ * Answered once: @p wait->rc KODE_OK and @p wait->medium; KODE_DENIED for a
+ * name no folder takes, or busy with a transfer; KODE_ERROR when the internal
+ * partition will not mount; KODE_NO_RESOURCES when the folder fits nowhere;
+ * what the medium said when a folder would not be made.
+ *
+ * @param wait    Where the answer goes, and the semaphore to signal. Not NULL.
+ * @param gen     This request's tag, as storage_path_request_wait() takes it.
+ * @param project The app's project name. Copied into the event.
+ */
+void storage_appfiles_make_wait(StorageWaiter *wait, uint32_t gen, const char *project);
 
 /**
  * @brief A STORAGE_PATH_LIST answered into @p wait, from the @p skip-th entry on.
@@ -4257,12 +4287,38 @@ void appdata_request(const char *project, QActive *who);
 kode_status_t appdata_rm_request(const char *project, QActive *who);
 
 /**
+ * @brief Delete @p project's data folder as appdata_rm_request() does, and
+ *        its files folder on both media: what an app evicted with no copy on
+ *        the card leaves.
+ *
+ * The data folder goes in the step that serves the request; the files folder
+ * of the internal partition, then the card's, one pass a step of at most
+ * eight entries and one subfolder level, KODE_APPFILES_RM_PASSES_MAX passes
+ * a folder at most: what is deeper, or past that, stays and the log names
+ * the folder. The one answer, an AppDataRmRspEvt naming @p project, comes
+ * once both trees are done; it may take KODE_APPFILES_RM_MS for each files
+ * folder. A request that writes or deletes waits behind it as behind any
+ * transfer. What a removal cut short leaves (too deep, past its passes, or a
+ * file that would not go) stays until an erase of the app by name
+ * (storage_app_wipe_request()) or the factory reset
+ * (storage_apps_clear_request()) takes it.
+ *
+ * @param project The app's project name, as the binary declares it.
+ * @param who     Where APPDATA_RM_RSP_SIG is posted. Never NULL.
+ * @return KODE_OK when the request is posted and an answer is owed;
+ *         KODE_NO_RESOURCES when the event pool is dry: nothing was posted and
+ *         no answer will come.
+ */
+kode_status_t app_folders_rm_request(const char *project, QActive *who);
+
+/**
  * @brief Take every file of @p project off both media.
  *
  * The images at the root of the internal partition and of the card whose
  * descriptor names @p project, whatever the files are called, and the app's
- * data folder on each. `kodeos.bin` and `c5_slave.bin` are never opened. One
- * file a step, so the walk never holds AO_Storage. One asked while a transfer
+ * data folder and files folder on each. `kodeos.bin` and `c5_slave.bin` are
+ * never opened. One file a step, and one pass of a files folder a step, as
+ * app_folders_rm_request() takes it, so the walk never holds AO_Storage. One asked while a transfer
  * is in flight waits for it, KODE_STORAGE_TURN_MS at most, and is refused with
  * KODE_DENIED after it. Always answered once posted, with a
  * StorageAppWipeRspEvt naming @p project; an absent card is said there, and is
@@ -4285,8 +4341,9 @@ kode_status_t storage_app_wipe_request(const char *project, QActive *who);
  * and whose descriptor names a project other than @p keep, the running
  * system's own (kodeOS's, whatever the file is called) and the C5's
  * (KDRV_C5_PROJECT_NAME). Every such image goes, and every data folder under
- * `<root>/.kode/appsdata/` but @p keep's (compared as FAT does, without case),
- * whether an app is installed behind it or not. When the running image's
+ * `<root>/.kode/appsdata/` and files folder under `<root>/.kode/appsfiles/`
+ * but @p keep's (compared as FAT does, without case), whether an app is
+ * installed behind it or not. When the running image's
  * descriptor names no project, no image can be told from it: none is taken,
  * and every P4 image that would have gone is said left.
  *
@@ -4298,15 +4355,19 @@ kode_status_t storage_app_wipe_request(const char *project, QActive *who);
  * folder's format (more files than it holds, a second sub-folder, a deeper
  * level) loses what the delete reaches and is said left.
  *
- * Paced as a wipe, one image or one folder a step, and refused or kept waiting
- * as a wipe is. A root or a tree that holds more than one walk keeps is walked
+ * Paced as a wipe, one image, one data folder or one pass of a files folder a
+ * step, and refused or kept waiting as a wipe is. A root or a tree that holds more than one walk keeps is walked
  * again once its names are spent, while that walk's pass took something, up to
- * KODE_RESET_FILES_WALKS walks. Answered once posted with a
+ * KODE_RESET_FILES_WALKS walks. Every files folder's passes past its first
+ * share KODE_RESET_FILES_PASSES: once they are spent, the folder in hand and
+ * every files folder after it stay, said as left, and the log counts them
+ * and names the first. Answered once posted with a
  * StorageAppWipeRspEvt naming @p keep, per medium:
  * - `files` the images removed; `left` the images that would not go, and
  *   those listed that would not open or read;
  * - `folder` APP_WIPE_FOLDER_LEFT when a folder would not go, when one listed
- *   is no longer found, or when a tree that is there would not read; else
+ *   is no longer found, when a tree that is there would not read, or when a
+ *   files folder stays because the shared passes ran out; else
  *   APP_WIPE_FOLDER_REMOVED when one went;
  * - `cut` when some of the medium was never looked at: a root or a tree that
  *   would not read (a tree a walk listed and the next could not included), a
@@ -4407,10 +4468,187 @@ kode_status_t appdata_put_request(const char *project, uint8_t *buf,
                                   uint16_t json_len, uint16_t icon_len,
                                   QActive *who);
 
+/** @brief Ask where one app's files folder would go (APPFILES_PLAN_REQ_SIG). */
+typedef struct {
+    QEvt          super;
+    char          project[KDRV_SLOT_PROJECT_MAX]; /**< The app's project name. */
+    uint32_t      files_len; /**< The block's total length, its header and
+                              *   table included, 0..KFW_FL_BYTES_MAX: no less
+                              *   than the files' bytes together.             */
+    uint8_t       count;     /**< How many files: 1..KFW_FL_FILES_MAX.          */
+    kfw_fl_dest_t dest;      /**< Where the block asks its files to go.         */
+    QActive      *who;       /**< Where APPFILES_PLAN_RSP_SIG is posted.        */
+    uint16_t      tag;       /**< The asker's own number for this question,
+                              *   echoed in the answer.                         */
+} AppFilesPlanEvt;
+
+/** @brief Where one app's files folder goes (APPFILES_PLAN_RSP_SIG). */
+typedef struct {
+    QEvt          super;
+    char          project[KDRV_SLOT_PROJECT_MAX]; /**< Echoed: answers can cross. */
+    kode_status_t rc;      /**< KODE_OK, KODE_DENIED, KODE_ERROR, or
+                            *   KODE_NO_RESOURCES: the files fit nowhere asked. */
+    AppDataMedium medium;  /**< With KODE_OK, the medium the folder goes on;
+                            *   APPDATA_MEDIUM_NONE with any other answer.      */
+    bool          busy;    /**< With KODE_DENIED: the request was good but
+                            *   AO_Storage had no turn for it within
+                            *   KODE_STORAGE_TURN_MS, and it may be asked again.
+                            *   False for every other answer.                   */
+    uint16_t      tag;     /**< The question's tag: the answer finds its own
+                            *   question by it, not by the project.             */
+} AppFilesPlanRspEvt;
+
+/**
+ * @brief Say where @p project's files folder, `/.kode/appsfiles/<project>/`,
+ *        would go, before anything is written. Nothing is written, made or
+ *        removed.
+ *
+ * A card put in since the last listing is mounted first. A folder that is
+ * there keeps its medium, the internal partition before the card as the
+ * reader chooses, whatever @p dest says, and is answered KODE_NO_RESOURCES
+ * when the files do not fit there. A new folder: KFW_FL_DEST_AUTO goes to a
+ * card that took the write check (kdrv_sd_took_write()) and has room, else to
+ * the internal partition when it keeps KODE_APPDATA_FREE_MIN_BYTES free
+ * besides, else nowhere; KFW_FL_DEST_SD and KFW_FL_DEST_FS weigh that medium
+ * alone, and the card alone only when it took the write check too.
+ *
+ * The charge is a bound taken without the table of files, c being the
+ * volume's cluster (kdrv_storage_cluster_bytes()):
+ * - the files: (@p files_len + @p count x (c - 1)) down to a whole cluster,
+ *   which is no less than each file rounded up to c;
+ * - @p count x c, the most subfolders there can be;
+ * - the folder's directory past its first cluster: KFW_FL_FILES_MAX + 1
+ *   entries (the files and subfolders, and one temporary) of the longest name
+ *   with its ".tmp" (one short entry and a long-name entry per 13
+ *   characters), and the two dot entries, 32 bytes each, rounded up to c,
+ *   less c;
+ * - for a new folder: its first cluster, one cluster for each of
+ *   `/.kode` and `/.kode/appsfiles` that is missing, and one for the entry
+ *   the first folder made adds to the folder above it.
+ * A file is written under a temporary name that replaces the old one, so a
+ * file adds no more than its own clusters to what is there: the temporary is
+ * not charged again. The sum is held at UINT32_MAX.
+ *
+ * A NULL @p project or @p who, or a @p project of KDRV_SLOT_PROJECT_MAX
+ * characters or more, is refused here with KODE_DENIED and nothing posted.
+ * Otherwise always answered with an AppFilesPlanRspEvt: KODE_OK and the medium;
+ * KODE_DENIED for a bad name, length, count or destination, or busy
+ * (AppFilesPlanRspEvt.busy); KODE_ERROR when the internal partition will not
+ * mount; KODE_NO_RESOURCES when the files fit nowhere asked.
+ *
+ * @param project   The app's project name, as the binary declares it.
+ * @param files_len The block's total length, its header and table included,
+ *                  0..KFW_FL_BYTES_MAX: no less than the files' bytes together.
+ * @param count     How many files, 1..KFW_FL_FILES_MAX.
+ * @param dest      Where the block asks its files to go.
+ * @param who       Where APPFILES_PLAN_RSP_SIG is posted. Never NULL.
+ * @param tag       The asker's number for this question, any value; the
+ *                  answer carries it back (AppFilesPlanRspEvt.tag).
+ * @return KODE_OK when the request is posted and an answer is owed;
+ *         KODE_DENIED for a bad argument and KODE_NO_RESOURCES when the event
+ *         pool or AO_Storage's queue is full: nothing was posted and no
+ *         answer will come.
+ */
+kode_status_t appfiles_plan_request(const char *project, uint32_t files_len,
+                                    uint8_t count, kfw_fl_dest_t dest,
+                                    QActive *who, uint16_t tag);
+
+/** @brief Write the files a package carried into one app's files folder
+ *         (APPFILES_PUT_REQ_SIG). */
+typedef struct {
+    QEvt          super;
+    char          project[KDRV_SLOT_PROJECT_MAX]; /**< The app's project name. */
+    kfw_files_t   files;   /**< The block, as kfw_files_take() gave it; its
+                            *   buffer is AO_Storage's from the post.          */
+    AppDataMedium medium;  /**< Where the folder goes: what the plan answered,
+                            *   APPDATA_MEDIUM_FS or APPDATA_MEDIUM_SD.         */
+    QActive      *who;     /**< Where APPFILES_PUT_RSP_SIG is posted.          */
+    uint16_t      tag;     /**< The asker's own number for this put, echoed in
+                            *   the answer.                                     */
+} AppFilesPutEvt;
+
+/** @brief How the put of one app's files ended (APPFILES_PUT_RSP_SIG). */
+typedef struct {
+    QEvt          super;
+    char          project[KDRV_SLOT_PROJECT_MAX]; /**< Echoed: answers can cross. */
+    kode_status_t rc;      /**< KODE_OK, KODE_DENIED, KODE_ERROR (the medium is
+                            *   not mounted, or a file's bytes do not match its
+                            *   CRC), or what the medium said of a write.      */
+    uint8_t       written; /**< Files put in place, in table order.            */
+    char          failed[KFW_FL_NAME_BYTES]; /**< The file the put failed on;
+                            *   "" on KODE_OK and on a failure before the first
+                            *   file.                                           */
+    bool          busy;    /**< With KODE_DENIED: the put was good but
+                            *   AO_Storage had no turn for it within
+                            *   KODE_STORAGE_TURN_MS, and it may be asked again.
+                            *   False for every other answer.                   */
+    bool          damaged; /**< With KODE_ERROR: the bytes of `failed` do not
+                            *   match its CRC, so the package is at fault, not
+                            *   the medium. False for every other answer.       */
+    uint16_t      tag;     /**< The put's tag: the answer finds its own put by
+                            *   it, not by the project.                         */
+} AppFilesPutRspEvt;
+
+/**
+ * @brief Write the files of @p files into @p project's files folder,
+ *        `/.kode/appsfiles/<project>/`, on @p medium.
+ *
+ * Asked after appfiles_plan_request(), with the medium it answered: the put
+ * weighs no room of its own. A card put in since the last listing is mounted
+ * first. Makes `/.kode`, `/.kode/appsfiles`, the folder and each subfolder a
+ * name has. Each file, in table order, is written one 32 KB chunk a step
+ * under its name and ".tmp", its CRC32 checked against the table, then put in
+ * the old file's place: the old file is removed and the temporary renamed, and
+ * a removed old file is kept nowhere. A file the put does not bring is never
+ * touched: what the app wrote in the folder stays. On a failure the put stops
+ * at that file: its temporary is removed, a subfolder made for it alone is
+ * removed, and a folder the put made is removed with everything in it, one
+ * pass of at most eight entries a step; the files placed before it in a
+ * folder that was there stay as they were written. The answer comes when that
+ * is done.
+ *
+ * Ownership of @p files->buf passes to AO_Storage when this answers KODE_OK,
+ * and only then: @p files is emptied (kfw_files_release() leaves nothing to
+ * free) and AO_Storage releases the buffer on every path, a refusal of the
+ * request, a busy answer and each failure included. On any other answer
+ * nothing was posted, the buffer is still the caller's and no answer comes.
+ *
+ * A request that meets a transfer in flight waits for it (KODE_STORAGE_TURN_MS).
+ * Always answered with an AppFilesPutRspEvt: KODE_OK; KODE_DENIED for a bad
+ * name, medium or block, or busy (AppFilesPutRspEvt.busy); KODE_ERROR when the
+ * medium is not mounted or a file's bytes do not match its CRC; what the
+ * medium said when a write, a folder or a rename fails. AO_AppMgr waits for it
+ * KODE_APPFILES_PUT_MS.
+ *
+ * @param project The app's project name, as the binary declares it.
+ * @param files   The block kfw_files_take() gave.
+ * @param medium  Where the plan put the folder.
+ * @param who     Where APPFILES_PUT_RSP_SIG is posted. Never NULL.
+ * @param tag     The asker's number for this put, any value; the answer
+ *                carries it back (AppFilesPutRspEvt.tag).
+ * @return KODE_OK when the request is posted: the buffer is AO_Storage's and
+ *         an answer is owed. KODE_DENIED for a NULL argument or a @p project of
+ *         KDRV_SLOT_PROJECT_MAX characters or more, and KODE_NO_RESOURCES when
+ *         the event pool or AO_Storage's queue is full.
+ */
+kode_status_t appfiles_put_request(const char *project, kfw_files_t *files,
+                                   AppDataMedium medium, QActive *who,
+                                   uint16_t tag);
+
 /** @brief How long AO_AppMgr waits for AO_Storage's answer to one data-folder
  *         request of an install, in ms: a put of 13 KB onto the FAT, or one
  *         recursive delete. */
 #define APPMGR_TIDY_MS      (5000U)
+
+/** @brief Files folders one app may have: one on each medium. */
+#define APPMGR_FILES_FOLDERS (2U)
+
+/** @brief How long AO_AppMgr waits for AO_Storage to delete an evicted app's
+ *         folders (app_folders_rm_request()), in ms: the data folder's
+ *         APPMGR_TIDY_MS, and a files folder on each medium taken one pass a
+ *         step. */
+#define APPMGR_RM_MS        (APPMGR_TIDY_MS \
+                             + (APPMGR_FILES_FOLDERS * KODE_APPFILES_RM_MS))
 
 /** @brief How much longer an install that ends in a boot waits, in ms, for the
  *         answer to the last data-folder request that went unanswered for
@@ -4451,11 +4689,45 @@ typedef struct {
     uint32_t crc;          /**< khal_crc32() over [offset, offset + size), taken before the eviction. */
 } appmgr_undo_rec_t;
 
+/* ---- An app's two folders --------------------------------------------------
+ * Each medium keeps two trees of per-app folders, one folder a project: the
+ * data folder (app.json and its icon) and the files folder (what the app's
+ * package carries for it).
+ */
+#define APPFILES_TREE       "/.kode/appsfiles" /**< Where the files folders lie under a medium's root. */
+/** @brief Bytes of the longest folder path, NUL included:
+ *         "/storage" APPFILES_TREE "/" (25) and a project of 31. */
+#define APPDATA_FOLDER_MAX  57U
+
+/** @brief Which of an app's two folders. */
+typedef enum {
+    APP_TREE_DATA = 0,   /**< The data folder: app.json and its icon.   */
+    APP_TREE_FILES,      /**< The files folder: what the package carries. */
+    APP_TREE_COUNT       /**< How many trees: not a tree.                 */
+} AppTree;
+
 /**
- * @brief The folder's path on @p m, or false when the name cannot be a folder.
+ * @brief The path of @p project's folder in @p tree on @p m, or false when
+ *        the name cannot be a folder.
  *
  * @param out     Where the path goes.
- * @param cap     Size of @p out; 56 bytes hold the longest folder there is.
+ * @param cap     Size of @p out; APPDATA_FOLDER_MAX (57) bytes hold the
+ *                longest folder there is.
+ * @param m       Which medium's trees.
+ * @param tree    Which of the two folders.
+ * @param project The app's project name.
+ * @return true when @p out holds a path worth asking about.
+ */
+bool app_folder_path(char *out, size_t cap, AppDataMedium m, AppTree tree,
+                     const char *project);
+
+/**
+ * @brief The data folder's path on @p m, or false when the name cannot be a
+ *        folder: app_folder_path() for APP_TREE_DATA.
+ *
+ * @param out     Where the path goes.
+ * @param cap     Size of @p out; APPDATA_FOLDER_MAX (57) bytes hold the
+ *                longest folder there is.
  * @param m       Which medium's tree.
  * @param project The app's project name.
  * @return true when @p out holds a path worth asking about.
@@ -4686,9 +4958,18 @@ void appmgr_cancel_request(void);
 void appmgr_erase_request(const char *name);
 
 /** @brief How long AO_AppMgr waits for AO_Storage to take an erased app's
- *         files off both media, in ms: one descriptor read per image file
- *         there is, and the deletes. */
-#define APPMGR_WIPE_MS      (20000U)
+ *         images and data folders off both media, in ms: one descriptor read
+ *         per image file there is, and the deletes. */
+#define APPMGR_WIPE_FILES_MS (20000U)
+
+/** @brief How long AO_AppMgr waits for AO_Storage to take an erased app's
+ *         files off both media, in ms: APPMGR_WIPE_FILES_MS, then one files
+ *         folder taken one pass a step (KODE_APPFILES_RM_MS). One folder, not
+ *         one on each medium: `app_erase` waits this and its margin, and a
+ *         line from the Kode channel is answered within
+ *         KODE_CHAN_LINE_BOUND_MS. A second large folder outlasts it, and
+ *         the erase ends while AO_Storage goes on removing it. */
+#define APPMGR_WIPE_MS      (APPMGR_WIPE_FILES_MS + KODE_APPFILES_RM_MS)
 
 /**
  * @brief Ask AO_AppMgr to assign or drop an app's categories.
@@ -4909,7 +5190,11 @@ bool appmgr_find_request(const char *project, QActive *who);
 /**
  * @brief Ask AO_AppMgr to remove every installed app but @p project.
  *
- * One directory commit, then each image header erased and data folder deleted.
+ * One directory commit, then each image header erased and data folder deleted
+ * (appdata_rm_request(), under APPMGR_TIDY_MS each). The files folders are not
+ * this request's: in the factory reset, the one caller, AO_Boot's next step,
+ * the clear (storage_apps_clear_request()), takes every files folder but the
+ * kept app's under its one shared pass budget.
  * One APP_KEEP_ONLY_RSP_SIG to @p who: `status` KODE_OK; KODE_DENIED busy or not
  * installed, KODE_ERROR commit failed (nothing erased either way); `erased` counts
  * removals. A folder not deleted is only logged. Any task or AO; keep a deadline.

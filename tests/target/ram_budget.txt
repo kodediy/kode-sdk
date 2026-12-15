@@ -68,6 +68,10 @@ s_large_pool           kqp.c                16512
 # room.
 l_console              console_ao.c         4096
 
+# AO_Storage's Active Object: the state of its jobs, one at a time. Their
+# buffers are in PSRAM. Low power's fields take it to 2048 bytes in `noble`.
+l_storage              storage_ao.c         2560
+
 # What the libraries declare. Listed so that a version bump that grows one
 # of them is seen.
 lv_global              lv_init.c            17408

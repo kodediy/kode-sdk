@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "kaos.h"
+#include "kdrv_kfw.h"
 #include "kdrv_storage.h"
 #include "khal_once.h"
 #include "khal_sync.h"
@@ -30,8 +32,11 @@
 /** @brief The internal volume's path. */
 #define KODE_FILE_FLASH_ROOT "/storage"
 
-/** @brief Bytes of the longest volume name typed, "flash", NUL included. */
+/** @brief Bytes of the longest first word typed, "flash", NUL included. */
 #define KODE_FILE_VOLUME_BYTES ((uint32_t)sizeof(KODE_FILE_FLASH_NAME))
+
+/** @brief Characters "data" gives way to: the longest files folder, an app's on the internal memory. */
+#define KODE_FILE_DATA_GROWTH_MAX ((uint32_t)(APPDATA_FOLDER_MAX - sizeof(KODE_FILE_DATA_NAME)))
 
 /** @brief The most a volume path grows a typed path: "sd" to "/sdcard". */
 #define KODE_FILE_GROWTH_MAX ((uint32_t)(sizeof(KODE_FILE_SD_ROOT) - sizeof(KODE_FILE_SD_NAME)))
@@ -63,6 +68,25 @@ _Static_assert(KODE_FILE_WRITE_PATH_MAX <= KODE_FILE_PATH_MAX,
 
 _Static_assert(sizeof(KODE_FILE_FLASH_NAME) >= sizeof(KODE_FILE_SD_NAME),
                "the longest volume name typed is no longer \"flash\"");
+
+_Static_assert(sizeof(KODE_FILE_FLASH_NAME) >= sizeof(KODE_FILE_DATA_NAME),
+               "the longest first word typed is no longer \"flash\"");
+
+/* "data" grows to the app's folder: the longest data path, and the copy a
+ * whole-file write makes of it, must fit KODE_PATH_MAX. */
+_Static_assert((KODE_FILE_DATA_PATH_MAX + KODE_FILE_DATA_GROWTH_MAX + (sizeof(KODE_FILE_TMP_SUFFIX) - 1U))
+                   <= KODE_PATH_MAX,
+               "the longest data path, grown to the app's folder, outgrows the extended layer's buffer");
+
+_Static_assert(KODE_FILE_DATA_PATH_MAX <= KODE_FILE_WRITE_PATH_MAX,
+               "a data path is longer than a path a write takes");
+
+/* Every name a package brings is a data path. */
+_Static_assert((sizeof(KODE_FILE_DATA_NAME "/") + KFW_FL_NAME_MAX) <= KODE_FILE_DATA_PATH_MAX,
+               "a file a package brings has no data path");
+
+_Static_assert(sizeof(KODE_FILE_FLASH_ROOT) <= APPDATA_FOLDER_MAX,
+               "a volume's path outgrows the buffer a first word turns into");
 
 _Static_assert(KODE_FILE_READ_MAX == (4U * 1024U * 1024U),
                "the error text of a file over the ceiling says 4 MiB");
@@ -102,7 +126,7 @@ static const char *path_shown(const char *user)
 /** @brief Keep @p user in the task's error as a path that is not one. */
 static void path_bad(const char *user)
 {
-    kode_err_set("bad path '%s': start with sd/ or flash/", path_shown(user));
+    kode_err_set("bad path '%s': start with %s", path_shown(user), kode_file_data_words());
 }
 
 /** @brief Keep @p user in the task's error as a path with a bad part. */
@@ -130,6 +154,15 @@ static void path_too_long(const char *user)
     kode_err_set("path '%s' is too long", user);
 }
 
+/** @brief Keep @p user in the task's error as a data path too long, with the limit. */
+static void path_data_too_long(const char *user)
+{
+    uint32_t const most = KODE_FILE_DATA_PATH_MAX - 1U;
+
+    kode_err_set("path '%s' is too long: data/ paths take at most %lu bytes", user,
+                 (unsigned long)most);
+}
+
 /**
  * @brief Length of @p user, counted up to KODE_FILE_PATH_MAX.
  * @param user A NUL-terminated string.
@@ -146,16 +179,24 @@ static uint32_t path_length(const char *user)
     return n;
 }
 
+/** @brief What a typed path's first word names. */
+typedef enum {
+    PATH_WORD_NONE = 0,  /**< None of ours.            */
+    PATH_WORD_SD,        /**< The card.                */
+    PATH_WORD_FLASH,     /**< The internal volume.     */
+    PATH_WORD_DATA       /**< The app's files folder.  */
+} path_word_t;
+
 /**
- * @brief The volume path for the volume word typed.
+ * @brief Which first word a typed path starts with.
  * @param user The typed path.
- * @param n    Characters of the volume word.
- * @return "/sdcard" or "/storage"; NULL for any other word.
+ * @param n    Characters of the first word.
+ * @return The word; PATH_WORD_NONE for any other, and for "data" in kodeOS.
  */
-static const char *volume_root(const char *user, uint32_t n)
+static path_word_t path_word(const char *user, uint32_t n)
 {
     char        word[KODE_FILE_VOLUME_BYTES];
-    const char *root = NULL;
+    path_word_t w = PATH_WORD_NONE;
 
     if ( KODE_FILE_VOLUME_BYTES > n )
     {
@@ -163,18 +204,95 @@ static const char *volume_root(const char *user, uint32_t n)
         word[n] = '\0';
         if ( kode_name_is(word, KODE_FILE_SD_NAME) )
         {
-            root = KODE_FILE_SD_ROOT;
+            w = PATH_WORD_SD;
         }
         else if ( kode_name_is(word, KODE_FILE_FLASH_NAME) )
         {
-            root = KODE_FILE_FLASH_ROOT;
+            w = PATH_WORD_FLASH;
+        }
+        else if ( kode_name_is(word, KODE_FILE_DATA_NAME) )
+        {
+            if ( kode_file_data_on() )
+            {
+                w = PATH_WORD_DATA;
+            }
         }
         else
         {
             /* Not one of ours. */
         }
     }
-    return root;
+    return w;
+}
+
+/**
+ * @brief Characters of a typed path's first word.
+ * @param user The typed path.
+ * @param len  Its length.
+ * @return Up to its first '/', or @p len.
+ */
+static uint32_t word_length(const char *user, uint32_t len)
+{
+    uint32_t n = 0U;
+
+    while ( (n < len) && ('/' != user[n]) )
+    {
+        n++;
+    }
+    return n;
+}
+
+/**
+ * @brief Whether a typed path is on data.
+ * @param user The typed path, not NULL.
+ * @return true when its first word is "data", in an app.
+ */
+static bool path_on_data(const char *user)
+{
+    return PATH_WORD_DATA == path_word(user, word_length(user, path_length(user)));
+}
+
+/**
+ * @brief The bytes a typed path may take, NUL included.
+ * @param user The typed path, not NULL.
+ * @return KODE_FILE_DATA_PATH_MAX on data; KODE_FILE_PATH_MAX otherwise.
+ */
+static uint32_t path_max(const char *user)
+{
+    uint32_t max = KODE_FILE_PATH_MAX;
+
+    if ( path_on_data(user) )
+    {
+        max = KODE_FILE_DATA_PATH_MAX;
+    }
+    return max;
+}
+
+/**
+ * @brief The volume path a first word turns into.
+ * @param w    The word.
+ * @param root Out: "/sdcard", "/storage" or the app's files folder.
+ * @param cap  Bytes of @p root; APPDATA_FOLDER_MAX holds any.
+ * @return true with @p root set; false with the error set when the app's
+ *         folder cannot be named.
+ */
+static bool volume_root(path_word_t w, char *root, uint32_t cap)
+{
+    bool ok = true;
+
+    if ( PATH_WORD_DATA == w )
+    {
+        ok = kode_file_data_root(root, cap);
+    }
+    else if ( PATH_WORD_SD == w )
+    {
+        (void)memcpy(root, KODE_FILE_SD_ROOT, sizeof(KODE_FILE_SD_ROOT));
+    }
+    else
+    {
+        (void)memcpy(root, KODE_FILE_FLASH_ROOT, sizeof(KODE_FILE_FLASH_ROOT));
+    }
+    return ok;
 }
 
 /**
@@ -236,23 +354,29 @@ bool kode_file_path(const char *user, char *out, uint32_t cap)
         len--;
     }
 
-    uint32_t vol = 0U;
+    const uint32_t    vol  = word_length(user, len);
+    const path_word_t word = path_word(user, vol);
 
-    while ( (vol < len) && ('/' != user[vol]) )
-    {
-        vol++;
-    }
-
-    const char *const root = volume_root(user, vol);
-
-    if ( NULL == root )
+    if ( PATH_WORD_NONE == word )
     {
         path_bad(user);
+        return false;
+    }
+    if ( (PATH_WORD_DATA == word) && (path_length(user) >= KODE_FILE_DATA_PATH_MAX) )
+    {
+        path_data_too_long(user);
         return false;
     }
     if ( (vol < len) && !parts_ok(&user[vol + 1U], len - vol - 1U) )
     {
         path_bad_part(user);
+        return false;
+    }
+
+    char root[APPDATA_FOLDER_MAX];
+
+    if ( !volume_root(word, root, (uint32_t)sizeof(root)) )
+    {
         return false;
     }
 
@@ -275,6 +399,41 @@ bool kode_file_path(const char *user, char *out, uint32_t cap)
     return true;
 }
 
+/**
+ * @brief On data, make the app's folder if it is not there yet, and turn
+ *        @p user into a volume path again, inside it.
+ * @param user A typed path kode_file_path() took.
+ * @param out  Receives the volume path.
+ * @param cap  Bytes of @p out, NUL included.
+ * @return true when @p out names a place a write can go; false with the
+ *         task's error set.
+ */
+static bool data_ready(const char *user, char *out, uint32_t cap)
+{
+    bool ok = true;
+
+    if ( path_on_data(user) )
+    {
+        ok = kode_file_data_make();
+        if ( ok )
+        {
+            ok = kode_file_path(user, out, cap);
+        }
+    }
+    return ok;
+}
+
+bool kode_file_target_path(const char *user, char *out, uint32_t cap)
+{
+    bool ok = kode_file_path(user, out, cap);
+
+    if ( ok )
+    {
+        ok = data_ready(user, out, cap);
+    }
+    return ok;
+}
+
 bool kode_file_write_path(const char *user, char *out, uint32_t cap)
 {
     bool ok = kode_file_path(user, out, cap);
@@ -283,6 +442,10 @@ bool kode_file_write_path(const char *user, char *out, uint32_t cap)
     {
         kode_err_set("path '%s' is too long to write", user);
         ok = false;
+    }
+    if ( ok )
+    {
+        ok = data_ready(user, out, cap);
     }
     return ok;
 }
@@ -1217,7 +1380,7 @@ bool kode_file_put_bytes(const char *user, const uint8_t *data, uint32_t len, bo
 
     if ( append )
     {
-        ok = kode_file_path(user, vol, sizeof(vol));
+        ok = kode_file_target_path(user, vol, sizeof(vol));
     }
     else
     {
@@ -1457,7 +1620,14 @@ static bool space_run(const char *user, uint64_t *total, uint64_t *free_bytes)
 
     if ( ok && !is_volume_root(vol) )
     {
-        kode_err_set("'%s' is a path, not a volume: sd or flash", user);
+        if ( kode_file_data_is_root(vol) )
+        {
+            kode_err_set("'%s' is %s, not a volume: sd or flash", user, KODE_FILE_DATA_WHAT);
+        }
+        else
+        {
+            kode_err_set("'%s' is a path, not a volume: sd or flash", user);
+        }
         ok = false;
     }
     if ( ok && ((NULL == total) || (NULL == free_bytes)) )
@@ -1659,10 +1829,31 @@ const kode_file_list_t *kode_file_list_from(const char *folder, uint32_t skip)
     return list_call("kode_file_list_from", folder, skip);
 }
 
-/** @brief Whether @p vol is a volume itself, "/sdcard" or "/storage". */
-static bool is_volume(const char *vol)
+/**
+ * @brief Refuse @p vol when it is a volume itself or the app's files folder,
+ *        neither of which is deleted, renamed or moved.
+ * @param user The path as typed, for the error text.
+ * @param vol  Its volume path.
+ * @param verb What would be done to it: "deleted", "renamed" or "moved".
+ * @return true with the error set when it is refused; false for anything else.
+ */
+static bool root_refused(const char *user, const char *vol, const char *verb)
 {
-    return (strcmp(vol, KODE_FILE_SD_ROOT) == 0) || (strcmp(vol, KODE_FILE_FLASH_ROOT) == 0);
+    bool refused = true;
+
+    if ( is_volume_root(vol) )
+    {
+        kode_err_set("%s: a volume cannot be %s", user, verb);
+    }
+    else if ( kode_file_data_is_root(vol) )
+    {
+        kode_err_set("%s: %s cannot be %s", user, KODE_FILE_DATA_WHAT, verb);
+    }
+    else
+    {
+        refused = false;
+    }
+    return refused;
 }
 
 /** @brief One delete. */
@@ -1698,9 +1889,9 @@ bool kode_file_delete(const char *path)
         {
             /* The error is set. */
         }
-        else if ( is_volume(vol) )
+        else if ( root_refused(path, vol, "deleted") )
         {
-            kode_err_set("%s: a volume cannot be deleted", path);
+            /* The error is set. */
         }
         else if ( vol_stat(path, vol, &st) )
         {
@@ -1776,7 +1967,7 @@ bool kode_file_create_folder(const char *path)
     {
         char vol[KODE_PATH_MAX];
 
-        if ( kode_file_path(path, vol, sizeof(vol)) )
+        if ( kode_file_target_path(path, vol, sizeof(vol)) )
         {
             path_try_t          t  = { vol };
             const kode_status_t rc = kode_file_sys(&mkdir_op, &t);
@@ -1957,9 +2148,9 @@ bool kode_file_rename(const char *path, const char *new_name)
         {
             /* The error is set. */
         }
-        else if ( is_volume(vol) )
+        else if ( root_refused(path, vol, "renamed") )
         {
-            kode_err_set("%s: a volume cannot be renamed", path);
+            /* The error is set. */
         }
         else if ( !name_ok(new_name) )
         {
@@ -1972,7 +2163,7 @@ bool kode_file_rename(const char *path, const char *new_name)
 
             /* The typed path must fit too: it is the one the caller types again. The
              * volume path then fits dst, by the assert at the top. */
-            if ( (typed_keep(path) + len + 1U) > KODE_FILE_PATH_MAX )
+            if ( (typed_keep(path) + len + 1U) > path_max(path) )
             {
                 kode_err_set("bad name '%s': the path would be too long", new_name);
             }
@@ -2092,13 +2283,13 @@ bool kode_file_move(const char *from, const char *to)
         char                   vt[KODE_PATH_MAX];
         kode_sys_file_status_t st;
 
-        if ( !kode_file_path(from, vf, sizeof(vf)) || !kode_file_path(to, vt, sizeof(vt)) )
+        if ( !kode_file_path(from, vf, sizeof(vf)) || !kode_file_target_path(to, vt, sizeof(vt)) )
         {
             /* The error is set. */
         }
-        else if ( is_volume(vf) )
+        else if ( root_refused(from, vf, "moved") )
         {
-            kode_err_set("%s: a volume cannot be moved", from);
+            /* The error is set. */
         }
         else if ( source_there(from, vf, &st) )
         {
