@@ -5344,6 +5344,44 @@ TEST_CASE("a put that cannot move the old file aside leaves it as it was",
     TEST_ASSERT_FALSE_MESSAGE(fp_there("a.txt.tmp"), "the temporary stayed");
 }
 
+/* The old file goes back when the new one will not take its name; when it will
+ * not go back either, it stays where it was moved, and the log says where. */
+TEST_CASE("a put whose temporary will not take the name puts the old file back",
+          "[storage_ao][appfiles][put]")
+{
+    FpFile const f[] = { { "a.txt", FP_A, sizeof(FP_A), false } };
+
+    for ( uint32_t fails = 1U; 2U >= fails; ++fails )
+    {
+        bool const back = (1U == fails);
+
+        storage_fresh();
+        fake_psram_reset();
+        fake_klog_reset();
+        fake_media_put_fs_path(".kode/appsfiles/demo/a.txt", FP_OLD, sizeof(FP_OLD));
+        fake_storage_libc_renames_fail(1U, fails);
+
+        post_files_put("demo", f, 1U, APPDATA_MEDIUM_FS);
+        drain_write();
+        fake_storage_libc_renames_fail(0U, 0U);
+
+        TEST_ASSERT_NOT_EQUAL(KODE_OK, take_files_put()->rc);
+        assert_put_bufs_freed();
+        TEST_ASSERT_EQUAL(back, fp_there("a.txt"));
+        TEST_ASSERT_EQUAL(!back, fp_there("a.txt.bak"));
+        TEST_ASSERT_EQUAL(!back, log_says("would not go back"));
+        if ( back )
+        {
+            assert_fp_file("a.txt", FP_OLD, sizeof(FP_OLD));
+        }
+        else
+        {
+            assert_fp_file("a.txt.bak", FP_OLD, sizeof(FP_OLD));
+        }
+        TEST_ASSERT_FALSE(fp_there("a.txt.tmp"));
+    }
+}
+
 TEST_CASE("a put onto a name a folder has fails and the folder stays",
           "[storage_ao][appfiles][put]")
 {

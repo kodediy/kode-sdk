@@ -201,8 +201,7 @@ class FilesBlockTest(unittest.TestCase):
             self.put(rel)
         _, files = parse_block(mkkfw.files_block(str(self.data), DEST_AUTO))
         names = [n for n, *_ in files]
-        self.assertEqual(names, ["B.txt", "Sub2/a.txt", "a.txt", "c.txt", "sub/z.txt"])
-        self.assertEqual(names, sorted(names, key=lambda n: n.encode()))
+        self.assertEqual(names, ["a.txt", "B.txt", "c.txt", "sub/z.txt", "Sub2/a.txt"])
 
     def test_hidden_files_are_skipped(self):
         self.put("keep.txt")
@@ -530,6 +529,12 @@ class FilesBlockTest(unittest.TestCase):
             with self.assertRaises(ValueError) as caught:
                 mkkfw.files_block(str(self.data), DEST_AUTO)
         self.assertIn("DOCS/ and docs", str(caught.exception))
+
+    def test_a_name_goes_before_the_ones_that_extend_it_in_any_case(self):
+        for rel in ("A.bak", "a", "B", "b.tmp"):
+            self.put(rel)
+        _, files = parse_block(mkkfw.files_block(str(self.data), DEST_AUTO))
+        self.assertEqual([n for n, *_ in files], ["a", "A.bak", "B", "b.tmp"])
 
     def test_a_symlink_is_refused_naming_it(self):
         self.put("real.txt")

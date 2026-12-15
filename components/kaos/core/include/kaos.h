@@ -5609,7 +5609,8 @@ const char *boot_reset_step_name(uint8_t step);
  * stops the reset before anything is erased. From the wipe on each step
  * erases, and one that fails stops the reset with the steps before it done and
  * the settings kept; the files step asks again for a clear refused for a
- * transfer, inside its budget. Then RESTART writes the welcome app's boot
+ * transfer, inside its budget, and for up to KODE_RESET_FILES_CLEARS clears,
+ * each with a budget of its own, while files folders are left. Then RESTART writes the welcome app's boot
  * request and restarts at once (no radio park, no clean channel leave); SHIP waits
  * for the cable out KODE_SHIP_UNPLUG_MS, erases NVS again and ships. kodeOS role only.
  *

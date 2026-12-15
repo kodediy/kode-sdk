@@ -1832,48 +1832,6 @@ TEST_CASE("a write clears the copy and the old file a reset left beside it", "[k
     file_no_settle();
 }
 
-/** @brief kdrv_storage.c's renames that go through before the failing ones. */
-static uint32_t s_rename_pass;
-
-/** @brief kdrv_storage.c's renames that fail after those. */
-static uint32_t s_rename_fail;
-
-/**
- * @brief kdrv_storage.c's rename(), renamed by main/CMakeLists.txt: the real
- *        one, but for the renames a case arms to fail.
- * @param from The real path renamed.
- * @param to   Its new real path.
- * @return 0 when renamed; -1 when not.
- */
-int host_storage_rename(const char *from, const char *to);
-
-int host_storage_rename(const char *from, const char *to)
-{
-    int rc;
-
-    if ( (0U == s_rename_fail) || (0U < s_rename_pass) )
-    {
-        if ( 0U < s_rename_pass )
-        {
-            s_rename_pass--;
-        }
-        rc = rename(from, to);
-    }
-    else
-    {
-        s_rename_fail--;
-        rc = -1;
-    }
-    return rc;
-}
-
-/** @brief Let @p pass renames through, then fail @p fail of them. */
-static void renames_fail(uint32_t pass, uint32_t fail)
-{
-    s_rename_pass = pass;
-    s_rename_fail = fail;
-}
-
 TEST_CASE("a write whose copy cannot take the name puts the old file back and removes the copy",
           "[kode_file]")
 {
@@ -1882,9 +1840,9 @@ TEST_CASE("a write whose copy cannot take the name puts the old file back and re
     file_fresh();
     TEST_ASSERT_TRUE(kode_file_write("flash/keep.txt", TEST_OLD_TEXT));
     /* The old file goes aside; the copy fails to take the name. */
-    renames_fail(1U, 1U);
+    fake_storage_libc_renames_fail(1U, 1U);
     wrote = kode_file_write("flash/keep.txt", "new");
-    renames_fail(0U, 0U);
+    fake_storage_libc_renames_fail(0U, 0U);
 
     TEST_ASSERT_FALSE(wrote);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(kode_error(), "wrote all of it, then could not put it on the file"),
@@ -1901,9 +1859,9 @@ TEST_CASE("a write whose old file cannot go back keeps the copy, the old file as
     file_fresh();
     TEST_ASSERT_TRUE(kode_file_write("flash/keep.txt", TEST_OLD_TEXT));
     /* The old file goes aside; neither the copy nor the old file takes the name. */
-    renames_fail(1U, 2U);
+    fake_storage_libc_renames_fail(1U, 2U);
     wrote = kode_file_write("flash/keep.txt", "new");
-    renames_fail(0U, 0U);
+    fake_storage_libc_renames_fail(0U, 0U);
 
     TEST_ASSERT_FALSE(wrote);
     TEST_ASSERT_EQUAL_STRING("flash/keep.txt: the name is left empty: the bytes are in .tmp, "

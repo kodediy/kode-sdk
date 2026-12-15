@@ -103,9 +103,10 @@ _Static_assert((sizeof(STORAGE_REPLACE_BAK) - 1U) <= KFW_FL_TMP_LEN,
 #define APPFILES_NAME_SLOTS  (((KFW_FL_NAME_MAX + KFW_FL_TMP_LEN + (APPFILES_LFN_CHARS - 1U)) \
                                / APPFILES_LFN_CHARS) + 1U)
 /** @brief Bytes of a files folder's own directory at most: an entry for each
- *         file or subfolder and one temporary beside them, each of the
- *         longest name, and the dot entries. */
-#define APPFILES_DIR_BYTES   ((((KFW_FL_FILES_MAX + 1U) * APPFILES_NAME_SLOTS) \
+ *         file or subfolder, one temporary and the name an old file is
+ *         moved to (FatFs writes it before it drops the old one), each of
+ *         the longest name, and the dot entries. */
+#define APPFILES_DIR_BYTES   ((((KFW_FL_FILES_MAX + 2U) * APPFILES_NAME_SLOTS) \
                                + APPFILES_DOT_SLOTS) * APPFILES_SLOT_BYTES)
 
 /** @brief Bytes of a file on the card read back at a time, when a put there is
@@ -3438,6 +3439,7 @@ static void wipe_refuse(QActive *who, const char *project, kode_status_t rc)
     (void)memset(&rsp->sd, 0, sizeof(rsp->sd));
     (void)snprintf(rsp->project, sizeof(rsp->project), "%s", project);
     rsp->status = (uint8_t)rc;
+    rsp->more   = false;
     QACTIVE_POST(who, &rsp->super, AO_Storage);
 }
 
@@ -5429,9 +5431,10 @@ static kode_status_t appfiles_put_open(Storage * const me, const char *folder,
  * FAT never renames onto a name that is there, so the old file is moved aside
  * to its name and STORAGE_REPLACE_BAK, the temporary takes the name, and the
  * old file goes last. A rename that fails puts the old file back. A power cut
- * between the two renames leaves the old bytes under that name and the new
- * ones in the temporary; the next put of the file takes both away. A file
- * already under that name is removed.
+ * between the two renames leaves no file on the name, the old bytes in the
+ * one moved aside and the new ones in the temporary; the next put of the file
+ * takes both away. A file already on either of those names is lost: the packer
+ * orders a block so that a name comes before any that extends it.
  *
  * @param folder The folder's path.
  * @param name   The file's name.

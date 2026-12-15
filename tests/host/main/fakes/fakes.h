@@ -473,7 +473,7 @@ bool fake_fs_raw_open(void);
 unsigned fake_fs_raw_begins(void);
 
 /* ---- The C library under kdrv_storage ------------------------------------
- * fstat(), stat(), lseek() and read() in kdrv_storage.c reach the host's own
+ * fstat(), stat(), lseek(), read(), remove() and rename() in kdrv_storage.c reach the host's own
  * through fake_storage_libc.c. Narrowed, they answer as the board does, whose
  * off_t is 32 bits and signed. fake_media_reset() calls the reset below for you.
  */
@@ -519,6 +519,10 @@ uint32_t fake_storage_libc_seeks(void);
  *        it lies; NULL or "" lets every remove() through.
  */
 void fake_storage_libc_remove_fails(const char *name);
+
+/** @brief Let @p pass renames through, then make @p fail of them fail with
+ *         EIO, nothing renamed; 0, 0 lets every rename() through. */
+void fake_storage_libc_renames_fail(uint32_t pass, uint32_t fail);
 
 /* ---- The SDMMC seam under kdrv_sd ----------------------------------------
  * kdrv_sd.c is compiled for real, so a case arranges the CARD rather than the

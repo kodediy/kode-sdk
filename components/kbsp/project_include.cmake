@@ -30,7 +30,7 @@
 # folder where the choice of CONFIG_KBSP_APP_FILES_DEST_AUTO,
 # CONFIG_KBSP_APP_FILES_DEST_SD and CONFIG_KBSP_APP_FILES_DEST_FLASH says
 # (the card when it takes them, the card alone, the internal memory alone).
-# With no such folder the image
+# With no such folder, or with CONFIG_KBSP_APP_FILES_DEST_NONE, the image
 # goes alone. Which files there are is the packer's to say (`--list`, the
 # same rules it packs by), read at configure time; two globs make the build
 # configure again when the folder or a file in it appears or goes, and every
