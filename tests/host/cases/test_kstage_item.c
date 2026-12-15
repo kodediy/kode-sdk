@@ -716,7 +716,7 @@ TEST_CASE("a plain sprite cut by a clip lands the source pixels the clip shows",
     px_is(&it[1].clip, 10, 10, 5, 5);
     px_is(&it[1].from, 2, 1, 5, 5);
 
-    /* Mirrored it is no longer plain: the whole source, the clip still cut. */
+    /* Mirrored it is not plain: the whole source, the clip still cut. */
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mirror(s, sp, true, false));
     TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 3U));
     TEST_ASSERT_FALSE(it[1].plain);

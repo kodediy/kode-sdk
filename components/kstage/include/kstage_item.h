@@ -35,9 +35,11 @@
 extern "C" {
 #endif
 
-#define KSTAGE_DRAW_LIMIT 8192.0f /**< Pixels from the stage's corner, either way on either axis, a drawn node stays within. */
+/** Pixels from the stage's corner, either way on either axis, a drawn node stays within. */
+#define KSTAGE_DRAW_LIMIT 8192.0f
 #define KSTAGE_ITEM_START 0U      /**< The cursor a walk starts from. */
-#define KSTAGE_ITEM_BG_PLACE KSTAGE_NODES_MAX /**< The place the walk gives the background's items, past every node's. */
+/** The place the walk gives the background's items, past every node's. */
+#define KSTAGE_ITEM_BG_PLACE KSTAGE_NODES_MAX
 
 /** @brief What a draw item draws. */
 typedef enum {
@@ -73,7 +75,8 @@ typedef struct {
                                      @c rgb alone and keeps nothing. */
     uint32_t           tex;     /**< A texture item's texture; KSTAGE_TEX_NONE for a label's held mask. */
     kstage_mask_t      mask;    /**< A label's mask by reference; a8 NULL for none. */
-    uint32_t           mask_gen; /**< The label's mask generation while @c mask names one: a key for what a consumer keeps of it. */
+    uint32_t           mask_gen; /**< The label's mask generation while @c mask names one: a key for what
+                                      a consumer keeps of it. */
     kstage_fmt_t       fmt;     /**< A texture's or a canvas's pixels' format; KSTAGE_FMT_A8 for a held mask. */
     uint32_t           src_w;   /**< A texture's or a canvas's width in pixels. */
     uint32_t           src_h;   /**< Its height. */
@@ -95,7 +98,9 @@ typedef struct {
                                      @c from lands on @c clip pixel for pixel. */
     uint8_t            opacity; /**< 1 to KSTAGE_OPAQUE. */
     uint32_t           rgb;     /**< 0xRRGGBB: a fill's, a shape's or a mask's colour. */
-    uint32_t           radius;  /**< A rectangle's corners on the stage, whole pixels: its radius times its smaller scale, rounded, clamped to half the shorter side of @c to; 0 for a plain fill. */
+    uint32_t           radius;  /**< A rectangle's corners on the stage, whole pixels: its radius times its
+                                     smaller scale, rounded, clamped to half the shorter side of @c to;
+                                     0 for a plain fill. */
 } kstage_item_t;
 
 /**
@@ -114,7 +119,8 @@ bool kstage_item_next(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t
  *        opacity of 0, whose whole pixels hold a point of the stage.
  *
  * A node is found where the walk lands it: in its item's whole pixels cut to
- * the stage, the pixel that holds the point. A node at opacity 0 is found
+ * the stage, the pixel that holds the point. The hit is the whole box, the
+ * corners of a rounded rectangle included. A node at opacity 0 is found
  * where the walk would land it: it is the way to make an invisible touch
  * area. Any other node the walk leaves out (hidden, with nothing to draw,
  * outside the drawing window, outside a clipping group above it) is never

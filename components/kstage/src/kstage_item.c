@@ -22,7 +22,6 @@
 #define ITEM_SCALE_ONE 1.0f /**< The background's scales: its own size. */
 #define ITEM_RADII     2    /**< A circle's landing spans its radius on each side of its centre. */
 #define ITEM_ENDS_PX   1    /**< A line's landing holds the pixels of both its ends: its span plus one. */
-#define ITEM_HALVES    2    /**< A rectangle's corners reach at most its landing's shorter side over this. */
 
 /**
  * @brief Whether a coordinate lies inside the drawing window.
@@ -151,6 +150,10 @@ static bool clip_to_stage(const kstage_t *s, kstage_item_t *item)
 /**
  * @brief Cut an item's clip to one clipping group's box: its size from its
  *        position on the stage, unscaled, in whole pixels as a rectangle's.
+ *
+ * Finding the group's position walks its ancestors, so the cost is the
+ * group's depth, bounded by KSTAGE_NODES_MAX; clip_to_groups() pays it once
+ * for each clipping group above the item.
  * @param s    The stage.
  * @param id   The group's handle.
  * @param g    The group.
@@ -314,7 +317,7 @@ static void rect_radius(kstage_item_t *item, const kstage_node_t *n)
     {
         shorter = item->to.h;
     }
-    limit = shorter / ITEM_HALVES;
+    limit = shorter / KSTAGE_CORNER_HALVES;
     /* Compared before it is made whole: a radius far past the landing stays a number. */
     if ( scaled >= (float)limit )
     {

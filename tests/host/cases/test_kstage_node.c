@@ -1071,7 +1071,7 @@ TEST_CASE("NULL takes a label's mask off: 0 x 0, no item", "[kstage_node]")
     TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
 }
 
-TEST_CASE("a mask with no pixels, a side past 4096, a stride under its width are refused and the old mask kept", "[kstage_node]")
+TEST_CASE("a mask with no pixels, a side past 4096, a stride under its width or past 4096 are refused and the old mask kept", "[kstage_node]")
 {
     kstage_t *const     s     = stage_fresh();
     const uint32_t      label = add(s, KSTAGE_NODE_LABEL, KSTAGE_NODE_NONE);
@@ -1101,6 +1101,9 @@ TEST_CASE("a mask with no pixels, a side past 4096, a stride under its width are
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mask(s, label, &bad, 0, 0));
     bad        = good;
     bad.stride = MASK_W - 1U;
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mask(s, label, &bad, 0, 0));
+    bad        = good;
+    bad.stride = KSTAGE_SIDE_MAX + 1U;
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mask(s, label, &bad, 0, 0));
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mask(NULL, label, &good, 0, 0));
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_mask(s, KSTAGE_NODE_NONE, &good, 0, 0));

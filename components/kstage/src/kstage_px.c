@@ -18,7 +18,7 @@
 #include <stddef.h>
 #include <string.h>
 
-#include "kstage_node.h"
+#include "kstage_tex.h"
 #include "kstage_num.h"
 
 #define PX_R_SHIFT   11U    /**< Red's place in an RGB565 pixel. */
@@ -38,24 +38,35 @@
 #define SQRT_TOP_BIT 62U    /**< The highest even bit of a 64-bit number, where a square root starts. */
 #define ROUND_DIV    2      /**< Half the divisor, added first, rounds a division to nearest. */
 #define ERR_WEIGHT   2      /**< Bresenham's error is weighed doubled against each step. */
-#define RRECT_HALVES 2U     /**< A rounded rectangle's radius reaches at most its shorter side over this. */
 
-#define COVER_ROWS      16                                    /**< Rows a pixel's coverage is measured on: one through the middle of each sixteenth of it. */
-#define COVER_HALVES    2                                     /**< Halves of a sixteenth or of a step: half of one is its middle. */
-#define COVER_ROW_STEP  ((int64_t)KSTAGE_FX_ONE / COVER_ROWS) /**< From one measuring row to the next, 16.16. */
-#define COVER_ROW_HALF  (COVER_ROW_STEP / COVER_HALVES)       /**< Half of that, 16.16: the first measuring row's place in the pixel. */
-#define COVER_STEPS     16                                    /**< Steps a measuring row's run is laid in across a pixel. */
-#define COVER_STEP      ((int64_t)KSTAGE_FX_ONE / COVER_STEPS) /**< One of them, 16.16: a circle's run is a whole number of them at each side. */
-#define COVER_HALF_STEP (COVER_STEP / COVER_HALVES)           /**< Half a step: a run's half width is rounded to the nearest step. */
-#define COVER_WALK_MAX  32                                    /**< Steps a half width is walked from the last one at most; past them it is found anew. */
-#define COVER_WHOLE     ((int64_t)COVER_ROWS * KSTAGE_FX_ONE)  /**< A whole pixel's runs summed over its measuring rows. */
-#define COVER_NONE      (-1)                                  /**< A half width where the shape misses a measuring row. */
+/** Rows a pixel's coverage is measured on: one through the middle of each sixteenth of it. */
+#define COVER_ROWS      16
+/** Halves of a sixteenth or of a step: half of one is its middle. */
+#define COVER_HALVES    2
+/** From one measuring row to the next, 16.16. */
+#define COVER_ROW_STEP  ((int64_t)KSTAGE_FX_ONE / COVER_ROWS)
+/** Half of that, 16.16: the first measuring row's place in the pixel. */
+#define COVER_ROW_HALF  (COVER_ROW_STEP / COVER_HALVES)
+/** Steps a measuring row's run is laid in across a pixel. */
+#define COVER_STEPS     16
+/** One of them, 16.16: a circle's run is a whole number of them at each side. */
+#define COVER_STEP      ((int64_t)KSTAGE_FX_ONE / COVER_STEPS)
+/** Half a step: a run's half width is rounded to the nearest step. */
+#define COVER_HALF_STEP (COVER_STEP / COVER_HALVES)
+/** Steps a half width is walked from the last one at most; past them it is found anew. */
+#define COVER_WALK_MAX  32
+/** A whole pixel's runs summed over its measuring rows. */
+#define COVER_WHOLE     ((int64_t)COVER_ROWS * KSTAGE_FX_ONE)
+/** A half width where the shape misses a measuring row. */
+#define COVER_NONE      (-1)
 
 #define TURN_WHOLE_DEG 360.0f        /**< Degrees of a whole turn. */
 #define TURN_HALF_DEG  180.0f        /**< Degrees of a half turn: pi radians. */
 #define TURN_PI        3.14159265f   /**< Radians of a half turn. */
-#define TURN_SNAP      1.0e-6f       /**< A sine or cosine nearer 0 than this is 0: a quarter turn swaps sides exactly. */
-#define SIDE_SLACK     1.0e-3f       /**< How far past a whole pixel a turned side may round and stay that pixel. */
+/** A sine or cosine nearer 0 than this is 0: a quarter turn swaps sides exactly. */
+#define TURN_SNAP      1.0e-6f
+/** How far past a whole pixel a turned side may round and stay that pixel. */
+#define SIDE_SLACK     1.0e-3f
 #define SCALE_UNIT     1.0f          /**< A scale's unit: its reciprocal is this over it. */
 
 /** @brief The pixels a call may write: columns x0..x1-1, rows y0..y1-1. */
@@ -611,8 +622,8 @@ kode_status_t kstage_px_rrect_mask(uint8_t *a8, uint32_t w, uint32_t h, uint32_t
     {
         shorter = h;
     }
-    if ( (NULL != a8) && (0U != w) && (0U != h) && (KSTAGE_SIDE_MAX >= w) && (KSTAGE_SIDE_MAX >= h) &&
-         ((shorter / RRECT_HALVES) >= r) )
+    if ( (NULL != a8) && (0U != w) && (0U != h) && (KSTAGE_TEX_SIDE_MAX >= w) && (KSTAGE_TEX_SIDE_MAX >= h) &&
+         ((shorter / (uint32_t)KSTAGE_CORNER_HALVES) >= r) )
     {
         int32_t const wi    = (int32_t)w;
         int32_t const hi    = (int32_t)h;

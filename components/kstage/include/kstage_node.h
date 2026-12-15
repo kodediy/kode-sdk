@@ -98,7 +98,7 @@ typedef struct {
     const uint8_t *a8;     /**< Coverage, row after row, in PSRAM. */
     uint32_t       w;      /**< Width in pixels, 1 to KSTAGE_SIDE_MAX. */
     uint32_t       h;      /**< Height in pixels, 1 to KSTAGE_SIDE_MAX. */
-    uint32_t       stride; /**< Bytes from a row to the next, @c w or more. */
+    uint32_t       stride; /**< Bytes from a row to the next, @c w to KSTAGE_SIDE_MAX. */
 } kstage_mask_t;
 
 /** @brief A box on the stage, in stage pixels. */
@@ -154,13 +154,15 @@ typedef struct {
     uint32_t      w;                       /**< Width in pixels. */
     uint32_t      h;                       /**< Height in pixels. */
     uint32_t      bg_rgb;                  /**< The background's colour, 0xRRGGBB. */
-    uint32_t      bg_tex;                  /**< A background texture over it, one reference held; KSTAGE_TEX_NONE for none. */
+    uint32_t      bg_tex;                  /**< A background texture over it, one reference held;
+                                                KSTAGE_TEX_NONE for none. */
     bool          bg_shown;                /**< The background, colour and texture, is painted; true when made. */
     bool          changed;                 /**< Something drawn changed since kstage_changed_clear(). */
     uint32_t      count;                   /**< Nodes held. */
     uint32_t      made;                    /**< The next node's order of making. */
     uint16_t      order[KSTAGE_NODES_MAX]; /**< Places of the held nodes, back to front; the first @c count count. */
-    uint16_t      free_q[KSTAGE_NODES_MAX]; /**< Free places, freed longest ago first: KSTAGE_NODES_MAX - @c count of them from @c free_head, wrapping. */
+    uint16_t      free_q[KSTAGE_NODES_MAX]; /**< Free places, freed longest ago first: KSTAGE_NODES_MAX -
+                                                 @c count of them from @c free_head, wrapping. */
     uint32_t      free_head;               /**< Where in @c free_q the next place to take is. */
     kstage_node_t node[KSTAGE_NODES_MAX];  /**< The nodes by place. */
 } kstage_t;
@@ -405,7 +407,9 @@ kode_status_t kstage_node_set_size(kstage_t *s, uint32_t node, float w, float h)
  * The box is the group's @c w x @c h (kstage_node_set_size()) from its
  * position on the stage, unscaled. The walk cuts each item under it to the
  * box and leaves out one cut to nothing; kstage_hit() finds no node outside
- * it. Raises the changed flag when it differs.
+ * it. A box of no width or no height cuts everything: nothing under the group
+ * draws and kstage_hit() finds nothing there. Raises the changed flag when it
+ * differs.
  *
  * @param s    The stage.
  * @param node A group.
@@ -415,10 +419,11 @@ kode_status_t kstage_node_set_size(kstage_t *s, uint32_t node, float w, float h)
 kode_status_t kstage_node_set_clip(kstage_t *s, uint32_t node, bool clip);
 
 /**
- * @brief Say whether a node takes a touch; a node made takes one.
+ * @brief Say whether a node takes a touch; true when the node is made.
  *
- * kstage_hit() passes over a node that takes none, to what lies under it. It
- * draws as before: the changed flag stays as it is.
+ * kstage_hit() passes over a node that takes none, to what lies under it. The
+ * flag is the node's alone: its children keep their own. The node draws as it
+ * does and the changed flag stays as it is.
  *
  * @param s     The stage.
  * @param node  The node.
@@ -491,7 +496,7 @@ kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint
  * @return KODE_OK; KODE_DENIED, with the mask, its offset and its generation
  *         kept, for a NULL stage, a handle that names no label, a mask with
  *         a NULL @c a8, a side of 0 or past KSTAGE_SIDE_MAX, or a stride
- *         under its width.
+ *         under its width or past KSTAGE_SIDE_MAX.
  */
 kode_status_t kstage_node_set_mask(kstage_t *s, uint32_t node, const kstage_mask_t *m, int32_t ox, int32_t oy);
 

@@ -742,7 +742,6 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r)
 {
     kode_status_t        st = KODE_DENIED;
     kstage_node_t *const n  = live(s, node);
-
     bool                 ok = (NULL != n) && kstage_is_number(r) && (0.0f <= r);
 
     if ( ok )
@@ -764,11 +763,11 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r)
 /**
  * @brief Whether a mask is one a label may hold.
  * @param m The mask.
- * @return true for coverage, sides of 1 to KSTAGE_SIDE_MAX and a stride of its width or more.
+ * @return true for coverage, sides of 1 to KSTAGE_SIDE_MAX and a stride of its width to KSTAGE_SIDE_MAX.
  */
 static bool mask_ok(const kstage_mask_t *m)
 {
-    return (NULL != m->a8) && side_ok(m->w) && side_ok(m->h) && (m->stride >= m->w);
+    return (NULL != m->a8) && side_ok(m->w) && side_ok(m->h) && (m->stride >= m->w) && (KSTAGE_SIDE_MAX >= m->stride);
 }
 
 kode_status_t kstage_node_set_mask(kstage_t *s, uint32_t node, const kstage_mask_t *m, int32_t ox, int32_t oy)
