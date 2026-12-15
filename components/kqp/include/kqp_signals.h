@@ -3167,6 +3167,8 @@ typedef struct {
                                                   *   a clear: answers can
                                                   *   cross.                  */
     uint8_t       status;  /**< kode_status_t, as the lines above read it.     */
+    bool          more;    /**< A clear: files folders stay because its passes
+                            *   ran out; another clear takes more of them.     */
     AppWipeMedium fs;      /**< The internal partition.                        */
     AppWipeMedium sd;      /**< The card.                                      */
 } StorageAppWipeRspEvt;

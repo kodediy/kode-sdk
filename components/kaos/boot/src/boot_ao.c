@@ -88,6 +88,9 @@ typedef struct {
     uint8_t  reset_end;     /**< kboot_reset_end_t: how the reset ends.         */
     uint8_t  reset_step;    /**< kboot_reset_step_t: the step that is running.  */
     uint8_t  reset_passes;  /**< NVS namespaces erased so far.                  */
+    uint8_t  reset_clears;  /**< Clears of the apps' files asked for in the
+                             *   files step; one asked anew after a refusal is
+                             *   the same one.                                */
     bool     welcome_card;  /**< The find found the welcome app on the card
                              *   only: the install step comes after the link. */
     bool     welcome_written; /**< The install step has written the app; the
@@ -1390,10 +1393,13 @@ static kode_status_t reset_start_nvs(Boot * const me)
  *
  * The welcome app's name is kept whether or not it is installed: its folder
  * and its image on a card are its own, and its source for the next reset.
+ * Started again for each further clear (reset_on_files()), with a budget of
+ * its own.
  */
 static kode_status_t reset_start_files(Boot * const me)
 {
     reset_enter(me, KBOOT_RESET_STEP_FILES, KODE_RESET_FILES_MS);
+    ++me->reset_clears;
     if ( storage_apps_clear_request(CONFIG_KODEOS_WELCOME_APP, &me->super)
         != KODE_OK )
     {
@@ -1589,7 +1595,11 @@ static kode_status_t reset_on_find(Boot * const me, AppFindRspEvt const * const 
 }
 
 /**
- * @brief The files step's answer: say what stayed, then erase the settings.
+ * @brief The files step's answer: ask for another clear while the last ran out
+ *        of passes, else say what stayed and erase the settings.
+ *
+ * A clear takes a bounded number of passes over the files folders, so many
+ * full ones take several: KODE_RESET_FILES_CLEARS at most.
  *
  * A file or a folder that stayed, or a part of a medium never looked at, is
  * said and does not stop the reset, as a folder the apps step could not
@@ -1645,6 +1655,13 @@ static kode_status_t reset_on_files(Boot * const me,
     {
         KLOG_N(TAG, "factory reset: %u app image(s) removed, the card's "
                     "included", (unsigned)r->fs.files + (unsigned)r->sd.files);
+    }
+    if ( r->more && (KODE_RESET_FILES_CLEARS > me->reset_clears) )
+    {
+        KLOG_N(TAG, "factory reset: files folders are left; clear %u of at "
+                    "most %u follows", (unsigned)me->reset_clears + 1U,
+               (unsigned)KODE_RESET_FILES_CLEARS);
+        return reset_start_files(me);
     }
     if ( (0U != r->fs.left) || (0U != r->sd.left) || r->fs.cut || r->sd.cut
         || ((uint8_t)APP_WIPE_FOLDER_LEFT == r->fs.folder)
@@ -2295,6 +2312,7 @@ static QState Boot_resetting(Boot * const me, QEvt const * const e)
                 {
                     KLOG_N(TAG, "factory reset: %u other app(s) removed",
                            (unsigned)r->erased);
+                    me->reset_clears = 0U;
                     st = reset_start_files(me);
                 }
                 else

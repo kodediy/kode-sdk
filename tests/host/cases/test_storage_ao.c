@@ -6122,6 +6122,27 @@ TEST_CASE("a reset over several large files folders ends inside its budget "
                              "the log does not count what stayed");
     TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, named,
                                    "the log does not name a folder that stayed");
+    TEST_ASSERT_TRUE_MESSAGE(r->more, "the answer does not say more is left");
+
+    /* The clears AO_Boot asks for after it take the rest. */
+    bool     more   = true;
+    unsigned clears = 1U;
+
+    for ( ; more && (KODE_RESET_FILES_CLEARS > clears); ++clears )
+    {
+        ask_clear("welcome");
+        for ( unsigned i = 0U; (CLEAR_STEPS_MAX > i) && (0U == ao_spy_count()); ++i )
+        {
+            (void)qf_support_pump(AO_Storage, 1U);
+        }
+        more = take_wipe()->more;
+    }
+    TEST_ASSERT_FALSE_MESSAGE(more, "the clears ran out with folders left");
+    for ( unsigned a = 0U; FR_RESET_APPS > a; ++a )
+    {
+        TEST_ASSERT_FALSE_MESSAGE(fr_there(false, app[a], ""),
+                                  "a files folder stayed after the last clear");
+    }
 }
 
 #define FR_RESET_SUBS  20U  /**< Subfolders of each folder the reset's clear
@@ -6160,6 +6181,7 @@ TEST_CASE("after a reset over three apps with files folders the clear removes "
 
     TEST_ASSERT_EQUAL_UINT8(KODE_OK, r->status);
     TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_REMOVED, r->fs.folder);
+    TEST_ASSERT_FALSE_MESSAGE(r->more, "more is said left with nothing left");
     for ( unsigned a = 0U; FR_RESET_APPS > a; ++a )
     {
         TEST_ASSERT_FALSE_MESSAGE(fr_there(false, app[a], ""),

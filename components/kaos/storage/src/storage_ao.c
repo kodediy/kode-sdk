@@ -3879,6 +3879,7 @@ static void wipe_finish(Storage * const me)
     {
         (void)snprintf(rsp->project, sizeof(rsp->project), "%s", me->x_project);
         rsp->status = (uint8_t)KODE_OK;
+        rsp->more   = (0U != me->x->files_cut);
         rsp->fs     = me->x_fs;
         rsp->sd     = me->x_sd;
         QACTIVE_POST(me->x_who, &rsp->super, &me->super);

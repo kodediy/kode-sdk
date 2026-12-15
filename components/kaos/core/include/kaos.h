@@ -4397,8 +4397,9 @@ kode_status_t storage_app_wipe_request(const char *project, QActive *who);
  * again once its names are spent, while that walk's pass took something, up to
  * KODE_RESET_FILES_WALKS walks. Every files folder's passes past its first
  * share KODE_RESET_FILES_PASSES: once they are spent, the folder in hand and
- * every files folder after it stay, said as left, and the log counts them
- * and names the first. Answered once posted with a
+ * every files folder after it stay, said as left and in
+ * StorageAppWipeRspEvt.more, and the log counts them and names the first: each
+ * clear asked after it takes more of them. Answered once posted with a
  * StorageAppWipeRspEvt naming @p keep, per medium:
  * - `files` the images removed; `left` the images that would not go, and
  *   those listed that would not open or read;
