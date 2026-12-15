@@ -467,6 +467,18 @@ kode_status_t kode_stages_delete(kode_stages_t *e)
     return st;
 }
 
+void kode_stage_abandon(kode_stages_t *e)
+{
+    if ( NULL != e )
+    {
+        /* Left to the pass that may still write them, never freed. */
+        e->pic.px        = NULL;
+        e->pic.bytes     = 0U;
+        e->scratch.px    = NULL;
+        e->scratch.bytes = 0U;
+    }
+}
+
 kstage_tex_table_t *kode_stages_tex(kode_stages_t *e)
 {
     kstage_tex_table_t *t = NULL;

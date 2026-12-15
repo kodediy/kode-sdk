@@ -16,14 +16,22 @@
 #include "khal_system.h"
 #include "kode_glass.h"
 #include "kode_stage.h"
+#include "kstage_px.h"
+#include "kstage_tex.h"
 
 #define GLASS_W  410U       /**< The glass's width. */
 #define GLASS_H  502U       /**< The glass's height. */
-#define US_PER_MS 1000U     /**< Microseconds in a millisecond. */
-#define RETRY_US (KODE_GLASS_RETRY_MS * US_PER_MS) /**< The back-off, us. */
+#define RETRY_US (KODE_GLASS_RETRY_MS * KODE_GLASS_US_PER_MS) /**< The back-off, us. */
 #define T0       5000U      /**< A time, us. */
 #define T_WRAP   0xFFFFFF00U /**< A time a back-off from crosses the clock's wrap. */
 #define GREY     0x808080UL /**< 0xRRGGBB. */
+#define SMALL    200U       /**< A smaller stage's side. */
+#define SIDE     16U        /**< A sprite's side. */
+#define TEX_ALIGN 4U        /**< Alignment asked of the fake PSRAM. */
+#define SCALED   1.5f       /**< A scale that sends a sprite through the scratch picture. */
+#define GRID_ROW 20U        /**< Sprites in a row. */
+#define GRID_STEP 20.0f     /**< Pixels between them. */
+#define GRID_AT  10.0f      /**< The first one's corner. */
 
 /** @brief The glass under test. */
 static kode_glass_t s_glass;
@@ -46,6 +54,42 @@ static kdrv_compose_frame_t *frame_block(void)
 
     TEST_ASSERT_NOT_NULL(f);
     return f;
+}
+
+/** @brief A BGRA8888 texture of SIDE x SIDE in an engine's table, one reference held. */
+static uint32_t texture(kode_stages_t *e)
+{
+    uint32_t    id = KSTAGE_TEX_NONE;
+    void *const px = khal_alloc_psram(TEX_ALIGN, (size_t)SIDE * SIDE * KSTAGE_BGRA_BYTES);
+
+    TEST_ASSERT_NOT_NULL(px);
+    (void)memset(px, (int32_t)KSTAGE_OPAQUE, (size_t)SIDE * SIDE * KSTAGE_BGRA_BYTES);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(kode_stages_tex(e), NULL, px, SIDE, SIDE, KSTAGE_FMT_BGRA8888, &id));
+    return id;
+}
+
+/**
+ * @brief Sprites of one texture on a grid, each through the scratch picture:
+ *        two passes each. The reference held is taken over.
+ */
+static void sprites_scaled(kode_stages_t *e, kode_stage_t *s, uint32_t count)
+{
+    uint32_t const id = texture(e);
+
+    for ( uint32_t i = 0U; i < count; i++ )
+    {
+        uint32_t n = KSTAGE_NODE_NONE;
+
+        if ( 0U != i )
+        {
+            TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_ref(kode_stages_tex(e), id));
+        }
+        TEST_ASSERT_EQUAL(KODE_OK, kode_stage_add(s, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE, &n));
+        TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, GRID_AT + ((float)(i % GRID_ROW) * GRID_STEP),
+                                                      GRID_AT + ((float)(i / GRID_ROW) * GRID_STEP)));
+        TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, n, id, 0, 0));
+        TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, SCALED, SCALED));
+    }
 }
 
 TEST_CASE("no back framebuffer, or no front one: nothing is drawn", "[kode_glass]")
@@ -79,31 +123,33 @@ TEST_CASE("parked: nothing is drawn; repaint draws again", "[kode_glass]")
     kode_glass_t *const g = glass_open();
     kode_stages_t *const e = kode_stages_create();
     kode_stage_t *const  s = kode_stage_make(e, GLASS_W, GLASS_H);
-    kode_stage_part_t    parts[KODE_STAGE_FRAME_PARTS];
     kode_stage_why_t     why = KODE_STAGE_WHY_ARGS;
-    uint32_t const       n   = kode_glass_parts(s, NULL, NULL, parts);
 
     TEST_ASSERT_NOT_NULL(s);
     g->fr = frame_block();
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(s, GREY));
-    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, parts, n, &why));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, s, NULL, NULL, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
-    kode_glass_after(g, KODE_OK, true, T0);
-    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, parts, n, &why));
+    kode_glass_after(g, NULL, KODE_OK, true, T0);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, s, NULL, NULL, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SAME, why);
 
     kode_glass_park(g);
     TEST_ASSERT_FALSE(kode_glass_can_draw(g));
+    /* A back-off taken before the park ends with the repaint. */
+    kode_glass_after(g, NULL, KODE_TIMEOUT, false, T0);
+    TEST_ASSERT_TRUE(kode_glass_waits(g, T0));
 
     /* The repaint draws again, and the next frame whole though nothing changed. */
     kode_glass_repaint(g);
     TEST_ASSERT_TRUE(kode_glass_can_draw(g));
-    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, parts, n, &why));
+    TEST_ASSERT_FALSE(kode_glass_waits(g, T0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, s, NULL, NULL, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_TO_BACK, g->fr->to);
     TEST_ASSERT_TRUE(g->fr->flip);
-    kode_glass_after(g, KODE_OK, true, T0);
-    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, parts, n, &why));
+    kode_glass_after(g, NULL, KODE_OK, true, T0);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, s, NULL, NULL, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SAME, why);
 
     khal_free(g->fr);
@@ -117,10 +163,9 @@ TEST_CASE("IO_ERROR latches lost: can_draw is false for good and the frame block
 {
     kode_glass_t *const g = glass_open();
     kode_stage_why_t    why = KODE_STAGE_WHY_ARGS;
-    kode_stage_part_t   parts[KODE_STAGE_FRAME_PARTS];
 
     g->fr = frame_block();
-    kode_glass_after(g, KODE_IO_ERROR, true, T0);
+    kode_glass_after(g, NULL, KODE_IO_ERROR, true, T0);
     TEST_ASSERT_TRUE(g->lost);
     TEST_ASSERT_NULL(g->fr);
     TEST_ASSERT_FALSE(g->posted);
@@ -131,12 +176,11 @@ TEST_CASE("IO_ERROR latches lost: can_draw is false for good and the frame block
     kode_glass_repaint(g);
     (void)kode_glass_offer(g, true, true, true);
     TEST_ASSERT_FALSE(kode_glass_can_draw(g));
-    kode_glass_after(g, KODE_OK, false, T0);
+    kode_glass_after(g, NULL, KODE_OK, false, T0);
     TEST_ASSERT_FALSE(kode_glass_can_draw(g));
 
     /* And no block is lent again: a build finds none. */
-    (void)memset(parts, 0, sizeof(parts));
-    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, kode_glass_build(g, parts, 1U, &why));
+    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, kode_glass_build(g, NULL, NULL, NULL, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_MEMORY, why);
     TEST_ASSERT_EQUAL_UINT(1U, fake_psram_alloc_count() - fake_psram_free_count());
 }
@@ -145,10 +189,9 @@ TEST_CASE("a display timeout backs off one second, a stage refusal does not", "[
 {
     kode_glass_t *const g = glass_open();
     kode_stage_why_t    why = KODE_STAGE_WHY_NONE;
-    kode_stage_part_t   parts[KODE_STAGE_FRAME_PARTS];
 
     TEST_ASSERT_FALSE(kode_glass_waits(g, T0));
-    kode_glass_after(g, KODE_TIMEOUT, false, T0);
+    kode_glass_after(g, NULL, KODE_TIMEOUT, false, T0);
     TEST_ASSERT_TRUE(kode_glass_waits(g, T0));
     TEST_ASSERT_TRUE(kode_glass_waits(g, (T0 + RETRY_US) - 1U));
     TEST_ASSERT_FALSE(kode_glass_waits(g, T0 + RETRY_US));
@@ -158,23 +201,22 @@ TEST_CASE("a display timeout backs off one second, a stage refusal does not", "[
     TEST_ASSERT_TRUE(g->whole);
 
     /* Across the clock's wrap. */
-    kode_glass_after(g, KODE_DENIED, false, T_WRAP);
+    kode_glass_after(g, NULL, KODE_DENIED, false, T_WRAP);
     TEST_ASSERT_TRUE(kode_glass_waits(g, T_WRAP + (RETRY_US / 2U)));
     TEST_ASSERT_FALSE(kode_glass_waits(g, T_WRAP + RETRY_US));
 
     /* No PSRAM for the frame block, and an accelerator that refused a pass, back off too. */
-    kode_glass_after(g, KODE_NO_RESOURCES, false, T0);
+    kode_glass_after(g, NULL, KODE_NO_RESOURCES, false, T0);
     TEST_ASSERT_TRUE(kode_glass_waits(g, T0));
-    kode_glass_after(g, KODE_ERROR, false, T0 + RETRY_US);
+    kode_glass_after(g, NULL, KODE_ERROR, false, T0 + RETRY_US);
     TEST_ASSERT_TRUE(kode_glass_waits(g, T0 + RETRY_US));
     /* A frame shown ends a back-off. */
-    kode_glass_after(g, KODE_OK, false, T0 + RETRY_US);
+    kode_glass_after(g, NULL, KODE_OK, false, T0 + RETRY_US);
     TEST_ASSERT_FALSE(kode_glass_waits(g, T0 + RETRY_US));
 
     /* The stage's own refusal is said by the caller and tried at the next frame. */
     g->fr = frame_block();
-    (void)memset(parts, 0, sizeof(parts));
-    TEST_ASSERT_EQUAL(KODE_DENIED, kode_glass_build(g, parts, 1U, &why));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_glass_build(g, NULL, NULL, NULL, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_ARGS, why);
     TEST_ASSERT_FALSE(g->held);
     TEST_ASSERT_FALSE(kode_glass_waits(g, T0 + RETRY_US));
@@ -186,14 +228,14 @@ TEST_CASE("an owed flip sets posted", "[kode_glass]")
 {
     kode_glass_t *const g = glass_open();
 
-    kode_glass_after(g, KODE_OK, false, T0);
+    kode_glass_after(g, NULL, KODE_OK, false, T0);
     TEST_ASSERT_FALSE(g->posted);
-    kode_glass_after(g, KODE_OK, true, T0);
+    kode_glass_after(g, NULL, KODE_OK, true, T0);
     TEST_ASSERT_TRUE(g->posted);
 
     /* A refused frame that still owes a flip owes it too. */
     g->posted = false;
-    kode_glass_after(g, KODE_TIMEOUT, true, T0);
+    kode_glass_after(g, NULL, KODE_TIMEOUT, true, T0);
     TEST_ASSERT_TRUE(g->posted);
 }
 
@@ -213,8 +255,8 @@ TEST_CASE("parts: app, widgets and system in order; the compass page leaves the 
     TEST_ASSERT_EQUAL_PTR(w, parts[1].stage);
     TEST_ASSERT_EQUAL_PTR(s, parts[2].stage);
     TEST_ASSERT_EQUAL_UINT16(KODE_STAGE_APP_PASSES, parts[0].budget);
-    TEST_ASSERT_EQUAL_UINT16(KODE_GLASS_OVER_PASSES, parts[1].budget);
-    TEST_ASSERT_EQUAL_UINT16(KODE_GLASS_OVER_PASSES, parts[2].budget);
+    TEST_ASSERT_EQUAL_UINT16(KODE_GLASS_WIDGET_PASSES, parts[1].budget);
+    TEST_ASSERT_EQUAL_UINT16(KODE_GLASS_SYSTEM_PASSES, parts[2].budget);
 
     /* The compass page: the system's stage over the app's. */
     TEST_ASSERT_EQUAL_UINT32(2U, kode_glass_parts(a, NULL, s, parts));
@@ -241,42 +283,122 @@ TEST_CASE("a frame not shown, or another app stage, is built whole", "[kode_glas
     kode_stages_t *const e = kode_stages_create();
     kode_stage_t *const  a = kode_stage_make(e, GLASS_W, GLASS_H);
     kode_stage_t *const  b = kode_stage_make(e, GLASS_W, GLASS_H);
-    kode_stage_part_t    pa[KODE_STAGE_FRAME_PARTS];
-    kode_stage_part_t    pb[KODE_STAGE_FRAME_PARTS];
     kode_stage_why_t     why = KODE_STAGE_WHY_ARGS;
-    uint32_t const       na  = kode_glass_parts(a, NULL, NULL, pa);
-    uint32_t const       nb  = kode_glass_parts(b, NULL, NULL, pb);
 
     TEST_ASSERT_NOT_NULL(b);
 
     /* No frame block yet: refused for want of memory, nothing built. */
-    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, kode_glass_build(g, pa, na, &why));
+    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, kode_glass_build(g, a, NULL, NULL, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_MEMORY, why);
 
     g->fr = frame_block();
-    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, pa, na, &why));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, a, NULL, NULL, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
-    kode_glass_after(g, KODE_OK, true, T0);
-    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, pa, na, &why));
+    kode_glass_after(g, NULL, KODE_OK, true, T0);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, a, NULL, NULL, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SAME, why);
 
     /* The display refused the frame: the next one is built whole. */
-    kode_glass_after(g, KODE_TIMEOUT, false, T0);
-    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, pa, na, &why));
+    kode_glass_after(g, NULL, KODE_TIMEOUT, false, T0);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, a, NULL, NULL, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
-    kode_glass_after(g, KODE_OK, true, T0 + RETRY_US);
+    kode_glass_after(g, NULL, KODE_OK, true, T0 + RETRY_US);
 
     /* Another screen's stage, though built before, is built whole. */
-    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, pb, nb, &why));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, b, NULL, NULL, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
-    kode_glass_after(g, KODE_OK, true, T0 + RETRY_US);
-    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, pb, nb, &why));
+    kode_glass_after(g, NULL, KODE_OK, true, T0 + RETRY_US);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, b, NULL, NULL, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SAME, why);
-    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, pa, na, &why));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, a, NULL, NULL, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
 
     khal_free(g->fr);
     kode_stage_free(b);
+    kode_stage_free(a);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+    TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}
+
+TEST_CASE("a lost frame abandons the pictures passes write; freeing the engine frees the rest",
+          "[kode_glass]")
+{
+    kode_glass_t *const  g = glass_open();
+    kode_stages_t *const e = kode_stages_create();
+    kode_stage_t *const  s = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_why_t     why = KODE_STAGE_WHY_ARGS;
+    unsigned             held = 0U;
+
+    TEST_ASSERT_NOT_NULL(s);
+    /* A smaller stage draws into the stage's picture; a scaled sprite through the scratch one. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_size(s, SMALL, SMALL));
+    sprites_scaled(e, s, 1U);
+    g->fr = frame_block();
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, s, NULL, NULL, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
+    TEST_ASSERT_EQUAL_UINT8(2U, g->fr->scratches);
+
+    kode_glass_after(g, e, KODE_IO_ERROR, true, T0);
+    TEST_ASSERT_TRUE(g->lost);
+    kode_stage_free(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+    held = fake_psram_alloc_count() - fake_psram_free_count();
+    /* The frame block, the stage's picture and the scratch picture, and nothing else. */
+    TEST_ASSERT_EQUAL_UINT(3U, held);
+}
+
+TEST_CASE("without a lost frame, freeing the engine frees the pictures passes write", "[kode_glass]")
+{
+    kode_glass_t *const  g = glass_open();
+    kode_stages_t *const e = kode_stages_create();
+    kode_stage_t *const  s = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_why_t     why = KODE_STAGE_WHY_ARGS;
+
+    TEST_ASSERT_NOT_NULL(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_size(s, SMALL, SMALL));
+    sprites_scaled(e, s, 1U);
+    g->fr = frame_block();
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, s, NULL, NULL, &why));
+    kode_glass_after(g, e, KODE_TIMEOUT, true, T0);
+    kode_stage_free(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+    khal_free(g->fr);
+    TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}
+
+TEST_CASE("widgets past their budget do not keep the system's part off the glass", "[kode_glass]")
+{
+    kode_glass_t *const  g   = glass_open();
+    kode_stages_t *const e   = kode_stages_create();
+    kode_stage_t *const  a   = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_t *const  w   = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_t *const  sys = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_why_t     why = KODE_STAGE_WHY_ARGS;
+
+    TEST_ASSERT_NOT_NULL(sys);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(a, GREY));
+    /* Every node a stage holds, two passes each: past the widgets' budget. */
+    sprites_scaled(e, w, KSTAGE_NODES_MAX);
+    TEST_ASSERT_TRUE((2U * KSTAGE_NODES_MAX) > KODE_GLASS_WIDGET_PASSES);
+    sprites_scaled(e, sys, 1U);
+    g->fr = frame_block();
+
+    /* With no system stage the frame is refused, as the builder refuses it. */
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_glass_build(g, a, w, NULL, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_PASSES, why);
+    TEST_ASSERT_FALSE(g->shed);
+
+    /* With one, the frame goes without the widgets: the app's background, then the system's sprite. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, a, w, sys, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
+    TEST_ASSERT_TRUE(g->shed);
+    TEST_ASSERT_EQUAL_UINT16(3U, g->fr->count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, g->fr->pass[1].kind);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, g->fr->pass[2].kind);
+
+    khal_free(g->fr);
+    kode_stage_free(sys);
+    kode_stage_free(w);
     kode_stage_free(a);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
     TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());

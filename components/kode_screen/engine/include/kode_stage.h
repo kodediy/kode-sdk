@@ -191,6 +191,20 @@ kode_stages_t *kode_stages_create(void);
 kode_status_t kode_stages_delete(kode_stages_t *e);
 
 /**
+ * @brief A frame that never ended (KODE_IO_ERROR): drop, without freeing,
+ *        every picture a pass writes - the scratch picture and the stage's
+ *        picture of a smaller stage - so no later free hands that memory to
+ *        anyone else while the pass under way may still write it.
+ *
+ * The next frame that needs either takes a new one. Masks, blocks, textures
+ * and canvases, which passes only read, are freed as ever: a read of memory
+ * reused after that spoils only pixels of a glass that draws nothing more.
+ *
+ * @param e The engine; NULL does nothing.
+ */
+void kode_stage_abandon(kode_stages_t *e);
+
+/**
  * @brief The engine's texture table, where a picture is found by its file or added.
  * @param e The engine.
  * @return The table; NULL for a NULL engine.

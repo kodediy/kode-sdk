@@ -12,11 +12,11 @@
 
 #include "kbsp_board.h"
 
-/** @brief Microseconds in a millisecond. */
-#define GLASS_US_PER_MS 1000U
-
 /** @brief The back-off, in the clock's microseconds. */
-#define GLASS_RETRY_US (KODE_GLASS_RETRY_MS * GLASS_US_PER_MS)
+#define GLASS_RETRY_US (KODE_GLASS_RETRY_MS * KODE_GLASS_US_PER_MS)
+
+/** @brief Half the clock's range: a time this far or farther past now is still ahead, the clock having wrapped. */
+#define GLASS_AHEAD_FROM 0x80000000U
 
 bool kode_glass_can_draw(const kode_glass_t *g)
 {
@@ -29,8 +29,7 @@ bool kode_glass_waits(kode_glass_t *g, uint32_t now_us)
     {
         const uint32_t past = now_us - g->until;
 
-        /* The difference read as signed: a time past the clock's wrap is still ahead. */
-        if ( 0 <= (int32_t)past )
+        if ( GLASS_AHEAD_FROM > past )
         {
             g->held = false;
         }
@@ -60,9 +59,11 @@ void kode_glass_park(kode_glass_t *g)
 void kode_glass_repaint(kode_glass_t *g)
 {
     g->parked = false;
+    g->held   = false;
     g->whole  = true;
 }
 
+/* cppcheck-suppress misra-c2012-8.7 ; the host cases read a frame's parts */
 uint32_t kode_glass_parts(kode_stage_t *app, kode_stage_t *widgets, kode_stage_t *system,
                           kode_stage_part_t parts[KODE_STAGE_FRAME_PARTS])
 {
@@ -76,20 +77,20 @@ uint32_t kode_glass_parts(kode_stage_t *app, kode_stage_t *widgets, kode_stage_t
         if ( NULL != widgets )
         {
             parts[n].stage  = widgets;
-            parts[n].budget = (uint16_t)KODE_GLASS_OVER_PASSES;
+            parts[n].budget = (uint16_t)KODE_GLASS_WIDGET_PASSES;
             n++;
         }
         if ( NULL != system )
         {
             parts[n].stage  = system;
-            parts[n].budget = (uint16_t)KODE_GLASS_OVER_PASSES;
+            parts[n].budget = (uint16_t)KODE_GLASS_SYSTEM_PASSES;
             n++;
         }
     }
     return n;
 }
 
-kode_status_t kode_glass_build(kode_glass_t *g, const kode_stage_part_t parts[], uint32_t n,
+kode_status_t kode_glass_build(kode_glass_t *g, kode_stage_t *app, kode_stage_t *widgets, kode_stage_t *system,
                                kode_stage_why_t *why)
 {
     kode_status_t rc = KODE_NO_RESOURCES;
@@ -97,34 +98,45 @@ kode_status_t kode_glass_build(kode_glass_t *g, const kode_stage_part_t parts[],
     *why = KODE_STAGE_WHY_MEMORY;
     if ( NULL != g->fr )
     {
-        kode_stage_dst_t dst;
+        kode_stage_part_t parts[KODE_STAGE_FRAME_PARTS];
+        kode_stage_dst_t  dst;
+        uint32_t          n = kode_glass_parts(app, widgets, system, parts);
 
         (void)memset(&dst, 0, sizeof(dst));
         dst.pic.w = (uint16_t)KBSP_LCD_H_RES;
         dst.pic.h = (uint16_t)KBSP_LCD_V_RES;
         dst.to    = (uint8_t)KDRV_COMPOSE_TO_BACK;
         dst.flip  = true;
-        if ( (0U < n) && (g->whole || (parts[0].stage != g->framed)) )
+        if ( g->whole || (app != g->framed) )
         {
             /* Every part is drawn whole when one of them asks. */
-            kode_stage_redraw_all(parts[0].stage);
+            kode_stage_redraw_all(app);
         }
-        rc = kode_stage_frame(parts, n, &dst, g->fr, why);
+        rc      = kode_stage_frame(parts, n, &dst, g->fr, why);
+        g->shed = false;
+        if ( (KODE_STAGE_WHY_PASSES == *why) && (NULL != widgets) && (NULL != system) )
+        {
+            /* The widgets passed their budget: the system's part goes without them. */
+            n       = kode_glass_parts(app, NULL, system, parts);
+            rc      = kode_stage_frame(parts, n, &dst, g->fr, why);
+            g->shed = (KODE_OK == rc) && (KODE_STAGE_WHY_NONE == *why);
+        }
         if ( (KODE_OK == rc) && (KODE_STAGE_WHY_NONE == *why) )
         {
-            g->framed = parts[0].stage;
+            g->framed = app;
             g->whole  = false;
         }
     }
     return rc;
 }
 
-void kode_glass_after(kode_glass_t *g, kode_status_t rc, bool owed, uint32_t now_us)
+void kode_glass_after(kode_glass_t *g, kode_stages_t *e, kode_status_t rc, bool owed, uint32_t now_us)
 {
     if ( KODE_IO_ERROR == rc )
     {
-        /* AO_Display may still read the block and the pictures it names:
-         * abandoned, never freed, and no frame is drawn this boot. */
+        /* AO_Display may still read the block and write the pictures its
+         * passes write: abandoned, never freed, and no frame is drawn this boot. */
+        kode_stage_abandon(e);
         g->lost   = true;
         g->fr     = NULL;
         g->posted = false;
