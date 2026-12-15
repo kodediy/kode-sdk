@@ -17,6 +17,7 @@
 #include "kode_log.h"
 
 #include "kdrv_compose_check.h"
+#include "kdrv_compose_frame.h"
 
 #define TAG "kdrv.compose"
 
@@ -30,6 +31,11 @@ _Static_assert((KDRV_COMPOSE_ALIGN == KDRV_DISPLAY_CACHE_LINE)
                "a framebuffer is a picture this door can write");
 _Static_assert(KDRV_COMPOSE_SIDE_MAX <= (uint32_t)INT16_MAX,
                "a landing point inside any picture is a pass's int16_t");
+
+#define COMPOSE_PASS_BYTES   52U     /**< The size of one pass on the P4: a picture holds a pointer. */
+#define COMPOSE_FRAME_BYTES  56736U  /**< The size of a frame on the P4: its passes and its header. */
+_Static_assert(sizeof(kdrv_compose_pass_t) == COMPOSE_PASS_BYTES, "a pass is the size the READMEs give");
+_Static_assert(sizeof(kdrv_compose_frame_t) == COMPOSE_FRAME_BYTES, "a frame is the size the READMEs give");
 
 #define COMPOSE_CLIENTS      3U     /**< One client per kind of pass. */
 #define COMPOSE_PENDING      1U     /**< Passes a client may hold: every pass here blocks. */
