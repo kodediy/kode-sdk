@@ -9,12 +9,17 @@
  * while the glass is not parked, and never again after a frame that did not
  * end.
  *
- * A frame is one blocking call, kode_glass_frame(): the wait for the flip
- * posted before it, the frame of up to three stages built into the glass's
- * frame block, and the block lent to AO_Display, which runs its passes into
- * the back framebuffer and flips it. This is design rule 3's renderer
+ * A frame is two blocking calls of one step. kode_glass_frame_build() waits
+ * for the flip posted before it and builds the frame of up to three stages
+ * into the glass's frame block; kode_glass_frame_run() lends the block to
+ * AO_Display, which runs its passes into the back framebuffer and flips it.
+ * Between the two the step answers the frame's waiters, so an app's own step
+ * runs while the accelerator draws. This is design rule 3's renderer
  * exception (kaos.h, AO_Display): the step that draws waits for the frame's
  * answer, at most KODE_GLASS_WORST_MS, and AO_Display never waits for it.
+ * Everything the passes read - the frame block, the engine's blocks and
+ * textures, the shared masks - is freed by the screen's AO alone, which is
+ * blocked in the run.
  *
  * The frame block is the glass's: AO_Display reads it only inside
  * display_compose_run(), and it is the glass's again on every answer but
@@ -59,6 +64,7 @@ _Static_assert(KODE_GLASS_WORST_MS < ((uint32_t)CONFIG_ESP_TASK_WDT_TIMEOUT_S * 
 #define KODE_GLASS_ROOM_PASSES 64U   /**< The backgrounds, a smaller stage's present and one bake. */
 #define KODE_GLASS_COST_LOG_MS 1000U /**< How often the frame's cost is said at DEBUG. */
 #define KODE_GLASS_RETRY_MS    1000U /**< The back-off after the display took no frame in time, or PSRAM gave none. */
+#define KODE_GLASS_TIME_HALF   0x80000000U /**< Half the 32-bit clock: a time this far past another is before it. */
 
 /** @brief The system part's passes: the notice's sheet, disc, glyph and five
  *         lines; the page's title, line, number and unit. */
@@ -77,6 +83,7 @@ typedef struct {
     uint32_t build;  /**< Microseconds spent building them, summed. */
     uint32_t run;    /**< Microseconds AO_Display spent in their passes, summed. */
     uint32_t most;   /**< The dearest frame's build and run, us. */
+    uint32_t late;   /**< The longest from a frame's due time to its build's start, us. */
 } kode_glass_cost_t;
 
 /** @brief The glass's state: a field of the screen's own PSRAM block, zeroed before the first call. */
@@ -98,6 +105,8 @@ typedef struct {
     const kode_stage_t   *framed_system;  /**< The system's stage it was offered; NULL for none. */
     kdrv_compose_frame_t *fr;             /**< The frame block, PSRAM; NULL before the first frame
                                            *   and after one that never ended. */
+    bool                  built;          /**< A frame is built and waits for kode_glass_frame_run(). */
+    uint32_t              late_us;        /**< The last frame built: from its due time to its build's start, us. */
     uint32_t              build_us;       /**< The last frame's build alone, after the wait for the flip, us. */
     uint32_t              run_us;         /**< AO_Display's time in its passes, us. */
     kode_glass_cost_t     cost;           /**< The cost window. */
@@ -255,32 +264,45 @@ bool kode_glass_open(kode_glass_t *g, DisplayStateEvt const *d);
 bool kode_glass_refresh(uint32_t *at_us);
 
 /**
- * @brief Draw one frame and show it, while the step waits: the flip posted
- *        before it waited for (KODE_GLASS_SETTLE_MS), the frame built
- *        (kode_glass_build()) and run by AO_Display (display_compose_run(),
- *        KODE_GLASS_TAKE_MS to take it). At most KODE_GLASS_WORST_MS.
+ * @brief Build one frame, while the step waits: the flip posted before it
+ *        waited for (KODE_GLASS_SETTLE_MS), then the frame built
+ *        (kode_glass_build()). A frame built waits for kode_glass_frame_run()
+ *        in the same step.
  *
  * The frame block is taken from PSRAM at the first frame. Call it only when
- * kode_glass_can_draw() holds and kode_glass_waits() does not. Once a second,
- * at DEBUG under `kode.glass`, the frames' cost is said (KODE_GLASS_COST_LOG_MS).
+ * kode_glass_can_draw() holds and kode_glass_waits() does not.
  *
  * @param g       The glass.
+ * @param due_us  When the frame was due, khal_time_us() cut to 32 bits: the
+ *                cost line's longest lateness counts from it.
  * @param app     The app's stage; its engine is the three stages'.
  * @param widgets The widgets' stage; NULL while the compass page shows.
  * @param system  The system's stage; NULL for none.
  * @param why     Receives the stage's reason: KODE_STAGE_WHY_NONE for a frame
- *                made, whatever AO_Display answered, and when none was asked
- *                for; KODE_STAGE_WHY_SAME when nothing changed and nothing ran;
- *                KODE_STAGE_WHY_MEMORY with no frame block.
- * @return KODE_OK once the flip is posted, or with KODE_STAGE_WHY_SAME;
+ *                built, and when none was asked for; KODE_STAGE_WHY_SAME when
+ *                nothing changed; KODE_STAGE_WHY_MEMORY with no frame block.
+ * @return KODE_OK with a frame built, or with KODE_STAGE_WHY_SAME;
  *         KODE_DENIED with KODE_STAGE_WHY_NONE when the glass may not draw
  *         now or a back-off holds: no frame was asked for; the stage's
  *         refusal, which backs off as a refused display does
- *         (kode_glass_after()); KODE_NO_RESOURCES with no frame block; else
- *         AO_Display's answer (kode_glass_after()).
+ *         (kode_glass_after()); KODE_NO_RESOURCES with no frame block.
  */
-kode_status_t kode_glass_frame(kode_glass_t *g, kode_stage_t *app, kode_stage_t *widgets, kode_stage_t *system,
-                               kode_stage_why_t *why);
+kode_status_t kode_glass_frame_build(kode_glass_t *g, uint32_t due_us, kode_stage_t *app, kode_stage_t *widgets,
+                                     kode_stage_t *system, kode_stage_why_t *why);
+
+/**
+ * @brief Have AO_Display run the frame built and flip it, while the step
+ *        waits (display_compose_run(), KODE_GLASS_TAKE_MS to take it), then
+ *        take its answer (kode_glass_after()). Once a second, at DEBUG under
+ *        `kode.glass`, the frames' cost is said (KODE_GLASS_COST_LOG_MS),
+ *        with the longest from a frame's due time to its build's start.
+ *
+ * @param g   The glass.
+ * @param app The app's stage the frame was built of.
+ * @return AO_Display's answer: KODE_OK once the flip is posted;
+ *         KODE_DENIED when no frame is built.
+ */
+kode_status_t kode_glass_frame_run(kode_glass_t *g, const kode_stage_t *app);
 
 #ifdef __cplusplus
 }

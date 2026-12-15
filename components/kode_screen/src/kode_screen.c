@@ -1988,16 +1988,17 @@ static void frame_request(glass_t *g, KodeScreenReqEvt const *r)
 }
 
 /**
- * @brief Draw the shown screen's frame, when the glass may and a frame is
- *        owed, and keep how it went: the pace, and the refusal the next
- *        answer carries.
+ * @brief Build the shown screen's frame, when the glass may and a frame is
+ *        owed, and keep what its build refused for the answer that follows.
  * @param g The glass.
+ * @return The app's stage of a frame built, for glass_run(); NULL for none.
  */
-static void glass_draw(glass_t *g)
+static kode_stage_t *glass_build(glass_t *g)
 {
     kode_stage_t *app     = NULL;
     kode_stage_t *widgets = NULL;
     kode_stage_t *system  = NULL;
+    kode_stage_t *built   = NULL;
     bool          go      = false;
 
     frame_parts(g, &app, &widgets, &system);
@@ -2008,7 +2009,7 @@ static void glass_draw(glass_t *g)
     if ( go )
     {
         kode_stage_why_t    why = KODE_STAGE_WHY_NONE;
-        const kode_status_t rc  = kode_glass_frame(&g->glass, app, widgets, system, &why);
+        const kode_status_t rc  = kode_glass_frame_build(&g->glass, g->frame_last, app, widgets, system, &why);
 
         if ( KODE_STAGE_WHY_SAME == why )
         {
@@ -2019,21 +2020,48 @@ static void glass_draw(glass_t *g)
         {
             glass_refuse(g, (uint32_t)why);
         }
-        else if ( KODE_OK == rc )
+        else if ( g->glass.built )
         {
-            kode_stage_refusal_clear(&g->refusal);
-            (void)kode_look_pace_note(&g->pace,
-                                      kode_stage_step_cost(why, g->glass.build_us, g->glass.run_us),
-                                      KBSP_LCD_FRAME_US);
+            built = app;
         }
-        else if ( g->glass.held || g->glass.lost )
+        else if ( (KODE_OK != rc) && (g->glass.held || g->glass.lost) )
         {
-            /* AO_Display refused it, or it never ended: the glass keeps the last frame. */
+            /* A back-off of a refused display holds, or a frame never ended: the glass keeps the last frame. */
             glass_refuse(g, KODE_STAGE_REFUSED_GLASS);
         }
         else
         {
-            /* a back-off held: no frame was asked for */
+            /* no frame was asked for */
+        }
+    }
+    return built;
+}
+
+/**
+ * @brief Run the frame glass_build() built, and keep how it went: the pace,
+ *        from its build and its run, and a refusal of the display, which the
+ *        next answer carries.
+ * @param g   The glass.
+ * @param app The app's stage of the frame built; NULL runs nothing.
+ */
+static void glass_run(glass_t *g, const kode_stage_t *app)
+{
+    if ( NULL != app )
+    {
+        const kode_status_t rc = kode_glass_frame_run(&g->glass, app);
+
+        if ( KODE_OK == rc )
+        {
+            kode_stage_refusal_clear(&g->refusal);
+            (void)kode_look_pace_note(&g->pace,
+                                      kode_stage_step_cost(KODE_STAGE_WHY_NONE, g->glass.build_us,
+                                                           g->glass.run_us),
+                                      KBSP_LCD_FRAME_US);
+        }
+        else
+        {
+            /* AO_Display refused it, or it never ended: the glass keeps the last frame. */
+            glass_refuse(g, KODE_STAGE_REFUSED_GLASS);
         }
     }
 }
@@ -2134,8 +2162,8 @@ static void glass_owe(glass_t *g)
  * @brief The frame's one-shot, or a frame due when it was asked for: before
  *        its due time, armed again for it; at or past it, what was refused
  *        tried again once its retry is due, the scrollers stepped, the frame
- *        unless a back-off holds it, then the waiters answered, also while
- *        the glass draws nothing.
+ *        built unless a back-off holds it, the waiters answered, also while
+ *        the glass draws nothing, then the frame built run.
  * @param g The glass.
  */
 static void frame_fired(glass_t *g)
@@ -2162,9 +2190,13 @@ static void frame_fired(glass_t *g)
             glass_retry(g);
         }
         scrollers_step(g);
-        /* A back-off holds the draw alone (kode_glass_frame() draws nothing then); the waiters are answered. */
-        glass_draw(g);
+        /* A back-off holds the draw alone (nothing is built then); the waiters
+         * are answered once the frame is built, before it runs, so the app's
+         * step runs beside the drawing and its changes reach the next frame. */
+        const kode_stage_t *const built = glass_build(g);
+
         glass_frame_answer(g);
+        glass_run(g, built);
     }
 }
 

@@ -15,9 +15,6 @@
 /** @brief The back-off, in the clock's microseconds. */
 #define GLASS_RETRY_US (KODE_GLASS_RETRY_MS * KODE_GLASS_US_PER_MS)
 
-/** @brief Half the clock's range: a time this far or farther past now is still ahead, the clock having wrapped. */
-#define GLASS_AHEAD_FROM 0x80000000U
-
 bool kode_glass_can_draw(const kode_glass_t *g)
 {
     return g->open && (!g->parked) && g->direct && (!g->lost);
@@ -29,7 +26,7 @@ bool kode_glass_waits(kode_glass_t *g, uint32_t now_us)
     {
         const uint32_t past = now_us - g->until;
 
-        if ( GLASS_AHEAD_FROM > past )
+        if ( KODE_GLASS_TIME_HALF > past )
         {
             g->held = false;
         }

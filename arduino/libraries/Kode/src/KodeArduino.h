@@ -5179,7 +5179,9 @@ public:
      * Frames fall on the panel's refreshes, 59.4 a second, and two answers
      * never fall in one refresh: a loop that keeps up is answered at every
      * refresh, and one that misses a refresh, or waits again after a pause, at
-     * the next. The answer comes after the frame, also while the glass sleeps. A screen whose frame
+     * the next, also while the glass sleeps. The answer comes once the frame is
+     * built, while the display draws it: the loop's next step runs beside the
+     * drawing, and its changes reach the frame after. A screen whose frame
      * takes longer than a refresh is answered every second, third or fourth
      * refresh instead, the same length each time, and back at every refresh once
      * its frames fit again.
@@ -5187,7 +5189,9 @@ public:
      * A frame the screen could not show leaves the last one on the glass; the
      * wait still answers, and sets Kode.error() to why, once for each such
      * refusal: the frames after it that the same refusal keeps off the glass say
-     * nothing more. An app that never waits finds each refusal in the log, once.
+     * nothing more. A frame the screen could not build is told by the answer
+     * for that frame; one the display could not draw, by the next answer. An
+     * app that never waits finds each refusal in the log, once.
      *
      * @return The seconds since the frame before the one this wait returns for,
      *         never 0 for a frame, also for one not shown; one refresh for the
