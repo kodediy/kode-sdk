@@ -60,7 +60,8 @@ _Static_assert(KODE_GLASS_WORST_MS < ((uint32_t)CONFIG_ESP_TASK_WDT_TIMEOUT_S * 
 #define KODE_GLASS_COST_LOG_MS 1000U /**< How often the frame's cost is said at DEBUG. */
 #define KODE_GLASS_RETRY_MS    1000U /**< The back-off after the display took no frame in time, or PSRAM gave none. */
 
-/** @brief The system part's passes: the notice's sheet, glyph and five lines; the page's title, line, number and unit. */
+/** @brief The system part's passes: the notice's sheet, disc, glyph and five
+ *         lines; the page's title, line, number and unit. */
 #define KODE_GLASS_SYSTEM_PASSES 12U
 /** @brief The widgets' part's passes: what the frame leaves past the app's, the system's and the room. */
 #define KODE_GLASS_WIDGET_PASSES \

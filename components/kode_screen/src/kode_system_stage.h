@@ -15,7 +15,10 @@
  * line is painted in KODE_SYSTEM_COMPASS_RGB, the colour the kit gives a
  * line, so a number in it is drawn in the line's own mask and the page asks
  * at most KODE_SYSTEM_COMPASS_PASSES passes. While it is down the widget
- * stage keeps its column, two groups that draw nothing.
+ * stage keeps its column, two groups that draw nothing. While
+ * kode_system_compass_up(), whoever feeds the touch gives the page every
+ * landing and leaves the widgets' part out of the frame: the page's nodes do
+ * not take each landing themselves.
  *
  * The critical battery notice is a group of the kit's sheet, a black
  * rectangle the glass's size with the glass's corners, the header's dark
@@ -139,7 +142,8 @@ kode_status_t kode_system_critical(kode_system_t *s, bool up);
  * notice is, it lies behind it.
  *
  * @param s    The system stage.
- * @param line What it asks; read only when @p up.
+ * @param line What it asks, read only when @p up; "" is an empty line: a
+ *             caller for which "" takes the page down passes @p up false.
  * @param pct  The progress, per cent; read only when @p up.
  * @param up   true to raise it or say on it, false to take it down.
  * @return KODE_OK; KODE_DENIED for a NULL system stage, or a NULL @p line with @p up.
