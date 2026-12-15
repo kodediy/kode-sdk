@@ -34,9 +34,20 @@
  * knob is a circle: the widget stage holds no mask for them. Nothing animates:
  * a value said is drawn at once, and a value past either end is drawn at it.
  *
+ * A list alone or among few is a group that clips to its view, holding a
+ * group its rows move in as they are scrolled: each row a pill and one label,
+ * never a group of its own, then the bar while the rows overflow and, alone,
+ * the fade at its foot, made after the rows so they stand in front of them.
+ * A row outside the view is cut away whole and asks no pass. Choosing a row
+ * changes colours alone; a row's mask is written only when its text changes.
+ * Among many, on a screen with a canvas or an image, and placed, a list is
+ * one stepping row: its pill, the row it shows and two chevrons, the
+ * engine's shared copies of the kit's.
+ *
  * A widget whose nodes the stage has no room for, and a label whose mask
  * PSRAM refuses, are left out, the rest of the screen drawn; each is said in
  * the log once for the widget stage's life, a mask with the bytes it asked.
+ * A list's rows past that room are left out the same way.
  */
 #ifndef KODE_WSTAGE_H_
 #define KODE_WSTAGE_H_
@@ -58,10 +69,10 @@ _Static_assert(KODE_WSTAGE_NODES_MOST <= KSTAGE_NODES_MAX, "the densest screen f
 
 /* ---- A widget's parts, as kode_wstage_widget_of() names them ---- */
 
-#define KODE_WSTAGE_PART_GROUP   0U  /**< The widget's group; the column's clipping group.        */
-#define KODE_WSTAGE_PART_CONTENT 1U  /**< The column's group that scrolls.                        */
-#define KODE_WSTAGE_PART_ROW     2U  /**< A row's pill, among many.                               */
-#define KODE_WSTAGE_PART_INK     3U  /**< A line of text, or the title.                           */
+#define KODE_WSTAGE_PART_GROUP   0U  /**< The widget's group; the column's and a list's clipping group. */
+#define KODE_WSTAGE_PART_CONTENT 1U  /**< The column's or a list's group that scrolls.            */
+#define KODE_WSTAGE_PART_ROW     2U  /**< A row's pill, among many; a list's row.                 */
+#define KODE_WSTAGE_PART_INK     3U  /**< A line of text, the title, a list's row's text.         */
 #define KODE_WSTAGE_PART_MARK    4U  /**< The numbers of a line, over its ink, in the look's colour. */
 #define KODE_WSTAGE_PART_NAME    5U  /**< The name over a number.                                 */
 #define KODE_WSTAGE_PART_NUMBER  6U  /**< A number.                                               */
@@ -72,7 +83,11 @@ _Static_assert(KODE_WSTAGE_NODES_MOST <= KSTAGE_NODES_MAX, "the densest screen f
 #define KODE_WSTAGE_PART_TRACK   11U /**< A switch's toggle, a slider's track, a progress bar's.  */
 #define KODE_WSTAGE_PART_FILL    12U /**< The part of a slider's or a bar's track filled to its value. */
 #define KODE_WSTAGE_PART_KNOB    13U /**< A switch's or a slider's round knob.                    */
-#define KODE_WSTAGE_PARTS        14U /**< How many parts there are.                               */
+#define KODE_WSTAGE_PART_BAR     14U /**< A list's scrollbar.                                     */
+#define KODE_WSTAGE_PART_FADE    15U /**< The foot of a list alone, fading to black.              */
+#define KODE_WSTAGE_PART_BEFORE  16U /**< A stepping list's chevron to the row before.            */
+#define KODE_WSTAGE_PART_AFTER   17U /**< Its chevron to the next row.                            */
+#define KODE_WSTAGE_PARTS        18U /**< How many parts there are.                               */
 
 /** @brief The widget stage of one kept screen. */
 typedef struct kode_wstage kode_wstage_t;
@@ -110,7 +125,7 @@ kode_stage_t *kode_wstage_stage(kode_wstage_t *w);
  * place by hand), a removed one's are removed, a hidden one's group is
  * hidden; then each says what it holds and the column is restacked with
  * kode_look_column(), its groups moved. The column keeps how far it is
- * scrolled, held within its new overflow.
+ * scrolled, held within its new overflow; so does each list.
  *
  * @param w The widget stage.
  * @param d The screen's description.
@@ -122,7 +137,11 @@ kode_status_t kode_wstage_build(kode_wstage_t *w, const kode_wdesc_t *d);
  * @brief Say a widget's property: its text, its colour, its pixels.
  *
  * Sets the widget's nodes and makes or removes none, then restacks the
- * column, since a text that wraps to more lines is taller. A text alone on
+ * column, since a text that wraps to more lines is taller. A list makes and
+ * removes its rows' nodes to hold as many as its description, and keeps how
+ * far it is scrolled, held within its new overflow as kui_scroll_set_max()
+ * holds a scroller: given the new kode_wstage_scroll_max() after a build or
+ * a say, a list's scroller and its nodes agree on the same frame. A text alone on
  * its screen that stops or starts reading as a number is drawn by other
  * nodes, so for it the whole screen is laid out (kode_wstage_build()), as
  * kode_screen rebuilds its page. A widget that is hidden or removed says
@@ -161,9 +180,10 @@ void kode_wstage_count(const kode_wstage_t *w, uint32_t *nodes, uint32_t *passes
 /**
  * @brief How far a widget's content scrolls.
  * @param w The widget stage.
- * @param i KODE_WSTAGE_COLUMN for the column.
- * @return The column's height past the body's, px; 0 when it fits, for any
- *         other @p i, or a NULL widget stage.
+ * @param i KODE_WSTAGE_COLUMN for the column, or a list's place.
+ * @return The column's height past the body's, or a scrolling list's rows'
+ *         past its view, px; 0 when it fits, for any other @p i, or a NULL
+ *         widget stage.
  */
 float kode_wstage_scroll_max(const kode_wstage_t *w, uint32_t i);
 
@@ -173,8 +193,11 @@ float kode_wstage_scroll_max(const kode_wstage_t *w, uint32_t i);
  * The position is taken as it is, past either end included: a scroller
  * pulled past an end shows it so.
  *
+ * A scrolling list's bar follows, shorter past an end, as LVGL draws it.
+ *
  * @param w   The widget stage.
- * @param i   KODE_WSTAGE_COLUMN for the column; any other does nothing.
+ * @param i   KODE_WSTAGE_COLUMN for the column, or a scrolling list's place;
+ *            any other does nothing.
  * @param pos How far down the content is scrolled, px, finite.
  */
 void kode_wstage_scroll_to(kode_wstage_t *w, uint32_t i, float pos);
@@ -208,5 +231,31 @@ void kode_wstage_press_look(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i,
  *         or @p i past KODE_WIDGETS_MAX.
  */
 int32_t kode_wstage_slider_value(const kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, int32_t x);
+
+/**
+ * @brief The row of a scrolling list under a point.
+ *
+ * @param w  The widget stage.
+ * @param d  The screen's description.
+ * @param i  The list's place.
+ * @param gy The point's y, glass pixels.
+ * @return The row, from 0, at the list's scroll; -1 in the gap between two
+ *         rows, past the last row, outside the list's view, for a list drawn
+ *         as one stepping row or any other widget, a NULL argument or @p i
+ *         past KODE_WIDGETS_MAX.
+ */
+int32_t kode_wstage_row_at(const kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, int32_t gy);
+
+/**
+ * @brief Whether widget @p i is a list drawn as rows that scroll: alone or
+ *        among few, not placed by hand. Among many, on a screen with a
+ *        canvas or an image, and placed, a list is one stepping row.
+ *
+ * @param d The screen's description.
+ * @param i The widget's place.
+ * @return true for such a list; false for any other widget, a NULL @p d or
+ *         @p i past the screen's widgets.
+ */
+bool kode_wstage_list_scrolls(const kode_wdesc_t *d, uint32_t i);
 
 #endif /* KODE_WSTAGE_H_ */

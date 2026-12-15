@@ -3,8 +3,8 @@
  * @file kode_wstage.c
  * @brief A kept screen's widgets as stage nodes: the title, the column, the
  *        widgets that take no input - texts, values, icons, pictures and
- *        canvases - and the controls: buttons, switches, sliders and
- *        progress bars.
+ *        canvases - the controls: buttons, switches, sliders and progress
+ *        bars - and the lists.
  *
  * Each widget is drawn as kode_screen.c's LVGL page draws it: the same faces,
  * colours, sizes and places, decided by kode_look and measured by kui_text.
@@ -23,6 +23,7 @@
 #include "kode_look.h"
 #include "kode_screen_priv.h"
 #include "kstage_item.h"
+#include "kui_chevron.h"
 #include "kui_glyph_names.h"
 #include "kui_text.h"
 #include "kui_tokens.h"
@@ -41,6 +42,8 @@
 #define KODE_WSTAGE_RGB_INK_DARK   KUI_PALETTE_SOFT_BLACK  /**< KUI_COLOR_TEXT: dark ink on a light fill. */
 #define KODE_WSTAGE_RGB_REST       KUI_PALETTE_REST_GREY   /**< KUI_COLOR_REST: a track, a switch that is off, a pill held down. */
 #define KODE_WSTAGE_RGB_LEVEL      KUI_PALETTE_BOLD_YELLOW /**< KUI_COLOR_LEVEL: a filled track, a switch that is on. */
+#define KODE_WSTAGE_RGB_TRACK      KUI_PALETTE_MEDIUM_GREY /**< KUI_COLOR_TRACK: a list's scrollbar. */
+#define KODE_WSTAGE_RGB_PAGE       KUI_PALETTE_PAGE        /**< LVGL's black: the fade at a list's foot. */
 
 /* ---- The table of nodes ---- */
 
@@ -89,6 +92,23 @@ _Static_assert(KODE_WSTAGE_PASSES_MOST <= KODE_GLASS_WIDGET_PASSES, "the densest
 #define WSTAGE_PX_HALF       0.5f /**< Half a pixel: how kstage rounds a box onto whole pixels. */
 #define WSTAGE_READ_W_MIN    1    /**< The narrowest track, px, a point is read along. */
 
+/* ---- A list: kui_style_scrollbar's look, and LVGL's least scrollbar ---- */
+
+#define WSTAGE_BAR_W      ((int32_t)KUI_SPACE_SM) /**< The scrollbar's width. */
+#define WSTAGE_BAR_PAD    ((int32_t)KUI_SPACE_SM) /**< Its room from the list's right edge, top and foot. */
+#define WSTAGE_BAR_R      ((int32_t)KUI_SPACE_SM) /**< Its corners' radius, held to half its width. */
+#define WSTAGE_BAR_MIN    ((int32_t)8)            /**< Its least length: LVGL's LV_DPX(10) at LV_DPI_DEF 130. */
+#define WSTAGE_BAR_OPA    ((uint8_t)204U)         /**< Its opacity: KUI_OPA_PCT(80). */
+#define WSTAGE_ROW_NODES  2U                      /**< A list's row: its pill and its text. */
+#define WSTAGE_FRONT_FADE 2U                      /**< Nodes in front of a list's rows alone: the fade and the bar. */
+#define WSTAGE_FRONT_BAR  1U                      /**< Among few: the bar. */
+#define WSTAGE_ROWS_HALF  0.5f                    /**< Added before a scroll is cut to whole pixels, as LVGL scrolls by them. */
+
+/* ---- What PSRAM refused ---- */
+
+#define WSTAGE_MEM_MASK "a label's mask: the label stays empty" /**< A label's mask was refused. */
+#define WSTAGE_MEM_LIST "a list's rows: the list stays empty"   /**< A list's block was refused. */
+
 /** @brief What a label writes: a text and how. */
 typedef struct {
     const char      *text;  /**< Its first byte. */
@@ -119,6 +139,22 @@ typedef struct {
     kui_text_box_t   box;   /**< The text's boxes, as kui_text_measure() gave them. */
     uint8_t         *px;    /**< The masks, the ink's then the mark's, from khal_alloc_psram(); NULL for none. */
 } wlabel_t;
+
+/** @brief A scrolling list's rows and how they stand: a PSRAM block of its own. */
+typedef struct {
+    uint32_t pill[KODE_LIST_ROWS_MAX];  /**< Each row's pill; KSTAGE_NODE_NONE past @c rows. */
+    uint32_t ink[KODE_LIST_ROWS_MAX];   /**< Each row's text; KSTAGE_NODE_NONE past @c rows. */
+    wlabel_t label[KODE_LIST_ROWS_MAX]; /**< Each row's text as its mask holds it. */
+    uint32_t rows;                      /**< Rows with nodes. */
+    int32_t  w;                         /**< The list's width, px. */
+    int32_t  h;                         /**< Its height: its view. */
+    int32_t  row_h;                     /**< A row's height. */
+    int32_t  gap;                       /**< Between two rows. */
+    int32_t  over;                      /**< How far its rows are taller than its view; 0 when they fit. */
+    float    pos;                       /**< How far they are scrolled. */
+    uint8_t *fade;                      /**< The fade's mask, from khal_alloc_psram(); NULL for none. */
+    int32_t  fade_w;                    /**< Its width. */
+} wlist_t;
 
 /** @brief What a widget is drawn as: its nodes are kept while this stays the same. */
 typedef struct {
@@ -166,6 +202,7 @@ typedef struct {
     bool                    told;                      /**< An icon that names no glyph was said. */
     bool                    down;                      /**< A button with a finger on it: its pill is grey. */
     int32_t                 h;                         /**< Its height, px. */
+    wlist_t                *list;                      /**< A scrolling list's rows; NULL for any other widget. */
 } wwidget_t;
 
 /** @brief A value's number and unit, and where and how they are drawn. */
@@ -512,15 +549,16 @@ static void ws_label_off(kode_wstage_t *w, wlabel_t *lab, uint32_t ink, uint32_t
 }
 
 /**
- * @brief Say once that PSRAM refused a mask.
+ * @brief Say once that PSRAM refused a block.
  * @param w     The widget stage.
  * @param bytes The bytes asked.
+ * @param what  What it was for and what is left out: WSTAGE_MEM_*.
  */
-static void ws_mem_tell(kode_wstage_t *w, size_t bytes)
+static void ws_mem_tell(kode_wstage_t *w, size_t bytes, const char *what)
 {
     if ( !w->mem_told )
     {
-        KLOG_W(TAG, "PSRAM refused %" PRIu32 " bytes for a label's mask: the label stays empty", (uint32_t)bytes);
+        KLOG_W(TAG, "PSRAM refused %" PRIu32 " bytes for %s", (uint32_t)bytes, what);
         w->mem_told = true;
     }
 }
@@ -709,7 +747,7 @@ static void ws_label_masks(kode_wstage_t *w, wlabel_t *lab, uint32_t ink, uint32
         lab->px = (uint8_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, sum);
         if ( NULL == lab->px )
         {
-            ws_mem_tell(w, sum);
+            ws_mem_tell(w, sum, WSTAGE_MEM_MASK);
         }
         else if ( 0U < n )
         {
@@ -717,7 +755,7 @@ static void ws_label_masks(kode_wstage_t *w, wlabel_t *lab, uint32_t ink, uint32
             sink = (uint8_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, bytes);
             if ( NULL == sink )
             {
-                ws_mem_tell(w, bytes);
+                ws_mem_tell(w, bytes, WSTAGE_MEM_MASK);
                 khal_free(lab->px);
                 lab->px = NULL;
             }
@@ -815,6 +853,37 @@ static void ws_widget_clear(wwidget_t *wd)
 }
 
 /**
+ * @brief Free a widget's masks and its list's block, its nodes already gone:
+ *        between two frames, so no frame names them.
+ * @param wd The widget.
+ */
+static void ws_widget_release(wwidget_t *wd)
+{
+    for ( uint32_t l = 0U; l < WSTAGE_LABELS; l++ )
+    {
+        if ( NULL != wd->label[l].px )
+        {
+            khal_free(wd->label[l].px);
+        }
+    }
+    if ( NULL != wd->list )
+    {
+        for ( uint32_t r = 0U; r < KODE_LIST_ROWS_MAX; r++ )
+        {
+            if ( NULL != wd->list->label[r].px )
+            {
+                khal_free(wd->list->label[r].px);
+            }
+        }
+        if ( NULL != wd->list->fade )
+        {
+            khal_free(wd->list->fade);
+        }
+        khal_free(wd->list);
+    }
+}
+
+/**
  * @brief Remove a widget's nodes, then free its masks: the stage names them
  *        no more, and no frame does between two frames.
  * @param w  The widget stage.
@@ -831,15 +900,14 @@ static void ws_widget_drop(kode_wstage_t *w, wwidget_t *wd)
                 ws_node_forget(w, wd->node[p]);
             }
         }
-        (void)kode_stage_remove(w->stage, wd->node[KODE_WSTAGE_PART_GROUP]);
-        for ( uint32_t l = 0U; l < WSTAGE_LABELS; l++ )
+        for ( uint32_t r = 0U; (NULL != wd->list) && (r < wd->list->rows); r++ )
         {
-            if ( NULL != wd->label[l].px )
-            {
-                khal_free(wd->label[l].px);
-            }
+            ws_node_forget(w, wd->list->pill[r]);
+            ws_node_forget(w, wd->list->ink[r]);
         }
+        (void)kode_stage_remove(w->stage, wd->node[KODE_WSTAGE_PART_GROUP]);
     }
+    ws_widget_release(wd);
     ws_widget_clear(wd);
 }
 
@@ -2146,6 +2214,582 @@ static void ws_progress_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i,
                   ws_along(bar.w, 0, KODE_LOOK_PERCENT_FULL, (int32_t)pct));
 }
 
+/* ---- The lists ---- */
+
+/**
+ * @brief How many rows a list holds: what its description keeps, up to
+ *        KODE_LIST_ROWS_MAX; 0 with no memory for them.
+ * @param d The description.
+ * @param i The list's place.
+ * @return Its rows.
+ */
+static uint32_t ws_list_count(const kode_wdesc_t *d, uint32_t i)
+{
+    uint32_t n = 0U;
+
+    if ( NULL != d->rows[i] )
+    {
+        n = d->rows[i]->count;
+        if ( KODE_LIST_ROWS_MAX < n )
+        {
+            n = KODE_LIST_ROWS_MAX;
+        }
+    }
+    return n;
+}
+
+/**
+ * @brief Make a label of a list say a text where LV_ALIGN_LEFT_MID and
+ *        LV_ALIGN_CENTER put it: half its line less half the text, down; cut
+ *        to that line, as the row that holds an LVGL label cuts it. It takes
+ *        no touch: the row under it does.
+ * @param w   The widget stage.
+ * @param lab The label.
+ * @param node Its node.
+ * @param job The text and how; its rows kept are set here.
+ * @param x   Its left, px.
+ * @param top The line's top.
+ * @param h   The line's height.
+ * @param rgb Its colour.
+ */
+static void ws_list_put(kode_wstage_t *w, wlabel_t *lab, uint32_t node, wjob_t *job, int32_t x, int32_t top, int32_t h,
+                        uint32_t rgb)
+{
+    int32_t tw = 0;
+    int32_t th = 0;
+
+    ws_text_size(job, &tw, &th);
+
+    const int32_t y = top + ((h / WSTAGE_HALVES) - (th / WSTAGE_HALVES));
+
+    job->cut_y = top - y;
+    job->cut_h = h;
+    ws_label_say(w, lab, node, KSTAGE_NODE_NONE, job);
+    ws_move(w, node, x, y);
+    ws_node_dress(w, node, rgb, false);
+}
+
+/**
+ * @brief Take a list's row off the stage, then free its mask: no frame names
+ *        it between two frames.
+ * @param w The widget stage.
+ * @param ls The list; its last row with nodes is @p r.
+ * @param r The row.
+ */
+static void ws_list_row_drop(kode_wstage_t *w, wlist_t *ls, uint32_t r)
+{
+    ws_node_forget(w, ls->pill[r]);
+    ws_node_forget(w, ls->ink[r]);
+    (void)kode_stage_remove(w->stage, ls->ink[r]);
+    (void)kode_stage_remove(w->stage, ls->pill[r]);
+    if ( NULL != ls->label[r].px )
+    {
+        khal_free(ls->label[r].px);
+    }
+    (void)memset(&ls->label[r], 0, sizeof(ls->label[r]));
+    ls->pill[r] = KSTAGE_NODE_NONE;
+    ls->ink[r]  = KSTAGE_NODE_NONE;
+}
+
+/**
+ * @brief Take the fade and the bar off the stage; the fade's mask is kept
+ *        for the one made in its place.
+ * @param w  The widget stage.
+ * @param wd The list.
+ */
+static void ws_list_front_drop(kode_wstage_t *w, wwidget_t *wd)
+{
+    static const uint32_t FRONT[WSTAGE_FRONT_FADE] = { KODE_WSTAGE_PART_FADE, KODE_WSTAGE_PART_BAR };
+
+    for ( uint32_t f = 0U; f < WSTAGE_FRONT_FADE; f++ )
+    {
+        if ( KSTAGE_NODE_NONE != wd->node[FRONT[f]] )
+        {
+            ws_node_forget(w, wd->node[FRONT[f]]);
+            (void)kode_stage_remove(w->stage, wd->node[FRONT[f]]);
+            wd->node[FRONT[f]] = KSTAGE_NODE_NONE;
+        }
+    }
+}
+
+/**
+ * @brief Say once that a list's nodes find no room on the stage.
+ * @param w The widget stage.
+ * @param i The list's place.
+ */
+static void ws_list_room_tell(kode_wstage_t *w, uint32_t i)
+{
+    if ( !w->nodes_told )
+    {
+        KLOG_W(TAG, "the widget stage has no room for list %" PRIu32 "'s rows (%" PRIu32 " held): the rest are left out",
+               i, kstage_count(kode_stage_read(w->stage)));
+        w->nodes_told = true;
+    }
+}
+
+/**
+ * @brief Keep a list's rows on the stage as many as it holds, and the fade,
+ *        alone, and the bar in front of them: the stage draws what was made
+ *        later in front, so rows added take the fade and the bar off first
+ *        and make them again after. A row the stage has no room for is left
+ *        out with the ones after it, the fade and the bar kept room for.
+ * @param w     The widget stage.
+ * @param wd    The list; its block is made.
+ * @param i     The list's place.
+ * @param count The rows it holds.
+ * @param fade  It is alone: its foot fades.
+ */
+static void ws_list_rows(kode_wstage_t *w, wwidget_t *wd, uint32_t i, uint32_t count, bool fade)
+{
+    wlist_t *const ls    = wd->list;
+    uint32_t       front = WSTAGE_FRONT_BAR;
+
+    if ( fade )
+    {
+        front = WSTAGE_FRONT_FADE;
+    }
+    while ( ls->rows > count )
+    {
+        ls->rows--;
+        ws_list_row_drop(w, ls, ls->rows);
+    }
+    if ( ls->rows < count )
+    {
+        ws_list_front_drop(w, wd);
+    }
+
+    bool room = true;
+
+    while ( room && (ls->rows < count) )
+    {
+        const uint32_t r    = ls->rows;
+        uint32_t       pill = KSTAGE_NODE_NONE;
+        uint32_t       ink  = KSTAGE_NODE_NONE;
+
+        room = (kstage_count(kode_stage_read(w->stage)) + WSTAGE_ROW_NODES + front) <= KSTAGE_NODES_MAX;
+        if ( room )
+        {
+            room = (KODE_OK == ws_node_add(w, KSTAGE_NODE_RECT, wd->node[KODE_WSTAGE_PART_CONTENT], i,
+                                           KODE_WSTAGE_PART_ROW, &pill));
+        }
+        if ( room )
+        {
+            room = (KODE_OK == ws_node_add(w, KSTAGE_NODE_LABEL, wd->node[KODE_WSTAGE_PART_CONTENT], i,
+                                           KODE_WSTAGE_PART_INK, &ink));
+            if ( !room )
+            {
+                ws_node_forget(w, pill);
+                (void)kode_stage_remove(w->stage, pill);
+            }
+        }
+        if ( room )
+        {
+            ls->pill[r] = pill;
+            ls->ink[r]  = ink;
+            ls->rows++;
+        }
+        else
+        {
+            ws_list_room_tell(w, i);
+        }
+    }
+    if ( fade && (KSTAGE_NODE_NONE == wd->node[KODE_WSTAGE_PART_FADE]) )
+    {
+        if ( KODE_OK != ws_node_add(w, KSTAGE_NODE_LABEL, wd->node[KODE_WSTAGE_PART_GROUP], i, KODE_WSTAGE_PART_FADE,
+                                    &wd->node[KODE_WSTAGE_PART_FADE]) )
+        {
+            ws_list_room_tell(w, i);
+        }
+    }
+    if ( KSTAGE_NODE_NONE == wd->node[KODE_WSTAGE_PART_BAR] )
+    {
+        if ( KODE_OK != ws_node_add(w, KSTAGE_NODE_RECT, wd->node[KODE_WSTAGE_PART_GROUP], i, KODE_WSTAGE_PART_BAR,
+                                    &wd->node[KODE_WSTAGE_PART_BAR]) )
+        {
+            ws_list_room_tell(w, i);
+        }
+    }
+}
+
+/**
+ * @brief Make a list's row show its text on its pill: the chosen one dark on
+ *        yellow, the others light on a row's dark; one label, in the title
+ *        face alone and the name face among few, centred down the pill and
+ *        cut to it.
+ * @param w    The widget stage.
+ * @param d    The description.
+ * @param i    The list's place.
+ * @param ls   Its rows.
+ * @param r    The row.
+ * @param look How the list is drawn.
+ */
+static void ws_list_row(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wlist_t *ls, uint32_t r,
+                        const kode_look_list_t *look)
+{
+    const int32_t     rows_w = ws_one_or_more((ls->w - look->inset_l) - look->inset_r);
+    const int32_t     y      = (int32_t)r * (look->row_h + look->gap);
+    const wbox_t      pill   = { look->inset_l, y, rows_w, look->row_h };
+    const char *const text   = d->rows[i]->text[r];
+    uint32_t          fill   = KODE_WSTAGE_RGB_SURFACE;
+    uint32_t          ink    = KODE_WSTAGE_RGB_TEXT_ON_BG;
+    wjob_t            job    = { text, ws_text_len(text, KODE_SCREEN_TEXT_MAX), KUI_TEXT_FACE_NAME,
+                                 ws_one_or_more(rows_w - (WSTAGE_HALVES * (int32_t)KODE_LOOK_ROW_PAD_H)), 0U,
+                                 KUI_TEXT_LEFT, 0, false, 0, 0 };
+
+    if ( look->big )
+    {
+        job.face = KUI_TEXT_FACE_TITLE;
+    }
+    if ( (int32_t)r == d->value[i] )
+    {
+        fill = KODE_WSTAGE_RGB_ACTION;
+        ink  = KODE_WSTAGE_RGB_ON_ACCENT;
+    }
+    ws_rect_dress(w, ls->pill[r], &pill, look->row_h / WSTAGE_HALVES, fill, true);
+    ws_list_put(w, &ls->label[r], ls->ink[r], &job, look->inset_l + (int32_t)KODE_LOOK_ROW_PAD_H, y, look->row_h, ink);
+}
+
+/**
+ * @brief Write the fade's mask when the list's width changes and give it to
+ *        its node: black over the rows' width at the list's foot, its
+ *        coverage rising from 0 on its first row to KSTAGE_OPAQUE on its
+ *        last, as LVGL's vertical gradient from transparent to cover.
+ * @param w    The widget stage.
+ * @param wd   The list.
+ * @param look How it is drawn.
+ */
+static void ws_list_fade(kode_wstage_t *w, wwidget_t *wd, const kode_look_list_t *look)
+{
+    wlist_t *const ls     = wd->list;
+    const uint32_t node   = wd->node[KODE_WSTAGE_PART_FADE];
+    const int32_t  rows_w = ws_one_or_more((ls->w - look->inset_l) - look->inset_r);
+
+    if ( (KSTAGE_NODE_NONE != node) && ((NULL == ls->fade) || (ls->fade_w != rows_w)) )
+    {
+        const size_t bytes = (size_t)rows_w * (size_t)look->fade;
+
+        (void)kode_stage_set_mask(w->stage, node, NULL, 0, 0);
+        if ( NULL != ls->fade )
+        {
+            khal_free(ls->fade);
+        }
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the mask is bytes */
+        ls->fade   = (uint8_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, bytes);
+        ls->fade_w = rows_w;
+        if ( NULL == ls->fade )
+        {
+            ws_mem_tell(w, bytes, WSTAGE_MEM_MASK);
+        }
+        for ( int32_t y = 0; (NULL != ls->fade) && (y < look->fade); y++ )
+        {
+            uint32_t cover = KSTAGE_OPAQUE;
+
+            if ( 1 < look->fade )
+            {
+                cover = ((uint32_t)KSTAGE_OPAQUE * (uint32_t)y) / ((uint32_t)look->fade - 1U);
+            }
+            (void)memset(&ls->fade[(size_t)y * (size_t)rows_w], (int32_t)cover, (size_t)rows_w);
+        }
+    }
+    if ( KSTAGE_NODE_NONE != node )
+    {
+        const kstage_node_t *const k = kstage_node_get(kode_stage_read(w->stage), node);
+
+        if ( (NULL != ls->fade) && (NULL != k) && (k->mask.a8 != ls->fade) )
+        {
+            const kstage_mask_t m = { ls->fade, (uint32_t)rows_w, (uint32_t)look->fade, (uint32_t)rows_w };
+
+            (void)kode_stage_set_mask(w->stage, node, &m, 0, 0);
+        }
+        ws_move(w, node, look->inset_l, ls->h - look->fade);
+        ws_node_dress(w, node, KODE_WSTAGE_RGB_PAGE, false);
+    }
+}
+
+/**
+ * @brief Where a list's scrollbar stands, as lv_obj_get_scrollbar_area()
+ *        puts it with kui_style_scrollbar: at the right less its padding, as
+ *        long as the view is of the rows, its padding over and under, at
+ *        least WSTAGE_BAR_MIN; along the rest of its track by how far the
+ *        rows are scrolled in whole pixels, shorter past an end.
+ * @param ls The list; it overflows.
+ * @param b Out: the bar's box in the list.
+ */
+static void ws_list_bar_box(const wlist_t *ls, wbox_t *b)
+{
+    const int64_t whole = (int64_t)ls->h + (int64_t)ls->over;
+    const int32_t track = ls->h - (WSTAGE_HALVES * WSTAGE_BAR_PAD);
+    const int32_t foot  = (ls->h - 1) - WSTAGE_BAR_PAD;
+    float         pos   = ls->pos;
+    int32_t       len   = (int32_t)(((int64_t)track * (int64_t)ls->h) / whole);
+
+    /* Past either end by more than the list and its overflow the bar stands as it does there. */
+    if ( pos < -(float)whole )
+    {
+        pos = -(float)whole;
+    }
+    if ( pos > ((float)ls->over + (float)whole) )
+    {
+        pos = (float)ls->over + (float)whole;
+    }
+    if ( len < WSTAGE_BAR_MIN )
+    {
+        len = WSTAGE_BAR_MIN;
+    }
+    if ( len > ls->h )
+    {
+        len = ls->h;
+    }
+
+    const int32_t rem   = track - len;
+    const int64_t below = (int64_t)ls->over - (int64_t)floorf(pos + WSTAGE_ROWS_HALF);
+    int32_t       y1    = (rem - (int32_t)(((int64_t)rem * below) / (int64_t)ls->over)) + WSTAGE_BAR_PAD;
+    int32_t       y2    = (y1 + len) - 1;
+
+    if ( y1 < WSTAGE_BAR_PAD )
+    {
+        y1 = WSTAGE_BAR_PAD;
+        if ( (y1 + WSTAGE_BAR_MIN) > y2 )
+        {
+            y2 = y1 + WSTAGE_BAR_MIN;
+        }
+    }
+    if ( y2 > foot )
+    {
+        y2 = foot;
+        if ( (y2 - WSTAGE_BAR_MIN) < y1 )
+        {
+            y1 = y2 - WSTAGE_BAR_MIN;
+        }
+    }
+    b->x = (ls->w - WSTAGE_BAR_PAD) - WSTAGE_BAR_W;
+    b->y = y1;
+    b->w = WSTAGE_BAR_W;
+    b->h = (y2 - y1) + 1;
+}
+
+/**
+ * @brief Stand a list's rows where it is scrolled, and its bar, shown while
+ *        the rows overflow.
+ * @param w  The widget stage.
+ * @param wd The list; its block is made.
+ */
+static void ws_list_place(kode_wstage_t *w, const wwidget_t *wd)
+{
+    const wlist_t *const ls  = wd->list;
+    const uint32_t       bar = wd->node[KODE_WSTAGE_PART_BAR];
+
+    (void)kode_stage_set_pos(w->stage, wd->node[KODE_WSTAGE_PART_CONTENT], 0.0f, -ls->pos);
+    if ( KSTAGE_NODE_NONE != bar )
+    {
+        (void)kode_stage_set_visible(w->stage, bar, 0 < ls->over);
+        if ( 0 < ls->over )
+        {
+            wbox_t b = { 0, 0, 0, 0 };
+
+            ws_list_bar_box(ls, &b);
+            ws_rect_dress(w, bar, &b, WSTAGE_BAR_R, KODE_WSTAGE_RGB_TRACK, false);
+            (void)kode_stage_set_opacity(w->stage, bar, WSTAGE_BAR_OPA);
+        }
+    }
+}
+
+/**
+ * @brief Make a list show its rows that scroll, as kode_look_list() sizes
+ *        it: a group that clips to its view, the rows in a group that moves
+ *        as they are scrolled, the bar while they overflow and, alone, the
+ *        fade at its foot. It keeps how far it is scrolled, held within its
+ *        overflow, as kui_scroll_set_max() holds a scroller.
+ * @param w    The widget stage.
+ * @param d    The description.
+ * @param i    The list's place.
+ * @param wd   Its nodes.
+ * @param room Its box.
+ * @param look How it is drawn.
+ */
+static void ws_list_scroll_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room,
+                               const kode_look_list_t *look)
+{
+    const uint32_t count = ws_list_count(d, i);
+
+    wd->h = look->h;
+    (void)kode_stage_set_shape(w->stage, wd->node[KODE_WSTAGE_PART_GROUP], (float)ws_control_w(room), (float)look->h);
+    (void)kode_stage_set_clip(w->stage, wd->node[KODE_WSTAGE_PART_GROUP], true);
+    if ( NULL == wd->list )
+    {
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a list's rows */
+        wd->list = (wlist_t *)khal_alloc_psram(WSTAGE_ALIGN, sizeof(wlist_t));
+        if ( NULL == wd->list )
+        {
+            ws_mem_tell(w, sizeof(wlist_t), WSTAGE_MEM_LIST);
+        }
+        else
+        {
+            (void)memset(wd->list, 0, sizeof(*wd->list));
+        }
+    }
+    if ( NULL != wd->list )
+    {
+        wlist_t *const ls = wd->list;
+
+        ls->w     = ws_control_w(room);
+        ls->h     = look->h;
+        ls->row_h = look->row_h;
+        ls->gap   = look->gap;
+        ws_list_rows(w, wd, i, count, 0 < look->fade);
+        for ( uint32_t r = 0U; r < ls->rows; r++ )
+        {
+            ws_list_row(w, d, i, ls, r, look);
+        }
+        ls->over = 0;
+        if ( 0U < ls->rows )
+        {
+            const int32_t rows_h = ((int32_t)ls->rows * look->row_h) + (((int32_t)ls->rows - 1) * look->gap);
+
+            if ( rows_h > look->h )
+            {
+                ls->over = rows_h - look->h;
+            }
+        }
+        if ( ls->pos > (float)ls->over )
+        {
+            ls->pos = (float)ls->over;
+        }
+        if ( ls->pos < 0.0f )
+        {
+            ls->pos = 0.0f;
+        }
+        ws_list_fade(w, wd, look);
+        ws_list_place(w, wd);
+    }
+}
+
+/**
+ * @brief Make a chevron of a stepping row show: the engine's shared copy of
+ *        the kit's chevron, its middle KODE_LOOK_LIST_CHEVRON from its end
+ *        and centred down, where lv_obj_align() puts it, in the row's ink.
+ * @param w     The widget stage.
+ * @param node  The chevron.
+ * @param right The one at the right end.
+ * @param look  How the list is drawn.
+ * @param bw    The row's width, px.
+ * @param bh    Its height.
+ * @param rgb   The ink.
+ */
+static void ws_chevron(kode_wstage_t *w, uint32_t node, bool right, const kode_look_list_t *look, int32_t bw,
+                       int32_t bh, uint32_t rgb)
+{
+    const void *const image  = kui_chevron(right);
+    const uint8_t    *a8     = NULL;
+    uint32_t          gw     = 0U;
+    uint32_t          gh     = 0U;
+    uint32_t          stride = 0U;
+    kstage_mask_t     m;
+    kode_status_t     st     = kui_text_glyph(image, &a8, &gw, &gh, &stride);
+
+    if ( KODE_OK == st )
+    {
+        st = kode_stage_glyph(w->e, image, a8, gw, gh, stride, &m);
+    }
+    if ( KODE_OK == st )
+    {
+        const kstage_node_t *const k    = kstage_node_get(kode_stage_read(w->stage), node);
+        const int32_t              half = (int32_t)gw / WSTAGE_HALVES;
+        int32_t                    x    = look->chevron_at - half;
+
+        if ( (NULL != k) && (k->mask.a8 != m.a8) )
+        {
+            (void)kode_stage_set_mask(w->stage, node, &m, 0, 0);
+        }
+        if ( right )
+        {
+            x = ((bw - (int32_t)gw) - look->chevron_at) + half;
+        }
+        ws_move(w, node, x, (bh / WSTAGE_HALVES) - ((int32_t)gh / WSTAGE_HALVES));
+    }
+    else
+    {
+        /* The engine said why once: the chevron stays empty. */
+    }
+    ws_node_dress(w, node, rgb, false);
+}
+
+/**
+ * @brief Make a list drawn as one stepping row show its row, as
+ *        kode_look_list_shown() picks it: the chosen one dark on yellow
+ *        between dark chevrons; before any is chosen, its first row muted on
+ *        a row's dark between muted chevrons; with no rows, nothing on the
+ *        dark. The text is centred between two chevron spans at each side.
+ * @param w    The widget stage.
+ * @param d    The description.
+ * @param i    The list's place.
+ * @param wd   Its nodes.
+ * @param room Its box.
+ * @param look How it is drawn.
+ */
+static void ws_list_step_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room,
+                             const kode_look_list_t *look)
+{
+    const int32_t bw    = ws_control_w(room);
+    const int32_t sides = WSTAGE_HALVES * WSTAGE_HALVES * look->chevron_at;
+    const int32_t inner = ws_one_or_more(bw - sides);
+    bool          dim   = false;
+    const int32_t shown = kode_look_list_shown(d->value[i], ws_list_count(d, i), &dim);
+    int32_t       bh    = look->h;
+    uint32_t      fill  = KODE_WSTAGE_RGB_ACTION;
+    uint32_t      ink   = KODE_WSTAGE_RGB_ON_ACCENT;
+    const char   *text  = "";
+
+    if ( 0 < room->h )
+    {
+        bh = room->h;
+    }
+    if ( dim || (0 > shown) )
+    {
+        fill = KODE_WSTAGE_RGB_SURFACE;
+        ink  = KODE_WSTAGE_RGB_TEXT_MUTED;
+    }
+    if ( 0 <= shown )
+    {
+        text = d->rows[i]->text[shown];
+    }
+
+    const wbox_t pill = { 0, 0, bw, bh };
+    wjob_t       job  = { text, ws_text_len(text, KODE_SCREEN_TEXT_MAX), KUI_TEXT_FACE_NAME, inner, 0U,
+                          KUI_TEXT_CENTRE, inner, false, 0, 0 };
+
+    ws_rect_dress(w, wd->node[KODE_WSTAGE_PART_ROW], &pill, look->h / WSTAGE_HALVES, fill, true);
+    ws_list_put(w, &wd->label[WSTAGE_LABEL_LINE], wd->node[KODE_WSTAGE_PART_INK], &job, sides / WSTAGE_HALVES, 0, bh,
+                ink);
+    ws_chevron(w, wd->node[KODE_WSTAGE_PART_BEFORE], false, look, bw, bh, ink);
+    ws_chevron(w, wd->node[KODE_WSTAGE_PART_AFTER], true, look, bw, bh, ink);
+    wd->h = bh;
+}
+
+/**
+ * @brief Make a list show its rows as its mode draws it: alone or among few,
+ *        rows that scroll; else one stepping row.
+ * @param w    The widget stage.
+ * @param d    The description.
+ * @param i    The list's place.
+ * @param wd   Its nodes.
+ * @param room Its box.
+ */
+static void ws_list_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room)
+{
+    kode_look_list_t look;
+
+    kode_look_list(wd->form.mode, w->body_h, &look);
+    if ( look.stepper )
+    {
+        ws_list_step_say(w, d, i, wd, room, &look);
+    }
+    else
+    {
+        ws_list_scroll_say(w, d, i, wd, room, &look);
+    }
+}
+
 /* ---- The controls' parts ---- */
 
 /**
@@ -2238,6 +2882,35 @@ static uint32_t ws_progress_parts(const wform_t *f, uint32_t *parts, kstage_kind
     return ws_part(n, KODE_WSTAGE_PART_FILL, KSTAGE_NODE_RECT, parts, kinds);
 }
 
+/**
+ * @brief A list's parts: one stepping row - its pill, its text and its two
+ *        chevrons - or, scrolling, the group its rows move in; the rows, the
+ *        fade and the bar are made by what it says, as many as it holds.
+ * @param f     Its form.
+ * @param parts Out: the parts.
+ * @param kinds Out: their kinds.
+ * @return How many.
+ */
+static uint32_t ws_list_parts(const wform_t *f, uint32_t *parts, kstage_kind_t *kinds)
+{
+    kode_look_list_t look;
+    uint32_t         n = 0U;
+
+    kode_look_list(f->mode, 0, &look);
+    if ( look.stepper )
+    {
+        n = ws_part(n, KODE_WSTAGE_PART_ROW, KSTAGE_NODE_RECT, parts, kinds);
+        n = ws_part(n, KODE_WSTAGE_PART_INK, KSTAGE_NODE_LABEL, parts, kinds);
+        n = ws_part(n, KODE_WSTAGE_PART_BEFORE, KSTAGE_NODE_LABEL, parts, kinds);
+        n = ws_part(n, KODE_WSTAGE_PART_AFTER, KSTAGE_NODE_LABEL, parts, kinds);
+    }
+    else
+    {
+        n = ws_part(n, KODE_WSTAGE_PART_CONTENT, KSTAGE_NODE_GROUP, parts, kinds);
+    }
+    return n;
+}
+
 /** @brief One kind of widget this stage draws. */
 typedef struct {
     uint8_t kind;   /**< KODE_WIDGET_KIND_*. */
@@ -2247,7 +2920,7 @@ typedef struct {
     void (*say)(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room); /**< Says what it holds. */
 } wkind_t;
 
-#define WSTAGE_KIND_COUNT 9U /**< Kinds this stage draws: the rows of ws_kind_of()'s table. */
+#define WSTAGE_KIND_COUNT 10U /**< Kinds this stage draws: the rows of ws_kind_of()'s table. */
 
 /**
  * @brief A kind's row in the table of the kinds this stage draws, one row
@@ -2267,6 +2940,7 @@ static const wkind_t *ws_kind_of(uint8_t kind)
         { (uint8_t)KODE_WIDGET_KIND_SWITCH, false, &ws_plain_form, &ws_switch_parts, &ws_switch_say },
         { (uint8_t)KODE_WIDGET_KIND_SLIDER, false, &ws_plain_form, &ws_slider_parts, &ws_slider_say },
         { (uint8_t)KODE_WIDGET_KIND_PROGRESS, false, &ws_plain_form, &ws_progress_parts, &ws_progress_say },
+        { (uint8_t)KODE_WIDGET_KIND_LIST, false, &ws_plain_form, &ws_list_parts, &ws_list_say },
     };
     const wkind_t *k = NULL;
 
@@ -2697,19 +3371,10 @@ void kode_wstage_free(kode_wstage_t *w)
     {
         /* Between two frames: no frame names a mask freed here. */
         kode_stage_free(w->stage);
-        for ( uint32_t l = 0U; l < WSTAGE_LABELS; l++ )
+        ws_widget_release(&w->title);
+        for ( uint32_t i = 0U; i < KODE_WIDGETS_MAX; i++ )
         {
-            if ( NULL != w->title.label[l].px )
-            {
-                khal_free(w->title.label[l].px);
-            }
-            for ( uint32_t i = 0U; i < KODE_WIDGETS_MAX; i++ )
-            {
-                if ( NULL != w->widget[i].label[l].px )
-                {
-                    khal_free(w->widget[i].label[l].px);
-                }
-            }
+            ws_widget_release(&w->widget[i]);
         }
         khal_free(w);
     }
@@ -2843,6 +3508,14 @@ float kode_wstage_scroll_max(const kode_wstage_t *w, uint32_t i)
     {
         over = (float)w->over;
     }
+    else if ( (NULL != w) && (KODE_WIDGETS_MAX > i) && (NULL != w->widget[i].list) )
+    {
+        over = (float)w->widget[i].list->over;
+    }
+    else
+    {
+        /* no content that scrolls */
+    }
     return over;
 }
 
@@ -2854,6 +3527,15 @@ void kode_wstage_scroll_to(kode_wstage_t *w, uint32_t i, float pos)
         {
             w->pos = pos;
         }
+    }
+    else if ( (NULL != w) && (KODE_WIDGETS_MAX > i) && (NULL != w->widget[i].list) && isfinite(pos) )
+    {
+        w->widget[i].list->pos = pos;
+        ws_list_place(w, &w->widget[i]);
+    }
+    else
+    {
+        /* no content that scrolls */
     }
 }
 
@@ -2911,4 +3593,59 @@ int32_t kode_wstage_slider_value(const kode_wstage_t *w, const kode_wdesc_t *d, 
         }
     }
     return v;
+}
+
+
+int32_t kode_wstage_row_at(const kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, int32_t gy)
+{
+    int32_t row = -1;
+
+    if ( (NULL != w) && (NULL != d) && (KODE_WIDGETS_MAX > i) && (NULL != w->widget[i].list) )
+    {
+        const wwidget_t *const wd    = &w->widget[i];
+        const wlist_t *const   ls    = wd->list;
+        const int32_t          pitch = ls->row_h + ls->gap;
+        uint32_t               count = ws_list_count(d, i);
+        kstage_box_t           box   = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+        if ( count > ls->rows )
+        {
+            count = ls->rows;
+        }
+
+        const kode_status_t st = kstage_node_box(kode_stage_read(w->stage), wd->node[KODE_WSTAGE_PART_GROUP], &box);
+
+        if ( (0 < pitch) && (KODE_OK == st) )
+        {
+            const float local = (float)gy - box.y;
+            const float along = local + ls->pos;
+
+            /* Inside the view, and on the rows: past the last one's foot is no row. */
+            if ( (0.0f <= local) && (local < (float)ls->h) && (0.0f <= along) && (along < ((float)count * (float)pitch)) )
+            {
+                const int32_t at = (int32_t)floorf(along);
+
+                if ( (at % pitch) < ls->row_h )
+                {
+                    row = at / pitch;
+                }
+            }
+        }
+    }
+    return row;
+}
+
+bool kode_wstage_list_scrolls(const kode_wdesc_t *d, uint32_t i)
+{
+    bool scrolls = false;
+
+    if ( (NULL != d) && (KODE_WIDGETS_MAX > i) && (i < d->count) && ((uint8_t)KODE_WIDGET_KIND_LIST == d->kind[i])
+         && (0U == (d->flag[i] & KODE_LOOK_WIDGET_PLACED)) )
+    {
+        kode_look_list_t look;
+
+        kode_look_list(d->mode, 0, &look);
+        scrolls = !look.stepper;
+    }
+    return scrolls;
 }

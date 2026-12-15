@@ -48,6 +48,7 @@ idf_component_register(
          "core/src/kui_cat_pill.c"
          "core/src/kui_sheet.c"
          "core/src/kui_notice.c"
+         "core/src/kui_chevron.c"
          "core/src/kui_level.c"
          "core/src/kui_swatch.c"
          "core/src/kui_lamp.c"

@@ -12,6 +12,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -20,6 +21,7 @@
 #include "fakes.h"
 #include "kdrv_compose_frame.h"
 #include "khal_system.h"
+#include "kode_glass.h"
 #include "kode_look.h"
 #include "kode_screen_priv.h"
 #include "kode_stage.h"
@@ -27,6 +29,7 @@
 #include "kode_wstage.h"
 #include "kstage_node.h"
 #include "kui_glyph_names.h"
+#include "kui_scroll.h"
 #include "kui_tokens.h"
 #include "stage_support.h"
 
@@ -1164,4 +1167,742 @@ TEST_CASE("slider_value reads a point anywhere along the whole int32 range witho
     TEST_ASSERT_EQUAL_INT32(INT32_MIN, kode_wstage_slider_value(s_w, &s_d, i, INT32_MIN));
     TEST_ASSERT_EQUAL_INT32(INT32_MAX, kode_wstage_slider_value(s_w, &s_d, i, INT32_MAX));
     done();
+}
+
+/* ---- The lists ---- */
+
+#define LIST_ROWS   32U   /**< Rows of the densest list. */
+#define LIST_SHORT  3U    /**< Rows of a list that fits. */
+#define LIST_CUT    10U   /**< Rows a long list is cut to. */
+#define LIST_CHOSEN 3     /**< The row a case chooses. */
+#define LIST_LISTS  3U    /**< Lists among few. */
+#define BAR_W       4     /**< The scrollbar's width: KUI_SPACE_SM. */
+#define BAR_PAD     4     /**< Its room from the list's edges: KUI_SPACE_SM. */
+#define BAR_MIN     8     /**< Its least length: LV_DPX(10) at 130 dpi. */
+#define BAR_OPA     204U  /**< Its opacity: 80 %. */
+#define FAKE_GLYPH  24    /**< The fake's glyph side. */
+#define CLOCK_MS    1000U /**< A clock the scroller cases start at. */
+#define PULL_PX     200   /**< How far a finger drags past a list's end. */
+
+/** @brief The rows of the case's lists: the description holds them by pointer. */
+static kode_wrows_t s_rows[LIST_LISTS + 1U];
+
+/** @brief Add a list of @p n rows, "row 0" to "row n-1", none chosen; its rows are s_rows[@p k]. */
+static uint32_t add_list(uint32_t n, uint32_t k)
+{
+    const uint32_t i = add(KODE_WIDGET_KIND_LIST, "");
+
+    (void)memset(&s_rows[k], 0, sizeof(s_rows[k]));
+    for ( uint32_t r = 0U; r < n; r++ )
+    {
+        (void)snprintf(s_rows[k].text[r], KODE_SCREEN_TEXT_MAX, "row %u", (unsigned)r);
+    }
+    s_rows[k].count = n;
+    s_d.rows[i]     = &s_rows[k];
+    s_d.value[i]    = -1;
+    return i;
+}
+
+/** @brief The node of the @p r-th row's part @p part (ROW or INK) of list @p i; KSTAGE_NODE_NONE for none. */
+static uint32_t row_node(uint32_t i, uint32_t part, uint32_t r)
+{
+    const kstage_t *const k     = nodes();
+    uint32_t              seen  = 0U;
+    uint32_t              found = KSTAGE_NODE_NONE;
+
+    for ( uint32_t j = 0U; (KSTAGE_NODE_NONE == found) && (j < kstage_count(k)); j++ )
+    {
+        const uint32_t n = kstage_node_at(k, j);
+        uint32_t       p = KODE_WSTAGE_PARTS;
+
+        if ( (i == kode_wstage_widget_of(s_w, n, &p)) && (part == p) )
+        {
+            if ( seen == r )
+            {
+                found = n;
+            }
+            seen++;
+        }
+    }
+    return found;
+}
+
+/** @brief How many nodes of widget @p i are its part @p part. */
+static uint32_t parts_of(uint32_t i, uint32_t part)
+{
+    const kstage_t *const k = nodes();
+    uint32_t              n = 0U;
+
+    for ( uint32_t j = 0U; j < kstage_count(k); j++ )
+    {
+        uint32_t p = KODE_WSTAGE_PARTS;
+
+        if ( (i == kode_wstage_widget_of(s_w, kstage_node_at(k, j), &p)) && (part == p) )
+        {
+            n++;
+        }
+    }
+    return n;
+}
+
+/** @brief The passes the stage asks with no clip cutting anything: every node that draws. */
+static uint32_t drawn_all(void)
+{
+    const kstage_t *const k = nodes();
+    uint32_t              n = 0U;
+
+    for ( uint32_t j = 0U; j < kstage_count(k); j++ )
+    {
+        const kstage_node_t *const nd = kstage_node_get(k, kstage_node_at(k, j));
+
+        if ( (KSTAGE_NODE_GROUP != nd->kind) && nd->visible && (0U < nd->opacity)
+             && ((KSTAGE_NODE_LABEL != nd->kind) || (NULL != nd->mask.a8)) )
+        {
+            n++;
+        }
+    }
+    return n;
+}
+
+/** @brief A node's box on the glass. */
+static kstage_box_t box_of(uint32_t node)
+{
+    kstage_box_t b = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_box(nodes(), node, &b));
+    return b;
+}
+
+/** @brief Where a node stands in the draw order, back to front. */
+static uint32_t order_of(uint32_t node)
+{
+    const kstage_t *const k  = nodes();
+    uint32_t              at = UINT32_MAX;
+
+    for ( uint32_t j = 0U; j < kstage_count(k); j++ )
+    {
+        if ( node == kstage_node_at(k, j) )
+        {
+            at = j;
+        }
+    }
+    return at;
+}
+
+/** @brief A list's look on the case's screen. */
+static kode_look_list_t list_look(void)
+{
+    kode_look_list_t look;
+    int32_t          room = (int32_t)KODE_CANVAS_BODY_H_BARE;
+
+    if ( '\0' != s_d.title[0] )
+    {
+        room = (int32_t)KODE_LOOK_BODY_H;
+    }
+    kode_look_list(s_d.mode, room, &look);
+    return look;
+}
+
+/** @brief A list's rows, over the room they take, px. */
+static int32_t list_over(uint32_t n)
+{
+    const kode_look_list_t look = list_look();
+    const int32_t          all  = ((int32_t)n * look.row_h) + (((int32_t)n - 1) * look.gap);
+    int32_t                over = all - look.h;
+
+    if ( 0 > over )
+    {
+        over = 0;
+    }
+    return over;
+}
+
+/** @brief Rows of a list of LIST_ROWS scrolled by @p pos that show some of themselves in its view. */
+static uint32_t rows_seen(float pos)
+{
+    const kode_look_list_t look = list_look();
+    uint32_t               n    = 0U;
+
+    for ( uint32_t r = 0U; r < LIST_ROWS; r++ )
+    {
+        const float top = ((float)r * (float)(look.row_h + look.gap)) - pos;
+
+        if ( ((top + (float)look.row_h) > 0.0f) && (top < (float)look.h) )
+        {
+            n++;
+        }
+    }
+    return n;
+}
+
+TEST_CASE("a list of 32 rows alone is 70 nodes and 66 passes with every row drawn; titled, 72 and 67", "[kode_wstage]")
+{
+    uint32_t n = 0U;
+    uint32_t p = 0U;
+
+    fresh();
+    (void)add_list(LIST_ROWS, 0U);
+    TEST_ASSERT_EQUAL(KODE_LOOK_ONE, s_d.mode);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    kode_wstage_count(s_w, &n, &p);
+    /* The column's 2; the list's group, content, fade and bar; 2 a row. */
+    TEST_ASSERT_EQUAL_UINT32(2U + 4U + (2U * LIST_ROWS), n);
+    TEST_ASSERT_EQUAL_UINT32(70U, n);
+    /* Every row's pill and label, the fade and the bar. */
+    TEST_ASSERT_EQUAL_UINT32((2U * LIST_ROWS) + 2U, drawn_all());
+    done();
+
+    fresh();
+    (void)strcpy(s_d.title, "Pick");
+    (void)add_list(LIST_ROWS, 0U);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    kode_wstage_count(s_w, &n, &p);
+    TEST_ASSERT_EQUAL_UINT32(72U, n);
+    TEST_ASSERT_EQUAL_UINT32(67U, drawn_all());
+    TEST_ASSERT_TRUE(p < drawn_all());
+    done();
+}
+
+TEST_CASE("rows outside the view give no pass", "[kode_wstage]")
+{
+    uint32_t p = 0U;
+
+    fresh();
+    const uint32_t i = add_list(LIST_ROWS, 0U);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    kode_wstage_count(s_w, NULL, &p);
+    TEST_ASSERT_EQUAL_UINT32((2U * rows_seen(0.0f)) + 2U, p);
+    TEST_ASSERT_TRUE(rows_seen(0.0f) < LIST_ROWS);
+
+    /* Scrolled by a row and a half: a row shows in part at each end. */
+    const kode_look_list_t look = list_look();
+    const float            pos  = (float)(look.row_h + look.gap) + ((float)look.row_h / 2.0f);
+
+    kode_wstage_scroll_to(s_w, i, pos);
+    kode_wstage_count(s_w, NULL, &p);
+    TEST_ASSERT_EQUAL_UINT32((2U * rows_seen(pos)) + 2U, p);
+    done();
+}
+
+TEST_CASE("the fade is one black label at the list's foot, alone only", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t i = add_list(LIST_ROWS, 0U);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const kode_look_list_t     look  = list_look();
+    const int32_t              rows  = (int32_t)KODE_LOOK_BODY_W - look.inset_l - look.inset_r;
+    const kstage_node_t *const fade  = part_of(i, KODE_WSTAGE_PART_FADE);
+    const kstage_node_t *const group = part_of(i, KODE_WSTAGE_PART_GROUP);
+
+    TEST_ASSERT_EQUAL_UINT32(1U, parts_of(i, KODE_WSTAGE_PART_FADE));
+    TEST_ASSERT_EQUAL(KSTAGE_NODE_LABEL, fade->kind);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_PAGE, fade->rgb);
+    TEST_ASSERT_FALSE(fade->touch);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)rows, fade->mask.w);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_LOOK_LIST_FADE, fade->mask.h);
+    TEST_ASSERT_EQUAL_FLOAT((float)look.inset_l, fade->x);
+    TEST_ASSERT_EQUAL_FLOAT((float)(look.h - (int32_t)KODE_LOOK_LIST_FADE), fade->y);
+    TEST_ASSERT_EQUAL_UINT8(0U, fade->mask.a8[0]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, fade->mask.a8[((uint32_t)KODE_LOOK_LIST_FADE - 1U) * fade->mask.stride]);
+    TEST_ASSERT_TRUE(fade->mask.a8[fade->mask.stride] < fade->mask.a8[2U * fade->mask.stride]);
+    TEST_ASSERT_EQUAL_FLOAT((float)look.h, group->h);
+    TEST_ASSERT_TRUE(group->clip);
+    /* It stands in front of every row. */
+    TEST_ASSERT_TRUE(order_of(part_node(i, KODE_WSTAGE_PART_FADE)) > order_of(row_node(i, KODE_WSTAGE_PART_INK, LIST_ROWS - 1U)));
+    done();
+
+    fresh();
+    (void)add_list(LIST_ROWS, 0U);
+    const uint32_t few = add_list(LIST_ROWS, 1U);
+
+    TEST_ASSERT_EQUAL(KODE_LOOK_FEW, s_d.mode);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_EQUAL_UINT32(0U, parts_of(few, KODE_WSTAGE_PART_FADE));
+    TEST_ASSERT_EQUAL_UINT32(LIST_ROWS, parts_of(few, KODE_WSTAGE_PART_ROW));
+    done();
+}
+
+TEST_CASE("the scrollbar shows only while the list overflows", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t i = add_list(LIST_SHORT, 0U);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_wstage_scroll_max(s_w, i));
+    TEST_ASSERT_FALSE(part_of(i, KODE_WSTAGE_PART_BAR)->visible);
+    done();
+
+    fresh();
+    const uint32_t l = add_list(LIST_ROWS, 0U);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const kode_look_list_t look = list_look();
+    const int32_t          over = list_over(LIST_ROWS);
+    const int32_t          all  = look.h + over;
+    const int32_t          room = look.h - (2 * BAR_PAD);
+    int32_t                len  = (int32_t)(((int64_t)room * look.h) / all);
+
+    if ( len < BAR_MIN )
+    {
+        len = BAR_MIN;
+    }
+    TEST_ASSERT_EQUAL_FLOAT((float)over, kode_wstage_scroll_max(s_w, l));
+
+    const kstage_node_t *bar = part_of(l, KODE_WSTAGE_PART_BAR);
+
+    TEST_ASSERT_TRUE(bar->visible);
+    TEST_ASSERT_EQUAL(KSTAGE_NODE_RECT, bar->kind);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_MEDIUM_GREY, bar->rgb);
+    TEST_ASSERT_EQUAL_UINT8(BAR_OPA, bar->opacity);
+    TEST_ASSERT_FALSE(bar->touch);
+    TEST_ASSERT_EQUAL_FLOAT((float)((int32_t)KODE_LOOK_BODY_W - BAR_PAD - BAR_W), bar->x);
+    TEST_ASSERT_EQUAL_FLOAT((float)BAR_W, bar->w);
+    TEST_ASSERT_EQUAL_FLOAT((float)BAR_PAD, bar->y);
+    TEST_ASSERT_EQUAL_FLOAT((float)len, bar->h);
+
+    /* At the far end its foot is the list's less the room under it and the one LVGL leaves. */
+    kode_wstage_scroll_to(s_w, l, (float)over);
+    bar = part_of(l, KODE_WSTAGE_PART_BAR);
+    TEST_ASSERT_EQUAL_FLOAT((float)(look.h - BAR_PAD), bar->y + bar->h);
+
+    /* Pulled past the top it shrinks, held to its least length at the top. */
+    kode_wstage_scroll_to(s_w, l, -(float)all);
+    bar = part_of(l, KODE_WSTAGE_PART_BAR);
+    TEST_ASSERT_EQUAL_FLOAT((float)BAR_PAD, bar->y);
+    TEST_ASSERT_EQUAL_FLOAT((float)(BAR_MIN + 1), bar->h);
+    done();
+}
+
+TEST_CASE("row_at finds the row under a point at any scroll, -1 in the gap and outside", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t i = add_list(LIST_ROWS, 0U);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_TRUE(kode_wstage_list_scrolls(&s_d, i));
+
+    const kode_look_list_t look  = list_look();
+    const kstage_box_t     row0  = box_of(row_node(i, KODE_WSTAGE_PART_ROW, 0U));
+    const int32_t          top   = (int32_t)row0.y;
+
+    TEST_ASSERT_EQUAL_INT32(0, kode_wstage_row_at(s_w, &s_d, i, top));
+    TEST_ASSERT_EQUAL_INT32(0, kode_wstage_row_at(s_w, &s_d, i, top + look.row_h - 1));
+    TEST_ASSERT_EQUAL_INT32(-1, kode_wstage_row_at(s_w, &s_d, i, top + look.row_h));
+    TEST_ASSERT_EQUAL_INT32(1, kode_wstage_row_at(s_w, &s_d, i, top + look.row_h + look.gap));
+    TEST_ASSERT_EQUAL_INT32(-1, kode_wstage_row_at(s_w, &s_d, i, top - 1));
+    TEST_ASSERT_EQUAL_INT32(-1, kode_wstage_row_at(s_w, &s_d, i, top + look.h));
+
+    /* Scrolled: each row in view is found where its pill stands. */
+    kode_wstage_scroll_to(s_w, i, (float)(5 * (look.row_h + look.gap)) + 3.0f);
+    TEST_ASSERT_EQUAL_INT32(-1, kode_wstage_row_at(s_w, &s_d, i, (int32_t)box_of(row_node(i, KODE_WSTAGE_PART_ROW, 5U)).y + 1));
+    for ( uint32_t r = 6U; r < 10U; r++ )
+    {
+        const kstage_box_t b = box_of(row_node(i, KODE_WSTAGE_PART_ROW, r));
+
+        TEST_ASSERT_EQUAL_INT32((int32_t)r, kode_wstage_row_at(s_w, &s_d, i, (int32_t)b.y + 1));
+        TEST_ASSERT_EQUAL_INT32(-1, kode_wstage_row_at(s_w, &s_d, i, (int32_t)(b.y + b.h) + 1));
+    }
+    TEST_ASSERT_EQUAL_INT32(-1, kode_wstage_row_at(s_w, &s_d, i + 1U, top));
+    TEST_ASSERT_EQUAL_INT32(-1, kode_wstage_row_at(NULL, &s_d, i, top));
+    done();
+
+    /* A short list: past its last row is no row. */
+    fresh();
+    const uint32_t s = add_list(2U, 0U);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    const int32_t t = (int32_t)box_of(row_node(s, KODE_WSTAGE_PART_ROW, 0U)).y;
+
+    TEST_ASSERT_EQUAL_INT32(-1, kode_wstage_row_at(s_w, &s_d, s, t + (2 * (look.row_h + look.gap))));
+    done();
+}
+
+TEST_CASE("a list scrolls alone and among few; among many and placed it steps", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t a = add_list(LIST_SHORT, 0U);
+    const uint32_t b = add_list(LIST_SHORT, 1U);
+
+    TEST_ASSERT_TRUE(kode_wstage_list_scrolls(&s_d, a));
+    TEST_ASSERT_TRUE(kode_wstage_list_scrolls(&s_d, b));
+    (void)add(KODE_WIDGET_KIND_TEXT, "one");
+    (void)add(KODE_WIDGET_KIND_TEXT, "two");
+    TEST_ASSERT_EQUAL(KODE_LOOK_MANY, s_d.mode);
+    TEST_ASSERT_FALSE(kode_wstage_list_scrolls(&s_d, a));
+    TEST_ASSERT_FALSE(kode_wstage_list_scrolls(&s_d, 2U));
+    TEST_ASSERT_FALSE(kode_wstage_list_scrolls(&s_d, KODE_WIDGETS_MAX));
+    TEST_ASSERT_FALSE(kode_wstage_list_scrolls(NULL, a));
+    done();
+
+    fresh();
+    const uint32_t p = add_list(LIST_SHORT, 0U);
+
+    place(p, 10, 20, 0, 0);
+    TEST_ASSERT_FALSE(kode_wstage_list_scrolls(&s_d, p));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_EQUAL_INT32(-1, kode_wstage_row_at(s_w, &s_d, p, 25));
+    TEST_ASSERT_EQUAL_UINT32(1U, parts_of(p, KODE_WSTAGE_PART_ROW));
+    done();
+}
+
+/** @brief A screen among many whose first widget is a list of @p n rows; its place. */
+static uint32_t stepper(uint32_t n)
+{
+    const uint32_t i = add_list(n, 0U);
+
+    (void)add(KODE_WIDGET_KIND_TEXT, "one");
+    (void)add(KODE_WIDGET_KIND_TEXT, "two");
+    (void)add(KODE_WIDGET_KIND_TEXT, "three");
+    TEST_ASSERT_EQUAL(KODE_LOOK_MANY, s_d.mode);
+    return i;
+}
+
+TEST_CASE("a stepper with none chosen is dimmed and shows the first row", "[kode_wstage]")
+{
+    uint32_t n = 0U;
+    uint32_t p = 0U;
+
+    fresh();
+    const uint32_t i = stepper(LIST_SHORT);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const kode_look_list_t look = list_look();
+    const kstage_node_t   *row  = part_of(i, KODE_WSTAGE_PART_ROW);
+    const kstage_node_t   *word = part_of(i, KODE_WSTAGE_PART_INK);
+
+    TEST_ASSERT_TRUE(look.stepper);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_ROW_DARK, row->rgb);
+    TEST_ASSERT_TRUE(row->touch);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_MEDIUM_GREY, word->rgb);
+    TEST_ASSERT_FALSE(word->touch);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_MEDIUM_GREY, part_of(i, KODE_WSTAGE_PART_BEFORE)->rgb);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_MEDIUM_GREY, part_of(i, KODE_WSTAGE_PART_AFTER)->rgb);
+    TEST_ASSERT_EQUAL_FLOAT((float)KODE_LOOK_BODY_W, row->w);
+    TEST_ASSERT_EQUAL_FLOAT((float)look.h, row->h);
+    /* "row 0", centred across the row less two chevron spans at each side, a column each side. */
+    TEST_ASSERT_EQUAL_UINT32(5U * (uint32_t)CHAR_W + 2U, word->mask.w);
+    TEST_ASSERT_EQUAL_FLOAT((float)((look.h / 2) - (LINE_H / 2)), word->y);
+    kode_wstage_count(s_w, &n, &p);
+    /* The column's 2, then 3 rows of texts (2 + 3 each) and the stepper's 5. */
+    TEST_ASSERT_EQUAL_UINT32(2U + 5U + (3U * 4U), n);
+
+    s_d.value[i] = 2;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    row  = part_of(i, KODE_WSTAGE_PART_ROW);
+    word = part_of(i, KODE_WSTAGE_PART_INK);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_BOLD_YELLOW, row->rgb);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_SOFT_BLACK, word->rgb);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_SOFT_BLACK, part_of(i, KODE_WSTAGE_PART_AFTER)->rgb);
+    done();
+
+    /* A list with no rows shows nothing, dimmed. */
+    fresh();
+    const uint32_t e = stepper(0U);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_NULL(part_of(e, KODE_WSTAGE_PART_INK)->mask.a8);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_ROW_DARK, part_of(e, KODE_WSTAGE_PART_ROW)->rgb);
+    done();
+}
+
+TEST_CASE("chevrons are the two shared glyph copies", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t a = stepper(LIST_SHORT);
+    const uint32_t b = add_list(LIST_SHORT, 1U);
+
+    s_d.mode = kode_look_mode_of(s_d.flag, s_d.count);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_EQUAL_UINT32(2U, stage_support_shapes(s_e, KODE_STAGE_SHAPE_GLYPH));
+
+    const kode_look_list_t     look = list_look();
+    const kstage_node_t *const al   = part_of(a, KODE_WSTAGE_PART_BEFORE);
+    const kstage_node_t *const ar   = part_of(a, KODE_WSTAGE_PART_AFTER);
+
+    TEST_ASSERT_NOT_NULL(al->mask.a8);
+    TEST_ASSERT_NOT_NULL(ar->mask.a8);
+    TEST_ASSERT_TRUE(al->mask.a8 != ar->mask.a8);
+    TEST_ASSERT_EQUAL_PTR(al->mask.a8, part_of(b, KODE_WSTAGE_PART_BEFORE)->mask.a8);
+    TEST_ASSERT_EQUAL_PTR(ar->mask.a8, part_of(b, KODE_WSTAGE_PART_AFTER)->mask.a8);
+    TEST_ASSERT_FALSE(al->touch);
+    /* Each chevron's middle KODE_LOOK_LIST_CHEVRON from its end, as lv_obj_align() puts it. */
+    TEST_ASSERT_EQUAL_FLOAT((float)(look.chevron_at - (FAKE_GLYPH / 2)), al->x);
+    TEST_ASSERT_EQUAL_FLOAT((float)(((int32_t)KODE_LOOK_BODY_W - FAKE_GLYPH) - look.chevron_at + (FAKE_GLYPH / 2)), ar->x);
+    TEST_ASSERT_EQUAL_FLOAT((float)((look.h / 2) - (FAKE_GLYPH / 2)), al->y);
+    done();
+}
+
+TEST_CASE("rows removed while the list is scrolled past the new end clamp it", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t i = add_list(LIST_ROWS, 0U);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    kode_wstage_scroll_to(s_w, i, (float)list_over(LIST_ROWS));
+    s_rows[0].count = LIST_CUT;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    TEST_ASSERT_EQUAL_FLOAT((float)list_over(LIST_CUT), kode_wstage_scroll_max(s_w, i));
+    TEST_ASSERT_EQUAL_FLOAT(-(float)list_over(LIST_CUT), part_of(i, KODE_WSTAGE_PART_CONTENT)->y);
+    TEST_ASSERT_EQUAL_UINT32(LIST_CUT, parts_of(i, KODE_WSTAGE_PART_ROW));
+    TEST_ASSERT_EQUAL_UINT32(LIST_CUT, parts_of(i, KODE_WSTAGE_PART_INK));
+
+    /* Rows added back stand behind the fade and the bar. */
+    s_rows[0].count = LIST_ROWS;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    TEST_ASSERT_EQUAL_UINT32(LIST_ROWS, parts_of(i, KODE_WSTAGE_PART_ROW));
+    TEST_ASSERT_TRUE(order_of(part_node(i, KODE_WSTAGE_PART_FADE)) > order_of(row_node(i, KODE_WSTAGE_PART_INK, LIST_ROWS - 1U)));
+    TEST_ASSERT_TRUE(order_of(part_node(i, KODE_WSTAGE_PART_BAR)) > order_of(part_node(i, KODE_WSTAGE_PART_FADE)));
+    done();
+}
+
+TEST_CASE("a list that shrinks while its scroller settles agrees with it on the same frame", "[kode_wstage]")
+{
+    kui_scroll_t s;
+    uint32_t     t = CLOCK_MS;
+
+    fresh();
+    const uint32_t i = add_list(LIST_ROWS, 0U);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    kui_scroll_init(&s, kode_wstage_scroll_max(s_w, i));
+    kui_scroll_set_max(&s, kode_wstage_scroll_max(s_w, i), t);
+    /* Thrown to the far end and pulled past it, then let go: it settles. */
+    kui_scroll_grab(&s, 0, t);
+    for ( int32_t y = 0; y > -(list_over(LIST_ROWS) + PULL_PX); y -= LINE_H )
+    {
+        t += 10U;
+        kui_scroll_follow(&s, y, t);
+        kode_wstage_scroll_to(s_w, i, kui_scroll_pos(&s));
+    }
+    t += 10U;
+    kui_scroll_release(&s, t);
+    t += 10U;
+    (void)kui_scroll_step(&s, t);
+    TEST_ASSERT_EQUAL(KUI_SCROLL_SETTLE, s.phase);
+    TEST_ASSERT_TRUE(kui_scroll_pos(&s) > (float)list_over(LIST_ROWS));
+    kode_wstage_scroll_to(s_w, i, kui_scroll_pos(&s));
+
+    /* The list shrinks to rows that fit: both rest at the top. */
+    s_rows[0].count = LIST_SHORT;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    kui_scroll_set_max(&s, kode_wstage_scroll_max(s_w, i), t);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_wstage_scroll_max(s_w, i));
+    TEST_ASSERT_EQUAL_FLOAT(-kui_scroll_pos(&s), part_of(i, KODE_WSTAGE_PART_CONTENT)->y);
+    TEST_ASSERT_FALSE(part_of(i, KODE_WSTAGE_PART_BAR)->visible);
+    TEST_ASSERT_FALSE(kui_scroll_step(&s, t + 10U));
+    done();
+
+    /* Shrunk to rows that still overflow: both hold at the new end. */
+    fresh();
+    const uint32_t j = add_list(LIST_ROWS, 0U);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    kui_scroll_init(&s, kode_wstage_scroll_max(s_w, j));
+    kui_scroll_grab(&s, 0, t);
+    t += 10U;
+    kui_scroll_follow(&s, -(list_over(LIST_ROWS) + PULL_PX), t);
+    kode_wstage_scroll_to(s_w, j, kui_scroll_pos(&s));
+    s_rows[0].count = LIST_CUT;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, j));
+    kui_scroll_set_max(&s, kode_wstage_scroll_max(s_w, j), t);
+    TEST_ASSERT_EQUAL_FLOAT(-kui_scroll_pos(&s), part_of(j, KODE_WSTAGE_PART_CONTENT)->y);
+    TEST_ASSERT_EQUAL_FLOAT((float)list_over(LIST_CUT), kui_scroll_pos(&s));
+    done();
+}
+
+TEST_CASE("a build writes only the rows whose text changed; choosing a row writes no mask", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t i = add_list(LIST_ROWS, 0U);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    unsigned allocs = fake_psram_alloc_count();
+    unsigned frees  = fake_psram_free_count();
+
+    (void)strcpy(s_rows[0].text[5], "a longer row");
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    TEST_ASSERT_EQUAL_UINT(allocs + 1U, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_UINT(frees + 1U, fake_psram_free_count());
+
+    allocs = fake_psram_alloc_count();
+    frees  = fake_psram_free_count();
+    s_d.value[i] = LIST_CHOSEN;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_UINT(frees, fake_psram_free_count());
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_BOLD_YELLOW,
+                            kstage_node_get(nodes(), row_node(i, KODE_WSTAGE_PART_ROW, (uint32_t)LIST_CHOSEN))->rgb);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_SOFT_BLACK,
+                            kstage_node_get(nodes(), row_node(i, KODE_WSTAGE_PART_INK, (uint32_t)LIST_CHOSEN))->rgb);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_ROW_DARK, kstage_node_get(nodes(), row_node(i, KODE_WSTAGE_PART_ROW, 0U))->rgb);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_LIGHT_GREY, kstage_node_get(nodes(), row_node(i, KODE_WSTAGE_PART_INK, 0U))->rgb);
+    done();
+}
+
+TEST_CASE("a row's text is one label in its face, centred down its pill and cut to it", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t i = add_list(LIST_SHORT, 0U);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const kode_look_list_t     look = list_look();
+    const kstage_node_t *const ink  = kstage_node_get(nodes(), row_node(i, KODE_WSTAGE_PART_INK, 1U));
+    const kstage_node_t *const rn   = kstage_node_get(nodes(), row_node(i, KODE_WSTAGE_PART_ROW, 1U));
+
+    TEST_ASSERT_EQUAL_FLOAT((float)(look.row_h / 2), rn->r);
+    TEST_ASSERT_TRUE(rn->touch);
+    TEST_ASSERT_FALSE(ink->touch);
+    TEST_ASSERT_EQUAL_FLOAT((float)look.inset_l, rn->x);
+    TEST_ASSERT_EQUAL_FLOAT((float)(look.row_h + look.gap), rn->y);
+    TEST_ASSERT_EQUAL_FLOAT(rn->x + (float)KODE_LOOK_ROW_PAD_H, ink->x);
+    /* As LV_ALIGN_LEFT_MID puts it: half the row less half the text. */
+    TEST_ASSERT_EQUAL_FLOAT(rn->y + (float)((look.row_h / 2) - (LINE_H / 2)), ink->y);
+    TEST_ASSERT_EQUAL_FLOAT((float)((int32_t)KODE_LOOK_BODY_W - look.inset_l - look.inset_r), rn->w);
+    TEST_ASSERT_EQUAL_UINT32(5U * (uint32_t)CHAR_W, ink->mask.w);
+    done();
+}
+
+TEST_CASE("lists and their rows give every block back: rows removed, the list dropped, the stage freed", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t a = add_list(LIST_ROWS, 0U);
+
+    (void)add_list(LIST_ROWS, 1U);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    s_rows[0].count = LIST_SHORT;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, a));
+    s_d.flag[a] = (uint8_t)KODE_LOOK_WIDGET_GONE;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_EQUAL_UINT32(KODE_WSTAGE_NONE, kode_wstage_widget_of(s_w, row_node(a, KODE_WSTAGE_PART_ROW, 0U), NULL));
+    done();
+    TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}
+
+TEST_CASE("a list whose block PSRAM refuses stays empty and says the bytes once", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t i = add_list(LIST_ROWS, 0U);
+
+    fake_psram_refuse(1U);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_NOT_NULL(strstr(fake_klog_last(), "bytes for a list's rows"));
+    TEST_ASSERT_EQUAL_UINT32(0U, parts_of(i, KODE_WSTAGE_PART_ROW));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_wstage_scroll_max(s_w, i));
+    TEST_ASSERT_EQUAL_INT32(-1, kode_wstage_row_at(s_w, &s_d, i, (int32_t)KODE_LOOK_BODY_Y));
+
+    /* The next say finds the memory. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    TEST_ASSERT_EQUAL_UINT32(LIST_ROWS, parts_of(i, KODE_WSTAGE_PART_ROW));
+    done();
+}
+
+/** @brief The case's worked screens: nodes held, passes with every node drawn, passes the walk hands. */
+typedef struct {
+    uint32_t nodes;
+    uint32_t all;
+    uint32_t walk;
+} worked_t;
+
+/** @brief Count the case's screen, built, then free it. */
+static worked_t worked(void)
+{
+    worked_t c = { 0U, 0U, 0U };
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    kode_wstage_count(s_w, &c.nodes, &c.walk);
+    c.all = drawn_all();
+    TEST_ASSERT_NULL(fake_klog_last());
+    TEST_ASSERT_TRUE(c.nodes <= KODE_WSTAGE_NODES_MOST);
+    TEST_ASSERT_TRUE(c.all <= KODE_WSTAGE_PASSES_MOST);
+    TEST_ASSERT_TRUE(c.walk <= c.all);
+    done();
+    return c;
+}
+
+TEST_CASE("MANY, title and 32 sliders in rows: 228 nodes and 193 passes", "[kode_wstage]")
+{
+    fresh();
+    (void)strcpy(s_d.title, "All");
+    for ( uint32_t i = 0U; i < CONTROLS_MAX; i++ )
+    {
+        (void)add_ranged(KODE_WIDGET_KIND_SLIDER, "name", 0, SLIDE_HI, 3);
+    }
+
+    const worked_t c = worked();
+
+    TEST_ASSERT_EQUAL_UINT32(228U, c.nodes);
+    TEST_ASSERT_EQUAL_UINT32(193U, c.all);
+}
+
+TEST_CASE("FEW, title and three lists of 32: 205 nodes and 196 passes", "[kode_wstage]")
+{
+    fresh();
+    (void)strcpy(s_d.title, "All");
+    for ( uint32_t k = 0U; k < LIST_LISTS; k++ )
+    {
+        (void)add_list(LIST_ROWS, k);
+    }
+    TEST_ASSERT_EQUAL(KODE_LOOK_FEW, s_d.mode);
+
+    const worked_t c = worked();
+
+    /* The title's 2, the column's 2; each list's group, content and bar, and 2 a row. */
+    TEST_ASSERT_EQUAL_UINT32(4U + (LIST_LISTS * (3U + (2U * LIST_ROWS))), c.nodes);
+    TEST_ASSERT_EQUAL_UINT32(205U, c.nodes);
+    TEST_ASSERT_EQUAL_UINT32(196U, c.all);
+    TEST_ASSERT_EQUAL_UINT32(KODE_WSTAGE_PASSES_MOST, c.all);
+}
+
+TEST_CASE("ONE, one list of 32: 70 nodes and 66 passes, 72 and 67 with a title", "[kode_wstage]")
+{
+    fresh();
+    (void)add_list(LIST_ROWS, 0U);
+
+    worked_t c = worked();
+
+    TEST_ASSERT_EQUAL_UINT32(70U, c.nodes);
+    TEST_ASSERT_EQUAL_UINT32(66U, c.all);
+
+    fresh();
+    (void)strcpy(s_d.title, "One");
+    (void)add_list(LIST_ROWS, 0U);
+    c = worked();
+    TEST_ASSERT_EQUAL_UINT32(72U, c.nodes);
+    TEST_ASSERT_EQUAL_UINT32(67U, c.all);
+}
+
+TEST_CASE("PLAIN, 32 placed sliders: 226 nodes and 192 passes", "[kode_wstage]")
+{
+    fresh();
+    for ( uint32_t i = 0U; i < CONTROLS_MAX; i++ )
+    {
+        const uint32_t s = add_ranged(KODE_WIDGET_KIND_SLIDER, "name", 0, SLIDE_HI, 3);
+
+        place(s, 10, (int32_t)(i * 12U), 0, 0);
+    }
+
+    const worked_t c = worked();
+
+    /* A placed slider is a row, as among many: the column's 2, then 7 nodes and 6 passes each. */
+    TEST_ASSERT_EQUAL_UINT32(2U + (CONTROLS_MAX * 7U), c.nodes);
+    TEST_ASSERT_EQUAL_UINT32(226U, c.nodes);
+    TEST_ASSERT_EQUAL_UINT32(192U, c.all);
+}
+
+TEST_CASE("every worked case is within KODE_WSTAGE_NODES_MOST and KODE_WSTAGE_PASSES_MOST", "[kode_wstage]")
+{
+    /* The densest of each: MANY's nodes, FEW's passes. */
+    TEST_ASSERT_EQUAL_UINT32(228U, KODE_WSTAGE_NODES_MOST);
+    TEST_ASSERT_EQUAL_UINT32(196U, KODE_WSTAGE_PASSES_MOST);
+    TEST_ASSERT_TRUE(KODE_WSTAGE_NODES_MOST <= KSTAGE_NODES_MAX);
+    TEST_ASSERT_TRUE(KODE_WSTAGE_PASSES_MOST <= KODE_GLASS_WIDGET_PASSES);
 }
