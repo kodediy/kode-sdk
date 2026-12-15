@@ -310,7 +310,7 @@ typedef struct {
  */
 bool kode_compass_run(const kode_compass_io_t *io);
 
-/* ---- The rasterizer: RGB565 pixels, no lock, no LVGL ---- */
+/* ---- The rasterizer: RGB565 pixels, no lock ---- */
 
 /** @brief A pixel grid: @c w by @c h halfwords, row after row. */
 typedef struct {
@@ -519,7 +519,7 @@ bool kode_png_load(const char *name, const char *path, kode_png_t *out);
 void kode_png_free(kode_png_t *p);
 
 /**
- * @brief Swap red and blue in place: RGBA bytes become LVGL's ARGB8888 (B, G, R, A).
+ * @brief Swap red and blue in place: RGBA bytes become ARGB8888 as the engine reads it (B, G, R, A).
  * @param p The picture.
  */
 void kode_png_swap_rb(kode_png_t *p);
@@ -675,11 +675,11 @@ bool kode_screen_change_send(kode_send_t *s);
 /* ---- A screen's stage: the app's half (kode_stage_app.c) ----
  *
  * What the app sees of a stage:
- * - A screen's stage is made with its first node and kept while the screen
- *   is kept: once its last node is removed it still draws its background,
- *   and the glass stays the stage's.
+ * - Every screen has a stage, made when the screen is first shown on an
+ *   open glass, or at its first node if that comes sooner, and kept while
+ *   the screen is kept: with no node it draws its background.
  * - What the Active Object alone can refuse (a frame's passes, the display,
- *   the widget layer's memory, a node it has no memory for) is said once in
+ *   the widgets' stage, a node it has no memory for) is said once in
  *   the log and once to a kode_screen_wait_frame(): two refusals between
  *   two waits reach the next wait and the one after it, the node's word
  *   first, then the frame's. A node the Active
@@ -708,8 +708,8 @@ typedef struct {
 bool kode_stage_tex_held(const char *key);
 
 /**
- * @brief Add a node to the stage of the screen being built: the screen's
- *        stage is made with its first node.
+ * @brief Add a node to the stage of the screen being built: a stage not
+ *        made yet is made with it.
  *
  * Posted to the Active Object; it does not wait for a frame. A sprite
  * carries its texture; any other kind carries none. A label starts with no
@@ -895,8 +895,7 @@ bool kode_stage_size_set(const char *who, uint32_t w, uint32_t h);
 
 /**
  * @brief Set the picture behind the screen being built: the texture over
- *        the background of its stage, made now or later, which its page also
- *        draws while the stage does not. Posted.
+ *        the background of its stage, made now or later. Posted.
  * @param who The public call, for its errors.
  * @param tex The texture, its pixels taken on every outcome; not a mask.
  * @return true when posted; false with kode_error() saying why, as kode_stage_node_add().
@@ -971,7 +970,7 @@ kode_canvasbuf_t *kode_canvasbuf_open(kode_canvas_t handle, uint32_t w, uint32_t
  *
  * @param handle The widget's number.
  * @param argb   @p w * @p h * 4 bytes from khal_alloc_psram() with
- *               KODE_CANVAS_ALIGN, as LVGL's ARGB8888 holds them.
+ *               KODE_CANVAS_ALIGN, ARGB8888 as the engine reads it.
  * @param w      Width.
  * @param h      Height.
  * @return The image, which now owns @p argb; NULL when there is no room for

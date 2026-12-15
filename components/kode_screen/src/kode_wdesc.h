@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_wdesc.h
- * @brief What a kept screen holds, with no LVGL: its widgets as the requests described them. Private; never installed.
+ * @brief What a kept screen holds: its widgets as the requests described them. Private; never installed.
  *
  * kode_screen.c keeps it from the requests; the widget stage and the press
  * read it, and neither owns a copy of it.

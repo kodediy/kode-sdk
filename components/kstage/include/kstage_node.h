@@ -200,8 +200,8 @@ kode_status_t kstage_set_size(kstage_t *s, uint32_t w, uint32_t h);
 kode_status_t kstage_set_bg_rgb(kstage_t *s, uint32_t rgb);
 
 /**
- * @brief Set a texture drawn over the background's colour at the stage's
- *        top-left corner, at its own size.
+ * @brief Set a texture drawn over the background's colour in the middle of
+ *        the stage, at its own size; the stage's edges cut a larger one.
  *
  * The stage takes over one reference the caller holds, on every outcome: a
  * refused one is given back here, except with a NULL @p tex, which gives

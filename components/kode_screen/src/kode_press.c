@@ -151,7 +151,7 @@ static uint8_t press_dirs(kode_press_t *p, const kode_press_glass_t *g)
 
 /**
  * @brief A tap on a list: a scrolling list chooses the row the finger landed
- *        on, the one already chosen included, as LVGL's path sends it; a
+ *        on, the one already chosen included; a
  *        stepping list steps by the half of its row the finger lifted on, and
  *        sends nothing at either end. A row past the list's rows, as it holds
  *        them at the lift, is never sent.
@@ -172,7 +172,7 @@ static void press_list_tap(const kode_press_t *p, const kode_press_glass_t *g, i
     }
     else if ( kode_wstage_list_scrolls(g->d, p->widget) )
     {
-        /* The row the finger landed on, as LVGL's row object is: a layout moved meanwhile changes nothing. */
+        /* The row the finger landed on: a layout moved meanwhile changes nothing. */
         row = p->row;
     }
     else

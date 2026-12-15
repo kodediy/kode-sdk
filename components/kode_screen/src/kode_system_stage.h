@@ -2,7 +2,7 @@
 /**
  * @file kode_system_stage.h
  * @brief The system stage: what the system shows over an app's screen,
- *        drawn as nodes with no LVGL. Private to kode_screen.
+ *        drawn as nodes. Private to kode_screen.
  *
  * The system stage is a stage of the glass's size, the last part of a frame
  * (kode_stage_frame()), so it paints no background and lies over the app's

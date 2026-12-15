@@ -2,8 +2,7 @@
 /**
  * @file kode_press.h
  * @brief One hit test over the system stage, the widgets and the app's
- *        stage, and one press per contact, with no LVGL and no Active
- *        Object call. Private to kode_screen; never installed.
+ *        stage, and one press per contact, with no Active Object call. Private to kode_screen; never installed.
  *
  * Given what the glass shows and a touch sample, kode_press_sample() answers
  * the acts the sample asks, in order; the caller turns each into what the

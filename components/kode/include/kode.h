@@ -2877,7 +2877,7 @@ bool kode_rfid_emulate_stop(void);
 /* ---- Display brightness ---- */
 
 /* The panel's level for as long as the app runs. It lives in the kode
- * component, so an app with no screen can set it and links no LVGL. */
+ * component, so an app with no screen can set it and links no screen code. */
 
 #define KODE_DISPLAY_BRIGHTNESS_MIN 5U    /**< The lowest lit brightness, per cent; 0 is dark. */
 #define KODE_DISPLAY_BRIGHTNESS_MAX 100U  /**< The highest brightness, per cent.               */
@@ -3000,7 +3000,7 @@ bool kode_touch_read(int16_t *x, int16_t *y);
  * screen is behind it waits up to KODE_SCREEN_BUSY_MS, after any screen calls
  * of other tasks ahead of it, so a wait can be longer. The calls live in the
  * kode_screen component: an app that draws adds it to its REQUIRES, and one
- * that does not links no LVGL. Not available in the kodeOS image.
+ * that does not links none of it. Not available in the kodeOS image.
  * When the cell is critical on battery, before the board switches itself off,
  * a notice covers the screen until a tap closes it or a cable comes. */
 
@@ -4029,14 +4029,14 @@ bool kode_screen_set_background(kode_color_t color);
  *
  * Reads and decodes the file in the caller's task, which waits for it. The
  * picture is the glass's size (KODE_CANVAS_WIDTH_MAX by KODE_CANVAS_HEIGHT_MAX)
- * or smaller, drawn in the middle over the screen's colour, which shows around
- * a smaller one; transparency shows the colour. While the screen's stage
- * draws the glass (from its first stage node on, also once every node is
- * removed) it is the stage's first layer instead, over the colour and under
- * every node, at the stage's top left corner at its own size; while the
- * glass cannot take the stage, the page draws the picture in the middle. It
- * is one texture, shared by its path with the sprites of the same file, and counts one of the
- * 64 textures the screens hold. A picture the screen had is let go, and
+ * or smaller. Every screen draws it one way: in the middle of the screen's
+ * stage at its own size, over the screen's colour and under every node and
+ * widget. The colour shows around a picture smaller than the stage and
+ * through its transparency; the stage's edges cut one larger than a stage
+ * made smaller (kode_screen_set_stage_size()). A picture of the glass's size
+ * on a stage of the glass's size covers it. It is one texture, shared by its
+ * path with the sprites of the same file, and counts one of the 64 textures
+ * the screens hold. A picture the screen had is let go, and
  * kode_screen_set_background() takes it away. The same PNGs as kode_draw_png().
  *
  * @param path "sd/..." or "flash/...".

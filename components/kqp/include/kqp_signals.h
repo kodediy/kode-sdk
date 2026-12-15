@@ -7746,7 +7746,7 @@ typedef struct {
                                    *   @c num[0] is the KODE_NODE_PROP_*, @c num[1] and
                                    *   @c num[2] its values.                            */
 #define KODE_SCREEN_OP_FRAME  15U /**< A frame: the changes in @c frame, applied in order,
-                                   *   then @c num[3] answered after the render pass with
+                                   *   then @c num[3] answered at the next due frame with
                                    *   the frame's time: a ticket over a slot, as
                                    *   KODE_SCREEN_OP_DRAW_TEXT's, or a slot past the
                                    *   callers' when nobody waits.                      */

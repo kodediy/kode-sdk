@@ -1784,11 +1784,12 @@ struct kdrv_compose_frame;  /* kdrv_compose_frame.h's frame: taken by pointer be
  * runs them in order into the frame's destination, a picture of the caller's
  * or the panel's back framebuffer, in steps of about one pass over the glass,
  * and with @c flip hands the back framebuffer to the panel once every pass
- * ran. A blocking request, asked by the renderer's AO inside its own pass
- * (kscreen), by AO_Autotest's bench row or by a worker task; the call holds
- * that AO's step for up to @p timeout_ms plus two seconds.
- * Built with CONFIG_KODE_COMPOSE, on by default where kode_screen is in the
- * build; without it every frame is refused, logged.
+ * ran. A blocking request, asked by the screen's AO (kode_screen's glass),
+ * by kscreen's renderer inside its own pass, by AO_Autotest's bench row or
+ * by a worker task; the call holds that AO's step for up to @p timeout_ms
+ * plus two seconds.
+ * Built with CONFIG_KODE_COMPOSE, which kode_screen selects; without it
+ * every frame is refused, logged.
  *
  * The frame is a PSRAM block of the caller's, lent with the request: it and
  * the pictures it names, its scratch pictures included, must outlive the

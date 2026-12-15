@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_look.h
- * @brief How a screen is drawn from what it holds: the decisions, with no LVGL. Private; never installed.
+ * @brief How a screen is drawn from what it holds: the decisions. Private; never installed.
  *
  * The less a screen holds, the bigger it is drawn. kode_screen.c asks here
  * what a screen and a text are, and draws the answer.
@@ -102,7 +102,7 @@ kode_look_mode_t kode_look_mode(uint32_t count, bool pixels);
 kode_look_mode_t kode_look_mode_of(const uint8_t *flags, uint32_t count);
 
 /**
- * @brief The places of the widgets that are seen, in the order the page lays them.
+ * @brief The places of the widgets that are seen, in the order they are laid out.
  *
  * Lower layers first, so a higher layer is in front; equal layers keep the
  * order the widgets were made in. A hidden or removed widget is left out.
@@ -633,7 +633,7 @@ int32_t kode_look_list_half(int32_t row_x, int32_t row_w, int32_t x);
 #define KODE_LOOK_FILL_LIGHT 128U
 
 /**
- * @brief How light a colour is, as LVGL 9.6 counts it for a colour.
+ * @brief How light a colour is: its channels weighted 77, 151 and 28 in 256.
  * @param rgb The colour, 0xRRGGBB; the top byte is not read.
  * @return (77 red + 151 green + 28 blue) / 256, 0 to 255.
  */

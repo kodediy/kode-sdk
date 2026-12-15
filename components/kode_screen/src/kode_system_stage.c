@@ -26,9 +26,9 @@ _Static_assert(KODE_SYSTEM_PASSES_MOST == KODE_GLASS_SYSTEM_PASSES, "the glass g
 #define TAG "kode.screen"
 
 #define SYSTEM_ALIGN    8U /**< Alignment asked for the system stage's block. */
-#define SYSTEM_HALVES   2  /**< A side in halves: LVGL centres a child by half the parent's side less half its own. */
+#define SYSTEM_HALVES   2  /**< A side in halves: a child is centred by half its parent's side less half its own. */
 #define NOTICE_LINES    5U /**< The notice's lines: `hdr_title`, `hdr_sub`, `line1`, `line2` and `note`. */
-#define NOTICE_ONE_LINE 1U /**< `hdr_title` and `hdr_sub` are one line tall: LVGL cuts them with dots. */
+#define NOTICE_ONE_LINE 1U /**< `hdr_title` and `hdr_sub` are one line tall, cut with dots. */
 #define NOTICE_WRAPPED  0U /**< `line1`, `line2` and `note` wrap at their width, as tall as their lines. */
 #define NOTICE_OWN_H    0  /**< A line as tall as its lines, with no height of its own. */
 #define PAGE_LINE       0U /**< The compass page's line: its first widget. */
@@ -159,8 +159,8 @@ static uint32_t notice_glyph(kode_system_t *s)
 }
 
 /**
- * @brief One line of the notice, its mask cut to the part's box as LVGL cuts
- *        a label to its own: the part's width, and its height or its lines'.
+ * @brief One line of the notice, its mask cut to the part's box: the part's
+ *        width, and its height or its lines'.
  * @param s     The system stage; its notice's group exists.
  * @param i     The line.
  * @param nodes Counts 1 more when the stage refused the line's node.
@@ -232,7 +232,7 @@ static uint32_t notice_line(kode_system_t *s, uint32_t i, uint32_t *nodes)
             }
             else
             {
-                /* Blank from the allocator; the box moves to the part LVGL shows. */
+                /* Blank from the allocator; the box moves to the part that shows. */
                 box.ink_x = x0;
                 box.ink_y = y0;
                 box.ink_w = (int32_t)w;

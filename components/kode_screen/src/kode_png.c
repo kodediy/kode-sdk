@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_png.c
- * @brief A PNG file read into RGBA, in the caller's task, with no LVGL.
+ * @brief A PNG file read into RGBA, in the caller's task.
  */
 #include "kode.h"
 
@@ -79,7 +79,7 @@
 /** @brief Bits of a sample that is two bytes. */
 #define PNG_DEPTH_16 16U
 
-/** @brief Alignment of a decoded picture's pixels: what LVGL asks of a draw buffer. */
+/** @brief Alignment of a decoded picture's pixels: what the accelerator asks of a picture it reads. */
 #define PNG_PIXEL_ALIGN KODE_CANVAS_ALIGN
 
 /** @brief Alignment of the work buffers. */

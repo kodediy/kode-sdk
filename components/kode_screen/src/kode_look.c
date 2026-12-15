@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_look.c
- * @brief How a screen is drawn from what it holds: the decisions, with no LVGL.
+ * @brief How a screen is drawn from what it holds: the decisions.
  */
 #include "kode_look.h"
 
@@ -13,7 +13,7 @@
 #define LOOK_RED_SHIFT   16U     /**< Where red sits in 0xRRGGBB.   */
 #define LOOK_GREEN_SHIFT 8U      /**< Where green sits in 0xRRGGBB. */
 #define LOOK_BYTE_MASK   0xFFU   /**< One channel of 0xRRGGBB.      */
-#define LOOK_LUM_RED     77U     /**< Red's weight in LVGL 9.6's own luminance.  */
+#define LOOK_LUM_RED     77U     /**< Red's weight in a colour's luminance, in 256. */
 #define LOOK_LUM_GREEN   151U    /**< Green's weight in it.                              */
 #define LOOK_LUM_BLUE    28U     /**< Blue's weight in it.                               */
 #define LOOK_LUM_SHIFT   8U      /**< The weights add up to 256: the sum's shift back to a byte. */
