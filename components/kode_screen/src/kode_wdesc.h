@@ -28,6 +28,9 @@
 #define KODE_WIDGET_KIND_LIST     8U  /**< A list.         */
 #define KODE_WIDGET_KIND_ICON     9U  /**< An icon.        */
 
+#define KODE_WIDGET_SWITCH_OFF 0 /**< A switch's value while off. */
+#define KODE_WIDGET_SWITCH_ON  1 /**< A switch's value while on.  */
+
 /** @brief A widget's colour while it keeps the kit's: no 0xRRGGBB reaches it. */
 #define KODE_WIDGET_COLOR_KIT UINT32_MAX
 

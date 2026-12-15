@@ -626,3 +626,312 @@ TEST_CASE("the acts are cut to the room given, and a NULL argument asks nothing"
     act_is(0U, KODE_PRESS_DO_LOOK, b);
     done();
 }
+
+/* ---- The column held from its body, and a scroller let go when its contact is dropped ---- */
+
+#define LINES   10U /**< Lines under a title that overflow the body. */
+#define BODY_IN 1   /**< A pixel inside the body's left edge, left of every centred line. */
+
+/** @brief A titled column of lines only, which overflows; @p clip gets the column's body. */
+static void lines_column(const kstage_node_t **clip)
+{
+    (void)strcpy(s_d.title, "Lines");
+    for ( uint32_t i = 0U; i < LINES; i++ )
+    {
+        (void)add(KODE_WIDGET_KIND_TEXT, "row");
+    }
+    build();
+    TEST_ASSERT_TRUE(0.0f < kode_wstage_scroll_max(s_w, KODE_WSTAGE_COLUMN));
+    *clip = kstage_node_get(kode_stage_read(kode_wstage_stage(s_w)), part_node(KODE_WSTAGE_COLUMN,
+                                                                                KODE_WSTAGE_PART_GROUP));
+    TEST_ASSERT_NOT_NULL(*clip);
+}
+
+/** @brief Drag the held column up by DRAG from a landing; it follows, nothing taps. */
+static void drag_column(int16_t x, int16_t y)
+{
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL(KODE_PRESS_ON_WIDGET, s_p.on);
+    TEST_ASSERT_EQUAL_UINT32(KODE_WSTAGE_COLUMN, s_p.widget);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y - DRAG));
+    act_is(0U, KODE_PRESS_DO_SCROLL, KODE_WSTAGE_COLUMN);
+}
+
+TEST_CASE("an overflowing column of lines scrolls from a line and from a gap, and taps nothing", "[kode_press]")
+{
+    const kstage_node_t *clip = NULL;
+    int16_t              x    = 0;
+    int16_t              y    = 0;
+
+    fresh();
+    lines_column(&clip);
+    middle(0U, KODE_WSTAGE_PART_INK, &x, &y);
+
+    /* From a line, which takes no touch. */
+    drag_column(x, y);
+    TEST_ASSERT_EQUAL_FLOAT((float)DRAG, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y - DRAG));
+
+    TEST_ASSERT_EQUAL(KUI_SCROLL_THROW, s_scroll[KODE_WSTAGE_COLUMN].phase);
+
+    /* From the gap beside it, still inside the body: the landing catches the throw. */
+    const int16_t gap = (int16_t)(clip->x + (float)BODY_IN);
+
+    TEST_ASSERT_EQUAL_UINT32(1U, down(gap, y));
+    act_is(0U, KODE_PRESS_DO_SCROLL, KODE_WSTAGE_COLUMN);
+    TEST_ASSERT_EQUAL_UINT32(KODE_WSTAGE_COLUMN, s_p.widget);
+    const float caught = kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]);
+
+    TEST_ASSERT_EQUAL_UINT32(1U, down(gap, y - DRAG));
+    act_is(0U, KODE_PRESS_DO_SCROLL, KODE_WSTAGE_COLUMN);
+    TEST_ASSERT_EQUAL_FLOAT(caught + (float)DRAG, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+    TEST_ASSERT_EQUAL_UINT32(0U, sample(gap, y - DRAG, false, true));
+
+    /* A tap there taps nothing. */
+    TEST_ASSERT_EQUAL_UINT32(0U, down(gap, y));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(gap, y));
+    done();
+}
+
+TEST_CASE("a drag from the title, outside the column's body, scrolls nothing", "[kode_press]")
+{
+    const kstage_node_t *clip = NULL;
+
+    fresh();
+    lines_column(&clip);
+
+    const int16_t x     = (int16_t)(GLASS_W / 2U);
+    const int16_t title = (int16_t)(clip->y - 1.0f);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, title));
+    TEST_ASSERT_EQUAL(KODE_PRESS_ON_NONE, s_p.on);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, title + DRAG));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, title + DRAG));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+    done();
+}
+
+TEST_CASE("an app node under the column's gap keeps its touch, and the column stays", "[kode_press]")
+{
+    const kstage_node_t *clip = NULL;
+    int16_t              x    = 0;
+    int16_t              y    = 0;
+
+    fresh();
+    lines_column(&clip);
+    const uint32_t n = app_rect(0.0f, 0.0f, (float)GLASS_W, (float)GLASS_H);
+
+    middle(0U, KODE_WSTAGE_PART_INK, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down((int16_t)(clip->x + (float)BODY_IN), y));
+    TEST_ASSERT_EQUAL(KODE_PRESS_DO_TOUCHED, s_out[0].act);
+    TEST_ASSERT_EQUAL_UINT32(n, s_out[0].node);
+    TEST_ASSERT_EQUAL_UINT32(0U, down((int16_t)(clip->x + (float)BODY_IN), y - DRAG));
+    TEST_ASSERT_EQUAL_UINT32(0U, up((int16_t)(clip->x + (float)BODY_IN), y - DRAG));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+    done();
+}
+
+TEST_CASE("a column that fits holds no landing on its lines", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t t = add(KODE_WIDGET_KIND_TEXT, "hello there");
+
+    build();
+    middle(t, KODE_WSTAGE_PART_INK, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL(KODE_PRESS_ON_NONE, s_p.on);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y - DRAG));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y - DRAG));
+    done();
+}
+
+/** @brief A column dragged and held: the scroller follows a finger, DRAG down from its top. */
+static void held_column(int16_t *x, int16_t *y)
+{
+    const kstage_node_t *clip = NULL;
+
+    fresh();
+    lines_column(&clip);
+    middle(0U, KODE_WSTAGE_PART_INK, x, y);
+    drag_column(*x, *y);
+    TEST_ASSERT_EQUAL(KUI_SCROLL_FOLLOW, s_scroll[KODE_WSTAGE_COLUMN].phase);
+}
+
+/** @brief The scroller was let go with no speed where the drag left it, and a move follows it no more. */
+static void let_go(int16_t x, int16_t y)
+{
+    TEST_ASSERT_EQUAL(KUI_SCROLL_IDLE, s_scroll[KODE_WSTAGE_COLUMN].phase);
+    TEST_ASSERT_EQUAL_FLOAT((float)DRAG, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+    if ( s_p.live )
+    {
+        TEST_ASSERT_EQUAL_UINT32(0U, down(x, y - (2 * DRAG)));
+        TEST_ASSERT_EQUAL_FLOAT((float)DRAG, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+        TEST_ASSERT_EQUAL_UINT32(0U, up(x, y - (2 * DRAG)));
+    }
+}
+
+TEST_CASE("a dropped contact lets its scroller go with no speed: the screen replaced", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    held_column(&x, &y);
+    s_g.slot = SLOT_B;
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y - DRAG - NUDGE));
+    let_go(x, y);
+    done();
+
+    held_column(&x, &y);
+    s_g.gen = GEN_A + 1U;
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y - (2 * DRAG)));
+    let_go(x, y);
+    done();
+}
+
+TEST_CASE("a dropped contact lets its scroller go with no speed: a stale lift", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    held_column(&x, &y);
+    /* A fast finger whose lift is stale throws nothing. */
+    TEST_ASSERT_EQUAL_UINT32(0U, sample(x, y - (2 * DRAG), false, true));
+    TEST_ASSERT_EQUAL(KUI_SCROLL_IDLE, s_scroll[KODE_WSTAGE_COLUMN].phase);
+    TEST_ASSERT_FALSE(s_p.live);
+    done();
+
+    /* The same lift not stale throws. */
+    held_column(&x, &y);
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y - (2 * DRAG)));
+    TEST_ASSERT_EQUAL(KUI_SCROLL_THROW, s_scroll[KODE_WSTAGE_COLUMN].phase);
+    done();
+}
+
+TEST_CASE("a dropped contact lets its scroller go with no speed: the notice, the compass page, a parked glass", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    held_column(&x, &y);
+    s_g.notice = true;
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y - DRAG - NUDGE));
+    let_go(x, y);
+    done();
+
+    held_column(&x, &y);
+    s_g.compass = true;
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y - DRAG - NUDGE));
+    let_go(x, y);
+    done();
+
+    held_column(&x, &y);
+    s_g.parked = true;
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y - (2 * DRAG)));
+    let_go(x, y);
+    done();
+}
+
+/* ---- What the review asked to see ---- */
+
+TEST_CASE("a button drawn over an app node takes the landing: no TOUCHED", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    const uint32_t b = add(KODE_WIDGET_KIND_BUTTON, "Go");
+
+    build();
+    (void)app_rect(0.0f, 0.0f, (float)GLASS_W, (float)GLASS_H);
+    middle(b, KODE_WSTAGE_PART_PILL, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    act_is(0U, KODE_PRESS_DO_LOOK, b);
+    TEST_ASSERT_EQUAL_UINT32(2U, up(x, y));
+    act_is(1U, KODE_PRESS_DO_TAP, b);
+    done();
+}
+
+TEST_CASE("a landing on a button of a thrown column catches it first, looks down, and its tap goes out", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    (void)strcpy(s_d.title, "Many");
+    for ( uint32_t i = 0U; i < BUTTONS; i++ )
+    {
+        (void)add(KODE_WIDGET_KIND_BUTTON, "Go");
+    }
+    build();
+    middle(0U, KODE_WSTAGE_PART_PILL, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(2U, down(x, y - DRAG));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y - DRAG));
+    TEST_ASSERT_EQUAL(KUI_SCROLL_THROW, s_scroll[KODE_WSTAGE_COLUMN].phase);
+
+    /* The test's widget stage is not scrolled, so button 0 is still under (x, y). */
+    TEST_ASSERT_EQUAL_UINT32(2U, down(x, y));
+    act_is(0U, KODE_PRESS_DO_SCROLL, KODE_WSTAGE_COLUMN);
+    act_is(1U, KODE_PRESS_DO_LOOK, 0U);
+    TEST_ASSERT_EQUAL(KUI_SCROLL_FOLLOW, s_scroll[KODE_WSTAGE_COLUMN].phase);
+    /* LVGL 9.6 sends CLICKED after a press that stopped a throw: so does this. */
+    TEST_ASSERT_EQUAL_UINT32(2U, up(x, y));
+    act_is(1U, KODE_PRESS_DO_TAP, 0U);
+    done();
+}
+
+TEST_CASE("a slider hidden mid-drag sends no value", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    (void)strcpy(s_d.title, "Level");
+    const uint32_t i = add(KODE_WIDGET_KIND_SLIDER, "Gain");
+
+    s_d.lo[i] = SLIDE_LO;
+    s_d.hi[i] = SLIDE_HI;
+    build();
+    middle(i, KODE_WSTAGE_PART_TRACK, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x + DRAG, y));
+    s_d.value[i] = s_out[0].value;
+    s_d.flag[i]  = (uint8_t)KODE_LOOK_WIDGET_HIDDEN;
+    build();
+    TEST_ASSERT_EQUAL_UINT32(0U, down(x + (2 * DRAG), y));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x + (2 * DRAG), y));
+    done();
+}
+
+TEST_CASE("the look goes back to the contact's own screen when another is shown before a vertical claim", "[kode_press]")
+{
+    int16_t x = 0;
+    int16_t y = 0;
+
+    fresh();
+    (void)strcpy(s_d.title, "Many");
+    for ( uint32_t i = 0U; i < BUTTONS; i++ )
+    {
+        (void)add(KODE_WIDGET_KIND_BUTTON, "Go");
+    }
+    build();
+    middle(0U, KODE_WSTAGE_PART_PILL, &x, &y);
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(SLOT_A, s_out[0].slot);
+    TEST_ASSERT_EQUAL_UINT32(GEN_A, s_out[0].gen);
+    s_g.slot = SLOT_B;
+    s_g.gen  = GEN_A + 1U;
+    TEST_ASSERT_EQUAL_UINT32(1U, down(x, y - DRAG));
+    act_is(0U, KODE_PRESS_DO_LOOK, 0U);
+    TEST_ASSERT_FALSE(s_out[0].down);
+    TEST_ASSERT_EQUAL_UINT32(SLOT_A, s_out[0].slot);
+    TEST_ASSERT_EQUAL_UINT32(GEN_A, s_out[0].gen);
+    /* Let go, the column followed no more: the look is given once. */
+    TEST_ASSERT_EQUAL(KUI_SCROLL_IDLE, s_scroll[KODE_WSTAGE_COLUMN].phase);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kui_scroll_pos(&s_scroll[KODE_WSTAGE_COLUMN]));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y - DRAG));
+    done();
+}

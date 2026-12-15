@@ -13,16 +13,14 @@
 #include "kode_stage.h"
 #include "kstage_node.h"
 
-#define SWITCH_OFF 0 /**< A switch's value while off. */
-#define SWITCH_ON  1 /**< A switch's value while on.  */
-
 _Static_assert(KODE_WSTAGE_COLUMN < KODE_PRESS_SCROLLS, "the column's scroller is one of the glass's");
 
 /** @brief The acts of one sample, as they are written. */
 typedef struct {
-    kode_press_out_t *out; /**< Where they go. */
-    uint32_t          cap; /**< Room there. */
-    uint32_t          n;   /**< Written so far. */
+    kode_press_out_t   *out; /**< Where they go. */
+    uint32_t            cap; /**< Room there. */
+    uint32_t            n;   /**< Written so far. */
+    const kode_press_t *p;   /**< The contact: every act names its screen. */
 } acts_t;
 
 /**
@@ -44,6 +42,8 @@ static void act_push(acts_t *a, kode_press_do_t act, uint32_t widget, int32_t va
         o->value  = value;
         o->node   = 0U;
         o->down   = down;
+        o->slot   = a->p->slot;
+        o->gen    = a->p->gen;
         a->n++;
     }
 }
@@ -161,11 +161,11 @@ static void press_tap(const kode_press_t *p, const kode_press_glass_t *g, int32_
             break;
         }
         case KODE_WIDGET_KIND_SWITCH: {
-            int32_t on = SWITCH_ON;
+            int32_t on = KODE_WIDGET_SWITCH_ON;
 
-            if ( SWITCH_OFF != g->d->value[p->widget] )
+            if ( KODE_WIDGET_SWITCH_OFF != g->d->value[p->widget] )
             {
-                on = SWITCH_OFF;
+                on = KODE_WIDGET_SWITCH_OFF;
             }
             act_push(a, KODE_PRESS_DO_VALUE, p->widget, on, false);
             break;
@@ -211,6 +211,107 @@ static bool press_find_widget(kode_press_t *p, const kode_press_glass_t *g, Touc
 }
 
 /**
+ * @brief A landing in the shown body of a column that overflows, on no node
+ *        that takes a touch: the column holds it for a vertical drag.
+ * @param p The contact, fresh.
+ * @param g The glass, its compass page down.
+ * @param t The sample.
+ * @return true when the column took it.
+ */
+static bool press_find_column(kode_press_t *p, const kode_press_glass_t *g, TouchEvt const *t)
+{
+    bool found = false;
+
+    if ( (NULL != g->ws) && (NULL != g->d) && (NULL != g->scroll) )
+    {
+        const kstage_t *const k     = kode_stage_read(kode_wstage_stage(g->ws));
+        const bool            over  = (0.0f < kode_wstage_scroll_max(g->ws, KODE_WSTAGE_COLUMN));
+        const uint32_t        count = kstage_count(k);
+        uint32_t              clip  = KSTAGE_NODE_NONE;
+
+        for ( uint32_t j = 0U; over && (KSTAGE_NODE_NONE == clip) && (j < count); j++ )
+        {
+            const uint32_t n    = kstage_node_at(k, j);
+            uint32_t       part = KODE_WSTAGE_PARTS;
+
+            if ( (KODE_WSTAGE_COLUMN == kode_wstage_widget_of(g->ws, n, &part)) && (KODE_WSTAGE_PART_GROUP == part) )
+            {
+                clip = n;
+            }
+        }
+
+        /* The clipping group hangs from the stage's root: its place is a glass place. */
+        const kstage_node_t *const body = kstage_node_get(k, clip);
+        const float                x    = (float)t->x;
+        const float                y    = (float)t->y;
+
+        if ( (NULL != body) && (body->x <= x) && (x < (body->x + body->w)) && (body->y <= y)
+             && (y < (body->y + body->h)) )
+        {
+            p->on       = KODE_PRESS_ON_WIDGET;
+            p->widget   = KODE_WSTAGE_COLUMN;
+            p->part     = KODE_WSTAGE_PART_GROUP;
+            p->node     = clip;
+            p->scroll   = &g->scroll[KODE_WSTAGE_COLUMN];
+            p->scroller = KODE_WSTAGE_COLUMN;
+            found       = true;
+        }
+    }
+    return found;
+}
+
+/**
+ * @brief Grab the contact's scroller at the landing: a finger on content in
+ *        flight catches it where it is.
+ * @param p    The contact; nothing is done with no scroller.
+ * @param t    The sample.
+ * @param t_ms The clock now.
+ * @param a    The acts.
+ */
+static void press_grab(const kode_press_t *p, TouchEvt const *t, uint32_t t_ms, acts_t *a)
+{
+    if ( NULL != p->scroll )
+    {
+        const bool moving = (KUI_SCROLL_THROW == p->scroll->phase) || (KUI_SCROLL_SETTLE == p->scroll->phase);
+
+        kui_scroll_grab(p->scroll, (int32_t)t->y, t_ms);
+        if ( moving )
+        {
+            act_push(a, KODE_PRESS_DO_SCROLL, p->scroller, 0, false);
+        }
+    }
+}
+
+/**
+ * @brief Let the contact's scroller go as a lift with no speed does: it
+ *        rests where it is, or springs back to an end it was pulled past.
+ *        The contact holds no scroller afterwards.
+ * @param p    The contact.
+ * @param t_ms The clock now.
+ */
+static void press_let_go(kode_press_t *p, uint32_t t_ms)
+{
+    if ( NULL != p->scroll )
+    {
+        kui_scroll_grab(p->scroll, p->scroll->last_y, t_ms);
+        kui_scroll_release(p->scroll, t_ms);
+        p->scroll = NULL;
+    }
+}
+
+/**
+ * @brief Whether the contact is dropped: another screen shown, the
+ *        glass parked, or the notice or the compass page up over it.
+ * @param p The contact.
+ * @param g The glass.
+ * @return true when it is.
+ */
+static bool press_dropped(const kode_press_t *p, const kode_press_glass_t *g)
+{
+    return (!press_shown(p, g)) || g->notice || g->compass;
+}
+
+/**
  * @brief A landing: find what holds the contact and say what it asks at once.
  * @param p    The contact, with no finger down.
  * @param g    The glass.
@@ -246,21 +347,11 @@ static void press_land(kode_press_t *p, const kode_press_glass_t *g, TouchEvt co
     else if ( press_find_widget(p, g, t) )
     {
         allowed = press_dirs(p, g);
+        press_grab(p, t, t_ms, a);
         if ( (uint8_t)KODE_WIDGET_KIND_BUTTON == g->d->kind[p->widget] )
         {
             p->looked = true;
             act_push(a, KODE_PRESS_DO_LOOK, p->widget, 0, true);
-        }
-        if ( NULL != p->scroll )
-        {
-            /* A finger on a column in flight catches it where it is. */
-            const bool moving = (KUI_SCROLL_THROW == p->scroll->phase) || (KUI_SCROLL_SETTLE == p->scroll->phase);
-
-            kui_scroll_grab(p->scroll, (int32_t)t->y, t_ms);
-            if ( moving )
-            {
-                act_push(a, KODE_PRESS_DO_SCROLL, p->scroller, 0, false);
-            }
         }
     }
     else
@@ -270,6 +361,15 @@ static void press_land(kode_press_t *p, const kode_press_glass_t *g, TouchEvt co
         {
             p->on = KODE_PRESS_ON_STAGE;
             act_touched(a, p->node);
+        }
+        else if ( press_find_column(p, g, t) )
+        {
+            allowed = (uint8_t)KUI_GESTURE_DIR_VERT;
+            press_grab(p, t, t_ms, a);
+        }
+        else
+        {
+            /* nothing takes it */
         }
     }
     kui_gesture_press(&p->gesture, (int32_t)t->x, (int32_t)t->y, allowed, g->parked);
@@ -288,6 +388,10 @@ static void press_move(kode_press_t *p, const kode_press_glass_t *g, TouchEvt co
 {
     const kui_gesture_state_t st = kui_gesture_move(&p->gesture, (int32_t)t->x, (int32_t)t->y);
 
+    if ( press_dropped(p, g) )
+    {
+        press_let_go(p, t_ms);
+    }
     if ( (KODE_PRESS_ON_WIDGET == p->on) && (KUI_GESTURE_CLAIMED == st) )
     {
         const bool vertical = (0U != ((uint32_t)p->gesture.dir & KUI_GESTURE_DIR_VERT));
@@ -303,7 +407,7 @@ static void press_move(kode_press_t *p, const kode_press_glass_t *g, TouchEvt co
         }
         if ( vertical )
         {
-            if ( (NULL != p->scroll) && (p->slot == g->slot) && (p->gen == g->gen) )
+            if ( NULL != p->scroll )
             {
                 kui_scroll_follow(p->scroll, (int32_t)t->y, t_ms);
                 act_push(a, KODE_PRESS_DO_SCROLL, p->scroller, 0, false);
@@ -315,7 +419,7 @@ static void press_move(kode_press_t *p, const kode_press_glass_t *g, TouchEvt co
         }
         else
         {
-            /* a slider no longer shown moves nothing */
+            /* a dropped slider moves nothing */
         }
     }
 }
@@ -338,9 +442,19 @@ static void press_lift(kode_press_t *p, const kode_press_glass_t *g, TouchEvt co
     {
         act_push(a, KODE_PRESS_DO_LOOK, p->widget, 0, false);
     }
-    if ( (NULL != p->scroll) && (p->slot == g->slot) && (p->gen == g->gen) )
+    const bool dropped = press_dropped(p, g);
+
+    if ( t->stale || dropped )
+    {
+        press_let_go(p, t_ms);
+    }
+    else if ( NULL != p->scroll )
     {
         kui_scroll_release(p->scroll, t_ms);
+    }
+    else
+    {
+        /* no scroller held */
     }
     if ( (KODE_PRESS_ON_SYSTEM == p->on) && tap && (KODE_PRESS_PART_NOTICE == p->part) && g->notice && !g->parked )
     {
@@ -352,7 +466,7 @@ static void press_lift(kode_press_t *p, const kode_press_glass_t *g, TouchEvt co
     }
     else if ( !press_holds(p, g) )
     {
-        /* a widget no longer shown taps nothing */
+        /* a dropped widget taps nothing */
     }
     else
     {
@@ -377,7 +491,7 @@ static void press_lift(kode_press_t *p, const kode_press_glass_t *g, TouchEvt co
 uint32_t kode_press_sample(kode_press_t *p, const kode_press_glass_t *g, TouchEvt const *t, uint32_t t_ms,
                            kode_press_out_t out[], uint32_t cap)
 {
-    acts_t a = { out, cap, 0U };
+    acts_t a = { out, cap, 0U, p };
 
     if ( KODE_PRESS_OUT_MAX < cap )
     {
