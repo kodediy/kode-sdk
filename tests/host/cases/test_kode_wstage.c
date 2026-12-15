@@ -11,11 +11,13 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "unity.h"
 
 #include "fakes.h"
+#include "kdrv_compose_frame.h"
 #include "khal_system.h"
 #include "kode_look.h"
 #include "kode_screen_priv.h"
@@ -575,4 +577,391 @@ TEST_CASE("a widget said keeps the column where a pull past its end left it; a b
     TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
     TEST_ASSERT_EQUAL_FLOAT(0.0f, part_of(KODE_WSTAGE_COLUMN, KODE_WSTAGE_PART_CONTENT)->y);
     done();
+}
+
+/* ---- The controls: buttons, switches, sliders and progress bars ---- */
+
+#define CONTROLS_MAX 32U       /**< Controls of one kind on the densest screen. */
+#define LIGHT_APP    0xFFFFFFU /**< An app's colour light enough for dark ink. */
+#define DARK_APP     0x000080U /**< One dark enough for light ink. */
+#define SLIDE_LO     (-10)     /**< A slider's lowest value in the cases. */
+#define SLIDE_HI     10        /**< Its highest. */
+#define PAST_END     50.0f     /**< How far past a track's end a point lands. */
+
+/** @brief The frame a case builds, off the stack: it is tens of kilobytes. */
+static kdrv_compose_frame_t s_wframe;
+
+/** @brief Add a ranged control of @p kind saying @p text, between @p lo and @p hi at @p value. */
+static uint32_t add_ranged(uint8_t kind, const char *text, int32_t lo, int32_t hi, int32_t value)
+{
+    const uint32_t i = add(kind, text);
+
+    s_d.lo[i]    = lo;
+    s_d.hi[i]    = hi;
+    s_d.value[i] = value;
+    return i;
+}
+
+/** @brief The node of a widget's part, whose kind the case knows. */
+static const kstage_node_t *knob_of(uint32_t i)
+{
+    return part_of(i, KODE_WSTAGE_PART_KNOB);
+}
+
+TEST_CASE("a button is three nodes and two passes; pressed, its pill turns REST and back at the lift", "[kode_wstage]")
+{
+    uint32_t n = 0U;
+    uint32_t p = 0U;
+
+    fresh();
+    const uint32_t b = add(KODE_WIDGET_KIND_BUTTON, "Go");
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    kode_wstage_count(s_w, &n, &p);
+    /* The button's group, pill and label, and the column's two groups. */
+    TEST_ASSERT_EQUAL_UINT32(5U, n);
+    TEST_ASSERT_EQUAL_UINT32(2U, p);
+
+    const kstage_node_t *const pill  = part_of(b, KODE_WSTAGE_PART_PILL);
+    const kstage_node_t *const label = part_of(b, KODE_WSTAGE_PART_NAME);
+
+    TEST_ASSERT_EQUAL(KSTAGE_NODE_RECT, pill->kind);
+    TEST_ASSERT_EQUAL_FLOAT((float)KODE_LOOK_BODY_W, pill->w);
+    TEST_ASSERT_EQUAL_FLOAT((float)KODE_LOOK_BUTTON_H, pill->h);
+    TEST_ASSERT_EQUAL_FLOAT((float)KODE_LOOK_BUTTON_H / 2.0f, pill->r);
+    TEST_ASSERT_EQUAL_HEX32(YELLOW, pill->rgb);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_SOFT_BLACK, label->rgb);
+    TEST_ASSERT_TRUE(pill->touch);
+    TEST_ASSERT_NOT_NULL(label->mask.a8);
+
+    kode_wstage_press_look(s_w, &s_d, b, true);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_REST_GREY, part_of(b, KODE_WSTAGE_PART_PILL)->rgb);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_SOFT_BLACK, part_of(b, KODE_WSTAGE_PART_NAME)->rgb);
+    /* A property said while the finger is down keeps the press. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, b));
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_REST_GREY, part_of(b, KODE_WSTAGE_PART_PILL)->rgb);
+    kode_wstage_press_look(s_w, &s_d, b, false);
+    TEST_ASSERT_EQUAL_HEX32(YELLOW, part_of(b, KODE_WSTAGE_PART_PILL)->rgb);
+    done();
+}
+
+TEST_CASE("an app colour that is light takes dark ink", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t light = add(KODE_WIDGET_KIND_BUTTON, "On");
+    const uint32_t dark  = add(KODE_WIDGET_KIND_BUTTON, "Off");
+
+    s_d.color[light] = LIGHT_APP;
+    s_d.color[dark]  = DARK_APP;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_EQUAL_HEX32(LIGHT_APP, part_of(light, KODE_WSTAGE_PART_PILL)->rgb);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_SOFT_BLACK, part_of(light, KODE_WSTAGE_PART_NAME)->rgb);
+    TEST_ASSERT_EQUAL_HEX32(DARK_APP, part_of(dark, KODE_WSTAGE_PART_PILL)->rgb);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_LIGHT_GREY, part_of(dark, KODE_WSTAGE_PART_NAME)->rgb);
+
+    /* Held, an app's colour greys as the kit's does; let go, it comes back. */
+    kode_wstage_press_look(s_w, &s_d, dark, true);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_REST_GREY, part_of(dark, KODE_WSTAGE_PART_PILL)->rgb);
+    kode_wstage_press_look(s_w, &s_d, dark, false);
+    TEST_ASSERT_EQUAL_HEX32(DARK_APP, part_of(dark, KODE_WSTAGE_PART_PILL)->rgb);
+    done();
+}
+
+TEST_CASE("a switch on and off moves its knob and changes the track", "[kode_wstage]")
+{
+    kode_look_switch_t sw;
+
+    fresh();
+    const uint32_t i = add(KODE_WIDGET_KIND_SWITCH, "Wi-Fi");
+
+    s_d.value[i] = 1;
+    kode_look_switch(s_d.mode, &sw);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const kstage_node_t *track = part_of(i, KODE_WSTAGE_PART_TRACK);
+    const kstage_node_t *knob  = knob_of(i);
+    const float          r     = (float)((sw.toggle_h - (2 * sw.pad)) / 2);
+
+    TEST_ASSERT_EQUAL(KSTAGE_NODE_CIRCLE, knob->kind);
+    TEST_ASSERT_EQUAL_FLOAT((float)sw.toggle_w, track->w);
+    TEST_ASSERT_EQUAL_FLOAT((float)sw.toggle_h, track->h);
+    TEST_ASSERT_EQUAL_FLOAT((float)sw.toggle_h / 2.0f, track->r);
+    /* Alone, the toggle is centred under the label. */
+    TEST_ASSERT_EQUAL_FLOAT((float)((KODE_LOOK_BODY_W - sw.toggle_w) / 2), track->x);
+    TEST_ASSERT_EQUAL_FLOAT((float)(LINE_H + sw.gap), track->y);
+    TEST_ASSERT_EQUAL_HEX32(YELLOW, track->rgb);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_SOFT_BLACK, knob->rgb);
+    TEST_ASSERT_EQUAL_FLOAT(r, knob->r);
+    TEST_ASSERT_EQUAL_FLOAT(track->x + (float)(sw.toggle_w - sw.pad) - r, knob->x);
+    TEST_ASSERT_EQUAL_FLOAT(track->y + ((float)sw.toggle_h / 2.0f), knob->y);
+
+    s_d.value[i] = 0;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    track = part_of(i, KODE_WSTAGE_PART_TRACK);
+    knob  = knob_of(i);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_REST_GREY, track->rgb);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_MEDIUM_GREY, knob->rgb);
+    TEST_ASSERT_EQUAL_FLOAT(track->x + (float)sw.pad + r, knob->x);
+    done();
+}
+
+TEST_CASE("a slider at its low and high ends puts the fill at 0 and the whole track", "[kode_wstage]")
+{
+    kode_look_slider_t sl;
+
+    fresh();
+    const uint32_t i = add_ranged(KODE_WIDGET_KIND_SLIDER, "Volume", 0, SLIDE_HI, 0);
+
+    kode_look_slider(s_d.mode, &sl);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const kstage_node_t *track = part_of(i, KODE_WSTAGE_PART_TRACK);
+    const kstage_node_t *fill  = part_of(i, KODE_WSTAGE_PART_FILL);
+
+    TEST_ASSERT_EQUAL_FLOAT((float)sl.track_w, track->w);
+    TEST_ASSERT_EQUAL_FLOAT((float)sl.track, track->h);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_REST_GREY, track->rgb);
+    TEST_ASSERT_EQUAL_HEX32(YELLOW, fill->rgb);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_LIGHT_GREY, knob_of(i)->rgb);
+    TEST_ASSERT_EQUAL_FLOAT(track->x, fill->x);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, fill->w);
+    TEST_ASSERT_EQUAL_FLOAT(track->x, knob_of(i)->x);
+    TEST_ASSERT_EQUAL_FLOAT((float)((sl.track / 2) + sl.knob_pad), knob_of(i)->r);
+    TEST_ASSERT_EQUAL_FLOAT(track->y + ((float)sl.track / 2.0f), knob_of(i)->y);
+    /* The number alone, in the biggest face: no unit. */
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, part_node(i, KODE_WSTAGE_PART_UNIT));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)CHAR_W, part_of(i, KODE_WSTAGE_PART_NUMBER)->mask.w);
+
+    s_d.value[i] = SLIDE_HI;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    track = part_of(i, KODE_WSTAGE_PART_TRACK);
+    fill  = part_of(i, KODE_WSTAGE_PART_FILL);
+    TEST_ASSERT_EQUAL_FLOAT(track->w, fill->w);
+    TEST_ASSERT_EQUAL_FLOAT(track->x + track->w, knob_of(i)->x);
+    TEST_ASSERT_EQUAL_FLOAT(fill->h / 2.0f, fill->r);
+    TEST_ASSERT_EQUAL_UINT32(2U * (uint32_t)CHAR_W, part_of(i, KODE_WSTAGE_PART_NUMBER)->mask.w);
+    done();
+}
+
+TEST_CASE("a value below lo or above hi is drawn at the end", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t s = add_ranged(KODE_WIDGET_KIND_SLIDER, "Low", 0, SLIDE_HI, -SLIDE_HI);
+    const uint32_t b = add_ranged(KODE_WIDGET_KIND_PROGRESS, "High", 0, SLIDE_HI, 3 * SLIDE_HI);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, part_of(s, KODE_WSTAGE_PART_FILL)->w);
+    TEST_ASSERT_EQUAL_FLOAT(part_of(s, KODE_WSTAGE_PART_TRACK)->x, knob_of(s)->x);
+    TEST_ASSERT_EQUAL_FLOAT(part_of(b, KODE_WSTAGE_PART_TRACK)->w, part_of(b, KODE_WSTAGE_PART_FILL)->w);
+    /* The number says the end: "0", and "100 %". */
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)CHAR_W, part_of(s, KODE_WSTAGE_PART_NUMBER)->mask.w);
+    TEST_ASSERT_EQUAL_UINT32(5U * (uint32_t)CHAR_W, part_of(b, KODE_WSTAGE_PART_NUMBER)->mask.w);
+
+    s_d.value[s] = 3 * SLIDE_HI;
+    s_d.value[b] = -SLIDE_HI;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, s));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, b));
+    TEST_ASSERT_EQUAL_FLOAT(part_of(s, KODE_WSTAGE_PART_TRACK)->w, part_of(s, KODE_WSTAGE_PART_FILL)->w);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, part_of(b, KODE_WSTAGE_PART_FILL)->w);
+    done();
+}
+
+TEST_CASE("slider_value maps the track's left edge to lo, its right to hi, a point past either to that end", "[kode_wstage]")
+{
+    kstage_box_t box;
+
+    fresh();
+    (void)strcpy(s_d.title, "Level");
+    const uint32_t i = add_ranged(KODE_WIDGET_KIND_SLIDER, "Gain", SLIDE_LO, SLIDE_HI, 0);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_box(nodes(), part_node(i, KODE_WSTAGE_PART_TRACK), &box));
+
+    const int32_t left  = (int32_t)box.x;
+    const int32_t right = (int32_t)(box.x + box.w);
+
+    TEST_ASSERT_EQUAL_INT32(SLIDE_LO, kode_wstage_slider_value(s_w, &s_d, i, left));
+    TEST_ASSERT_EQUAL_INT32(SLIDE_HI, kode_wstage_slider_value(s_w, &s_d, i, right));
+    TEST_ASSERT_EQUAL_INT32(0, kode_wstage_slider_value(s_w, &s_d, i, left + ((right - left) / 2)));
+    TEST_ASSERT_EQUAL_INT32(SLIDE_LO, kode_wstage_slider_value(s_w, &s_d, i, left - (int32_t)PAST_END));
+    TEST_ASSERT_EQUAL_INT32(SLIDE_HI, kode_wstage_slider_value(s_w, &s_d, i, right + (int32_t)PAST_END));
+
+    /* What is no slider answers its value as it is. */
+    TEST_ASSERT_EQUAL_INT32(0, kode_wstage_slider_value(NULL, &s_d, i, left));
+    done();
+}
+
+TEST_CASE("a progress bar at 0 and 100 %", "[kode_wstage]")
+{
+    fresh();
+    const uint32_t i = add_ranged(KODE_WIDGET_KIND_PROGRESS, "Copy", 0, 2 * SLIDE_HI, 0);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const kstage_node_t *const track = part_of(i, KODE_WSTAGE_PART_TRACK);
+
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, part_of(i, KODE_WSTAGE_PART_FILL)->w);
+    TEST_ASSERT_EQUAL_FLOAT((float)KODE_LOOK_BODY_W, track->w);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_REST_GREY, track->rgb);
+    TEST_ASSERT_EQUAL_HEX32(YELLOW, part_of(i, KODE_WSTAGE_PART_FILL)->rgb);
+    /* Alone, the per cent is a number with its unit beside it. */
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)CHAR_W, part_of(i, KODE_WSTAGE_PART_NUMBER)->mask.w);
+    TEST_ASSERT_EQUAL_HEX32(YELLOW, part_of(i, KODE_WSTAGE_PART_UNIT)->rgb);
+
+    s_d.value[i] = SLIDE_HI;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    TEST_ASSERT_EQUAL_FLOAT(track->w / 2.0f, part_of(i, KODE_WSTAGE_PART_FILL)->w);
+
+    s_d.value[i] = 2 * SLIDE_HI;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_say(s_w, &s_d, i));
+    TEST_ASSERT_EQUAL_FLOAT(track->w, part_of(i, KODE_WSTAGE_PART_FILL)->w);
+    TEST_ASSERT_EQUAL_UINT32(3U * (uint32_t)CHAR_W, part_of(i, KODE_WSTAGE_PART_NUMBER)->mask.w);
+    done();
+}
+
+TEST_CASE("in a row, each control adds its row pill", "[kode_wstage]")
+{
+    uint32_t           n = 0U;
+    kode_look_switch_t sw;
+    kode_look_slider_t sl;
+    kode_look_progress_t pr;
+
+    fresh();
+    const uint32_t s  = add(KODE_WIDGET_KIND_SWITCH, "Lamp");
+    const uint32_t l  = add_ranged(KODE_WIDGET_KIND_SLIDER, "Fan", 0, SLIDE_HI, 3);
+    const uint32_t p  = add_ranged(KODE_WIDGET_KIND_PROGRESS, "Disk", 0, SLIDE_HI, 3);
+    const uint32_t b  = add(KODE_WIDGET_KIND_BUTTON, "Save");
+
+    TEST_ASSERT_EQUAL(KODE_LOOK_MANY, s_d.mode);
+    kode_look_switch(KODE_LOOK_MANY, &sw);
+    kode_look_slider(KODE_LOOK_MANY, &sl);
+    kode_look_progress(KODE_LOOK_MANY, &pr);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    kode_wstage_count(s_w, &n, NULL);
+    /* The column's 2; a switch 5, a slider 7, a bar 6 with their pills; a button 3, a pill of its own. */
+    TEST_ASSERT_EQUAL_UINT32(2U + 5U + 7U + 6U + 3U, n);
+
+    const uint32_t ranged[3] = { s, l, p };
+    const int32_t  tall[3]   = { sw.h, sl.h, pr.h };
+
+    for ( uint32_t k = 0U; k < 3U; k++ )
+    {
+        const kstage_node_t *const row = part_of(ranged[k], KODE_WSTAGE_PART_ROW);
+
+        TEST_ASSERT_EQUAL(KSTAGE_NODE_RECT, row->kind);
+        TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_ROW_DARK, row->rgb);
+        TEST_ASSERT_EQUAL_FLOAT((float)KODE_LOOK_ROW_RADIUS, row->r);
+        TEST_ASSERT_EQUAL_FLOAT((float)KODE_LOOK_BODY_W, row->w);
+        TEST_ASSERT_EQUAL_FLOAT((float)tall[k], row->h);
+        TEST_ASSERT_TRUE(row->touch);
+    }
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, part_node(b, KODE_WSTAGE_PART_ROW));
+
+    /* A slider's row: the level at its right end, the number left of it. */
+    const kstage_node_t *const track = part_of(l, KODE_WSTAGE_PART_TRACK);
+
+    TEST_ASSERT_EQUAL_FLOAT((float)(KODE_LOOK_BODY_W - sl.end - sl.level_w), track->x);
+    TEST_ASSERT_EQUAL_FLOAT((float)sl.level_w, track->w);
+    TEST_ASSERT_EQUAL_FLOAT(track->x - (float)sl.gap - (float)CHAR_W, part_of(l, KODE_WSTAGE_PART_NUMBER)->x);
+    TEST_ASSERT_EQUAL_HEX32(YELLOW, part_of(l, KODE_WSTAGE_PART_NUMBER)->rgb);
+    /* A switch's toggle stands its row's end from the right. */
+    TEST_ASSERT_EQUAL_FLOAT((float)(KODE_LOOK_BODY_W - sw.end - sw.toggle_w), part_of(s, KODE_WSTAGE_PART_TRACK)->x);
+    /* A bar's row: the bar along its foot, the per cent in words. */
+    TEST_ASSERT_EQUAL_FLOAT((float)(pr.top + pr.number_h + pr.gap), part_of(p, KODE_WSTAGE_PART_TRACK)->y);
+    TEST_ASSERT_EQUAL_UINT32(4U * (uint32_t)CHAR_W, part_of(p, KODE_WSTAGE_PART_NUMBER)->mask.w);
+    done();
+}
+
+TEST_CASE("a long name in a control's line is cut to the line, as its box cuts it", "[kode_wstage]")
+{
+    kode_look_switch_t sw;
+
+    fresh();
+    (void)add(KODE_WIDGET_KIND_TEXT, "one");
+    const uint32_t i = add(KODE_WIDGET_KIND_SWITCH, "a name long enough to take two lines here");
+
+    kode_look_switch(KODE_LOOK_FEW, &sw);
+    TEST_ASSERT_EQUAL(KODE_LOOK_FEW, s_d.mode);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+
+    const kstage_node_t *const name = part_of(i, KODE_WSTAGE_PART_NAME);
+
+    /* Two lines of 34 centred in the 64 px line: the mask keeps the rows inside it. */
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)sw.h, name->mask.h);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, name->y + (float)name->oy);
+    done();
+}
+
+TEST_CASE("the fill's mask of each width is shared by sliders of that width", "[kode_wstage]")
+{
+    kode_stage_why_t   why = KODE_STAGE_WHY_ARGS;
+    kode_stage_dst_t   dst;
+    kdrv_compose_pic_t pic;
+
+    fresh();
+    const uint32_t a = add_ranged(KODE_WIDGET_KIND_SLIDER, "A", 0, SLIDE_HI, 3);
+    const uint32_t b = add_ranged(KODE_WIDGET_KIND_SLIDER, "B", 0, SLIDE_HI, 3);
+    const uint32_t c = add_ranged(KODE_WIDGET_KIND_SLIDER, "C", 0, SLIDE_HI, 7);
+    const uint32_t e = add_ranged(KODE_WIDGET_KIND_SLIDER, "D", 0, SLIDE_HI, 7);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    TEST_ASSERT_EQUAL_FLOAT(part_of(a, KODE_WSTAGE_PART_FILL)->w, part_of(b, KODE_WSTAGE_PART_FILL)->w);
+    TEST_ASSERT_EQUAL_FLOAT(part_of(c, KODE_WSTAGE_PART_FILL)->w, part_of(e, KODE_WSTAGE_PART_FILL)->w);
+    TEST_ASSERT_NULL(part_of(a, KODE_WSTAGE_PART_FILL)->mask.a8);
+
+    (void)memset(&pic, 0, sizeof(pic));
+    pic.bytes = (((KODE_CANVAS_WIDTH_MAX * KODE_CANVAS_HEIGHT_MAX * KDRV_COMPOSE_PX_BYTES) + KDRV_COMPOSE_ALIGN) - 1U)
+                & ~(KDRV_COMPOSE_ALIGN - 1U);
+    pic.px    = (uint8_t *)aligned_alloc(KDRV_COMPOSE_ALIGN, pic.bytes);
+    pic.w     = (uint16_t)KODE_CANVAS_WIDTH_MAX;
+    pic.h     = (uint16_t)KODE_CANVAS_HEIGHT_MAX;
+    pic.fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB565;
+    TEST_ASSERT_NOT_NULL(pic.px);
+    (void)memset(&dst, 0, sizeof(dst));
+    dst.pic = pic;
+    dst.to  = (uint8_t)KDRV_COMPOSE_TO_PIC;
+
+    const kode_stage_part_t part = { kode_wstage_stage(s_w), (uint16_t)KODE_WSTAGE_PASSES_MOST };
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_frame(&part, 1U, &dst, &s_wframe, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
+    /* One row pill, one track, and one fill for each of the two widths. */
+    TEST_ASSERT_EQUAL_UINT32(4U, stage_support_shapes(s_e, KODE_STAGE_SHAPE_RRECT));
+    free(pic.px);
+    done();
+}
+
+/** @brief A titled screen of 32 controls of @p kind, each saying a name; its nodes and passes. */
+static void dense(uint8_t kind, uint32_t *n, uint32_t *p)
+{
+    fresh();
+    (void)strcpy(s_d.title, "All");
+    for ( uint32_t i = 0U; i < CONTROLS_MAX; i++ )
+    {
+        (void)add_ranged(kind, "name", 0, SLIDE_HI, 3);
+    }
+    TEST_ASSERT_EQUAL(KODE_LOOK_MANY, s_d.mode);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_wstage_build(s_w, &s_d));
+    kode_wstage_count(s_w, n, p);
+    TEST_ASSERT_NULL(fake_klog_last());
+    TEST_ASSERT_TRUE(*p <= KODE_WSTAGE_PASSES_MOST);
+    TEST_ASSERT_TRUE(0U < *p);
+    done();
+}
+
+TEST_CASE("32 sliders, 32 switches, 32 buttons and 32 bars in rows fit the stage's worked case", "[kode_wstage]")
+{
+    uint32_t n = 0U;
+    uint32_t p = 0U;
+
+    /* The title's 2 and the column's 2, then each control's nodes. */
+    dense(KODE_WIDGET_KIND_SLIDER, &n, &p);
+    TEST_ASSERT_EQUAL_UINT32(KODE_WSTAGE_NODES_MOST, n);
+    TEST_ASSERT_EQUAL_UINT32(4U + (CONTROLS_MAX * 7U), n);
+    dense(KODE_WIDGET_KIND_SWITCH, &n, &p);
+    TEST_ASSERT_EQUAL_UINT32(4U + (CONTROLS_MAX * 5U), n);
+    dense(KODE_WIDGET_KIND_BUTTON, &n, &p);
+    TEST_ASSERT_EQUAL_UINT32(4U + (CONTROLS_MAX * 3U), n);
+    dense(KODE_WIDGET_KIND_PROGRESS, &n, &p);
+    TEST_ASSERT_EQUAL_UINT32(4U + (CONTROLS_MAX * 6U), n);
 }

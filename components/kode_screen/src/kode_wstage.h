@@ -28,6 +28,12 @@
  * no frame. A glyph's mask is the engine's shared copy (kode_stage_glyph()),
  * never freed here.
  *
+ * A button, a switch, a slider and a progress bar take every touch on their
+ * nodes; a control's name is one label in one colour. A track and its fill
+ * are rounded rectangles whose masks the engine shares by size and radius, a
+ * knob is a circle: the widget stage holds no mask for them. Nothing animates:
+ * a value said is drawn at once, and a value past either end is drawn at it.
+ *
  * A widget whose nodes the stage has no room for, and a label whose mask
  * PSRAM refuses, are left out, the rest of the screen drawn; each is said in
  * the log once for the widget stage's life, a mask with the bytes it asked.
@@ -62,7 +68,11 @@ _Static_assert(KODE_WSTAGE_NODES_MOST <= KSTAGE_NODES_MAX, "the densest screen f
 #define KODE_WSTAGE_PART_UNIT    7U  /**< Its unit.                                               */
 #define KODE_WSTAGE_PART_GLYPH   8U  /**< An icon's glyph.                                        */
 #define KODE_WSTAGE_PART_PIXELS  9U  /**< A picture's or a canvas's pixels.                       */
-#define KODE_WSTAGE_PARTS        10U /**< How many parts there are.                               */
+#define KODE_WSTAGE_PART_PILL    10U /**< A button's pill.                                        */
+#define KODE_WSTAGE_PART_TRACK   11U /**< A switch's toggle, a slider's track, a progress bar's.  */
+#define KODE_WSTAGE_PART_FILL    12U /**< The part of a slider's or a bar's track filled to its value. */
+#define KODE_WSTAGE_PART_KNOB    13U /**< A switch's or a slider's round knob.                    */
+#define KODE_WSTAGE_PARTS        14U /**< How many parts there are.                               */
 
 /** @brief The widget stage of one kept screen. */
 typedef struct kode_wstage kode_wstage_t;
@@ -168,5 +178,35 @@ float kode_wstage_scroll_max(const kode_wstage_t *w, uint32_t i);
  * @param pos How far down the content is scrolled, px, finite.
  */
 void kode_wstage_scroll_to(kode_wstage_t *w, uint32_t i, float pos);
+
+/**
+ * @brief Give a button the look of a finger on it, or take it away: its pill
+ *        KUI_COLOR_REST while down, its own colour at the lift.
+ *
+ * The look is kept while the finger is down: a property said meanwhile keeps
+ * the pill grey. A widget that is no button drawn here is left alone.
+ *
+ * @param w    The widget stage; NULL does nothing.
+ * @param d    The screen's description; NULL does nothing.
+ * @param i    The button's place; past KODE_WIDGETS_MAX does nothing.
+ * @param down true while a finger is down on it.
+ */
+void kode_wstage_press_look(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, bool down);
+
+/**
+ * @brief The value of a slider under a point across it, as LVGL's slider
+ *        reads a finger: its track's left edge is the lowest value, its right
+ *        edge the highest, rounded to the nearest whole number between.
+ *
+ * @param w The widget stage.
+ * @param d The screen's description.
+ * @param i The slider's place.
+ * @param x The point's x, glass pixels: the widget stage is the glass's size.
+ * @return The value, held between the slider's ends by kode_look_value_clamp();
+ *         the description's value of widget @p i for a widget that is no
+ *         slider drawn here or a range with no width; 0 for a NULL argument
+ *         or @p i past KODE_WIDGETS_MAX.
+ */
+int32_t kode_wstage_slider_value(const kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, int32_t x);
 
 #endif /* KODE_WSTAGE_H_ */

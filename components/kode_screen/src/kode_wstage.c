@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_wstage.c
- * @brief A kept screen's widgets as stage nodes: the title, the column, and
- *        the widgets that take no input - texts, values, icons, pictures and
- *        canvases.
+ * @brief A kept screen's widgets as stage nodes: the title, the column, the
+ *        widgets that take no input - texts, values, icons, pictures and
+ *        canvases - and the controls: buttons, switches, sliders and
+ *        progress bars.
  *
  * Each widget is drawn as kode_screen.c's LVGL page draws it: the same faces,
  * colours, sizes and places, decided by kode_look and measured by kui_text.
@@ -34,7 +35,11 @@
 #define KODE_WSTAGE_RGB_ACTION     KUI_PALETTE_BOLD_YELLOW /**< KUI_COLOR_ACTION: a title, a line's numbers, a unit. */
 #define KODE_WSTAGE_RGB_SURFACE    KUI_PALETTE_ROW_DARK    /**< KUI_COLOR_SURFACE: a row. */
 #define KODE_WSTAGE_RGB_TEXT_ON_BG KUI_PALETTE_LIGHT_GREY  /**< KUI_COLOR_TEXT_ON_BG: text on the page or a row, an icon. */
-#define KODE_WSTAGE_RGB_TEXT_MUTED KUI_PALETTE_MEDIUM_GREY /**< KUI_COLOR_TEXT_MUTED: the name over a number. */
+#define KODE_WSTAGE_RGB_TEXT_MUTED KUI_PALETTE_MEDIUM_GREY /**< KUI_COLOR_TEXT_MUTED: the name over a number, a switch's knob when off. */
+#define KODE_WSTAGE_RGB_ON_ACCENT  KUI_PALETTE_SOFT_BLACK  /**< KUI_COLOR_ON_ACCENT: a button's ink on the yellow, a switch's knob when on. */
+#define KODE_WSTAGE_RGB_INK_DARK   KUI_PALETTE_SOFT_BLACK  /**< KUI_COLOR_TEXT: dark ink on a light fill. */
+#define KODE_WSTAGE_RGB_REST       KUI_PALETTE_REST_GREY   /**< KUI_COLOR_REST: a track, a switch that is off, a pill held down. */
+#define KODE_WSTAGE_RGB_LEVEL      KUI_PALETTE_BOLD_YELLOW /**< KUI_COLOR_LEVEL: a filled track, a switch that is on. */
 
 /* ---- The table of nodes ---- */
 
@@ -71,6 +76,15 @@ _Static_assert(KODE_WSTAGE_PASSES_MOST <= KODE_GLASS_WIDGET_PASSES, "the densest
 #define WSTAGE_SPACE      ' '                          /**< What parts two words. */
 #define WSTAGE_NEWLINE    '\n'                         /**< What ends a line and parts two words. */
 
+/* ---- The controls' words ---- */
+
+#define WSTAGE_NUMBER_BYTES  12U  /**< A whole number in decimal: a minus, ten digits and the NUL. */
+#define WSTAGE_DECIMAL_BASE  10U  /**< The base numbers are written in. */
+#define WSTAGE_MINUS         '-'  /**< What opens a number under 0. */
+#define WSTAGE_CONTROL_LINES 1U   /**< A button's label, and a ranged control's name alone: one line, cut with dots. */
+#define WSTAGE_PERCENT_UNIT  "%"  /**< A progress bar's unit. */
+#define WSTAGE_PERCENT_AFTER " " WSTAGE_PERCENT_UNIT /**< What follows its number in a line. */
+
 /** @brief What a label writes: a text and how. */
 typedef struct {
     const char      *text;  /**< Its first byte. */
@@ -81,6 +95,8 @@ typedef struct {
     kui_text_align_t align; /**< Where its lines sit. */
     int32_t          box_w; /**< The width its lines sit across, px; 0 for the text's own. */
     bool             marks; /**< Its numbers are written in the mark, in the look's colour. */
+    int32_t          cut_y; /**< The first row of the text its masks keep, from the text's top, px. */
+    int32_t          cut_h; /**< The rows kept from there; 0 keeps every row. */
 } wjob_t;
 
 /** @brief A label's text as its masks hold it, and the masks. */
@@ -93,6 +109,8 @@ typedef struct {
     kui_text_align_t align; /**< As wjob_t. */
     int32_t          box_w; /**< As wjob_t. */
     bool             marks; /**< As wjob_t. */
+    int32_t          cut_y; /**< As wjob_t. */
+    int32_t          cut_h; /**< As wjob_t. */
     bool             held;  /**< The masks hold this text: the same text a second time writes nothing. */
     kui_text_box_t   box;   /**< The text's boxes, as kui_text_measure() gave them. */
     uint8_t         *px;    /**< The masks, the ink's then the mark's, from khal_alloc_psram(); NULL for none. */
@@ -113,6 +131,26 @@ typedef struct {
     int32_t h; /**< Down: a placed widget's size, or 0. */
 } wroom_t;
 
+/** @brief A box in a widget, px, from its parent's corner. */
+typedef struct {
+    int32_t x; /**< Left. */
+    int32_t y; /**< Top. */
+    int32_t w; /**< Width. */
+    int32_t h; /**< Height. */
+} wbox_t;
+
+/** @brief Where a control's line of text stands in the widget and what cuts it, px. */
+typedef struct {
+    uint32_t slot;     /**< Its label: WSTAGE_LABEL_*. */
+    uint32_t part;     /**< Its node: KODE_WSTAGE_PART_*. */
+    uint32_t rgb;      /**< Its colour. */
+    int32_t  x;        /**< Its left. */
+    int32_t  top;      /**< The top of the line it is centred down in; with no line, its own top. */
+    int32_t  h;        /**< That line's height; 0 for none: it stands at @c top, uncut. */
+    int32_t  clip_top; /**< The top of the box that cuts it, as an LVGL box cuts what it holds. */
+    int32_t  clip_h;   /**< That box's height. */
+} wput_t;
+
 /** @brief One widget's nodes. */
 typedef struct {
     bool                    made;                      /**< Its nodes are on the stage. */
@@ -122,6 +160,7 @@ typedef struct {
     const void             *glyph;                     /**< The glyph image its label shows; NULL for none. */
     const kode_canvasbuf_t *buf;                       /**< The pixels its canvas shows; NULL for none. */
     bool                    told;                      /**< An icon that names no glyph was said. */
+    bool                    down;                      /**< A button with a finger on it: its pill is grey. */
     int32_t                 h;                         /**< Its height, px. */
 } wwidget_t;
 
@@ -431,7 +470,7 @@ static bool ws_label_same(const wlabel_t *lab, const wjob_t *job)
 {
     bool same = lab->held && (lab->len == job->len) && (lab->face == job->face) && (lab->wrap == job->wrap)
                 && (lab->lines == job->lines) && (lab->align == job->align) && (lab->box_w == job->box_w)
-                && (lab->marks == job->marks);
+                && (lab->marks == job->marks) && (lab->cut_y == job->cut_y) && (lab->cut_h == job->cut_h);
 
     for ( size_t b = 0U; same && (b < job->len); b++ )
     {
@@ -584,7 +623,9 @@ static kode_status_t ws_label_write(const kode_wstage_t *w, const wjob_t *job, c
  * A centred text written across a box wider or narrower than its own puts
  * each line half the room over: a line moves by half the difference, a pixel
  * more or less by its own width's parity, so its ink box widens by a column
- * on each side. A mask past KSTAGE_SIDE_MAX keeps its first rows and columns.
+ * on each side. A job that cuts its rows keeps only the ink inside them, as
+ * the box that holds an LVGL label cuts it. A mask past KSTAGE_SIDE_MAX keeps
+ * its first rows and columns.
  *
  * @param job The job.
  * @param box In: the text's boxes; out: the ones its masks are written in.
@@ -596,6 +637,26 @@ static void ws_label_across(const wjob_t *job, kui_text_box_t *box)
         box->ink_x += ((job->box_w - box->w) / WSTAGE_HALVES) - (WSTAGE_CENTRE_SLACK / WSTAGE_HALVES);
         box->ink_w += WSTAGE_CENTRE_SLACK;
         box->w      = job->box_w;
+    }
+    if ( 0 < job->cut_h )
+    {
+        int32_t top  = box->ink_y;
+        int32_t foot = box->ink_y + box->ink_h;
+
+        if ( job->cut_y > top )
+        {
+            top = job->cut_y;
+        }
+        if ( (job->cut_y + job->cut_h) < foot )
+        {
+            foot = job->cut_y + job->cut_h;
+        }
+        box->ink_y = top;
+        box->ink_h = 0;
+        if ( foot > top )
+        {
+            box->ink_h = foot - top;
+        }
     }
     if ( box->ink_w > (int32_t)KSTAGE_SIDE_MAX )
     {
@@ -724,6 +785,8 @@ static void ws_label_say(kode_wstage_t *w, wlabel_t *lab, uint32_t ink, uint32_t
         lab->align = job->align;
         lab->box_w = job->box_w;
         lab->marks = job->marks;
+        lab->cut_y = job->cut_y;
+        lab->cut_h = job->cut_h;
         (void)memset(&lab->box, 0, sizeof(lab->box));
         if ( KODE_OK == kui_text_measure(job->text, job->len, &style, &lab->box) )
         {
@@ -832,18 +895,55 @@ static void ws_node_dress(kode_wstage_t *w, uint32_t node, uint32_t rgb, bool ta
 }
 
 /**
- * @brief Give a row's pill its box and look.
+ * @brief Give a rounded rectangle its box, its corners and its look. The
+ *        corners are held to half its shorter side, as LVGL draws a radius
+ *        too large for its box; its mask is the engine's, shared by size and
+ *        radius.
  * @param w     The widget stage.
- * @param node  The pill.
- * @param h     Its height; it is the body's width.
+ * @param node  The rectangle; KSTAGE_NODE_NONE does nothing.
+ * @param b     Its box in its parent, px.
+ * @param r     Its corners' radius, px.
+ * @param rgb   Its colour, 0xRRGGBB.
  * @param takes Whether it takes a touch.
  */
-static void ws_row_dress(kode_wstage_t *w, uint32_t node, int32_t h, bool takes)
+static void ws_rect_dress(kode_wstage_t *w, uint32_t node, const wbox_t *b, int32_t r, uint32_t rgb, bool takes)
 {
-    (void)kode_stage_set_pos(w->stage, node, 0.0f, 0.0f);
-    (void)kode_stage_set_shape(w->stage, node, (float)KODE_LOOK_BODY_W, (float)h);
-    (void)kode_stage_set_radius(w->stage, node, (float)KODE_LOOK_ROW_RADIUS);
-    ws_node_dress(w, node, KODE_WSTAGE_RGB_SURFACE, takes);
+    int32_t held = r;
+
+    if ( held > (b->w / WSTAGE_HALVES) )
+    {
+        held = b->w / WSTAGE_HALVES;
+    }
+    if ( held > (b->h / WSTAGE_HALVES) )
+    {
+        held = b->h / WSTAGE_HALVES;
+    }
+    if ( 0 > held )
+    {
+        held = 0;
+    }
+    if ( KSTAGE_NODE_NONE != node )
+    {
+        (void)kode_stage_set_pos(w->stage, node, (float)b->x, (float)b->y);
+        (void)kode_stage_set_shape(w->stage, node, (float)b->w, (float)b->h);
+        (void)kode_stage_set_radius(w->stage, node, (float)held);
+        ws_node_dress(w, node, rgb, takes);
+    }
+}
+
+/**
+ * @brief Give a row's pill its box and look: the widget's box, from its corner.
+ * @param w     The widget stage.
+ * @param node  The pill.
+ * @param rw    Its width.
+ * @param h     Its height.
+ * @param takes Whether it takes a touch.
+ */
+static void ws_row_dress(kode_wstage_t *w, uint32_t node, int32_t rw, int32_t h, bool takes)
+{
+    const wbox_t b = { 0, 0, rw, h };
+
+    ws_rect_dress(w, node, &b, (int32_t)KODE_LOOK_ROW_RADIUS, KODE_WSTAGE_RGB_SURFACE, takes);
 }
 
 /* ---- What each widget says ---- */
@@ -858,8 +958,8 @@ static void ws_row_dress(kode_wstage_t *w, uint32_t node, int32_t h, bool takes)
 static int32_t ws_value_dress(kode_wstage_t *w, wwidget_t *wd, const wvalue_t *v)
 {
     const kode_look_fit_t fit = ws_number_fit(v->mode, v->number, v->num_len, v->unit, v->unit_len);
-    const wjob_t num_job  = { v->number, v->num_len, ws_number_face(fit.face), 0, 0U, KUI_TEXT_LEFT, 0, false };
-    const wjob_t unit_job = { v->unit, v->unit_len, ws_unit_face(fit.face), 0, 0U, KUI_TEXT_LEFT, 0, false };
+    const wjob_t num_job  = { v->number, v->num_len, ws_number_face(fit.face), 0, 0U, KUI_TEXT_LEFT, 0, false, 0, 0 };
+    const wjob_t unit_job = { v->unit, v->unit_len, ws_unit_face(fit.face), 0, 0U, KUI_TEXT_LEFT, 0, false, 0, 0 };
     const kui_text_box_t *nb;
     const kui_text_box_t *ub;
     kode_look_value_at_t  at;
@@ -943,7 +1043,7 @@ static void ws_line_dress(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
     const size_t           len     = ws_text_len(d->text[i], KODE_SCREEN_TEXT_MAX);
     const bool             painted = (KODE_WIDGET_COLOR_KIT != d->color[i]);
     wjob_t                 job     = { d->text[i], len, KUI_TEXT_FACE_BODY, (int32_t)KODE_LOOK_BODY_W, 0U,
-                                       KUI_TEXT_CENTRE, (int32_t)KODE_LOOK_BODY_W, !painted };
+                                       KUI_TEXT_CENTRE, (int32_t)KODE_LOOK_BODY_W, !painted, 0, 0 };
     kode_look_text_t       read;
     uint32_t               ink_rgb = KODE_WSTAGE_RGB_TEXT_ON_BG;
     float                  x       = 0.0f;
@@ -986,7 +1086,7 @@ static void ws_line_dress(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
     if ( KODE_LOOK_MANY == mode )
     {
         wd->h += WSTAGE_HALVES * (int32_t)KODE_LOOK_ROW_PAD_V;
-        ws_row_dress(w, wd->node[KODE_WSTAGE_PART_ROW], wd->h, KODE_LOOK_SENTENCE != read.shape);
+        ws_row_dress(w, wd->node[KODE_WSTAGE_PART_ROW], (int32_t)KODE_LOOK_BODY_W, wd->h, KODE_LOOK_SENTENCE != read.shape);
     }
 }
 
@@ -1023,7 +1123,7 @@ static void ws_stack_dress(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, 
     if ( KODE_LOOK_NAMED == t.shape )
     {
         const wjob_t job = { text, t.name_len, KUI_TEXT_FACE_NAME, (int32_t)KODE_LOOK_BODY_W, 0U, KUI_TEXT_CENTRE,
-                             (int32_t)KODE_LOOK_BODY_W, false };
+                             (int32_t)KODE_LOOK_BODY_W, false, 0, 0 };
 
         ws_label_say(w, &wd->label[WSTAGE_LABEL_NAME], wd->node[KODE_WSTAGE_PART_NAME], KSTAGE_NODE_NONE, &job);
         (void)kode_stage_set_pos(w->stage, wd->node[KODE_WSTAGE_PART_NAME], 0.0f, 0.0f);
@@ -1066,7 +1166,7 @@ static void ws_value_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, ww
     wd->h = ws_value_dress(w, wd, &v);
     if ( v.row )
     {
-        ws_row_dress(w, wd->node[KODE_WSTAGE_PART_ROW], wd->h, true);
+        ws_row_dress(w, wd->node[KODE_WSTAGE_PART_ROW], (int32_t)KODE_LOOK_BODY_W, wd->h, true);
     }
     if ( 0 < room->h )
     {
@@ -1395,6 +1495,705 @@ static uint32_t ws_pixels_parts(const wform_t *f, uint32_t *parts, kstage_kind_t
     return ws_part(0U, KODE_WSTAGE_PART_PIXELS, KSTAGE_NODE_CANVAS, parts, kinds);
 }
 
+/* ---- The controls ---- */
+
+/**
+ * @brief A count of pixels or of characters held to one at least: a width a
+ *        text wraps to, which 0 would read as no wrap at all.
+ * @param v The count.
+ * @return @p v, or 1 when it is less.
+ */
+static int32_t ws_one_or_more(int32_t v)
+{
+    int32_t held = v;
+
+    if ( 1 > held )
+    {
+        held = 1;
+    }
+    return held;
+}
+
+/**
+ * @brief Write a whole number in decimal.
+ * @param v   The number.
+ * @param out Where, NUL terminated.
+ * @param cap Its room, bytes, the NUL included; WSTAGE_NUMBER_BYTES holds any.
+ * @return The bytes written, the NUL not counted.
+ */
+static size_t ws_decimal(int32_t v, char *out, size_t cap)
+{
+    static const char DIGITS[WSTAGE_DECIMAL_BASE + 1U] = "0123456789";
+    char              rev[WSTAGE_NUMBER_BYTES];
+    uint32_t          mag = (uint32_t)v;
+    size_t            n   = 0U;
+    size_t            len = 0U;
+
+    if ( 0 > v )
+    {
+        mag = (uint32_t)(-((int64_t)v));
+    }
+    do
+    {
+        rev[n] = DIGITS[mag % WSTAGE_DECIMAL_BASE];
+        mag   /= WSTAGE_DECIMAL_BASE;
+        n++;
+    } while ( (0U != mag) && (n < sizeof(rev)) );
+    if ( (0 > v) && ((len + 1U) < cap) )
+    {
+        out[len] = WSTAGE_MINUS;
+        len++;
+    }
+    while ( (0U < n) && ((len + 1U) < cap) )
+    {
+        n--;
+        out[len] = rev[n];
+        len++;
+    }
+    out[len] = '\0';
+    return len;
+}
+
+/**
+ * @brief Add a text to the end of one being written.
+ * @param out  The text, NUL terminated.
+ * @param len  Its bytes so far.
+ * @param cap  Its room, bytes, the NUL included.
+ * @param more What is added, NUL terminated.
+ * @return Its bytes after.
+ */
+static size_t ws_append(char *out, size_t len, size_t cap, const char *more)
+{
+    size_t n = len;
+
+    for ( size_t j = 0U; ('\0' != more[j]) && ((n + 1U) < cap); j++ )
+    {
+        out[n] = more[j];
+        n++;
+    }
+    out[n] = '\0';
+    return n;
+}
+
+/**
+ * @brief A text's size as a label shows it: its width, and its height, one
+ *        line of its face for an empty text as LVGL gives an empty label.
+ * @param job The text and how.
+ * @param tw  Out: its width, px.
+ * @param th  Out: its height, px.
+ */
+static void ws_text_size(const wjob_t *job, int32_t *tw, int32_t *th)
+{
+    const kui_text_style_t style = { job->face, job->wrap, job->lines, job->align, 0U, 0U };
+    kui_text_box_t         box   = { 0, 0, 0, 0, 0, 0, 0 };
+    const int32_t          line  = kui_text_line_h(job->face);
+
+    (void)kui_text_measure(job->text, job->len, &style, &box);
+    *tw = box.w;
+    *th = box.h;
+    if ( *th < line )
+    {
+        *th = line;
+    }
+}
+
+/**
+ * @brief Make one of a control's labels say a text where it stands: at its
+ *        top, or centred down in its line and cut to the box that holds it.
+ *        It takes a touch, as the control does.
+ * @param w   The widget stage.
+ * @param wd  The control's nodes.
+ * @param job The text and how; its rows kept are set here.
+ * @param at  Where it stands.
+ */
+static void ws_text_put(kode_wstage_t *w, wwidget_t *wd, wjob_t *job, const wput_t *at)
+{
+    const uint32_t node = wd->node[at->part];
+    int32_t        tw   = 0;
+    int32_t        th   = 0;
+    int32_t        y    = at->top;
+
+    if ( 0 < at->h )
+    {
+        ws_text_size(job, &tw, &th);
+        y          = at->top + ((at->h - th) / WSTAGE_HALVES);
+        job->cut_y = at->clip_top - y;
+        job->cut_h = at->clip_h;
+    }
+    ws_label_say(w, &wd->label[at->slot], node, KSTAGE_NODE_NONE, job);
+    ws_move(w, node, at->x, y);
+    ws_node_dress(w, node, at->rgb, true);
+}
+
+/**
+ * @brief Give a circle its centre, its radius and its look; it takes a touch.
+ * @param w    The widget stage.
+ * @param node The circle.
+ * @param cx   Its centre's x in its parent, px.
+ * @param cy   Its centre's y.
+ * @param r    Its radius, px.
+ * @param rgb  Its colour, 0xRRGGBB.
+ */
+static void ws_circle_dress(kode_wstage_t *w, uint32_t node, int32_t cx, int32_t cy, int32_t r, uint32_t rgb)
+{
+    (void)kode_stage_set_pos(w->stage, node, (float)cx, (float)cy);
+    (void)kode_stage_set_radius(w->stage, node, (float)r);
+    ws_node_dress(w, node, rgb, true);
+}
+
+/**
+ * @brief How far along a track a value fills it, as LVGL's bar counts its
+ *        indicator: the track's length times the value's part of the range,
+ *        rounded down; a value past an end fills to that end.
+ * @param len The track's length, px.
+ * @param lo  The lowest value.
+ * @param hi  The highest; a range with no width fills nothing.
+ * @param v   The value.
+ * @return The fill's length, 0 to @p len.
+ */
+static int32_t ws_along(int32_t len, int32_t lo, int32_t hi, int32_t v)
+{
+    int32_t run = 0;
+
+    if ( lo < hi )
+    {
+        const int64_t part  = (int64_t)kode_look_value_clamp(lo, hi, v) - (int64_t)lo;
+        const int64_t range = (int64_t)hi - (int64_t)lo;
+
+        run = (int32_t)(((int64_t)len * part) / range);
+    }
+    return run;
+}
+
+/**
+ * @brief The width a slider, a switch or a progress bar is laid across: its
+ *        room, or the body's for one placed with no size, as widget_stand()
+ *        gives its row.
+ * @param room Its box.
+ * @return The width, px.
+ */
+static int32_t ws_control_w(const wroom_t *room)
+{
+    int32_t cw = room->w;
+
+    if ( 0 >= cw )
+    {
+        cw = (int32_t)KODE_CANVAS_BODY_W;
+    }
+    return cw;
+}
+
+/**
+ * @brief A button's pill colour: grey under a finger, else the app's colour
+ *        or the kit's yellow.
+ * @param d    The description.
+ * @param i    The button's place.
+ * @param down A finger is on it.
+ * @return 0xRRGGBB.
+ */
+static uint32_t ws_button_rgb(const kode_wdesc_t *d, uint32_t i, bool down)
+{
+    uint32_t rgb = KODE_WSTAGE_RGB_ACTION;
+
+    if ( down )
+    {
+        rgb = KODE_WSTAGE_RGB_REST;
+    }
+    else if ( KODE_WIDGET_COLOR_KIT != d->color[i] )
+    {
+        rgb = d->color[i];
+    }
+    else
+    {
+        /* the kit's yellow */
+    }
+    return rgb;
+}
+
+/**
+ * @brief Make a button show its label on its pill: the pill KODE_LOOK_BUTTON_H
+ *        tall, KODE_SCREEN_BUTTON_H on a screen with a canvas or an image,
+ *        across its room, its corners half its height; the label one line in
+ *        the name face, centred between KODE_LOOK_BUTTON_PAD_H at each side
+ *        and cut with dots. The kit's yellow takes dark ink; an app's colour
+ *        takes the ink kode_look_ink_dark() picks. Placed with no size, it is
+ *        as wide as its label and its sides.
+ * @param w    The widget stage.
+ * @param d    The description.
+ * @param i    The button's place.
+ * @param wd   Its nodes.
+ * @param room Its box.
+ */
+static void ws_button_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room)
+{
+    const size_t  len   = ws_text_len(d->text[i], KODE_SCREEN_TEXT_MAX);
+    const int32_t sides = WSTAGE_HALVES * (int32_t)KODE_LOOK_BUTTON_PAD_H;
+    int32_t       bw    = room->w;
+    int32_t       bh    = (int32_t)KODE_LOOK_BUTTON_H;
+    uint32_t      ink   = KODE_WSTAGE_RGB_ON_ACCENT;
+
+    if ( KODE_LOOK_PLAIN == wd->form.mode )
+    {
+        bh = (int32_t)KODE_SCREEN_BUTTON_H;
+    }
+    if ( 0 < room->h )
+    {
+        bh = room->h;
+    }
+    if ( 0 >= bw )
+    {
+        bw = ws_text_width(KUI_TEXT_FACE_NAME, d->text[i], len) + sides;
+    }
+    if ( (KODE_WIDGET_COLOR_KIT != d->color[i]) && kode_look_ink_dark(d->color[i]) )
+    {
+        ink = KODE_WSTAGE_RGB_INK_DARK;
+    }
+    else if ( KODE_WIDGET_COLOR_KIT != d->color[i] )
+    {
+        ink = KODE_WSTAGE_RGB_TEXT_ON_BG;
+    }
+    else
+    {
+        /* the kit's ink on its yellow */
+    }
+
+    const int32_t inner = ws_one_or_more(bw - sides);
+    const wbox_t  shape = { 0, 0, bw, bh };
+    wjob_t        job   = { d->text[i], len, KUI_TEXT_FACE_NAME, inner, WSTAGE_CONTROL_LINES, KUI_TEXT_CENTRE,
+                            inner, false, 0, 0 };
+    const wput_t  at    = { WSTAGE_LABEL_NAME, KODE_WSTAGE_PART_NAME, ink, (int32_t)KODE_LOOK_BUTTON_PAD_H, 0, bh, 0, bh };
+
+    ws_rect_dress(w, wd->node[KODE_WSTAGE_PART_PILL], &shape, bh / WSTAGE_HALVES, ws_button_rgb(d, i, wd->down), true);
+    ws_text_put(w, wd, &job, &at);
+    wd->h = bh;
+}
+
+/**
+ * @brief Make a switch show its label and its state, as kode_look_switch()
+ *        sizes it: alone, the label in the 40 px face over a toggle centred
+ *        under it; among few, the label in the title face at the left of a
+ *        line the toggle's height, the toggle at its right; else a row, the
+ *        label in the name face. On, the toggle is yellow and its knob dark at
+ *        the right; off, grey with its knob muted at the left.
+ * @param w    The widget stage.
+ * @param d    The description.
+ * @param i    The switch's place.
+ * @param wd   Its nodes.
+ * @param room Its box.
+ */
+static void ws_switch_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room)
+{
+    const size_t  len = ws_text_len(d->text[i], KODE_SCREEN_TEXT_MAX);
+    const int32_t bw  = ws_control_w(room);
+    kode_look_switch_t sw;
+    int32_t            bh = 0;
+    int32_t            tw = 0;
+    int32_t            th = 0;
+    uint32_t           track_rgb = KODE_WSTAGE_RGB_REST;
+    uint32_t           knob_rgb  = KODE_WSTAGE_RGB_TEXT_MUTED;
+
+    kode_look_switch(wd->form.mode, &sw);
+    bh = sw.h;
+    if ( 0 < room->h )
+    {
+        bh = room->h;
+    }
+
+    wjob_t job = { d->text[i], len, KUI_TEXT_FACE_TITLE, ws_one_or_more(bw - (int32_t)KODE_LOOK_ROW_GAP - sw.toggle_w),
+                   0U, KUI_TEXT_LEFT, 0, false, 0, 0 };
+    wput_t at  = { WSTAGE_LABEL_NAME, KODE_WSTAGE_PART_NAME, KODE_WSTAGE_RGB_TEXT_ON_BG, 0, 0, bh, 0, bh };
+    wbox_t tog = { bw - sw.toggle_w, (bh - sw.toggle_h) / WSTAGE_HALVES, sw.toggle_w, sw.toggle_h };
+
+    if ( sw.stacked )
+    {
+        job.face  = KUI_TEXT_FACE_DISPLAY_40;
+        job.wrap  = bw;
+        job.align = KUI_TEXT_CENTRE;
+        job.box_w = bw;
+        at.h      = 0;
+        ws_text_size(&job, &tw, &th);
+        tog.x = (bw - sw.toggle_w) / WSTAGE_HALVES;
+        tog.y = th + sw.gap;
+        bh    = tog.y + sw.toggle_h;
+    }
+    else if ( sw.row )
+    {
+        const int32_t inside = bh - (WSTAGE_HALVES * (int32_t)KODE_LOOK_ROW_PAD_V);
+
+        job.face = KUI_TEXT_FACE_NAME;
+        job.wrap = ws_one_or_more(bw - (int32_t)KODE_LOOK_ROW_PAD_H - sw.end - sw.toggle_w - (int32_t)KODE_LOOK_ROW_GAP);
+        at.x     = (int32_t)KODE_LOOK_ROW_PAD_H;
+        at.top   = (int32_t)KODE_LOOK_ROW_PAD_V;
+        at.h     = inside;
+        if ( KODE_WIDGET_COLOR_KIT != d->color[i] )
+        {
+            /* The row's label takes the colour its box is given, as an LVGL label inherits it. */
+            at.rgb = d->color[i];
+        }
+        tog.x = bw - sw.end - sw.toggle_w;
+        tog.y = (int32_t)KODE_LOOK_ROW_PAD_V + ((inside - sw.toggle_h) / WSTAGE_HALVES);
+        ws_row_dress(w, wd->node[KODE_WSTAGE_PART_ROW], bw, bh, true);
+    }
+    else
+    {
+        /* among few: a line the toggle's height */
+    }
+    ws_text_put(w, wd, &job, &at);
+
+    const int32_t r  = (sw.toggle_h - (WSTAGE_HALVES * sw.pad)) / WSTAGE_HALVES;
+    int32_t       cx = tog.x + sw.pad + r;
+
+    if ( 0 != d->value[i] )
+    {
+        track_rgb = KODE_WSTAGE_RGB_LEVEL;
+        knob_rgb  = KODE_WSTAGE_RGB_ON_ACCENT;
+        cx        = (tog.x + sw.toggle_w) - sw.pad - r;
+    }
+    ws_rect_dress(w, wd->node[KODE_WSTAGE_PART_TRACK], &tog, sw.toggle_h / WSTAGE_HALVES, track_rgb, true);
+    ws_circle_dress(w, wd->node[KODE_WSTAGE_PART_KNOB], cx, tog.y + (sw.toggle_h / WSTAGE_HALVES), r, knob_rgb);
+    wd->h = bh;
+}
+
+/**
+ * @brief Make a slider's or a progress bar's words stand in a line: its name
+ *        at the left, taking the room the number leaves, and its number in the
+ *        look's yellow at the right, both centred down in the line and cut to
+ *        the box that holds them.
+ * @param w      The widget stage.
+ * @param wd     Its nodes.
+ * @param name   The name and how; its face is the number's.
+ * @param number The number's text.
+ * @param box    The line's box in the widget.
+ * @param clip   The box that cuts them.
+ * @param rgb    The name's colour.
+ */
+static void ws_ranged_line(kode_wstage_t *w, wwidget_t *wd, wjob_t *name, const char *number, const wbox_t *box,
+                           const wbox_t *clip, uint32_t rgb)
+{
+    wjob_t  num = { number, ws_text_len(number, WSTAGE_NUMBER_BYTES), name->face, 0, 0U, KUI_TEXT_LEFT, 0, false, 0, 0 };
+    int32_t nw  = 0;
+    int32_t nh  = 0;
+
+    ws_text_size(&num, &nw, &nh);
+    name->wrap = ws_one_or_more(box->w - nw - (int32_t)KODE_LOOK_ROW_GAP);
+
+    const wput_t name_at = { WSTAGE_LABEL_NAME, KODE_WSTAGE_PART_NAME, rgb, box->x, box->y, box->h, clip->y, clip->h };
+    const wput_t num_at  = { WSTAGE_LABEL_NUMBER, KODE_WSTAGE_PART_NUMBER, KODE_WSTAGE_RGB_ACTION,
+                             (box->x + box->w) - nw, box->y, box->h, clip->y, clip->h };
+
+    ws_text_put(w, wd, name, &name_at);
+    ws_text_put(w, wd, &num, &num_at);
+}
+
+/**
+ * @brief Make a slider's or a progress bar's name and number stand alone on
+ *        their screen: the name, muted, one line in a fixed line over the
+ *        number in the biggest face that fits, with its unit, as a value.
+ * @param w    The widget stage.
+ * @param d    The description.
+ * @param i    The widget's place.
+ * @param wd   Its nodes.
+ * @param v    The number and its unit; its box's top and width are set here.
+ * @param bw   The width, px.
+ * @return The head's height: the name, the gap and the number.
+ */
+static int32_t ws_ranged_head(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, wvalue_t *v,
+                              int32_t bw)
+{
+    wjob_t       job = { d->text[i], ws_text_len(d->text[i], KODE_SCREEN_TEXT_MAX), KUI_TEXT_FACE_NAME, bw,
+                         WSTAGE_CONTROL_LINES, KUI_TEXT_CENTRE, bw, false, 0, 0 };
+    const wput_t at  = { WSTAGE_LABEL_NAME, KODE_WSTAGE_PART_NAME, KODE_WSTAGE_RGB_TEXT_MUTED, 0, 0, 0, 0, 0 };
+
+    ws_text_put(w, wd, &job, &at);
+    v->mode     = KODE_LOOK_ONE;
+    v->top      = (int32_t)KODE_LOOK_WIDGET_NAME_H + (int32_t)KODE_LOOK_WIDGET_NAME_GAP;
+    v->box_w    = bw;
+    v->num_rgb  = KODE_WSTAGE_RGB_TEXT_ON_BG;
+    v->unit_rgb = KODE_WSTAGE_RGB_ACTION;
+    return v->top + ws_value_dress(w, wd, v);
+}
+
+/**
+ * @brief Make a slider show its name, its number and its level, as
+ *        kode_look_slider() sizes it: alone, the name over the number in the
+ *        biggest face that fits over the level; among few, a line of the name
+ *        and the number over it; else a row of the name, the number and a
+ *        short level at its end. The track is grey, its fill yellow to the
+ *        value, the knob light grey at the fill's end; a value past an end is
+ *        drawn at it.
+ * @param w    The widget stage.
+ * @param d    The description.
+ * @param i    The slider's place.
+ * @param wd   Its nodes.
+ * @param room Its box.
+ */
+static void ws_slider_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room)
+{
+    const int32_t      bw = ws_control_w(room);
+    kode_look_slider_t look;
+    char               words[WSTAGE_NUMBER_BYTES];
+    int32_t            v  = d->value[i];
+    wbox_t             track = { 0, 0, 0, 0 };
+
+    kode_look_slider(wd->form.mode, &look);
+    if ( d->lo[i] < d->hi[i] )
+    {
+        v = kode_look_value_clamp(d->lo[i], d->hi[i], v);
+    }
+    (void)ws_decimal(v, words, sizeof(words));
+
+    wjob_t name = { d->text[i], ws_text_len(d->text[i], KODE_SCREEN_TEXT_MAX), KUI_TEXT_FACE_TITLE, 0, 0U,
+                    KUI_TEXT_LEFT, 0, false, 0, 0 };
+
+    if ( look.stacked )
+    {
+        int32_t head = look.number_h;
+
+        if ( KODE_LOOK_ONE == wd->form.mode )
+        {
+            wvalue_t value;
+
+            (void)memset(&value, 0, sizeof(value));
+            value.number  = words;
+            value.num_len = ws_text_len(words, sizeof(words));
+            value.unit    = "";
+            head          = ws_ranged_head(w, d, i, wd, &value, bw);
+        }
+        else
+        {
+            const wbox_t line = { 0, 0, bw, look.number_h };
+
+            ws_ranged_line(w, wd, &name, words, &line, &line, KODE_WSTAGE_RGB_TEXT_ON_BG);
+        }
+        track.x = 0;
+        track.y = head + look.gap;
+        track.w = look.track_w;
+        track.h = look.track;
+        wd->h   = track.y + track.h;
+    }
+    else
+    {
+        int32_t  bh  = look.h;
+        uint32_t rgb = KODE_WSTAGE_RGB_TEXT_ON_BG;
+
+        if ( 0 < room->h )
+        {
+            bh = room->h;
+        }
+        if ( KODE_WIDGET_COLOR_KIT != d->color[i] )
+        {
+            /* The row's name takes the colour its box is given, as an LVGL label inherits it. */
+            rgb = d->color[i];
+        }
+
+        const int32_t inside = bh - (WSTAGE_HALVES * (int32_t)KODE_LOOK_ROW_PAD_V);
+        const int32_t right  = bw - look.end - look.level_w;
+        const wbox_t  line   = { look.side, (int32_t)KODE_LOOK_ROW_PAD_V, (right - look.gap) - look.side, inside };
+        const wbox_t  clip   = { 0, 0, bw, bh };
+
+        name.face = KUI_TEXT_FACE_NAME;
+        ws_row_dress(w, wd->node[KODE_WSTAGE_PART_ROW], bw, bh, true);
+        ws_ranged_line(w, wd, &name, words, &line, &clip, rgb);
+        track.x = right;
+        track.y = (int32_t)KODE_LOOK_ROW_PAD_V + ((inside - look.track) / WSTAGE_HALVES);
+        track.w = look.level_w;
+        track.h = look.track;
+        wd->h   = bh;
+    }
+
+    const int32_t fill_w = ws_along(track.w, d->lo[i], d->hi[i], v);
+    const wbox_t  lit    = { track.x, track.y, fill_w, track.h };
+    const int32_t half   = track.h / WSTAGE_HALVES;
+
+    ws_rect_dress(w, wd->node[KODE_WSTAGE_PART_TRACK], &track, half, KODE_WSTAGE_RGB_REST, true);
+    ws_rect_dress(w, wd->node[KODE_WSTAGE_PART_FILL], &lit, half, KODE_WSTAGE_RGB_LEVEL, true);
+    ws_circle_dress(w, wd->node[KODE_WSTAGE_PART_KNOB], track.x + fill_w, track.y + half, half + look.knob_pad,
+                    KODE_WSTAGE_RGB_TEXT_ON_BG);
+}
+
+/**
+ * @brief Make a progress bar show its name, its per cent and its bar, as
+ *        kode_look_progress() sizes it: alone, the name over the per cent in
+ *        the biggest face that fits, its unit beside, over the bar; among few,
+ *        a line of the name and the per cent over the bar; else a row with
+ *        that line over a bar along its foot. The bar is grey, filled yellow
+ *        to the per cent; a value past an end is drawn at it.
+ * @param w    The widget stage.
+ * @param d    The description.
+ * @param i    The progress bar's place.
+ * @param wd   Its nodes.
+ * @param room Its box.
+ */
+static void ws_progress_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room)
+{
+    const int32_t        bw = ws_control_w(room);
+    kode_look_progress_t pr;
+    char                 words[WSTAGE_NUMBER_BYTES];
+    uint32_t             pct = 0U;
+    wbox_t               bar = { 0, 0, 0, 0 };
+
+    kode_look_progress(wd->form.mode, &pr);
+    if ( d->lo[i] < d->hi[i] )
+    {
+        pct = kode_look_percent(d->lo[i], d->hi[i], kode_look_value_clamp(d->lo[i], d->hi[i], d->value[i]));
+    }
+
+    size_t len  = ws_decimal((int32_t)pct, words, sizeof(words));
+    wjob_t name = { d->text[i], ws_text_len(d->text[i], KODE_SCREEN_TEXT_MAX), KUI_TEXT_FACE_TITLE, 0, 0U,
+                    KUI_TEXT_LEFT, 0, false, 0, 0 };
+
+    if ( KODE_LOOK_ONE == wd->form.mode )
+    {
+        wvalue_t value;
+
+        (void)memset(&value, 0, sizeof(value));
+        value.number   = words;
+        value.num_len  = len;
+        value.unit     = WSTAGE_PERCENT_UNIT;
+        value.unit_len = ws_text_len(WSTAGE_PERCENT_UNIT, sizeof(WSTAGE_PERCENT_UNIT));
+        bar.y          = ws_ranged_head(w, d, i, wd, &value, bw) + pr.gap;
+        bar.x          = 0;
+        bar.w          = bw;
+        wd->h          = bar.y + pr.bar;
+    }
+    else
+    {
+        (void)ws_append(words, len, sizeof(words), WSTAGE_PERCENT_AFTER);
+        if ( pr.row )
+        {
+            int32_t  bh  = pr.h;
+            uint32_t rgb = KODE_WSTAGE_RGB_TEXT_ON_BG;
+
+            if ( 0 < room->h )
+            {
+                bh = room->h;
+            }
+            if ( KODE_WIDGET_COLOR_KIT != d->color[i] )
+            {
+                /* The row's name takes the colour its box is given, as an LVGL label inherits it. */
+                rgb = d->color[i];
+            }
+
+            const wbox_t line = { pr.side, pr.top, bw - (WSTAGE_HALVES * pr.side), pr.number_h };
+
+            name.face = KUI_TEXT_FACE_NAME;
+            ws_row_dress(w, wd->node[KODE_WSTAGE_PART_ROW], bw, bh, true);
+            ws_ranged_line(w, wd, &name, words, &line, &line, rgb);
+            bar.x = line.x;
+            bar.w = line.w;
+            wd->h = bh;
+        }
+        else
+        {
+            const wbox_t line = { 0, 0, bw, pr.number_h };
+
+            ws_ranged_line(w, wd, &name, words, &line, &line, KODE_WSTAGE_RGB_TEXT_ON_BG);
+            bar.x = 0;
+            bar.w = bw;
+            wd->h = pr.number_h + pr.gap + pr.bar;
+        }
+        bar.y = pr.top + pr.number_h + pr.gap;
+    }
+    bar.h = pr.bar;
+
+    const wbox_t lit = { bar.x, bar.y, ws_along(bar.w, 0, KODE_LOOK_PERCENT_FULL, (int32_t)pct), bar.h };
+
+    ws_rect_dress(w, wd->node[KODE_WSTAGE_PART_TRACK], &bar, bar.h / WSTAGE_HALVES, KODE_WSTAGE_RGB_REST, true);
+    ws_rect_dress(w, wd->node[KODE_WSTAGE_PART_FILL], &lit, bar.h / WSTAGE_HALVES, KODE_WSTAGE_RGB_LEVEL, true);
+}
+
+/* ---- The controls' parts ---- */
+
+/**
+ * @brief A button's parts: its pill and its label.
+ * @param f     Unused.
+ * @param parts Out: the parts.
+ * @param kinds Out: their kinds.
+ * @return How many.
+ */
+static uint32_t ws_button_parts(const wform_t *f, uint32_t *parts, kstage_kind_t *kinds)
+{
+    (void)f;
+    const uint32_t n = ws_part(0U, KODE_WSTAGE_PART_PILL, KSTAGE_NODE_RECT, parts, kinds);
+
+    return ws_part(n, KODE_WSTAGE_PART_NAME, KSTAGE_NODE_LABEL, parts, kinds);
+}
+
+/**
+ * @brief A switch's parts: in a row its pill, then its label, its toggle and its knob.
+ * @param f     Its form.
+ * @param parts Out: the parts.
+ * @param kinds Out: their kinds.
+ * @return How many.
+ */
+static uint32_t ws_switch_parts(const wform_t *f, uint32_t *parts, kstage_kind_t *kinds)
+{
+    kode_look_switch_t sw;
+    uint32_t           n = 0U;
+
+    kode_look_switch(f->mode, &sw);
+    if ( sw.row )
+    {
+        n = ws_part(n, KODE_WSTAGE_PART_ROW, KSTAGE_NODE_RECT, parts, kinds);
+    }
+    n = ws_part(n, KODE_WSTAGE_PART_NAME, KSTAGE_NODE_LABEL, parts, kinds);
+    n = ws_part(n, KODE_WSTAGE_PART_TRACK, KSTAGE_NODE_RECT, parts, kinds);
+    return ws_part(n, KODE_WSTAGE_PART_KNOB, KSTAGE_NODE_CIRCLE, parts, kinds);
+}
+
+/**
+ * @brief A slider's parts: in a row its pill, then its name, its number, its
+ *        track, its fill and its knob.
+ * @param f     Its form.
+ * @param parts Out: the parts.
+ * @param kinds Out: their kinds.
+ * @return How many.
+ */
+static uint32_t ws_slider_parts(const wform_t *f, uint32_t *parts, kstage_kind_t *kinds)
+{
+    kode_look_slider_t look;
+    uint32_t           n = 0U;
+
+    kode_look_slider(f->mode, &look);
+    if ( look.row )
+    {
+        n = ws_part(n, KODE_WSTAGE_PART_ROW, KSTAGE_NODE_RECT, parts, kinds);
+    }
+    n = ws_part(n, KODE_WSTAGE_PART_NAME, KSTAGE_NODE_LABEL, parts, kinds);
+    n = ws_part(n, KODE_WSTAGE_PART_NUMBER, KSTAGE_NODE_LABEL, parts, kinds);
+    n = ws_part(n, KODE_WSTAGE_PART_TRACK, KSTAGE_NODE_RECT, parts, kinds);
+    n = ws_part(n, KODE_WSTAGE_PART_FILL, KSTAGE_NODE_RECT, parts, kinds);
+    return ws_part(n, KODE_WSTAGE_PART_KNOB, KSTAGE_NODE_CIRCLE, parts, kinds);
+}
+
+/**
+ * @brief A progress bar's parts: in a row its pill, then its name, its
+ *        number, alone its unit, its bar and its fill.
+ * @param f     Its form.
+ * @param parts Out: the parts.
+ * @param kinds Out: their kinds.
+ * @return How many.
+ */
+static uint32_t ws_progress_parts(const wform_t *f, uint32_t *parts, kstage_kind_t *kinds)
+{
+    kode_look_progress_t pr;
+    uint32_t             n = 0U;
+
+    kode_look_progress(f->mode, &pr);
+    if ( pr.row )
+    {
+        n = ws_part(n, KODE_WSTAGE_PART_ROW, KSTAGE_NODE_RECT, parts, kinds);
+    }
+    n = ws_part(n, KODE_WSTAGE_PART_NAME, KSTAGE_NODE_LABEL, parts, kinds);
+    n = ws_part(n, KODE_WSTAGE_PART_NUMBER, KSTAGE_NODE_LABEL, parts, kinds);
+    if ( KODE_LOOK_ONE == f->mode )
+    {
+        n = ws_part(n, KODE_WSTAGE_PART_UNIT, KSTAGE_NODE_LABEL, parts, kinds);
+    }
+    n = ws_part(n, KODE_WSTAGE_PART_TRACK, KSTAGE_NODE_RECT, parts, kinds);
+    return ws_part(n, KODE_WSTAGE_PART_FILL, KSTAGE_NODE_RECT, parts, kinds);
+}
+
 /** @brief One kind of widget this stage draws. */
 typedef struct {
     uint8_t kind;   /**< KODE_WIDGET_KIND_*. */
@@ -1404,7 +2203,7 @@ typedef struct {
     void (*say)(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwidget_t *wd, const wroom_t *room); /**< Says what it holds. */
 } wkind_t;
 
-#define WSTAGE_KIND_COUNT 5U /**< Kinds this stage draws: the rows of ws_kind_of()'s table. */
+#define WSTAGE_KIND_COUNT 9U /**< Kinds this stage draws: the rows of ws_kind_of()'s table. */
 
 /**
  * @brief A kind's row in the table of the kinds this stage draws, one row
@@ -1420,6 +2219,10 @@ static const wkind_t *ws_kind_of(uint8_t kind)
         { (uint8_t)KODE_WIDGET_KIND_ICON, false, &ws_plain_form, &ws_icon_parts, &ws_icon_say },
         { (uint8_t)KODE_WIDGET_KIND_IMAGE, true, &ws_pixels_form, &ws_pixels_parts, &ws_pixels_say },
         { (uint8_t)KODE_WIDGET_KIND_CANVAS, true, &ws_pixels_form, &ws_pixels_parts, &ws_pixels_say },
+        { (uint8_t)KODE_WIDGET_KIND_BUTTON, false, &ws_plain_form, &ws_button_parts, &ws_button_say },
+        { (uint8_t)KODE_WIDGET_KIND_SWITCH, false, &ws_plain_form, &ws_switch_parts, &ws_switch_say },
+        { (uint8_t)KODE_WIDGET_KIND_SLIDER, false, &ws_plain_form, &ws_slider_parts, &ws_slider_say },
+        { (uint8_t)KODE_WIDGET_KIND_PROGRESS, false, &ws_plain_form, &ws_progress_parts, &ws_progress_say },
     };
     const wkind_t *k = NULL;
 
@@ -1621,7 +2424,7 @@ static void ws_title_say(kode_wstage_t *w, const kode_wdesc_t *d)
         if ( t->made )
         {
             const wjob_t job = { d->title, ws_text_len(d->title, KODE_SCREEN_TEXT_MAX), KUI_TEXT_FACE_NAME, (int32_t)KODE_LOOK_TITLE_W,
-                                 WSTAGE_TITLE_LINES, KUI_TEXT_CENTRE, (int32_t)KODE_LOOK_TITLE_W, false };
+                                 WSTAGE_TITLE_LINES, KUI_TEXT_CENTRE, (int32_t)KODE_LOOK_TITLE_W, false, 0, 0 };
 
             ws_move(w, t->node[KODE_WSTAGE_PART_GROUP], WSTAGE_TITLE_X, (int32_t)KODE_LOOK_TITLE_Y);
             ws_label_say(w, &t->label[WSTAGE_LABEL_LINE], t->node[KODE_WSTAGE_PART_INK], KSTAGE_NODE_NONE, &job);
@@ -2002,4 +2805,58 @@ void kode_wstage_scroll_to(kode_wstage_t *w, uint32_t i, float pos)
             w->pos = pos;
         }
     }
+}
+
+void kode_wstage_press_look(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, bool down)
+{
+    if ( (NULL != w) && (NULL != d) && (KODE_WIDGETS_MAX > i) )
+    {
+        wwidget_t *const wd = &w->widget[i];
+
+        if ( wd->made && ((uint8_t)KODE_WIDGET_KIND_BUTTON == wd->form.kind) )
+        {
+            wd->down = down;
+            (void)kode_stage_set_rgb(w->stage, wd->node[KODE_WSTAGE_PART_PILL], ws_button_rgb(d, i, down));
+        }
+    }
+}
+
+int32_t kode_wstage_slider_value(const kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, int32_t x)
+{
+    int32_t v = 0;
+
+    if ( (NULL != d) && (KODE_WIDGETS_MAX > i) )
+    {
+        v = d->value[i];
+    }
+    if ( (NULL != w) && (NULL != d) && (KODE_WIDGETS_MAX > i) && w->widget[i].made
+         && ((uint8_t)KODE_WIDGET_KIND_SLIDER == w->widget[i].form.kind) && (d->lo[i] < d->hi[i]) )
+    {
+        kstage_box_t box = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+        if ( (KODE_OK == kstage_node_box(kode_stage_read(w->stage), w->widget[i].node[KODE_WSTAGE_PART_TRACK], &box))
+             && (1.0f <= box.w) )
+        {
+            /* As LVGL's slider reads a point: from the track's left edge, rounded to the nearest step. */
+            const int64_t across = (int64_t)box.w;
+            const int64_t range  = (int64_t)d->hi[i] - (int64_t)d->lo[i];
+            const int64_t along  = (int64_t)x - (int64_t)box.x;
+            int64_t       got    = (((along * range) + (across / (int64_t)WSTAGE_HALVES)) / across) + (int64_t)d->lo[i];
+
+            /* A point far past an end is held to what an int32_t holds; the clamp holds it to the slider's ends. */
+            const int64_t least = INT32_MIN;
+            const int64_t most  = INT32_MAX;
+
+            if ( got < least )
+            {
+                got = least;
+            }
+            if ( got > most )
+            {
+                got = most;
+            }
+            v = kode_look_value_clamp(d->lo[i], d->hi[i], (int32_t)got);
+        }
+    }
+    return v;
 }
