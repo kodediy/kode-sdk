@@ -764,7 +764,6 @@ static void draw_line(build_t *b, const kstage_item_t *item)
 typedef struct {
     kstage_px_src_t px;     /**< Its pixels, rows @c px.stride pixels apart. */
     uint32_t        key;    /**< What a block drawn from it is keyed by: the texture's id, or the mask's generation. */
-    bool            masked; /**< A label's held mask: @c key is its generation. */
 } tex_src_t;
 
 /**
@@ -788,7 +787,6 @@ static bool tex_src_of(const build_t *b, const kstage_item_t *item, tex_src_t *s
         src->px.stride = item->mask.stride;
         src->px.fmt    = KSTAGE_FMT_A8;
         src->key       = item->mask_gen;
-        src->masked    = true;
     }
     else
     {
@@ -835,7 +833,6 @@ static void draw_baked(build_t *b, const kstage_item_t *item, const tex_src_t *t
     }
     key_clip(&key, KODE_STAGE_HOLD_BAKED, item);
     key.tex    = t->key;
-    key.masked = t->masked;
     key.deg    = item->deg;
     key.sx     = item->sx;
     key.sy     = item->sy;
@@ -919,7 +916,6 @@ static bool draw_plain_big(build_t *b, const kstage_item_t *item, const tex_src_
 
         key_clip(&key, KODE_STAGE_HOLD_ROWS, item);
         key.tex    = t->key;
-        key.masked = t->masked;
         block      = true;
 
         kode_stage_block_t *const nb = block_for(b, item, &key, key.w * key.h * bytes, &fresh);

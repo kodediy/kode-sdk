@@ -224,6 +224,9 @@ typedef struct {
     struct kode_canvasbuf *canvas; /**< A stage canvas's pixels, freed with the place; NULL for none. */
     uint32_t               tex;    /**< A reserved place's texture, one reference held; KSTAGE_TEX_NONE otherwise. */
     uint32_t               parent; /**< A reserved place's parent's handle as the app gave it; 0 for the stage. */
+    uint8_t               *mask;   /**< A label's mask, from khal_alloc_psram(), which its node shows; freed
+                                        by the label's next text, with the place and with the holder;
+                                        NULL for none. */
 } kode_stage_place_t;
 
 /**
@@ -294,8 +297,8 @@ bool kode_stage_screen_wants_frame(const kode_stage_screen_t *s, bool staging, b
  * @param gen    The generation the app gave it, not 0.
  * @param kind   What it is.
  * @param parent Its parent's handle (kode_stage_node_make()), or 0 for the stage.
- * @param tex    A texture of the engine's table for a sprite or a label, its
- *               reference taken over on every outcome; KSTAGE_TEX_NONE for none.
+ * @param tex    A texture of the engine's table for a sprite, its reference
+ *               taken over on every outcome; KSTAGE_TEX_NONE for none.
  * @return KODE_OK; KODE_DENIED for a place held or out of range, a
  *         generation of 0, a parent that names no node of this stage, or a
  *         node or texture the stage refuses; KODE_NO_RESOURCES with no PSRAM
@@ -326,30 +329,32 @@ kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint
 kode_status_t kode_stage_screen_set(kode_stage_screen_t *s, uint32_t node, uint32_t prop, int32_t a, int32_t b);
 
 /**
- * @brief Give a label the mask of its text: the mask it showed is let go
- *        first, so a label holds one texture of the engine's table at most.
+ * @brief Give a label the mask of its text, held by the label's place: the
+ *        mask it showed is taken off its node and freed before the new one
+ *        is set. None of the engine's textures is taken.
  *
- * The old mask goes before the new one is added: a new one the table
- * refuses leaves the label showing no text, never the old one, with no
- * offset.
+ * A new mask the stage refuses leaves the label showing no text, never the
+ * old one, with no offset. The place frees its mask with the label's next
+ * text, the label's removal, its parent's, and the holder
+ * (kode_stage_screen_free()); each comes between frames, when no frame
+ * names it (kode_stage.h).
  *
  * The mask is drawn with its corner at (@p ox, @p oy) from the label's
- * position, which is the text's origin (kstage_node_set_texture()): the
- * node, and so its children, stay where the app put them.
+ * position, which is the text's origin (kstage_node_set_mask()): the node,
+ * and so its children, stay where the app put them.
  *
  * @param s    The holder.
  * @param node The label's handle, kode_stage_node_make().
- * @param mask @p w by @p h bytes of coverage (KSTAGE_FMT_A8) from
+ * @param mask @p w by @p h bytes of coverage, rows @p w bytes apart, from
  *             khal_alloc_psram(), taken on every outcome; NULL for an empty
  *             text, which draws nothing.
- * @param w    Its width, 1 to KSTAGE_TEX_SIDE_MAX.
+ * @param w    Its width, 1 to KSTAGE_SIDE_MAX.
  * @param h    Its height, likewise.
  * @param ox   The mask's left edge from the text's origin, 0 or less.
  * @param oy   Its top edge, likewise.
  * @return KODE_OK; KODE_ERROR for a handle dropped as kode_stage_screen_set()
- *         drops one; KODE_DENIED for a node that is no label or a mask the
- *         table refuses, the label then showing nothing; KODE_NO_RESOURCES
- *         when the table is full, likewise.
+ *         drops one; KODE_DENIED for a node that is no label, or a mask the
+ *         stage refuses, the label then showing nothing.
  */
 kode_status_t kode_stage_screen_label(kode_stage_screen_t *s, uint32_t node, uint8_t *mask, uint32_t w,
                                       uint32_t h, int32_t ox, int32_t oy);

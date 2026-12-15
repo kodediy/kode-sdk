@@ -33,11 +33,11 @@
  * stage, its parents' positions summed, in stage pixels and unscaled. Clips
  * nest: a node is cut by every clipping group above it.
  *
- * A sprite and a label each hold one reference to a texture of a
- * kstage_tex_table_t, which the stage never keeps a pointer to: every call
- * that may give a reference back takes the table. A label draws either a
- * texture or a mask its owner holds (kstage_node_set_mask()), never both: a
- * held mask costs no texture, and a canvas draws pixels its owner holds.
+ * A sprite holds one reference to a texture of a kstage_tex_table_t, which
+ * the stage never keeps a pointer to: every call that may give a reference
+ * back takes the table. A label draws a mask its owner holds
+ * (kstage_node_set_mask()) and never a texture of the table, as a canvas
+ * draws pixels its owner holds.
  */
 #ifndef KSTAGE_NODE_H_
 #define KSTAGE_NODE_H_
@@ -68,7 +68,7 @@ typedef enum {
                                  its position is its centre. */
     KSTAGE_NODE_LINE,       /**< A line one pixel wide in one colour; its position is its first end. */
     KSTAGE_NODE_LABEL,      /**< A8 coverage drawn in the node's colour: a mask its owner holds,
-                                 or a mask texture. */
+                                 never a texture of the table. */
     KSTAGE_NODE_CANVAS,     /**< RGB565 or BGRA8888 pixels its owner holds, read under the owner's lock. */
     KSTAGE_NODE_GROUP,      /**< Draws nothing: a parent that moves and hides its children, and
                                  cuts them to its box when it clips. */
@@ -140,12 +140,13 @@ typedef struct {
     float           sy;      /**< Scale down its own axes: 1 is its own height; 0 or less draws nothing. */
     float           turn;    /**< Degrees clockwise; its box takes the nearest quarter turn. */
     uint32_t        rgb;     /**< 0xRRGGBB of a shape or a label. */
-    uint32_t        tex;     /**< A sprite's or a label's texture, one reference held. */
-    int32_t         ox;      /**< Where the texture's left edge lies from the position, in pixels. */
-    int32_t         oy;      /**< Where the texture's top edge lies from the position, in pixels. */
+    uint32_t        tex;     /**< A sprite's texture, one reference held; KSTAGE_TEX_NONE for any other kind. */
+    int32_t         ox;      /**< Where a sprite's texture's or a label's mask's left edge lies from the
+                                  position, in pixels. */
+    int32_t         oy;      /**< Where its top edge lies from the position, in pixels. */
     kstage_canvas_t canvas;  /**< A canvas node's pixels. */
     kstage_mask_t   mask;    /**< A label's mask by reference; @c a8 NULL for none. */
-    uint32_t        mask_gen; /**< Raised by every kstage_node_set_mask() and by a texture that takes the mask off. */
+    uint32_t        mask_gen; /**< Raised by every kstage_node_set_mask() accepted. */
 } kstage_node_t;
 
 /** @brief A stage. Its own PSRAM block: read through the calls, written by them alone. */
@@ -443,32 +444,28 @@ kode_status_t kstage_node_set_touch(kstage_t *s, uint32_t node, bool takes);
 kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r);
 
 /**
- * @brief Give a sprite or a label its texture; its size becomes the texture's.
+ * @brief Give a sprite its texture; its size becomes the texture's.
  *
  * The texture is drawn with its top-left corner at the position plus
- * (@p ox, @p oy): a label's ink may reach left of and above where its text
- * starts. The position, and so every child's, stays where it was set; the
- * box, the walk and kstage_hit() (kstage_item.h) follow the texture, and scales, turns and
- * mirrors keep the texture's centre still. So a scaled, turned or mirrored
- * node's origin moves on the glass when a new texture of another size or
- * offset changes that centre. KSTAGE_TEX_NONE puts the offset back to 0.
+ * (@p ox, @p oy). The position, and so every child's, stays where it was
+ * set; the box, the walk and kstage_hit() (kstage_item.h) follow the
+ * texture, and scales, turns and mirrors keep the texture's centre still.
+ * So a scaled, turned or mirrored node's origin moves on the glass when a
+ * new texture of another size or offset changes that centre.
  *
  * The node takes over one reference the caller holds, on every outcome: a
  * refused one is given back here, except with a NULL @p tex, which gives
- * nothing back. The reference to the texture it replaces is given back.
- * KSTAGE_TEX_NONE takes a label's mask texture off: the label is 0 x 0 and
- * draws nothing. Accepted for a label, it also takes off the mask it holds
- * (kstage_node_set_mask()) and raises the mask's generation.
+ * nothing back. The reference to the texture it replaces is given back. A
+ * label is refused: it draws a mask its owner holds (kstage_node_set_mask()).
  *
  * @param s    The stage.
  * @param tex  The table the texture belongs to.
- * @param node A sprite, or a label.
- * @param id   The texture; a label's must be KSTAGE_FMT_A8, or KSTAGE_TEX_NONE.
+ * @param node A sprite.
+ * @param id   The texture.
  * @param ox   Columns from the position to the texture's left edge.
  * @param oy   Rows from the position to the texture's top edge.
  * @return KODE_OK; KODE_DENIED for a NULL argument, a handle that names no
- *         sprite or label, an id that names no held texture, KSTAGE_TEX_NONE
- *         for a sprite, or a label's texture that is not a mask.
+ *         sprite, or an id that names no held texture, KSTAGE_TEX_NONE included.
  */
 kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint32_t node,
                                       uint32_t id, int32_t ox, int32_t oy);
@@ -477,17 +474,14 @@ kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint
  * @brief Give a label the coverage it draws in its colour; a new mask is a new generation.
  *
  * The mask is drawn with its top-left corner at the position plus
- * (@p ox, @p oy), as a texture is (kstage_node_set_texture()); the label's
- * size becomes the mask's. The stage keeps the struct, not the coverage: its
+ * (@p ox, @p oy), as a texture is (kstage_node_set_texture()): a label's ink
+ * may reach left of and above where its text starts. The label's size
+ * becomes the mask's. The stage keeps the struct, not the coverage: its
  * owner keeps @c a8 alive while the node shows it. Every call accepted raises
  * the node's mask generation and the changed flag, the same mask given again
  * included, so a consumer that keeps what it drew from a mask by its
  * generation draws a changed text again. NULL takes the mask off: the label
- * is 0 x 0 and draws nothing.
- *
- * A label holds a texture or a mask, never both: one that holds a texture is
- * refused until kstage_node_set_texture() takes it off with KSTAGE_TEX_NONE,
- * since this call takes no table to give its reference back to.
+ * is 0 x 0 and draws nothing, at no offset.
  *
  * @param s    The stage.
  * @param node A label.
@@ -495,9 +489,9 @@ kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint
  * @param ox   Columns from the position to the mask's left edge.
  * @param oy   Rows from the position to the mask's top edge.
  * @return KODE_OK; KODE_DENIED, with the mask, its offset and its generation
- *         kept, for a NULL stage, a handle that names no label, a label that
- *         holds a texture, a mask with a NULL @c a8, a side of 0 or past
- *         KSTAGE_SIDE_MAX, or a stride under its width.
+ *         kept, for a NULL stage, a handle that names no label, a mask with
+ *         a NULL @c a8, a side of 0 or past KSTAGE_SIDE_MAX, or a stride
+ *         under its width.
  */
 kode_status_t kstage_node_set_mask(kstage_t *s, uint32_t node, const kstage_mask_t *m, int32_t ox, int32_t oy);
 

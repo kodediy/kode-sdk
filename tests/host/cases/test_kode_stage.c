@@ -158,6 +158,15 @@ static uint32_t texture_of(kode_stages_t *e, uint32_t side, kstage_fmt_t fmt)
     return texture_wh(e, side, side, fmt);
 }
 
+/** @brief A label's mask of a size over @p a8, rows @p w bytes apart, every byte @p cover. */
+static kstage_mask_t held_mask(uint8_t *a8, uint32_t w, uint32_t h, uint8_t cover)
+{
+    kstage_mask_t const m = { a8, w, h, w };
+
+    (void)memset(a8, (int32_t)cover, (size_t)w * h);
+    return m;
+}
+
 /** @brief Whether the blend that reads the scratch picture shows a whole stage block. */
 static void blend_covers(const kdrv_compose_pass_t *m, int32_t x, int32_t y, int32_t w, int32_t h)
 {
@@ -698,20 +707,19 @@ TEST_CASE("a label and a see-through rectangle blend masks in their colours; a c
           "[kode_stage]")
 {
     static uint16_t     pixels[4U * 3U];
+    static uint8_t      blank[SIDE * SIDE];
+    static uint8_t      whole[SIDE * SIDE];
     kode_stages_t     *e     = NULL;
     kode_stage_t *const s    = fresh(&e);
     uint32_t const      label = node(s, KSTAGE_NODE_LABEL, 20.0f, 20.0f);
     uint32_t const      box   = node(s, KSTAGE_NODE_RECT, 30.0f, 40.0f);
     uint32_t const      can   = node(s, KSTAGE_NODE_CANVAS, 60.0f, 70.0f);
-    uint32_t            id    = KSTAGE_TEX_NONE;
-    void *const         px    = khal_alloc_psram(TEX_ALIGN, (size_t)SIDE * SIDE);
+    kstage_mask_t const m     = held_mask(blank, SIDE, SIDE, 0U);
+    kstage_mask_t const m2    = held_mask(whole, SIDE, SIDE, (uint8_t)KSTAGE_OPAQUE);
     kstage_canvas_t     c     = { pixels, 4U, 3U, 4U, KSTAGE_FMT_RGB565, canvas_lock, NULL };
     kode_stage_dst_t const d  = dst_glass();
 
-    TEST_ASSERT_NOT_NULL(px);
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(kode_stages_tex(e), NULL, px, SIDE, SIDE,
-                                              KSTAGE_FMT_A8, &id));
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, label, id, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mask(s, label, &m, 0, 0));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_rgb(s, label, GREY));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, box, 8.0f, 6.0f));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_opacity(s, box, (uint8_t)HALF_OPA));
@@ -721,7 +729,7 @@ TEST_CASE("a label and a see-through rectangle blend masks in their colours; a c
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(4U, s_frame.count);
     /* The label as it is: its mask in its colour, no block of its own. */
-    TEST_ASSERT_EQUAL_PTR(px, s_frame.pass[1].src.px);
+    TEST_ASSERT_EQUAL_PTR(blank, s_frame.pass[1].src.px);
     TEST_ASSERT_EQUAL_HEX32(GREY, s_frame.pass[1].colour);
     TEST_ASSERT_NULL(stage_support_block(s, label));
     /* The rectangle: a whole mask, at half. */
@@ -743,19 +751,19 @@ TEST_CASE("a label and a see-through rectangle blend masks in their colours; a c
     TEST_ASSERT_EQUAL_UINT16(2U * SIDE, s_frame.pass[1].from.w);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_A8, s_frame.pass[1].src.fmt);
 
-    /* A new texture: drawn again, in the block it has, which is no smaller. */
+    /* A new mask: drawn again, in the block it has, which is no smaller. */
     unsigned const       allocs = fake_psram_alloc_count();
     unsigned const       frees  = fake_psram_free_count();
     const uint8_t *const block  = (const uint8_t *)stage_support_block(s, label);
 
     TEST_ASSERT_EQUAL_UINT8(0U, block[0]);
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, label, texture_of(e, SIDE, KSTAGE_FMT_A8), 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mask(s, label, &m2, 0, 0));
     frame_ok(s, &d);
-    TEST_ASSERT_EQUAL_UINT(allocs + 1U, fake_psram_alloc_count());
-    /* The old texture went with its last reference. */
-    TEST_ASSERT_EQUAL_UINT(frees + 1U, fake_psram_free_count());
+    /* The masks are the owner's: the stage allocates and frees none. */
+    TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
+    TEST_ASSERT_EQUAL_UINT(frees, fake_psram_free_count());
     TEST_ASSERT_EQUAL_PTR(block, stage_support_block(s, label));
-    /* The new texture is whole everywhere: so is its block. */
+    /* The new mask is whole everywhere: so is its block. */
     TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, block[0]);
 
     /* The canvas's copy is taken again only once it is said to have changed. */
@@ -767,11 +775,11 @@ TEST_CASE("a label and a see-through rectangle blend masks in their colours; a c
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT(2U, s_locks);
 
-    /* At its own size again, the label is its texture: its block goes. */
+    /* At its own size again, the label is its mask: its block goes. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, label, 1.0f, 1.0f));
     frame_ok(s, &d);
     TEST_ASSERT_NULL(stage_support_block(s, label));
-    TEST_ASSERT_EQUAL_UINT(frees + 2U, fake_psram_free_count());
+    TEST_ASSERT_EQUAL_UINT(frees + 1U, fake_psram_free_count());
     done(e, s);
 }
 
@@ -1171,6 +1179,9 @@ TEST_CASE("a scale past the accelerator's, or a stage it cannot read, is refused
     done(e, s);
 }
 
+/** @brief The coverage of a SIDE square label. */
+static uint8_t s_side[SIDE * SIDE];
+
 TEST_CASE("a node larger than the accelerator reads is drawn from its part on the stage",
           "[kode_stage]")
 {
@@ -1205,8 +1216,9 @@ TEST_CASE("a node larger than the accelerator reads is drawn from its part on th
     /* A label scaled past the glass, about the glass's centre. */
     uint32_t const t = node(s, KSTAGE_NODE_LABEL, ((float)GLASS_W / 2.0f) - ((float)SIDE / 2.0f),
                             ((float)GLASS_H / 2.0f) - ((float)SIDE / 2.0f));
+    kstage_mask_t const tm = held_mask(s_side, SIDE, SIDE, (uint8_t)KSTAGE_OPAQUE);
 
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, t, texture_of(e, SIDE, KSTAGE_FMT_A8), 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mask(s, t, &tm, 0, 0));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, t, 40.0f, 40.0f));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(4U, s_frame.count);
@@ -1344,24 +1356,30 @@ TEST_CASE("two see-through rectangles share one mask that stays put for the whol
     done(e, s);
 }
 
+#define LINE_W 600U /**< A line of text wider than the accelerator reads. */
+#define LINE_H 20U  /**< Its height. */
+
+/** @brief The coverage of that line. */
+static uint8_t s_line[LINE_W * LINE_H];
+
 TEST_CASE("a texture wider than the accelerator reads is drawn from its part on the stage",
           "[kode_stage]")
 {
     kode_stages_t     *e     = NULL;
     kode_stage_t *const s    = fresh(&e);
     uint32_t const      label = node(s, KSTAGE_NODE_LABEL, -50.0f, 30.0f);
-    uint32_t const      line  = texture_wh(e, 600U, 20U, KSTAGE_FMT_A8);
+    kstage_mask_t const line  = held_mask(s_line, LINE_W, LINE_H, (uint8_t)KSTAGE_OPAQUE);
     kode_stage_dst_t const d  = dst_glass();
 
     /* A 600-pixel line of text at its own size. */
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, label, line, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mask(s, label, &line, 0, 0));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
     TEST_ASSERT_NOT_NULL(stage_support_block(s, label));
     TEST_ASSERT_EQUAL_PTR(stage_support_block(s, label), s_frame.pass[1].src.px);
     TEST_ASSERT_EQUAL_INT16(0, s_frame.pass[1].x);
     TEST_ASSERT_EQUAL_UINT16(GLASS_W, s_frame.pass[1].from.w);
-    TEST_ASSERT_EQUAL_UINT16(20U, s_frame.pass[1].from.h);
+    TEST_ASSERT_EQUAL_UINT16(LINE_H, s_frame.pass[1].from.h);
 
     /* A background larger than the stage, likewise. */
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_tex(s, texture_wh(e, 600U, 600U, KSTAGE_FMT_BGRA8888)));
@@ -1643,7 +1661,6 @@ TEST_CASE("a circle's mask is centred on its box's own centre", "[kode_stage]")
 #define CAN_H     3U    /**< Its height. */
 #define CAN_ROW   5U    /**< Pixels from a row of it to the next. */
 #define MASK_MID  ((MASK_H * 2U * MASK_W) + MASK_W) /**< A pixel in the middle of that mask scaled by two. */
-#define SIDE_MID  ((SIDE * 2U * SIDE) + SIDE)       /**< A pixel in the middle of a SIDE square scaled by two. */
 
 /** @brief A glyph image in flash, GLYPH_H rows of GLYPH_ROW bytes. */
 static const uint8_t s_glyph[GLYPH_H * GLYPH_ROW] = {
@@ -2168,7 +2185,7 @@ TEST_CASE("a masked label lands as one blend", "[kode_stage]")
     kstage_mask_t const    m     = { a8, MASK_W, MASK_H, MASK_ROW };
     kode_stage_dst_t const d     = dst_glass();
 
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s->stage, label, &m, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mask(s, label, &m, 0, 0));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_rgb(s, label, GREY));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
@@ -2197,7 +2214,7 @@ TEST_CASE("a masked label scaled bakes once and keeps its block until a new mask
     kode_stage_dst_t const d     = dst_glass();
 
     (void)memset(full, (int32_t)KSTAGE_OPAQUE, sizeof(full));
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s->stage, label, &m, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mask(s, label, &m, 0, 0));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, label, 2.0f, 2.0f));
     frame_ok(s, &d);
 
@@ -2220,40 +2237,11 @@ TEST_CASE("a masked label scaled bakes once and keeps its block until a new mask
     TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
 
     /* A new mask of the same size: baked again in the same block. */
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s->stage, label, &m2, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mask(s, label, &m2, 0, 0));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_PTR(block, s_frame.pass[1].src.px);
     TEST_ASSERT_EQUAL_UINT8(0U, block[MASK_MID]);
     TEST_ASSERT_EQUAL_UINT(allocs, fake_psram_alloc_count());
-    done(e, s);
-}
-
-TEST_CASE("a label that changes from a texture to a mask of the same number bakes again", "[kode_stage]")
-{
-    static uint8_t         none[SIDE * SIDE];
-    kode_stages_t         *e     = NULL;
-    kode_stage_t *const    s     = fresh(&e);
-    uint32_t const         label = node(s, KSTAGE_NODE_LABEL, 20.0f, 20.0f);
-    uint32_t const         id    = texture_of(e, SIDE, KSTAGE_FMT_A8);
-    kstage_mask_t const    m     = { none, SIDE, SIDE, SIDE };
-    kode_stage_dst_t const d     = dst_glass();
-
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, label, id, 0, 0));
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, label, 2.0f, 2.0f));
-    frame_ok(s, &d);
-
-    const uint8_t *const block = (const uint8_t *)stage_support_block(s, label);
-
-    TEST_ASSERT_NOT_NULL(block);
-    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, block[SIDE_MID]);
-
-    /* The mask's generation is the texture's id: only what the number names tells them apart. */
-    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, label, KSTAGE_TEX_NONE, 0, 0));
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s->stage, label, &m, 0, 0));
-    TEST_ASSERT_EQUAL_UINT32(id, kstage_node_get(s->stage, label)->mask_gen);
-    frame_ok(s, &d);
-    TEST_ASSERT_EQUAL_PTR(block, s_frame.pass[1].src.px);
-    TEST_ASSERT_EQUAL_UINT8(0U, block[SIDE_MID]);
     done(e, s);
 }
 
@@ -2282,8 +2270,8 @@ TEST_CASE("a glyph is copied once: two labels of it name one copy; a third ask a
     }
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_glyph(e, s_glyph, s_glyph, GLYPH_W, GLYPH_H, GLYPH_ROW, &b));
     TEST_ASSERT_EQUAL_PTR(a.a8, b.a8);
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s->stage, one, &a, 0, 0));
-    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mask(s->stage, two, &b, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mask(s, one, &a, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mask(s, two, &b, 0, 0));
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
     TEST_ASSERT_EQUAL_PTR(a.a8, s_frame.pass[1].src.px);

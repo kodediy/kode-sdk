@@ -41,8 +41,8 @@ typedef enum {
  */
 typedef struct {
     kode_stage_hold_t hold;   /**< What it holds. */
-    uint32_t          tex;    /**< The texture it was drawn from; with @c masked, the node-held
-                                   mask's generation; a canvas's copy, its format. */
+    uint32_t          tex;    /**< The texture it was drawn from; a label's, its held mask's
+                                   generation; a canvas's copy, its format. */
     uint32_t          lw;     /**< The whole landing's width in pixels. */
     uint32_t          lh;     /**< Its height. */
     int32_t           ox;     /**< The block's first column in the landing. */
@@ -59,7 +59,6 @@ typedef struct {
     float             sy;     /**< The scale down them. */
     bool              across; /**< Mirrored left for right. */
     bool              down;   /**< Mirrored top for bottom. */
-    bool              masked; /**< tex holds a node-held mask's generation, not a texture id. */
 } kode_stage_key_t;
 
 /** The place of the background's block: the walk's for the background. */

@@ -293,6 +293,8 @@ void kode_stage_screen_free(kode_stage_screen_t *s)
                 kode_canvasbuf_drop(s->place[i].canvas);
             }
             kstage_tex_unref(kode_stages_tex(s->e), s->place[i].tex);
+            /* Its node went with the stage. */
+            khal_free(s->place[i].mask);
         }
         kstage_tex_unref(kode_stages_tex(s->e), s->bg_tex);
         khal_free(s);
@@ -401,7 +403,7 @@ static bool place_reserved(const kode_stage_place_t *p)
 /**
  * @brief Free a place, and give back what it holds.
  * @param s     The holder.
- * @param place The place.
+ * @param place The place, whose node the stage holds no more, or none.
  */
 static void place_clear(kode_stage_screen_t *s, uint32_t place)
 {
@@ -412,11 +414,14 @@ static void place_clear(kode_stage_screen_t *s, uint32_t place)
         kode_canvasbuf_drop(p->canvas);
     }
     kstage_tex_unref(kode_stages_tex(s->e), p->tex);
+    /* No node shows the mask: its node left the stage first. */
+    khal_free(p->mask);
     p->node   = KSTAGE_NODE_NONE;
     p->gen    = 0U;
     p->canvas = NULL;
     p->tex    = KSTAGE_TEX_NONE;
     p->parent = 0U;
+    p->mask   = NULL;
 }
 
 /**
@@ -577,7 +582,10 @@ static void place_reserve_under(kode_stage_screen_t *s, uint32_t place, uint32_t
 
         if ( (0U != p->gen) && (KSTAGE_NODE_NONE != p->node) && (NULL == kstage_node_get(k, p->node)) )
         {
+            /* A label's mask goes with its node: a reserved place shows nothing. */
+            khal_free(p->mask);
             p->node = KSTAGE_NODE_NONE;
+            p->mask = NULL;
         }
     }
 }
@@ -808,34 +816,39 @@ bool kode_stage_screen_is_label(const kode_stage_screen_t *s, uint32_t node)
 kode_status_t kode_stage_screen_label(kode_stage_screen_t *s, uint32_t node, uint8_t *mask, uint32_t w,
                                       uint32_t h, int32_t ox, int32_t oy)
 {
-    kode_status_t st   = KODE_ERROR;
-    uint32_t      n    = KSTAGE_NODE_NONE;
-    uint8_t      *owed = mask;
+    kode_status_t st    = KODE_ERROR;
+    uint32_t      place = KSTAGE_NODES_MAX;
+    uint32_t      n     = KSTAGE_NODE_NONE;
+    uint8_t      *owed  = mask;
 
     if ( (NULL != s) && (NULL != s->stage) )
     {
-        n = node_of(s, node);
+        place = place_held(s, node);
+    }
+    if ( KSTAGE_NODES_MAX > place )
+    {
+        n = s->place[place].node;
     }
     if ( KSTAGE_NODE_NONE != n )
     {
-        const kstage_node_t *const k = kstage_node_get(kode_stage_read(s->stage), n);
+        kode_stage_place_t *const p = &s->place[place];
 
-        st = KODE_DENIED;
-        if ( (NULL != k) && (KSTAGE_NODE_LABEL == k->kind) )
+        /* The node lets the old mask go before it is freed; only a label takes it off. */
+        st = kode_stage_set_mask(s->stage, n, NULL, 0, 0);
+        if ( KODE_OK == st )
         {
-            /* The old mask goes first: a label holds one texture of the table at a time. */
-            st = kode_stage_set_texture(s->stage, n, KSTAGE_TEX_NONE, 0, 0);
+            khal_free(p->mask);
+            p->mask = NULL;
         }
         if ( (KODE_OK == st) && (NULL != owed) )
         {
-            uint32_t id = KSTAGE_TEX_NONE;
+            kstage_mask_t const m = { owed, w, h, w };
 
-            /* The table takes the mask on every outcome. */
-            st   = kode_stage_screen_tex(s->e, "", owed, kode_stage_tex_word(w, h, KSTAGE_FMT_A8), &id);
-            owed = NULL;
+            st = kode_stage_set_mask(s->stage, n, &m, ox, oy);
             if ( KODE_OK == st )
             {
-                st = kode_stage_set_texture(s->stage, n, id, ox, oy);
+                p->mask = owed;
+                owed    = NULL;
             }
         }
     }

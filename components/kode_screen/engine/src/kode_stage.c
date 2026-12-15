@@ -359,7 +359,7 @@ static bool key_same(const kode_stage_key_t *a, const kode_stage_key_t *b)
     return (a->hold == b->hold) && (a->tex == b->tex) && (a->lw == b->lw) && (a->lh == b->lh) &&
            (a->ox == b->ox) && (a->oy == b->oy) && (a->w == b->w) && (a->h == b->h) &&
            (a->a == b->a) && (a->b == b->b) && (a->c == b->c) && (a->d == b->d) &&
-           (a->across == b->across) && (a->down == b->down) && (a->masked == b->masked) &&
+           (a->across == b->across) && (a->down == b->down) &&
            same_f(a->deg, b->deg) &&
            same_f(a->sx, b->sx) && same_f(a->sy, b->sy);
 }
@@ -686,6 +686,11 @@ kode_status_t kode_stage_set_texture(kode_stage_t *s, uint32_t node, uint32_t id
         st = kstage_node_set_texture(s->stage, &s->e->tex, node, id, ox, oy);
     }
     return st;
+}
+
+kode_status_t kode_stage_set_mask(kode_stage_t *s, uint32_t node, const kstage_mask_t *m, int32_t ox, int32_t oy)
+{
+    return kstage_node_set_mask(stage_of(s), node, m, ox, oy);
 }
 
 kode_status_t kode_stage_set_canvas(kode_stage_t *s, uint32_t node, const kstage_canvas_t *c)

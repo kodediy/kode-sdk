@@ -762,22 +762,6 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r)
 }
 
 /**
- * @brief Take a label's held mask off, raising its generation and the changed
- *        flag; a node that holds none keeps its generation.
- * @param s The stage.
- * @param n The node, held.
- */
-static void mask_drop(kstage_t *s, kstage_node_t *n)
-{
-    if ( NULL != n->mask.a8 )
-    {
-        (void)memset(&n->mask, 0, sizeof(n->mask));
-        n->mask_gen++;
-        s->changed = true;
-    }
-}
-
-/**
  * @brief Whether a mask is one a label may hold.
  * @param m The mask.
  * @return true for coverage, sides of 1 to KSTAGE_SIDE_MAX and a stride of its width or more.
@@ -795,7 +779,7 @@ kode_status_t kstage_node_set_mask(kstage_t *s, uint32_t node, const kstage_mask
 
     if ( ok )
     {
-        ok = (KSTAGE_NODE_LABEL == n->kind) && (KSTAGE_TEX_NONE == n->tex);
+        ok = (KSTAGE_NODE_LABEL == n->kind);
     }
     if ( ok && (NULL != m) )
     {
@@ -829,40 +813,16 @@ kode_status_t kstage_node_set_mask(kstage_t *s, uint32_t node, const kstage_mask
 kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint32_t node,
                                       uint32_t id, int32_t ox, int32_t oy)
 {
-    kode_status_t             st   = KODE_DENIED;
-    kstage_node_t *const      n    = live(s, node);
-    const kstage_tex_t *const t    = kstage_tex_get(tex, id);
-    bool                      ok   = (NULL != n) && (NULL != t);
-    bool                      none = (NULL != n) && (NULL != tex) && (KSTAGE_TEX_NONE == id);
+    kode_status_t             st = KODE_DENIED;
+    kstage_node_t *const      n  = live(s, node);
+    const kstage_tex_t *const t  = kstage_tex_get(tex, id);
+    bool                      ok = (NULL != n) && (NULL != t);
 
     if ( ok )
     {
-        ok = (KSTAGE_NODE_SPRITE == n->kind) ||
-             ((KSTAGE_NODE_LABEL == n->kind) && (KSTAGE_FMT_A8 == t->fmt));
+        ok = (KSTAGE_NODE_SPRITE == n->kind);
     }
-    if ( none )
-    {
-        none = (KSTAGE_NODE_LABEL == n->kind);
-    }
-    if ( ok || none )
-    {
-        /* A label holds a texture or a mask, never both. */
-        mask_drop(s, n);
-    }
-    if ( none )
-    {
-        /* A label with no mask: an empty text. */
-        if ( tex_hold(&n->tex, tex, id) )
-        {
-            s->changed = true;
-        }
-        n->w  = 0.0f;
-        n->h  = 0.0f;
-        n->ox = 0;
-        n->oy = 0;
-        st    = KODE_OK;
-    }
-    else if ( ok )
+    if ( ok )
     {
         float const w = (float)t->w;
         float const h = (float)t->h;

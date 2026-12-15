@@ -3856,14 +3856,13 @@ kode_group_t kode_screen_add_group(void);
  * label takes a colour (kode_node_set_color()), a scale, a turn by any angle,
  * a mirror and an opacity. Scaled, turned or mirrored, it keeps the centre
  * of the box its ink covers still, so a new text that changes that box moves
- * where its text starts. It counts one of the 64 textures the screens hold.
- * A text wider or taller than 502 pixels is refused at the frame, as
- * kode_label_set_text() says.
+ * where its text starts. A text wider or taller than 502 pixels is refused
+ * at the frame, as kode_label_set_text() says.
  *
  * @param text The text, at most 127 bytes; "" for none yet.
  * @return The label; 0 with kode_error() saying why ("text is NULL", "text
- *         is too long (127 bytes at most)", "the screens hold 64 textures at
- *         most", "out of memory (128 bytes)", or as kode_screen_add_rect()).
+ *         is too long (127 bytes at most)", "out of memory (128 bytes)", or
+ *         as kode_screen_add_rect()).
  */
 kode_label_t kode_screen_add_label(const char *text);
 
@@ -3878,10 +3877,7 @@ kode_label_t kode_screen_add_label(const char *text);
  * pixels", or "a label's text was not drawn: no memory was free for its mask
  * of <n> bytes"; another refusal heard with it is said at the next wait,
  * one at a time), and
- * the next text set on any label is posted even when it is the same. A text
- * the screens cannot take as a texture leaves the label showing nothing, and
- * the wait says "the screen refused a stage node: no memory for it, its
- * texture or its stage".
+ * the next text set on any label is posted even when it is the same.
  *
  * @param l   A label.
  * @param fmt A printf format.

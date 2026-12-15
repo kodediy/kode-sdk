@@ -360,7 +360,7 @@ static bool rect_item(kstage_item_t *item, const kstage_node_t *n)
 }
 
 /**
- * @brief A sprite or a label: its texture, or a label's held mask, into its box.
+ * @brief A sprite or a label: a sprite's texture, or a label's held mask, into its box.
  * @param item The item, its box set.
  * @param n    The node.
  * @param tex  The table.

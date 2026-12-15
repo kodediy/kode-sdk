@@ -705,7 +705,7 @@ typedef struct {
                               outcome; NULL to show the texture held under @c key. */
     uint32_t     w;      /**< Width, 1 to KSTAGE_TEX_SIDE_MAX. */
     uint32_t     h;      /**< Height, 1 to KSTAGE_TEX_SIDE_MAX. */
-    kstage_fmt_t fmt;    /**< Their layout; a label's is KSTAGE_FMT_A8. */
+    kstage_fmt_t fmt;    /**< Their layout; a background's is no KSTAGE_FMT_A8. */
 } kode_stage_tex_in_t;
 
 /**
@@ -725,7 +725,7 @@ bool kode_stage_tex_held(const char *key);
  *
  * Posted to the Active Object; it does not wait for a frame. A sprite
  * carries its texture; any other kind carries none. A label starts with no
- * text and counts a texture for its mask.
+ * text, and counts no texture: the mask of its text is its own.
  *
  * @param who    The public call, for its errors.
  * @param kind   What the node is; a canvas is refused (kode_stage_canvas_add()).

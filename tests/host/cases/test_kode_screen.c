@@ -6362,11 +6362,13 @@ TEST_CASE("a label's text is refused at its length, and on a node that is no lab
     screen_drop(s);
 }
 
-TEST_CASE("a label counts a texture from its add and gives it and its text back with its node", "[kode_stage]")
+#define LABELS_PAST (KSTAGE_TEX_MAX + 1U) /**< One label more than the textures the screens hold. */
+
+TEST_CASE("65 labels on the kept screens are all accepted", "[kode_stage]")
 {
     screens_case();
     const kode_screen_t s = kode_screen_make("Stage");
-    kode_label_t        l[KSTAGE_TEX_MAX];
+    kode_label_t        l[LABELS_PAST];
 
     TEST_ASSERT_TRUE(seen_wait(1U));
     /* One label added and removed first: the stage's tables are taken and stay. */
@@ -6378,34 +6380,52 @@ TEST_CASE("a label counts a texture from its add and gives it and its text back 
     TEST_ASSERT_TRUE(seen_wait(1U));
     const uint32_t start = held();
 
-    for ( uint32_t i = 0U; i < KSTAGE_TEX_MAX; i++ )
+    /* A label's mask is its own: none counts a texture. */
+    for ( uint32_t i = 0U; i < LABELS_PAST; i++ )
     {
-        l[i] = kode_screen_add_label("");
+        l[i] = kode_screen_add_label("x");
         TEST_ASSERT_NOT_EQUAL_UINT32(0U, l[i]);
-        TEST_ASSERT_TRUE(seen_wait(2U));
+        TEST_ASSERT_TRUE(seen_wait(3U));
     }
     /* A text block each. */
-    TEST_ASSERT_EQUAL_UINT32(start + KSTAGE_TEX_MAX, held());
-    const uint32_t before = atomic_load(&s_req_n);
+    TEST_ASSERT_EQUAL_UINT32(start + LABELS_PAST, held());
 
-    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_label("x"));
-    TEST_ASSERT_EQUAL_STRING("the screens hold 64 textures at most", kode_error());
-    TEST_ASSERT_EQUAL_UINT32(start + KSTAGE_TEX_MAX, held());
-    frame_quiet(before);
-
-    /* The text block goes with the node; the slot is free again. */
-    TEST_ASSERT_TRUE(kode_node_remove(l[0]));
-    TEST_ASSERT_TRUE(seen_wait(1U));
-    TEST_ASSERT_EQUAL_UINT32(start + KSTAGE_TEX_MAX - 1U, held());
-    l[0] = kode_screen_add_label("x");
-    TEST_ASSERT_NOT_EQUAL_UINT32(0U, l[0]);
-    TEST_ASSERT_TRUE(seen_wait(3U));
-    for ( uint32_t i = 0U; i < KSTAGE_TEX_MAX; i++ )
+    /* The text block goes with the node. */
+    for ( uint32_t i = 0U; i < LABELS_PAST; i++ )
     {
         TEST_ASSERT_TRUE(kode_node_remove(l[i]));
         TEST_ASSERT_TRUE(seen_wait(1U));
     }
     TEST_ASSERT_EQUAL_UINT32(start, held());
+    screen_drop(s);
+}
+
+TEST_CASE("a 65th sprite texture is still refused with the 64 textures words", "[kode_stage]")
+{
+    char key[STAGE_KEY_MAX];
+
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    /* A label first: it takes none of the 64. */
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_label("x"));
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    for ( uint32_t i = 0U; i < KSTAGE_TEX_MAX; i++ )
+    {
+        (void)snprintf(key, sizeof(key), "t%" PRIu32 ".png", i);
+        kode_stage_tex_in_t t = stage_tex(key);
+
+        TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_stage_node_add("kode_stage_add_sprite", KSTAGE_NODE_SPRITE, 0U, &t));
+        TEST_ASSERT_TRUE(seen_wait(1U));
+    }
+    const uint32_t      before = atomic_load(&s_req_n);
+    kode_stage_tex_in_t past   = stage_tex("t64.png");
+
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_node_add("kode_stage_add_sprite", KSTAGE_NODE_SPRITE, 0U, &past));
+    TEST_ASSERT_EQUAL_STRING("the screens hold 64 textures at most", kode_error());
+    TEST_ASSERT_NULL(past.pixels);
+    frame_quiet(before);
     screen_drop(s);
 }
 
