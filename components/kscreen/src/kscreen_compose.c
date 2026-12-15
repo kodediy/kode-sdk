@@ -32,9 +32,6 @@
 
 #define TAG "kscreen"
 
-/** @brief How long a frame may wait for AO_Display to take it: the flush's own bound. */
-#define KSCREEN_COMPOSE_TIMEOUT_MS 500U
-
 /** @brief Black, as a fill takes it (0xAARRGGBB): what a dimmed picture fades to. */
 #define KSCREEN_BLACK_FILL        0xFF000000U
 
@@ -131,7 +128,7 @@ static kode_status_t frame_run(kdrv_compose_frame_t *f)
 {
     /* The renderer's place in AO_Display's answers. */
     static display_ask_t ask;
-    kode_status_t const rc = display_compose_run(&ask, f, KSCREEN_COMPOSE_TIMEOUT_MS);
+    kode_status_t const rc = display_compose_run(&ask, f, KSCREEN_FLUSH_TIMEOUT_MS);
 
     if ( KODE_IO_ERROR == rc )
     {

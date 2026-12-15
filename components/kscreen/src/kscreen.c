@@ -74,16 +74,6 @@ _Static_assert((KSCREEN_BUF_BYTES - KSCREEN_BUF_ROW_BYTES) < ((size_t)KBSP_LCD_H
 /** @brief Draw-buffer alignment, comfortably above LV_DRAW_BUF_ALIGN. */
 #define KSCREEN_BUF_ALIGN        KDRV_DISPLAY_CACHE_LINE
 
-/**
- * @brief How long LVGL may wait for the panel to finish one flush.
- *
- * Bounded on purpose: a completion that never comes would otherwise stop the
- * renderer for good, and the renderer sits near the bottom of the priority
- * map, so the whole interface would freeze with the board healthy underneath
- * and nothing logged.
- */
-#define KSCREEN_FLUSH_TIMEOUT_MS 500U
-
 /* The critical battery notice's words and glyph are kui_notice.h's. */
 #define KSCREEN_CRIT_SHIELD_PCT 100 /**< The shield covers the whole notice. */
 
