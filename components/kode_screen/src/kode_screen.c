@@ -19,6 +19,7 @@
 #include "kode_stage.h"
 #include "kode_stage_screen.h"
 #include "kode_screen_stage.h"
+#include "kode_system_stage.h"
 #include "khal_system.h"
 #include "khal_time.h"
 #include "kqp.h"
@@ -96,9 +97,6 @@ _Static_assert(KODE_LOOK_LEVEL_KNOB_PAD == KUI_LEVEL_KNOB_PAD, "a slider among f
 
 /** @brief A centred text stands half its width left of its column. */
 #define TEXT_HALVES ((int32_t)2)
-
-#define COMPASS_TITLE "Compass"  /**< The title of the calibration's sheet. */
-#define COMPASS_UNIT  "%"        /**< The unit under its progress.          */
 
 /** @brief Bytes of the progress in words: a uint32_t's digits and the NUL. */
 #define COMPASS_PCT_BYTES 11U
@@ -2107,7 +2105,7 @@ static void compass_show(glass_t *g)
         (void)snprintf(pct, sizeof(pct), "%" PRIu32, k->pct);
         if ( NULL == k->root )
         {
-            k->root = page_create(lv_screen_active(), COMPASS_TITLE, KODE_LOOK_FEW, &k->body);
+            k->root = page_create(lv_screen_active(), KODE_SYSTEM_COMPASS_TITLE, KODE_LOOK_FEW, &k->body);
             k->ask  = line_create(k->body, KODE_LOOK_FEW);
             k->num  = value_create(k->body, false, &k->unit);
             if ( NULL != page )
@@ -2116,7 +2114,7 @@ static void compass_show(glass_t *g)
             }
         }
         label_say(g, k->ask, k->line, false);
-        value_say(k->num, k->unit, KODE_LOOK_FEW, pct, COMPASS_UNIT);
+        value_say(k->num, k->unit, KODE_LOOK_FEW, pct, KODE_SYSTEM_COMPASS_UNIT);
         body_center(k->body);
     }
 }

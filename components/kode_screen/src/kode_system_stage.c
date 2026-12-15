@@ -1,19 +1,26 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_system_stage.c
- * @brief The system stage and the critical battery notice as nodes (kode_system_stage.h).
+ * @brief The system stage, the critical battery notice and the compass page as nodes (kode_system_stage.h).
  */
 #include "kode_system_stage.h"
 
 #include <inttypes.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "kdrv_compose.h"
 #include "khal_system.h"
+#include "kode_glass.h"
 #include "kode_log.h"
+#include "kode_look.h"
+#include "kode_wdesc.h"
+#include "kode_wstage.h"
 #include "kui_notice.h"
 #include "kui_text.h"
+
+_Static_assert(KODE_SYSTEM_PASSES_MOST == KODE_GLASS_SYSTEM_PASSES, "the glass gives the system stage its passes");
 
 /** @brief Log tag. */
 #define TAG "kode.screen"
@@ -24,6 +31,9 @@
 #define NOTICE_ONE_LINE 1U /**< `hdr_title` and `hdr_sub` are one line tall: LVGL cuts them with dots. */
 #define NOTICE_WRAPPED  0U /**< `line1`, `line2` and `note` wrap at their width, as tall as their lines. */
 #define NOTICE_OWN_H    0  /**< A line as tall as its lines, with no height of its own. */
+#define PAGE_LINE       0U /**< The compass page's line: its first widget. */
+#define PAGE_VALUE      1U /**< Its value: the second. */
+#define PAGE_WIDGETS    2U /**< Its widgets. */
 
 /** @brief One line of the notice: its words and the sheet's part it takes the place of. */
 typedef struct {
@@ -40,7 +50,10 @@ typedef struct {
 /** @brief The system stage. */
 struct kode_system {
     kode_stages_t *e;                  /**< The engine. */
-    kode_stage_t  *stage;              /**< The stage, of the glass's size. */
+    kode_wstage_t *page;               /**< The compass page's widget stage. */
+    kode_stage_t  *stage;              /**< Its stage, of the glass's size: the system stage. */
+    kode_wdesc_t   desc;               /**< The compass page as a screen of widgets; none while it is down. */
+    bool           compass;            /**< The compass page is up. */
     uint32_t       notice;             /**< The notice's group; KSTAGE_NODE_NONE while it is down. */
     uint8_t       *mask[NOTICE_LINES]; /**< Each line's mask, its label's by reference; NULL for none. */
 };
@@ -369,6 +382,34 @@ static kode_status_t notice_up(kode_system_t *s)
     return st;
 }
 
+/**
+ * @brief Describe the compass page: a screen of few widgets titled
+ *        KODE_SYSTEM_COMPASS_TITLE, a line painted KODE_SYSTEM_COMPASS_RGB and
+ *        a value of the progress with KODE_SYSTEM_COMPASS_UNIT.
+ * @param s    The system stage.
+ * @param line What it asks.
+ * @param pct  The progress, per cent.
+ */
+static void page_describe(kode_system_t *s, const char *line, uint32_t pct)
+{
+    kode_wdesc_t *const d = &s->desc;
+
+    (void)memset(d, 0, sizeof(*d));
+    (void)snprintf(d->title, sizeof(d->title), "%s", KODE_SYSTEM_COMPASS_TITLE);
+    for ( uint32_t i = 0U; i < KODE_WIDGETS_MAX; i++ )
+    {
+        d->color[i] = KODE_WIDGET_COLOR_KIT;
+    }
+    d->count             = PAGE_WIDGETS;
+    d->mode              = KODE_LOOK_FEW;
+    d->kind[PAGE_LINE]   = (uint8_t)KODE_WIDGET_KIND_TEXT;
+    d->color[PAGE_LINE]  = KODE_SYSTEM_COMPASS_RGB;
+    d->kind[PAGE_VALUE]  = (uint8_t)KODE_WIDGET_KIND_VALUE;
+    (void)snprintf(d->text[PAGE_LINE], sizeof(d->text[PAGE_LINE]), "%s", line);
+    (void)snprintf(d->text[PAGE_VALUE], sizeof(d->text[PAGE_VALUE]), "%" PRIu32, pct);
+    (void)snprintf(d->unit[PAGE_VALUE], sizeof(d->unit[PAGE_VALUE]), "%s", KODE_SYSTEM_COMPASS_UNIT);
+}
+
 kode_system_t *kode_system_create(kode_stages_t *e)
 {
     kode_system_t *s = NULL;
@@ -380,10 +421,11 @@ kode_system_t *kode_system_create(kode_stages_t *e)
     }
     if ( NULL != s )
     {
-        /* Zeroed by the allocator: no notice, no mask. */
+        /* Zeroed by the allocator: no notice, no mask, no page. */
         s->e     = e;
-        s->stage = kode_stage_make(e, (uint32_t)KBSP_LCD_H_RES, (uint32_t)KBSP_LCD_V_RES);
-        if ( NULL == s->stage )
+        s->page  = kode_wstage_create(e);
+        s->stage = kode_wstage_stage(s->page);
+        if ( NULL == s->page )
         {
             khal_free(s);
             s = NULL;
@@ -397,7 +439,7 @@ void kode_system_free(kode_system_t *s)
     if ( NULL != s )
     {
         notice_down(s);
-        kode_stage_free(s->stage);
+        kode_wstage_free(s->page);
         khal_free(s);
     }
 }
@@ -434,6 +476,39 @@ kode_status_t kode_system_critical(kode_system_t *s, bool up)
         }
     }
     return st;
+}
+
+kode_status_t kode_system_compass(kode_system_t *s, const char *line, uint32_t pct, bool up)
+{
+    kode_status_t st = KODE_DENIED;
+
+    if ( (NULL != s) && ((!up) || (NULL != line)) )
+    {
+        st = KODE_OK;
+        if ( up )
+        {
+            page_describe(s, line, pct);
+            s->compass = true;
+            st         = kode_wstage_build(s->page, &s->desc);
+        }
+        else if ( s->compass )
+        {
+            /* A screen with no title and no widget: the widget stage takes the page's nodes and masks away. */
+            (void)memset(&s->desc, 0, sizeof(s->desc));
+            s->compass = false;
+            st         = kode_wstage_build(s->page, &s->desc);
+        }
+        else
+        {
+            /* down already */
+        }
+    }
+    return st;
+}
+
+bool kode_system_compass_up(const kode_system_t *s)
+{
+    return (NULL != s) && s->compass;
 }
 
 bool kode_system_notice_up(const kode_system_t *s)

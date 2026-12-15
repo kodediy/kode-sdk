@@ -6,24 +6,34 @@
  *
  * The system stage is a stage of the glass's size, the last part of a frame
  * (kode_stage_frame()), so it paints no background and lies over the app's
- * stage and the widgets'. It holds the critical battery notice: a group of
- * the kit's sheet, a black rectangle the glass's size with the glass's
- * corners, the header's dark disc, the power glyph in the danger colour on
- * it and five lines, each at the
- * place, in the face and the colour kui_sheet_create() gives that part of
- * the sheet, worded as kui_notice.h says. Every node of the notice takes a
- * touch, so the notice takes every landing, and stands on
- * KODE_SYSTEM_NOTICE_LAYER, in front of every other node of the stage.
+ * stage and the widgets'. It is the stage of the compass page's widget stage
+ * (kode_wstage.h), and holds two things.
  *
- * A text's mask is a PSRAM block the system stage holds and its label names
- * by reference; the glyph's is the engine's shared copy (kode_stage_glyph()).
- * A text whose mask PSRAM refuses is left out and the rest of the notice
- * shows, said once in the log with the bytes asked; the disc, the glyph or a
- * text whose node the stage refuses is left out likewise, said once with how
- * many. No call may come between
- * a frame that names the system stage and its answer, as for every stage
- * (kode_stage.h), so a mask is freed with its label and no frame can still
- * name it.
+ * The compass page is what the widget stage draws of a screen of few widgets
+ * (KODE_LOOK_FEW) titled KODE_SYSTEM_COMPASS_TITLE: a line, and a value of
+ * the progress with KODE_SYSTEM_COMPASS_UNIT; no background of its own. The
+ * line is painted in KODE_SYSTEM_COMPASS_RGB, the colour the kit gives a
+ * line, so a number in it is drawn in the line's own mask and the page asks
+ * at most KODE_SYSTEM_COMPASS_PASSES passes. While it is down the widget
+ * stage keeps its column, two groups that draw nothing.
+ *
+ * The critical battery notice is a group of the kit's sheet, a black
+ * rectangle the glass's size with the glass's corners, the header's dark
+ * disc, the power glyph in the danger colour on it and five lines, each at
+ * the place, in the face and the colour kui_sheet_create() gives that part
+ * of the sheet, worded as kui_notice.h says. Every node of the notice takes
+ * a touch, so the notice takes every landing, and stands on
+ * KODE_SYSTEM_NOTICE_LAYER, in front of every other node of the stage: up
+ * with the compass page, it covers it.
+ *
+ * A text's mask of the notice is a PSRAM block the system stage holds and
+ * its label names by reference; the glyph's is the engine's shared copy
+ * (kode_stage_glyph()). A text whose mask PSRAM refuses is left out and the
+ * rest of the notice shows, said once in the log with the bytes asked; the
+ * disc, the glyph or a text whose node the stage refuses is left out
+ * likewise, said once with how many. No call may come between a frame that
+ * names the system stage and its answer, as for every stage (kode_stage.h),
+ * so a mask is freed with its label and no frame can still name it.
  */
 #ifndef KODE_SYSTEM_STAGE_H_
 #define KODE_SYSTEM_STAGE_H_
@@ -40,12 +50,18 @@
 extern "C" {
 #endif
 
-#define KODE_SYSTEM_PASSES_MOST  12U /**< The notice's and the compass page's passes together. */
-#define KODE_SYSTEM_NOTICE_PASSES 8U /**< The notice's passes: the sheet, the disc, the glyph and five lines. */
+#define KODE_SYSTEM_PASSES_MOST    12U /**< The notice's and the compass page's passes together. */
+#define KODE_SYSTEM_NOTICE_PASSES   8U /**< The notice's passes: the sheet, the disc, the glyph and five lines. */
+#define KODE_SYSTEM_COMPASS_PASSES  4U /**< The compass page's passes: the title, the line, the number and the unit. */
 
 #define KODE_SYSTEM_NOTICE_LAYER INT32_MAX /**< The notice's layer: in front of every other node of the stage. */
 
-_Static_assert(KODE_SYSTEM_NOTICE_PASSES <= KODE_SYSTEM_PASSES_MOST, "the notice fits the system stage's passes");
+_Static_assert((KODE_SYSTEM_NOTICE_PASSES + KODE_SYSTEM_COMPASS_PASSES) <= KODE_SYSTEM_PASSES_MOST,
+               "the notice and the compass page fit the system stage's passes together");
+
+#define KODE_SYSTEM_COMPASS_TITLE "Compass"              /**< The compass page's title. */
+#define KODE_SYSTEM_COMPASS_UNIT  "%"                    /**< The unit of its progress. */
+#define KODE_SYSTEM_COMPASS_RGB   KUI_PALETTE_LIGHT_GREY /**< Its line: KUI_COLOR_TEXT_ON_BG, a line's colour on the page. */
 
 /* The notice's places, read by hand from kui_sheet_create(): each names the sheet's part. */
 #define KODE_SYSTEM_SHEET_RADIUS ((float)KBSP_LCD_CORNER_R_PX) /**< `card`: its corners are the glass's. */
@@ -112,6 +128,30 @@ kode_stage_t *kode_system_stage(kode_system_t *s);
  *         notice left.
  */
 kode_status_t kode_system_critical(kode_system_t *s, bool up);
+
+/**
+ * @brief Raise the compass page, say a new line and progress on it, or take it down.
+ *
+ * Raised, it says @p line, cut to KODE_SCREEN_TEXT_MAX bytes, and @p pct
+ * with KODE_SYSTEM_COMPASS_UNIT; a label the stage or PSRAM refuses is left
+ * out, said in the log by the widget stage (kode_wstage.h). Taken down, its
+ * nodes and masks go; taken down while down, nothing changes. Up while the
+ * notice is, it lies behind it.
+ *
+ * @param s    The system stage.
+ * @param line What it asks; read only when @p up.
+ * @param pct  The progress, per cent; read only when @p up.
+ * @param up   true to raise it or say on it, false to take it down.
+ * @return KODE_OK; KODE_DENIED for a NULL system stage, or a NULL @p line with @p up.
+ */
+kode_status_t kode_system_compass(kode_system_t *s, const char *line, uint32_t pct, bool up);
+
+/**
+ * @brief Whether the compass page is up.
+ * @param s The system stage.
+ * @return true while it is; false for a NULL one.
+ */
+bool kode_system_compass_up(const kode_system_t *s);
 
 /**
  * @brief Whether the critical battery notice is up.
