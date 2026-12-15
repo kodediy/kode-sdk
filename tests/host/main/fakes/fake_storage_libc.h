@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file fake_storage_libc.h
- * @brief The C library calls kdrv_storage.c sizes files, moves and reads with.
+ * @brief The C library calls kdrv_storage.c sizes files, moves, reads and
+ *        deletes with.
  *
  * Force-included into kdrv_storage.c alone by main/CMakeLists.txt. The system
  * headers come first, so their declarations keep their own names; the calls
@@ -12,6 +13,7 @@
 #ifndef FAKE_STORAGE_LIBC_H_
 #define FAKE_STORAGE_LIBC_H_
 
+#include <stdio.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -39,11 +41,15 @@ off_t fake_storage_lseek(int fd, off_t offset, int whence);
 /** @brief read(), in the pieces and with the failure a case asks for. @see read */
 ssize_t fake_storage_read(int fd, void *buf, size_t n);
 
+/** @brief remove(), failing for the name a case asks. @see remove */
+int fake_storage_remove(const char *path);
+
 #ifndef FAKE_STORAGE_LIBC_IMPL
 #define fstat fake_storage_fstat
 #define stat(path, st) fake_storage_stat((path), (st))
 #define lseek fake_storage_lseek
 #define read(fd, buf, n) fake_storage_read((fd), (buf), (n))
+#define remove(path) fake_storage_remove((path))
 #endif
 
 #endif /* FAKE_STORAGE_LIBC_H_ */

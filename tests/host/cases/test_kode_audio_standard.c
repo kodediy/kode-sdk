@@ -23,6 +23,7 @@
 
 #include "qpc.h"
 #include "Mockkdrv_es8311.h"
+#include "Mockkdrv_slot.h"
 
 #include "ao_spy.h"
 #include "fake_khal_worker.h"
@@ -37,6 +38,7 @@
 #include "khal_system.h"
 #include "kode.h"
 #include "kode_entry.h"
+#include "kode_file.h"
 #include "kode_sys.h"
 #include "kode_sys_internal.h"
 #include "kode_sys_priv.h"
@@ -889,9 +891,9 @@ TEST_CASE("a missing file, a folder and a bad path are refused with the file lay
     expect_refused("none.wav", "flash/none.wav: no such file");
     expect_refused("d", "flash/d: it is a folder");
     TEST_ASSERT_FALSE(kode_audio_play("/flash/a.wav"));
-    TEST_ASSERT_EQUAL_STRING("bad path '/flash/a.wav': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path '/flash/a.wav': start with sd/, flash/ or data/", kode_error());
     TEST_ASSERT_FALSE(kode_audio_play(NULL));
-    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/ or flash/", kode_error());
+    TEST_ASSERT_EQUAL_STRING("bad path '(null)': start with sd/, flash/ or data/", kode_error());
     audio_done();
 }
 
@@ -1958,6 +1960,32 @@ TEST_CASE("record_file reads the microphone and the WAV it makes holds ms x 48 f
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(TEST_CHUNK_FRAMES, s_mic_most, "a stop is heard within a tenth of a second");
     TEST_ASSERT_EQUAL_UINT32(TEST_REC_READ_MS, s_mic_ms);
     expect_recording_file("flash/r.wav", TEST_REC_FULL_MS * TEST_FRAMES_PER_MS);
+    audio_done();
+}
+
+/** @brief kdrv_running_desc() for the recording into data: the app is "demo". */
+static kode_status_t rec_running_desc(kdrv_slot_desc_t *out, int calls)
+{
+    (void)calls;
+    (void)memset(out, 0, sizeof(*out));
+    (void)snprintf(out->project, sizeof(out->project), "%s", "demo");
+    return KODE_OK;
+}
+
+TEST_CASE("record_file into data as the app's first write makes the app's folder", "[kode_audio_standard]")
+{
+    char dir[TEST_PATH_BYTES];
+
+    audio_fresh();
+    Mockkdrv_slot_Init();
+    kdrv_running_desc_StubWithCallback(&rec_running_desc);
+    atomic_store(&kode_file_data_once.state, KHAL_ONCE_IDLE);
+    atomic_store(&kode_file_data_make_once.state, KHAL_ONCE_IDLE);
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_record_file("data/r.wav", TEST_REC_CARD_MS), kode_error());
+    (void)snprintf(dir, sizeof(dir), "%s%s/%s", fake_media_sd_dir(), APPFILES_TREE, "demo");
+    TEST_ASSERT_EQUAL_UINT32(TEST_REC_CARD_MS * TEST_FRAMES_PER_MS, disk_frames(dir));
+    expect_recording_file("data/r.wav", TEST_REC_CARD_MS * TEST_FRAMES_PER_MS);
+    Mockkdrv_slot_Destroy();
     audio_done();
 }
 

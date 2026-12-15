@@ -1,10 +1,11 @@
-# Refuses an app image too big for the mailbox, before `idf.py flash` writes it.
+# Refuses an app image, or the package of an app and its files, too big for the
+# mailbox, before `idf.py flash` writes it.
 #
 # The mailbox (app_pending) keeps its last sector for kodeOS's intent flag, so
 # an image there may reach up to that sector and no further. A bigger app can
 # still fit the apps region; it goes in over the console, not through the
 # mailbox.
-#   usage: cmake -DKBSP_BIN=<app.bin> -DKBSP_MAX=<bytes> -P check_mailbox_size.cmake
+#   usage: cmake -DKBSP_BIN=<app.bin|app.kfw> -DKBSP_MAX=<bytes> -P check_mailbox_size.cmake
 
 if(NOT DEFINED KBSP_BIN OR NOT DEFINED KBSP_MAX)
     message(FATAL_ERROR "kbsp: check_mailbox_size.cmake needs KBSP_BIN and KBSP_MAX")

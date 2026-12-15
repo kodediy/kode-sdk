@@ -1,7 +1,8 @@
 name: arduino
 
 # Two jobs: the Arduino libraries' configuration against an SDK app's, and
-# the Kode Dot's Arduino package itself.
+# the Kode Dot's Arduino package itself, with a third that builds the
+# package's Windows packer.
 #
 # config: the libraries freeze the SDK's sdkconfig, and they are configured
 # from the library builder's defaults, kbsp's sdkconfig.board and arduino/'s
@@ -17,7 +18,8 @@ name: arduino
 # arduino/tools/make_package.py, and the package proved by installing it from
 # its own index and compiling three things against it: every example of the
 # library, every sketch of arduino/tests/sketches/, and a sketch that calls
-# every method of the Kode layer; then the commands of Upload, Upload Using
+# every method of the Kode layer; then the upload file of a sketch with a
+# data folder and of one without; then the commands of Upload, Upload Using
 # Programmer and Burn Bootloader, printed and not run, checked to keep off
 # kodeOS. The three
 # files are the artifact `arduino-package`, which release.yml attaches to the
@@ -29,8 +31,9 @@ name: arduino
 # defaults that the variant reads and its CMakeLists.txt, which decides the
 # files the variant reads, a component's manifest, which decides the
 # components both projects take and so the Kconfigs they read, or this file.
-# package: the two scripts that make it, the pins it is built from, boards.txt,
-# the variant, the layer (arduino/libraries/Kode/src/) and gen_layer.py, which
+# package: the two scripts that make it, the packer it ships
+# (components/kbsp/tools/mkkfw.py and kappdata.py), the pins it is built
+# from, boards.txt, the variant, the layer (arduino/libraries/Kode/src/) and gen_layer.py, which
 # writes it and the sketch that calls all of it, the three files the
 # libraries are configured with (arduino/sdkconfig.sdk, sdkconfig.builder and
 # sdkconfig.keep), the sketches it compiles - the library's examples and
@@ -87,7 +90,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
           CONFIG_PATHS: '^(arduino/.*|components/kbsp/sdkconfig\.board|(.*/)?Kconfig|tests/target/sdkconfig\.[^/]*|tests/target/CMakeLists\.txt|components/[^/]+/idf_component\.yml|\.github/workflows/arduino\.yml)$'
-          PACKAGE_PATHS: '^(arduino/tools/(build_libs\.sh|make_package\.py|gen_layer\.py)|arduino/pins\.env|arduino/boards\.txt|arduino/sdkconfig\.(sdk|builder|keep)|arduino/variants/.*|arduino/libraries/Kode/(src|examples)/.*|arduino/tests/sketches/.*|\.github/workflows/(arduino|release)\.yml)$'
+          PACKAGE_PATHS: '^(arduino/tools/(build_libs\.sh|make_package\.py|gen_layer\.py)|components/kbsp/tools/(mkkfw|kappdata)\.py|arduino/pins\.env|arduino/boards\.txt|arduino/sdkconfig\.(sdk|builder|keep)|arduino/variants/.*|arduino/libraries/Kode/(src|examples)/.*|arduino/tests/sketches/.*|\.github/workflows/(arduino|release)\.yml)$'
         run: |
           set -euo pipefail
           config=true
@@ -125,11 +128,51 @@ jobs:
             arduino/tools/build_libs.sh --configure-only build_arduino_libs || exit 1
             python3 arduino/tools/check_config.py tests/target/build_arduino/sdkconfig build_arduino_libs/lib-builder/sdkconfig arduino/sdkconfig.keep
 
+  # The packer the board's post-objcopy hook runs, for Windows, whose IDE
+  # brings no Python: kbsp's tools/mkkfw.py made one program by PyInstaller, as
+  # Espressif makes the core's own tools. It is tried on the bare-image path
+  # before the package job ships it as tools/mkkfw.exe.
+  windows-packer:
+    needs: changes
+    if: needs.changes.outputs.package == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Build mkkfw.exe
+        shell: bash
+        env:
+          PYINSTALLER: 6.16.0
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check "pyinstaller==$PYINSTALLER"
+          work="$RUNNER_TEMP/pyinstaller"
+          python -m PyInstaller --onefile --name mkkfw --distpath dist \
+            --workpath "$work" --specpath "$work" --paths components/kbsp/tools \
+            components/kbsp/tools/mkkfw.py
+          printf '\351' > "$work/image.bin"
+          head -c 4095 /dev/zero >> "$work/image.bin"
+          ./dist/mkkfw.exe --target app --files "$work/no-data" --bare-without-files \
+            "$work/image.bin" "$work/upload.bin"
+          cmp "$work/image.bin" "$work/upload.bin"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-packer
+          path: dist/mkkfw.exe
+          if-no-files-found: error
+          retention-days: 1
+
   # The package's version is the SDK's, and its archives are served from the
   # release of the tag v<version>, the only address the index can name before
   # they are there. The library build is most of the job's time.
   package:
-    needs: changes
+    needs: [changes, windows-packer]
     if: needs.changes.outputs.package == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -194,6 +237,12 @@ jobs:
           echo "::notice::the package adds $VERSION to the index of $last"
           echo "file=previous/package_kode_index.json" >> "$GITHUB_OUTPUT"
 
+      - name: Fetch the Windows packer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-packer
+          path: windows-packer
+
       - name: Make the package
         env:
           PREVIOUS: ${{ steps.previous.outputs.file }}
@@ -205,6 +254,7 @@ jobs:
           fi
           python3 arduino/tools/make_package.py \
             --libs build_arduino_libs/lib-builder/out/tools/esp32-arduino-libs/esp32p4 \
+            --windows-packer windows-packer/mkkfw.exe \
             --out package --base-url "$BASE_URL" "${previous[@]}"
 
       # Room for the compiler arduino-cli installs: the ESP-IDF image and the
@@ -308,14 +358,38 @@ jobs:
             exit 1
           fi
 
+      # The upload file the build leaves for Upload: for a sketch whose data/
+      # holds a file, a package (KFW1 and the files flag, 2, at offset 10);
+      # for a sketch without one, the image the build wrote, byte for byte.
+      - name: The upload file with and without a data folder
+        run: |
+          set -euo pipefail
+          sketch="$RUNNER_TEMP/sketches/DataProbe"
+          mkdir -p "$sketch/data/sub"
+          printf 'void setup() {}\nvoid loop() {}\n' > "$sketch/DataProbe.ino"
+          echo hello > "$sketch/data/hello.txt"
+          echo again > "$sketch/data/sub/again.txt"
+          : > "$sketch/data/.DS_Store"
+          arduino-cli compile --fqbn kode:esp32:kodedot --build-path "$RUNNER_TEMP/build/DataProbe" "$sketch"
+          upload="$RUNNER_TEMP/build/DataProbe/DataProbe.ino.upload.bin"
+          if [ "KFW1" != "$(head -c 4 "$upload")" ] || [ 2 -ne "$(od -An -tu2 -j10 -N2 "$upload" | tr -d ' ')" ]; then
+            echo "::error::a sketch with a data folder did not get a package with its files" >&2
+            exit 1
+          fi
+          bare="$RUNNER_TEMP/build/AllCalls/AllCalls.ino"
+          if ! cmp -s "$bare.bin" "$bare.upload.bin"; then
+            echo "::error::a sketch without a data folder did not get its image as it is" >&2
+            exit 1
+          fi
+
       # The esptool command of the three menu actions that write to the board,
       # as arduino-cli would run them for the installed package: Upload and
-      # Upload Using Programmer write the sketch at 0x1A00000, kodeOS's mailbox,
-      # and nothing else, and Burn Bootloader neither erases nor writes. The
-      # port is a name only and the .bin is empty: --dry-run prints the command
-      # and runs nothing. --dry-run is a flag arduino-cli hides from its help;
-      # this step holds for the version pinned above, and is tried again when
-      # that pin moves.
+      # Upload Using Programmer write the upload file at 0x1A00000, kodeOS's
+      # mailbox, and nothing else, and Burn Bootloader neither erases nor
+      # writes. The port is a name only and the files are empty: --dry-run
+      # prints the command and runs nothing. --dry-run is a flag arduino-cli
+      # hides from its help; this step holds for the version pinned above,
+      # and is tried again when that pin moves.
       - name: The menu actions that reach the board
         run: |
           set -euo pipefail
@@ -323,6 +397,7 @@ jobs:
           mkdir -p "$dry/Probe" "$dry/bin"
           printf 'void setup() {}\nvoid loop() {}\n' > "$dry/Probe/Probe.ino"
           : > "$dry/bin/Probe.ino.bin"
+          : > "$dry/bin/Probe.ino.upload.bin"
           board=(--fqbn kode:esp32:kodedot -p /dev/ttyDRYRUN)
           failed=""
           # The esptool command each action would run, from arduino-cli's verbose output.
@@ -345,7 +420,8 @@ jobs:
             else
               # Every token that is an address, in order; none is an empty list.
               addresses="$({ tr -s '[:space:]' '\n' <<< "$line" | grep -xE '0x[0-9A-Fa-f]+' || true; } | tr '\n' ' ')"
-              if grep -q 'erase-flash' <<< "$line" || [ "0x1A00000 " != "$addresses" ]; then
+              if grep -q 'erase-flash' <<< "$line" || [ "0x1A00000 " != "$addresses" ] \
+                  || ! grep -qF 'Probe.ino.upload.bin' <<< "$line"; then
                 failed="$failed $action"
               fi
             fi

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file fake_storage_libc.c
- * @brief fstat(), stat(), lseek() and read() under kdrv_storage.c, as the board answers them.
+ * @brief fstat(), stat(), lseek(), read() and remove() under kdrv_storage.c, as the board answers them.
  *
  * Every call reaches the host's own. The host's off_t is 64 bits and the
  * board's 32 bits and signed, so a size or a position from 2 GiB on is
@@ -17,6 +17,7 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "fakes.h"
 
@@ -30,6 +31,8 @@ static uint32_t s_seeks;        /**< lseek() calls since the reset. */
 static size_t   s_read_most;    /**< The most one read() gives; 0 is no limit. */
 static bool     s_read_cut;     /**< Every read() after one that gave bytes fails. */
 static bool     s_read_failing; /**< The cut has come: read() fails with EIO. */
+static char     s_remove_fails[64]; /**< remove() of a path ending in "/" and
+                                     *   this name fails with EIO; "" for none. */
 
 /**
  * @brief What the board's off_t holds for @p v.
@@ -53,6 +56,30 @@ void fake_storage_libc_reset(void)
     s_read_most    = 0U;
     s_read_cut     = false;
     s_read_failing = false;
+    s_remove_fails[0] = '\0';
+}
+
+void fake_storage_libc_remove_fails(const char *name)
+{
+    s_remove_fails[0] = '\0';
+    if ( NULL != name )
+    {
+        (void)snprintf(s_remove_fails, sizeof(s_remove_fails), "%s", name);
+    }
+}
+
+int fake_storage_remove(const char *path)
+{
+    size_t const n    = strlen(s_remove_fails);
+    size_t const plen = strlen(path);
+
+    if ( (0U < n) && (plen > n) && ('/' == path[plen - n - 1U])
+         && (strcmp(&path[plen - n], s_remove_fails) == 0) )
+    {
+        errno = EIO;
+        return -1;
+    }
+    return remove(path);
 }
 
 void fake_storage_libc_narrow(uint32_t size)

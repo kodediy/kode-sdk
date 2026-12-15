@@ -44,6 +44,11 @@ void khal_once_run(khal_once_t *once, khal_once_body_t body)
     }
 }
 
+bool khal_once_done(const khal_once_t *once)
+{
+    return atomic_load(&once->state) == KHAL_ONCE_DONE;
+}
+
 bool khal_once_try(khal_once_t *once, khal_once_try_body_t body)
 {
     bool ok = true;
