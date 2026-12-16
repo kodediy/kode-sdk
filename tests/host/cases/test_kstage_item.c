@@ -932,7 +932,7 @@ TEST_CASE("a BGRA canvas is accepted, an A8 one refused; its item carries the fo
     kstage_t *const s   = stage_fresh();
     uint32_t const  can = node(s, KSTAGE_NODE_CANVAS, 2.0f, 3.0f);
     static uint32_t px[4U * 3U];
-    kstage_canvas_t c   = { px, 4U, 3U, 4U, KSTAGE_FMT_A8, NULL, NULL };
+    kstage_canvas_t c   = { px, 4U, 3U, 4U, KSTAGE_FMT_A8, NULL, NULL, NULL };
     kstage_item_t   it[4];
 
     TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_canvas(s, can, &c));

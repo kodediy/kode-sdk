@@ -2114,6 +2114,8 @@ float kode_screen_wait_frame(void)
         uint32_t bytes   = 0U;
         bool     came    = false;
 
+        /* The rows the stage canvases still owe, copied here: the frame that swaps them copies none. */
+        kode_canvasbuf_settle();
         khal_mutex_lock(s_screen_lock);
         /* From the first wait on, the app's property changes wait for a frame. */
         atomic_store(&s_wait_frames, true);

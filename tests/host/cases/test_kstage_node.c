@@ -327,7 +327,7 @@ TEST_CASE("a node's kind decides which sizes and textures it takes", "[kstage_no
     const uint32_t  canvas = add(s, KSTAGE_NODE_CANVAS, KSTAGE_NODE_NONE);
     const uint32_t  r      = add(s, KSTAGE_NODE_RECT, KSTAGE_NODE_NONE);
     uint16_t        px[TEX_W * TEX_H] = { 0U };
-    kstage_canvas_t c = { px, TEX_W, TEX_H, TEX_W, KSTAGE_FMT_RGB565, NULL, NULL };
+    kstage_canvas_t c = { px, TEX_W, TEX_H, TEX_W, KSTAGE_FMT_RGB565, NULL, NULL, NULL };
 
     /* A sprite takes its texture's size; a label none. */
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sprite, texture(KSTAGE_FMT_RGB565), 0, 0));
@@ -1179,7 +1179,7 @@ TEST_CASE("a canvas takes RGB565 or BGRA8888 pixels and refuses any other format
     kstage_t *const s      = stage_fresh();
     const uint32_t  canvas = add(s, KSTAGE_NODE_CANVAS, KSTAGE_NODE_NONE);
     static uint32_t px[TEX_W * TEX_H];
-    kstage_canvas_t c      = { px, TEX_W, TEX_H, TEX_W, KSTAGE_FMT_BGRA8888, NULL, NULL };
+    kstage_canvas_t c      = { px, TEX_W, TEX_H, TEX_W, KSTAGE_FMT_BGRA8888, NULL, NULL, NULL };
 
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_canvas(s, canvas, &c));
     TEST_ASSERT_EQUAL(KSTAGE_FMT_BGRA8888, kstage_node_get(s, canvas)->canvas.fmt);

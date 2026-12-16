@@ -356,8 +356,10 @@ kode_status_t kode_stage_screen_label(kode_stage_screen_t *s, uint32_t node, uin
 bool kode_stage_screen_is_label(const kode_stage_screen_t *s, uint32_t node);
 
 /**
- * @brief Give a stage canvas node its pixels, read under the canvases' lock
- *        (kode_canvasbuf_hold()); they are freed with the node's place.
+ * @brief Give a stage canvas node its pixels, read in place from the buffer
+ *        kode_canvasbuf_front() hands each frame, or copied under the
+ *        canvases' lock (kode_canvasbuf_hold()) for a canvas with one; they
+ *        are freed with the node's place.
  * @param s     The holder.
  * @param place The node's place, held by a canvas node with no pixels yet.
  * @param b     The pixels, kode_canvasbuf_open() under the node's handle;
@@ -369,7 +371,8 @@ kode_status_t kode_stage_screen_canvas(kode_stage_screen_t *s, uint32_t place, s
 
 /**
  * @brief Mark for the next frame each stage canvas drawn on since the last
- *        look (kode_canvasbuf_take_dirty()): only those are copied again.
+ *        look (kode_canvasbuf_take_dirty()): only those are swapped, or
+ *        copied again.
  * @param s The holder; may be NULL.
  */
 void kode_stage_screen_canvases(const kode_stage_screen_t *s);

@@ -1073,6 +1073,35 @@ void kode_canvasbuf_close(kode_canvas_t handle);
 void kode_canvasbuf_hold(void *ctx, bool hold);
 
 /**
+ * @brief Give a stage canvas a second buffer, for frames to read while the
+ *        app draws on the other (kode_canvasbuf_front()). Both start with
+ *        the canvas's pixels. With no memory for it the canvas keeps one
+ *        buffer, which frames copy, and the log says so once for the canvas.
+ * @param b The canvas, from kode_canvasbuf_open(); NULL, an image, or a canvas
+ *          paired already does nothing.
+ */
+void kode_canvasbuf_pair(kode_canvasbuf_t *b);
+
+/**
+ * @brief The buffer a frame reads, as a stage canvas node asks for it
+ *        (kstage_front_fn_t), called under the lock: when the canvas was
+ *        drawn on since the last call, the rows it still owes are copied
+ *        into it and it becomes the one frames read; the other comes back to
+ *        the draws, owing the rows drawn since the last swap.
+ * @param ctx The canvas.
+ * @return Pixels no draw writes until the next call; NULL for a canvas with
+ *         one buffer.
+ */
+const void *kode_canvasbuf_front(void *ctx);
+
+/**
+ * @brief Copy into every canvas drawn on since its last swap the rows it
+ *        still owes, so the frame that swaps it copies none: the app's side
+ *        of the swap, run before it waits for a frame.
+ */
+void kode_canvasbuf_settle(void);
+
+/**
  * @brief Say which screen a slot holds now; a canvas of any other screen of the slot fails its draws.
  * @param slot The kept screen's slot.
  * @param gen  The screen's generation; 0 for a slot that holds none.

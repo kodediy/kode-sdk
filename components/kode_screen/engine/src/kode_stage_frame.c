@@ -1035,9 +1035,36 @@ static bool draw_texture(build_t *b, const kstage_item_t *item)
 }
 
 /**
- * @brief A canvas: a copy of its owner's pixels in their own format, RGB565
- *        or BGRA8888, taken under the owner's lock when they changed, landed;
- *        a BGRA8888 copy blends by its own alpha.
+ * @brief The pixels a canvas's owner hands a frame to read in place
+ *        (kstage_canvas_t::front), taken under the owner's lock.
+ * @param c   The canvas.
+ * @param key Its block's key: the width the pixels must have from row to row.
+ * @return The pixels; NULL when the owner hands none and the frame copies.
+ */
+static const void *canvas_front(const kstage_canvas_t *c, const kode_stage_key_t *key)
+{
+    const void *front = NULL;
+
+    if ( (NULL != c->front) && (c->stride == key->w) )
+    {
+        if ( NULL != c->lock )
+        {
+            c->lock(c->ctx, true);
+        }
+        front = c->front(c->ctx);
+        if ( NULL != c->lock )
+        {
+            c->lock(c->ctx, false);
+        }
+    }
+    return front;
+}
+
+/**
+ * @brief A canvas, in its own format, RGB565 or BGRA8888, landed: read in
+ *        place from the buffer its owner hands the frame, or else copied
+ *        under the owner's lock when it changed; a BGRA8888 one blends by its
+ *        own alpha.
  * @param b    The frame being built.
  * @param item The item.
  */
@@ -1047,6 +1074,8 @@ static void draw_canvas(build_t *b, const kstage_item_t *item)
     uint32_t const             bytes = tex_px_bytes(item->fmt);
     kode_stage_key_t           key;
     bool                       fresh = false;
+    bool                       ok    = false;
+    const void                *front = NULL;
 
     (void)memset(&key, 0, sizeof(key));
     key.hold = KODE_STAGE_HOLD_CANVAS;
@@ -1056,6 +1085,23 @@ static void draw_canvas(build_t *b, const kstage_item_t *item)
     if ( (NULL == n) || !kode_stage_tex_ok(key.w, key.h) )
     {
         refuse(b, KODE_STAGE_WHY_SIDE);
+    }
+    else
+    {
+        ok    = true;
+        front = canvas_front(&n->canvas, &key);
+    }
+    if ( !ok )
+    {
+        /* refused */
+    }
+    else if ( NULL != front )
+    {
+        kdrv_compose_pic_t const pic = pic_of(front, key.w, key.h, fmt_of(item->fmt));
+
+        /* A copy kept from before is not needed any more. */
+        kode_stage_block_drop(b->s, item);
+        land(b, &pic, item);
     }
     else
     {

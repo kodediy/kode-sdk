@@ -569,6 +569,8 @@ static kode_node_t app_node_add(kstage_kind_t kind, kode_node_t parent, kode_sta
                 kode_err_set("out of memory (%" PRIu32 " bytes)", refused);
                 ok = false;
             }
+            /* A second buffer for the frames to read; with none they copy this one. */
+            kode_canvasbuf_pair(b);
         }
         (void)memset(&s, 0, sizeof(s));
         s.op     = KODE_SCREEN_OP_STAGE_ADD;

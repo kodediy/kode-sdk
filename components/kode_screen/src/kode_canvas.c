@@ -13,7 +13,10 @@
 #include "khal_once.h"
 #include "khal_sync.h"
 #include "khal_system.h"
+#include "kode_log.h"
 #include "kode_screen_priv.h"
+
+#define TAG "kode.screen"
 
 /** @brief Shift of the red byte in 0xRRGGBB. */
 #define RGB_RED_SHIFT 16U
@@ -55,13 +58,30 @@
 /** @brief Bytes of a picture's pixel. */
 #define PICTURE_PIXEL_BYTES 4U
 
+/** @brief Rows a byte of a row set marks. */
+#define ROW_SET_BITS 8U
+
+/** @brief Alignment of a canvas's two row sets. */
+#define ROW_SET_ALIGN 4U
+
+/** @brief Row sets a second buffer comes with: the rows owed, then the rows drawn. */
+#define ROW_SETS 2U
+
 /** @brief One canvas: the list's link, its number, its pixels and whether a draw is unseen. */
 struct kode_canvasbuf {
     kode_canvasbuf_t *next;    /**< The next canvas of the list; guarded by s_canvas_lock.   */
     kode_canvas_t     handle;  /**< Its number; fixed.                                */
     uint32_t          w;       /**< Width; fixed.                                     */
     uint32_t          h;       /**< Height; fixed.                                    */
-    uint16_t         *px;      /**< A canvas: w * h pixels; fixed until freed. NULL for an image. */
+    uint16_t         *px;      /**< A canvas: w * h pixels, the ones drawn on; NULL for an image.
+                                    With @c shown, swapped with it under s_canvas_lock. */
+    uint16_t         *shown;   /**< A stage canvas's second buffer, the one frames read
+                                    (kode_canvasbuf_front()); NULL for one buffer. */
+    uint8_t          *owed;    /**< With @c shown: two row sets of a bit a row, the first set for
+                                    a row @c px lacks, which is taken from @c shown before the row
+                                    is drawn on, the second for a row drawn on since the last
+                                    swap (rows_drawn()). */
+    bool              changed; /**< With @c shown: drawn on since the last swap; guarded by s_canvas_lock. */
     uint8_t          *argb;    /**< An image: w * h * 4 bytes; fixed until freed. NULL for a canvas. */
     atomic_bool       dirty;   /**< Drawn on since the screen last looked.            */
     bool              closed;  /**< A stage canvas whose node is removed: no draw finds it; guarded by s_canvas_lock. */
@@ -559,8 +579,142 @@ static bool reg_lock(void)
 static void canvas_free(kode_canvasbuf_t *b)
 {
     khal_free(b->px);
+    khal_free(b->shown);
+    khal_free(b->owed);
     khal_free(b->argb);
     khal_free(b);
+}
+
+/** @brief Rows a canvas's draw writes: top to end, end not included. */
+typedef struct {
+    uint32_t top;    /**< The first row.                                          */
+    uint32_t end;    /**< One past the last; top for none.                        */
+    bool     whole;  /**< Every pixel of those rows is written over, opaque.      */
+} rows_t;
+
+/**
+ * @brief Bytes of a row set of @p h rows.
+ * @param h Rows.
+ * @return One bit a row, rounded up to a byte.
+ */
+static uint32_t set_bytes(uint32_t h)
+{
+    return (h + (ROW_SET_BITS - 1U)) / ROW_SET_BITS;
+}
+
+/** @brief The bit of @p row in its byte of a row set. */
+static uint8_t row_bit(uint32_t row)
+{
+    return (uint8_t)(1U << (row % ROW_SET_BITS));
+}
+
+/** @brief Whether @p row is in @p set. */
+static bool row_in(const uint8_t *set, uint32_t row)
+{
+    return 0U != ((uint32_t)set[row / ROW_SET_BITS] & (uint32_t)row_bit(row));
+}
+
+/** @brief Put @p row in @p set. */
+static void row_put(uint8_t *set, uint32_t row)
+{
+    set[row / ROW_SET_BITS] |= row_bit(row);
+}
+
+/** @brief Take @p row out of @p set. */
+static void row_take(uint8_t *set, uint32_t row)
+{
+    set[row / ROW_SET_BITS] &= (uint8_t)~row_bit(row);
+}
+
+/**
+ * @brief A canvas's rows drawn on since the last swap: its second row set.
+ * @param b The canvas, with two buffers.
+ * @return The set.
+ */
+static uint8_t *rows_drawn(const kode_canvasbuf_t *b)
+{
+    return &b->owed[set_bytes(b->h)];
+}
+
+/**
+ * @brief The rows top to end that are on a canvas of @p h rows.
+ * @param top   The first row asked; may be off the canvas.
+ * @param end   One past the last.
+ * @param whole Every pixel of them is written over.
+ * @param h     The canvas's rows.
+ * @return The rows, none when no row is on it.
+ */
+static rows_t rows_on(int64_t top, int64_t end, bool whole, uint32_t h)
+{
+    rows_t  rows = { 0U, 0U, whole };
+    int64_t t    = top;
+    int64_t e    = end;
+
+    if ( t < 0 )
+    {
+        t = 0;
+    }
+    if ( e > (int64_t)h )
+    {
+        e = (int64_t)h;
+    }
+    if ( t < e )
+    {
+        rows.top = (uint32_t)t;
+        rows.end = (uint32_t)e;
+    }
+    return rows;
+}
+
+/**
+ * @brief Before @p rows of a canvas with two buffers are drawn on: the ones
+ *        it owes and the draw does not write over whole copied from the
+ *        buffer the frames read, then all of them marked drawn. The caller
+ *        holds the mutex; a canvas with one buffer is left as it is.
+ * @param b    The canvas.
+ * @param rows The rows the draw writes.
+ */
+static void rows_pay(kode_canvasbuf_t *b, rows_t rows)
+{
+    if ( NULL != b->shown )
+    {
+        for ( uint32_t y = rows.top; y < rows.end; y++ )
+        {
+            if ( row_in(b->owed, y) )
+            {
+                row_take(b->owed, y);
+                if ( !rows.whole )
+                {
+                    (void)memcpy(&b->px[(size_t)y * b->w], &b->shown[(size_t)y * b->w],
+                                 (size_t)b->w * sizeof(*b->px));
+                }
+            }
+            row_put(rows_drawn(b), y);
+        }
+        if ( rows.top < rows.end )
+        {
+            b->changed = true;
+        }
+    }
+}
+
+/**
+ * @brief Copy every row a canvas with two buffers still owes from the buffer
+ *        the frames read; the caller holds the mutex.
+ * @param b The canvas, with two buffers.
+ */
+static void rows_settle(kode_canvasbuf_t *b)
+{
+    /* An undrawn row paid holds what both buffers should: it is not marked drawn. */
+    for ( uint32_t y = 0U; y < b->h; y++ )
+    {
+        if ( row_in(b->owed, y) )
+        {
+            row_take(b->owed, y);
+            (void)memcpy(&b->px[(size_t)y * b->w], &b->shown[(size_t)y * b->w],
+                         (size_t)b->w * sizeof(*b->px));
+        }
+    }
 }
 
 /**
@@ -592,9 +746,12 @@ kode_canvasbuf_t *kode_canvasbuf_open(kode_canvas_t handle, uint32_t w, uint32_t
     if ( NULL != b )
     {
         asked = pixels;
-        b->argb   = NULL;
-        b->closed = false;
-        b->held   = false;
+        b->argb    = NULL;
+        b->shown   = NULL;
+        b->owed    = NULL;
+        b->changed = false;
+        b->closed  = false;
+        b->held    = false;
         /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is pixels */
         b->px = (uint16_t *)khal_alloc_psram(KODE_CANVAS_ALIGN, (size_t)pixels);
         b->handle = handle;
@@ -635,10 +792,13 @@ kode_canvasbuf_t *kode_canvasbuf_adopt(kode_canvas_t handle, uint8_t *argb, uint
 
     if ( NULL != b )
     {
-        b->px     = NULL;
-        b->closed = false;
-        b->held   = false;
-        b->argb   = argb;
+        b->px      = NULL;
+        b->shown   = NULL;
+        b->owed    = NULL;
+        b->changed = false;
+        b->closed  = false;
+        b->held    = false;
+        b->argb    = argb;
         b->handle = handle;
         b->w      = w;
         b->h      = h;
@@ -756,6 +916,79 @@ void kode_canvasbuf_hold(void *ctx, bool hold)
     }
 }
 
+void kode_canvasbuf_pair(kode_canvasbuf_t *b)
+{
+    if ( (NULL != b) && (NULL != b->px) && (NULL == b->shown) )
+    {
+        const uint32_t pixels = b->w * b->h * KODE_CANVAS_PIXEL_BYTES;
+        const uint32_t set    = set_bytes(b->h);
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is pixels */
+        uint16_t *const shown = (uint16_t *)khal_alloc_psram(KODE_CANVAS_ALIGN, (size_t)pixels);
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is two row sets */
+        uint8_t *const  sets  = (uint8_t *)khal_alloc_psram(ROW_SET_ALIGN, (size_t)set * ROW_SETS);
+
+        if ( (NULL == shown) || (NULL == sets) || !reg_lock() )
+        {
+            khal_free(shown);
+            khal_free(sets);
+            KLOG_W(TAG, "canvas: no memory for a second buffer of %" PRIu32 " bytes: its frames copy it",
+                   pixels);
+        }
+        else
+        {
+            (void)memset(sets, 0, (size_t)set * ROW_SETS);
+            /* Drawn on already, maybe: both buffers start alike. */
+            (void)memcpy(shown, b->px, (size_t)pixels);
+            b->shown   = shown;
+            b->owed    = sets;
+            b->changed = false;
+            khal_mutex_unlock(s_canvas_lock);
+        }
+    }
+}
+
+const void *kode_canvasbuf_front(void *ctx)
+{
+    /* cppcheck-suppress misra-c2012-11.5 ; the context is the canvas the node was given */
+    kode_canvasbuf_t *const b     = (kode_canvasbuf_t *)ctx;
+    const void             *front = NULL;
+
+    if ( (NULL != b) && (NULL != b->shown) )
+    {
+        if ( b->changed )
+        {
+            uint16_t *const drawn_on = b->px;
+            const uint32_t  set      = set_bytes(b->h);
+
+            /* Rows not drawn on and not paid yet: a frame built between the app's draws. */
+            rows_settle(b);
+            b->px    = b->shown;
+            b->shown = drawn_on;
+            /* The buffer handed back lacks what was drawn on the other since the last swap. */
+            (void)memcpy(b->owed, rows_drawn(b), (size_t)set);
+            (void)memset(rows_drawn(b), 0, (size_t)set);
+            b->changed = false;
+        }
+        front = b->shown;
+    }
+    return front;
+}
+
+void kode_canvasbuf_settle(void)
+{
+    if ( reg_lock() )
+    {
+        for ( kode_canvasbuf_t *b = s_head; NULL != b; b = b->next )
+        {
+            if ( (NULL != b->shown) && b->changed )
+            {
+                rows_settle(b);
+            }
+        }
+        khal_mutex_unlock(s_canvas_lock);
+    }
+}
+
 uint8_t *kode_canvasbuf_image_view(const kode_canvasbuf_t *b, uint32_t *w, uint32_t *h)
 {
     *w = 0U;
@@ -778,6 +1011,7 @@ bool kode_canvasbuf_blend_mask(kode_canvasbuf_t *b, int32_t x, int32_t y,
     {
         const kode_raster_t r = { b->px, b->w, b->h };
 
+        rows_pay(b, rows_on((int64_t)y, (int64_t)y + (int64_t)h, false, b->h));
         kode_raster_blend_mask(&r, x, y, mask, stride, w, h, color);
         atomic_store(&b->dirty, true);
         khal_mutex_unlock(s_canvas_lock);
@@ -914,6 +1148,68 @@ static void canvas_say(canvas_why_t why)
     }
 }
 
+static void shape_clear(const kode_raster_t *r, const shape_t *s);
+static void shape_point(const kode_raster_t *r, const shape_t *s);
+static void shape_line(const kode_raster_t *r, const shape_t *s);
+static void shape_rect(const kode_raster_t *r, const shape_t *s);
+static void shape_circle(const kode_raster_t *r, const shape_t *s);
+static void shape_png(const kode_raster_t *r, const shape_t *s);
+static void shape_block(const kode_raster_t *r, const shape_t *s);
+
+/**
+ * @brief The rows a shape writes on a canvas, and whether it writes them over
+ *        whole: a fill of the canvas, a filled rectangle or a block of pixels
+ *        across every column. A shape this does not know writes every row.
+ * @param fn How the shape lands.
+ * @param s  The shape, already checked.
+ * @param w  The canvas's columns.
+ * @param h  Its rows.
+ * @return The rows on the canvas.
+ */
+static rows_t shape_rows(shape_fn_t fn, const shape_t *s, uint32_t w, uint32_t h)
+{
+    const int64_t x     = (int64_t)s->x;
+    const int64_t y     = (int64_t)s->y;
+    const int64_t p     = (int64_t)s->p;
+    const int64_t q     = (int64_t)s->q;
+    const bool    wide  = (x <= 0) && ((x + p) >= (int64_t)w);
+    rows_t        rows  = rows_on(0, (int64_t)h, false, h);
+
+    if ( fn == &shape_clear )
+    {
+        rows.whole = true;
+    }
+    else if ( fn == &shape_point )
+    {
+        rows = rows_on(y, y + 1, false, h);
+    }
+    else if ( fn == &shape_line )
+    {
+        rows = rows_on(low_of(y, q), high_of(y, q) + 1, false, h);
+    }
+    else if ( fn == &shape_rect )
+    {
+        rows = rows_on(y, y + q, s->filled && wide, h);
+    }
+    else if ( fn == &shape_circle )
+    {
+        rows = rows_on(y - p, y + p + 1, false, h);
+    }
+    else if ( (fn == &shape_png) && (NULL != s->png) )
+    {
+        rows = rows_on(y, y + (int64_t)s->png->h, false, h);
+    }
+    else if ( fn == &shape_block )
+    {
+        rows = rows_on(y, y + q, wide, h);
+    }
+    else
+    {
+        /* every row */
+    }
+    return rows;
+}
+
 /**
  * @brief Find the canvas, rasterize and mark it, all under the mutex.
  * @param c  The caller's canvas.
@@ -939,6 +1235,7 @@ static bool draw_run(kode_canvas_t c, shape_fn_t fn, const shape_t *s)
         {
             const kode_raster_t r = { b->px, b->w, b->h };
 
+            rows_pay(b, shape_rows(fn, s, b->w, b->h));
             fn(&r, s);
             atomic_store(&b->dirty, true);
         }

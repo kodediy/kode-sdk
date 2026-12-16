@@ -86,6 +86,15 @@ typedef enum {
  */
 typedef void (*kstage_lock_fn_t)(void *ctx, bool hold);
 
+/**
+ * @brief The pixels a frame reads, from an owner that keeps two buffers:
+ *        called under the lock by every frame that draws the canvas.
+ * @param ctx What the owner gave with the callback.
+ * @return Pixels laid out as @c px, left unwritten until the next call;
+ *         NULL to have the frame copy @c px instead.
+ */
+typedef const void *(*kstage_front_fn_t)(void *ctx);
+
 /** @brief The pixels a canvas node draws; its owner keeps them alive while the node shows them. */
 typedef struct {
     const void      *px;     /**< Pixels in @c fmt, row after row. */
@@ -94,7 +103,9 @@ typedef struct {
     uint32_t         stride; /**< Pixels from a row to the next, @c w to KSTAGE_SIDE_MAX. */
     kstage_fmt_t     fmt;    /**< KSTAGE_FMT_RGB565 or KSTAGE_FMT_BGRA8888. */
     kstage_lock_fn_t lock;   /**< Called around every read of @c px; NULL for none. */
-    void            *ctx;    /**< Handed to @c lock. */
+    void            *ctx;    /**< Handed to @c lock and @c front. */
+    kstage_front_fn_t front; /**< The pixels a frame reads in place, for a stride
+                                  equal to the width; NULL to copy @c px. */
 } kstage_canvas_t;
 
 /** @brief The coverage a label draws; its owner keeps it alive while the node shows it. */

@@ -959,6 +959,389 @@ TEST_CASE("a stage canvas is copied into the frame after a draw, once, and freed
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
 }
 
+#define SW_W        8U       /**< A stage canvas with two buffers: its width. */
+#define SW_H        6U       /**< Its height. */
+#define SW_PX       (SW_W * SW_H) /**< Its pixels. */
+#define SW_STEPS    4000U    /**< Steps of the walk that checks the two buffers against one. */
+#define SW_SEED     0x2545F491U /**< The walk's first number. */
+#define SW_LCG_MUL  1664525U  /**< The walk's generator: multiplier. */
+#define SW_LCG_ADD  1013904223U /**< And increment. */
+#define SW_LCG_SHIFT 8U      /**< Low bits the walk drops from each number. */
+#define SW_OPS      9U       /**< Kinds of step in the walk. */
+#define SW_INK_A    0x07E0U  /**< A colour drawn, RGB565 green. */
+#define SW_INK_B    0x001FU  /**< Another, blue. */
+#define SW_RGB_A    0x00FF00U /**< Green as 0xRRGGBB. */
+#define SW_RGB_B    0x0000FFU /**< Blue as 0xRRGGBB. */
+#define SW_REFUSE_NONE UINT32_MAX /**< sw_make_refused(): no allocation refused. */
+
+/** @brief A canvas of a holder, its handle and its pixels. */
+typedef struct {
+    kode_stage_screen_t *h;      /**< The holder. */
+    uint32_t             node;   /**< The canvas's handle. */
+    kode_canvasbuf_t    *b;      /**< Its pixels. */
+} sw_t;
+
+/**
+ * @brief A stage canvas of SW_W by SW_H at place 0 of a fresh holder of @p slot,
+ *        with a second buffer when @p two, its allocations refused from the
+ *        @p refuse th on (SW_REFUSE_NONE for none).
+ */
+static sw_t sw_make_refused(kode_stages_t *e, uint32_t slot, bool two, uint32_t refuse)
+{
+    sw_t c;
+
+    c.h    = holder(e, slot);
+    c.node = kode_stage_node_make(slot, GEN_A, PLACE_0);
+    c.b    = kode_canvasbuf_open(c.node, SW_W, SW_H, NULL);
+    TEST_ASSERT_NOT_NULL(c.b);
+    if ( SW_REFUSE_NONE != refuse )
+    {
+        fake_psram_refuse_after(refuse, 1U);
+    }
+    if ( two )
+    {
+        kode_canvasbuf_pair(c.b);
+    }
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(c.h, PLACE_0, GEN_A, KSTAGE_NODE_CANVAS, 0U, KSTAGE_TEX_NONE));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_canvas(c.h, PLACE_0, c.b));
+    return c;
+}
+
+/** @brief A stage canvas as sw_make_refused() makes it, nothing refused. */
+static sw_t sw_make(kode_stages_t *e, uint32_t slot, bool two)
+{
+    return sw_make_refused(e, slot, two, SW_REFUSE_NONE);
+}
+
+/** @brief Build @p c's frame after its draws are looked at; whether it is a new one. */
+static bool sw_build(const sw_t *c)
+{
+    kode_stage_why_t why = KODE_STAGE_WHY_ARGS;
+
+    kode_stage_screen_canvases(c->h);
+    TEST_ASSERT_EQUAL(KODE_OK, screen_frame(c->h, &why));
+    return KODE_STAGE_WHY_NONE == why;
+}
+
+/** @brief The pixels the frame just built reads for an SW_W by SW_H canvas; NULL for none. */
+static const uint16_t *sw_read(void)
+{
+    const uint16_t *px = NULL;
+
+    for ( uint32_t i = 0U; (i < s_frame.count) && (NULL == px); i++ )
+    {
+        const kdrv_compose_pic_t *const src = &s_frame.pass[i].src;
+
+        if ( (NULL != src->px) && (SW_W == src->w) && (SW_H == src->h) )
+        {
+            px = (const uint16_t *)src->px;
+        }
+    }
+    return px;
+}
+
+/**
+ * @brief Build @p c's frame after its draws are looked at, as the glass does.
+ * @return What the frame reads: the buffer handed, or the copy; NULL when the
+ *         frame has nothing new.
+ */
+static const uint16_t *sw_frame(const sw_t *c)
+{
+    kode_stage_why_t why = KODE_STAGE_WHY_ARGS;
+    const uint16_t  *px  = NULL;
+
+    kode_stage_screen_canvases(c->h);
+    TEST_ASSERT_EQUAL(KODE_OK, screen_frame(c->h, &why));
+    if ( KODE_STAGE_WHY_NONE == why )
+    {
+        px = sw_read();
+        TEST_ASSERT_NOT_NULL(px);
+    }
+    else
+    {
+        TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SAME, why);
+    }
+    return px;
+}
+
+/** @brief Rows @p y to @p y + @p n of @p c, every pixel @p ink, drawn across the whole canvas. */
+static void sw_rows(const sw_t *c, uint32_t y, uint32_t n, uint16_t ink)
+{
+    uint16_t block[SW_PX];
+
+    for ( uint32_t i = 0U; i < SW_PX; i++ )
+    {
+        block[i] = ink;
+    }
+    TEST_ASSERT_TRUE(kode_draw_pixels(c->node, 0, (int32_t)y, (int32_t)SW_W, (int32_t)n, block, SW_W));
+}
+
+/** @brief Whether every pixel of row @p y of @p px is @p ink. */
+static bool sw_row_is(const uint16_t *px, uint32_t y, uint16_t ink)
+{
+    bool same = true;
+
+    for ( uint32_t x = 0U; x < SW_W; x++ )
+    {
+        if ( ink != px[(y * SW_W) + x] )
+        {
+            same = false;
+        }
+    }
+    return same;
+}
+
+/** @brief Free @p c's holder and the engine; every PSRAM block taken is given back. */
+static void sw_end(kode_stages_t *e, const sw_t *c)
+{
+    kode_stage_screen_free(c->h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+    TEST_ASSERT_EQUAL_UINT(fake_psram_alloc_count(), fake_psram_free_count());
+}
+
+TEST_CASE("a stage canvas with two buffers: frames read one in place while draws go to the other", "[kode_stage_screen]")
+{
+    kode_stages_t *const e = engine();
+    const sw_t           c = sw_make(e, SLOT_A, true);
+
+    /* The first frame reads the canvas in place: no copy is made. */
+    const uint16_t *const first = sw_frame(&c);
+
+    TEST_ASSERT_NULL(stage_support_block(kode_stage_screen_stage(c.h), c.h->place[PLACE_0].node));
+
+    /* A draw while that frame runs leaves what it reads alone. */
+    sw_rows(&c, 0U, 1U, SW_INK_A);
+    TEST_ASSERT_TRUE(sw_row_is(first, 0U, 0U));
+
+    /* The next frame reads the other buffer, with the draw. */
+    const uint16_t *const second = sw_frame(&c);
+
+    TEST_ASSERT_TRUE(first != second);
+    TEST_ASSERT_TRUE(sw_row_is(second, 0U, SW_INK_A));
+
+    /* Not drawn on: no frame, and one forced reads the same buffer. */
+    TEST_ASSERT_NULL(sw_frame(&c));
+    kode_stage_redraw_all(kode_stage_screen_stage(c.h));
+    TEST_ASSERT_TRUE(second == sw_frame(&c));
+
+    /* Drawn twice before a frame: one swap shows both draws. */
+    sw_rows(&c, 1U, 1U, SW_INK_A);
+    sw_rows(&c, 2U, 1U, SW_INK_B);
+    const uint16_t *const third = sw_frame(&c);
+
+    TEST_ASSERT_TRUE(first == third);
+    TEST_ASSERT_TRUE(sw_row_is(third, 0U, SW_INK_A));
+    TEST_ASSERT_TRUE(sw_row_is(third, 1U, SW_INK_A));
+    TEST_ASSERT_TRUE(sw_row_is(third, 2U, SW_INK_B));
+    TEST_ASSERT_TRUE(sw_row_is(third, 3U, 0U));
+    sw_end(e, &c);
+}
+
+TEST_CASE("a stage canvas drawn on a few rows a frame shows every row drawn before", "[kode_stage_screen]")
+{
+    kode_stages_t *const e = engine();
+    const sw_t           c = sw_make(e, SLOT_A, true);
+
+    (void)sw_frame(&c);
+    for ( uint32_t y = 0U; y < SW_H; y++ )
+    {
+        /* A pixel on row y alone, then the row under it whole on the frame after. */
+        TEST_ASSERT_TRUE(kode_draw_pixel(c.node, (int32_t)y, (int32_t)y, SW_RGB_B));
+        const uint16_t *const px = sw_frame(&c);
+
+        TEST_ASSERT_NOT_NULL(px);
+        for ( uint32_t r = 0U; r <= y; r++ )
+        {
+            TEST_ASSERT_EQUAL_HEX16(SW_INK_B, px[(r * SW_W) + r]);
+        }
+        for ( uint32_t r = y + 1U; r < SW_H; r++ )
+        {
+            TEST_ASSERT_TRUE(sw_row_is(px, r, 0U));
+        }
+    }
+
+    /* A frame built between draws, with rows owed and not drawn yet: they are copied then. */
+    sw_rows(&c, 0U, 1U, SW_INK_A);
+    (void)sw_frame(&c);
+    TEST_ASSERT_TRUE(kode_draw_pixel(c.node, 0, (int32_t)(SW_H - 1U), SW_RGB_A));
+    const uint16_t *const px = sw_frame(&c);
+
+    TEST_ASSERT_TRUE(sw_row_is(px, 0U, SW_INK_A));
+    TEST_ASSERT_EQUAL_HEX16(SW_INK_A, px[(SW_H - 1U) * SW_W]);
+    TEST_ASSERT_EQUAL_HEX16(SW_INK_B, px[((SW_H - 1U) * SW_W) + (SW_H - 1U)]);
+
+    /* Settled first, as before a wait for a frame: the frame shows the same. */
+    sw_rows(&c, 1U, 1U, SW_INK_A);
+    (void)sw_frame(&c);
+    TEST_ASSERT_TRUE(kode_draw_pixel(c.node, 1, 0, SW_RGB_B));
+    kode_canvasbuf_settle();
+    const uint16_t *const settled = sw_frame(&c);
+
+    TEST_ASSERT_TRUE(sw_row_is(settled, 1U, SW_INK_A));
+    TEST_ASSERT_EQUAL_HEX16(SW_INK_B, settled[1]);
+    TEST_ASSERT_EQUAL_HEX16(SW_INK_A, settled[0]);
+    sw_end(e, &c);
+}
+
+TEST_CASE("a hidden stage canvas keeps its draws for the frame that shows it again", "[kode_stage_screen]")
+{
+    kode_stages_t *const e = engine();
+    const sw_t           c = sw_make(e, SLOT_A, true);
+
+    (void)sw_frame(&c);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(c.h, c.node, KODE_NODE_PROP_VISIBLE, 0, 0));
+    TEST_ASSERT_TRUE(sw_build(&c));
+    TEST_ASSERT_NULL(sw_read());
+    sw_rows(&c, 0U, 2U, SW_INK_A);
+    TEST_ASSERT_TRUE(kode_draw_pixel(c.node, 3, 4, SW_RGB_B));
+    (void)sw_build(&c);
+    TEST_ASSERT_NULL(sw_read());
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(c.h, c.node, KODE_NODE_PROP_VISIBLE, 1, 0));
+    const uint16_t *const px = sw_frame(&c);
+
+    TEST_ASSERT_TRUE(sw_row_is(px, 0U, SW_INK_A));
+    TEST_ASSERT_TRUE(sw_row_is(px, 1U, SW_INK_A));
+    TEST_ASSERT_EQUAL_HEX16(SW_INK_B, px[(4U * SW_W) + 3U]);
+    sw_end(e, &c);
+}
+
+TEST_CASE("a stage canvas removed after a frame is built, with rows owed, frees both buffers", "[kode_stage_screen]")
+{
+    kode_stages_t *const e = engine();
+    const sw_t           c = sw_make(e, SLOT_A, true);
+
+    (void)sw_frame(&c);
+    sw_rows(&c, 0U, SW_H, SW_INK_A);
+    TEST_ASSERT_NOT_NULL(sw_frame(&c));
+    /* The frame just built reads one buffer; the other owes every row. */
+    TEST_ASSERT_TRUE(kode_draw_pixel(c.node, 0, 0, SW_RGB_B));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(c.h, c.node, KODE_NODE_PROP_REMOVE, 0, 0));
+    TEST_ASSERT_NULL(kode_canvasbuf_find(c.node));
+    kode_canvasbuf_settle();
+    TEST_ASSERT_TRUE(sw_build(&c));
+    TEST_ASSERT_NULL(sw_read());
+    sw_end(e, &c);
+}
+
+TEST_CASE("a stage canvas with no memory for a second buffer says so and is copied as one", "[kode_stage_screen]")
+{
+    for ( uint32_t refused = 0U; refused < 2U; refused++ )
+    {
+        kode_stages_t *const e = engine();
+        /* The pixels, then the row sets. */
+        const sw_t           c = sw_make_refused(e, SLOT_A, true, refused);
+
+        TEST_ASSERT_NOT_NULL(fake_klog_last());
+        TEST_ASSERT_NOT_NULL(strstr(fake_klog_last(), "no memory for a second buffer of 96 bytes"));
+        TEST_ASSERT_NOT_NULL(sw_frame(&c));
+        TEST_ASSERT_NOT_NULL(stage_support_block(kode_stage_screen_stage(c.h), c.h->place[PLACE_0].node));
+        sw_rows(&c, 2U, 1U, SW_INK_A);
+        const uint16_t *const px = sw_frame(&c);
+
+        TEST_ASSERT_TRUE(px == stage_support_block(kode_stage_screen_stage(c.h), c.h->place[PLACE_0].node));
+        TEST_ASSERT_TRUE(sw_row_is(px, 2U, SW_INK_A));
+        sw_end(e, &c);
+    }
+}
+
+/** @brief The next number of the walk. */
+static uint32_t sw_next(uint32_t *seed)
+{
+    *seed = (*seed * SW_LCG_MUL) + SW_LCG_ADD;
+    return *seed >> SW_LCG_SHIFT;
+}
+
+TEST_CASE("a stage canvas with two buffers shows on every frame what one buffer copied shows", "[kode_stage_screen]")
+{
+    kode_stages_t *const e    = engine();
+    const sw_t           two  = sw_make(e, SLOT_A, true);
+    const sw_t           one  = sw_make(e, SLOT_B, false);
+    uint32_t             seed = SW_SEED;
+    const uint16_t      *seen = sw_frame(&two);
+    uint16_t             snap[SW_PX];
+    uint16_t             block[SW_PX];
+    uint32_t             frames = 0U;
+    static const uint8_t mask[SW_W] = { 255U, 255U, 128U, 0U, 255U, 64U, 255U, 255U };
+
+    (void)sw_frame(&one);
+    (void)memcpy(snap, seen, sizeof(snap));
+    for ( uint32_t step = 0U; step < SW_STEPS; step++ )
+    {
+        const uint32_t op = sw_next(&seed) % SW_OPS;
+        const uint32_t y  = sw_next(&seed) % SW_H;
+        const uint32_t n  = 1U + (sw_next(&seed) % (SW_H - y));
+        const uint32_t x  = 1U + (sw_next(&seed) % (SW_W - 2U));
+        const sw_t    *both[2] = { &two, &one };
+
+        for ( uint32_t i = 0U; i < SW_PX; i++ )
+        {
+            block[i] = (uint16_t)sw_next(&seed);
+        }
+        for ( uint32_t k = 0U; k < 2U; k++ )
+        {
+            const kode_canvas_t cv = both[k]->node;
+
+            if ( 0U == op )
+            {
+                TEST_ASSERT_TRUE(kode_draw_pixels(cv, 0, (int32_t)y, (int32_t)SW_W, (int32_t)n, block, SW_W));
+            }
+            else if ( 1U == op )
+            {
+                TEST_ASSERT_TRUE(kode_draw_pixels(cv, (int32_t)x, (int32_t)y, 2, (int32_t)n, block, SW_W));
+            }
+            else if ( 2U == op )
+            {
+                TEST_ASSERT_TRUE(kode_fill_rect(cv, -1, (int32_t)y, (int32_t)SW_W + 2, (int32_t)n, (kode_color_t)block[0]));
+            }
+            else if ( 3U == op )
+            {
+                TEST_ASSERT_TRUE(kode_fill_rect(cv, (int32_t)x, (int32_t)y, 1, (int32_t)n, (kode_color_t)block[1]));
+            }
+            else if ( 4U == op )
+            {
+                TEST_ASSERT_TRUE(kode_draw_line(cv, 0, (int32_t)y, (int32_t)x, (int32_t)(y + n - 1U), (kode_color_t)block[2]));
+            }
+            else if ( 5U == op )
+            {
+                TEST_ASSERT_TRUE(kode_canvasbuf_blend_mask(both[k]->b, 0, (int32_t)y, mask, SW_W, SW_W, 1U,
+                                                           (kode_color_t)block[3]));
+            }
+            else if ( (6U == op) && (0U == (block[4] % SW_OPS)) )
+            {
+                TEST_ASSERT_TRUE(kode_canvas_fill(cv, (kode_color_t)block[5]));
+            }
+            else
+            {
+                /* a frame, below */
+            }
+        }
+        /* Draws never reach what the last frame reads. */
+        TEST_ASSERT_EQUAL_MEMORY(snap, seen, sizeof(snap));
+        if ( 7U <= op )
+        {
+            if ( 8U == op )
+            {
+                kode_canvasbuf_settle();
+            }
+            const uint16_t *const now = sw_frame(&two);
+            const uint16_t *const ref = sw_frame(&one);
+
+            TEST_ASSERT_TRUE((NULL == now) == (NULL == ref));
+            if ( NULL != now )
+            {
+                seen = now;
+                frames++;
+            }
+            TEST_ASSERT_EQUAL_MEMORY(stage_support_block(kode_stage_screen_stage(one.h), one.h->place[PLACE_0].node),
+                                     seen, sizeof(snap));
+            (void)memcpy(snap, seen, sizeof(snap));
+        }
+    }
+    TEST_ASSERT_GREATER_THAN_UINT32(SW_STEPS / SW_OPS, frames);
+    kode_stage_screen_free(one.h);
+    sw_end(e, &two);
+}
+
 TEST_CASE("a screen with no stage node is owed no frame; started, it is, until it is drawn", "[kode_stage_screen]")
 {
     kode_stages_t *const       e   = engine();

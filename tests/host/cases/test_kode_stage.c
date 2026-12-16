@@ -725,7 +725,7 @@ TEST_CASE("a label and a see-through rectangle blend masks in their colours; a c
     uint32_t const      can   = node(s, KSTAGE_NODE_CANVAS, 60.0f, 70.0f);
     kstage_mask_t const m     = held_mask(blank, SIDE, SIDE, 0U);
     kstage_mask_t const m2    = held_mask(whole, SIDE, SIDE, (uint8_t)KSTAGE_OPAQUE);
-    kstage_canvas_t     c     = { pixels, 4U, 3U, 4U, KSTAGE_FMT_RGB565, canvas_lock, NULL };
+    kstage_canvas_t     c     = { pixels, 4U, 3U, 4U, KSTAGE_FMT_RGB565, canvas_lock, NULL, NULL };
     kode_stage_dst_t const d  = dst_glass();
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mask(s, label, &m, 0, 0));
@@ -2363,8 +2363,8 @@ TEST_CASE("a BGRA canvas is copied in BGRA and blended, an RGB565 one as before"
     kode_stages_t         *e   = NULL;
     kode_stage_t *const    s   = fresh(&e);
     uint32_t const         can = node(s, KSTAGE_NODE_CANVAS, 60.0f, 70.0f);
-    kstage_canvas_t const  cb  = { bgra, CAN_W, CAN_H, CAN_ROW, KSTAGE_FMT_BGRA8888, NULL, NULL };
-    kstage_canvas_t const  cr  = { rgb, CAN_W, CAN_H, CAN_ROW, KSTAGE_FMT_RGB565, NULL, NULL };
+    kstage_canvas_t const  cb  = { bgra, CAN_W, CAN_H, CAN_ROW, KSTAGE_FMT_BGRA8888, NULL, NULL, NULL };
+    kstage_canvas_t const  cr  = { rgb, CAN_W, CAN_H, CAN_ROW, KSTAGE_FMT_RGB565, NULL, NULL, NULL };
     kode_stage_dst_t const d   = dst_glass();
 
     for ( uint32_t i = 0U; i < (CAN_H * CAN_ROW); i++ )
@@ -3207,8 +3207,8 @@ TEST_CASE("canvases scaled, turned and mirrored cover the rows they land on, and
     uint32_t const      can  = node(s, KSTAGE_NODE_CANVAS, 102.5f, 214.0f);
     uint32_t const      half = node(s, KSTAGE_NODE_CANVAS, 137.0f, 10.0f);
     uint32_t const      turn = solid(e, s, 100U, GLASS_W, 0.0f, 0.0f);
-    kstage_canvas_t     c    = { px, 205U, 192U, 205U, KSTAGE_FMT_RGB565, canvas_lock, NULL };
-    kstage_canvas_t     c2   = { px, 137U, 40U, 205U, KSTAGE_FMT_RGB565, canvas_lock, NULL };
+    kstage_canvas_t     c    = { px, 205U, 192U, 205U, KSTAGE_FMT_RGB565, canvas_lock, NULL, NULL };
+    kstage_canvas_t     c2   = { px, 137U, 40U, 205U, KSTAGE_FMT_RGB565, canvas_lock, NULL, NULL };
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(s, BLUE));
     /* A node scales about its middle. The race's ground: twice its size,
