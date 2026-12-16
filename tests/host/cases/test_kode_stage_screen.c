@@ -972,7 +972,6 @@ TEST_CASE("a stage canvas is copied into the frame after a draw, once, and freed
 #define SW_INK_B    0x001FU  /**< Another, blue. */
 #define SW_RGB_A    0x00FF00U /**< Green as 0xRRGGBB. */
 #define SW_RGB_B    0x0000FFU /**< Blue as 0xRRGGBB. */
-#define SW_REFUSE_NONE UINT32_MAX /**< sw_make_refused(): no allocation refused. */
 
 /** @brief A canvas of a holder, its handle and its pixels. */
 typedef struct {
@@ -983,10 +982,9 @@ typedef struct {
 
 /**
  * @brief A stage canvas of SW_W by SW_H at place 0 of a fresh holder of @p slot,
- *        with a second buffer when @p two, its allocations refused from the
- *        @p refuse th on (SW_REFUSE_NONE for none).
+ *        asking for a second buffer when @p two.
  */
-static sw_t sw_make_refused(kode_stages_t *e, uint32_t slot, bool two, uint32_t refuse)
+static sw_t sw_make(kode_stages_t *e, uint32_t slot, bool two)
 {
     sw_t c;
 
@@ -994,10 +992,6 @@ static sw_t sw_make_refused(kode_stages_t *e, uint32_t slot, bool two, uint32_t 
     c.node = kode_stage_node_make(slot, GEN_A, PLACE_0);
     c.b    = kode_canvasbuf_open(c.node, SW_W, SW_H, NULL);
     TEST_ASSERT_NOT_NULL(c.b);
-    if ( SW_REFUSE_NONE != refuse )
-    {
-        fake_psram_refuse_after(refuse, 1U);
-    }
     if ( two )
     {
         kode_canvasbuf_pair(c.b);
@@ -1005,12 +999,6 @@ static sw_t sw_make_refused(kode_stages_t *e, uint32_t slot, bool two, uint32_t 
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(c.h, PLACE_0, GEN_A, KSTAGE_NODE_CANVAS, 0U, KSTAGE_TEX_NONE));
     TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_canvas(c.h, PLACE_0, c.b));
     return c;
-}
-
-/** @brief A stage canvas as sw_make_refused() makes it, nothing refused. */
-static sw_t sw_make(kode_stages_t *e, uint32_t slot, bool two)
-{
-    return sw_make_refused(e, slot, two, SW_REFUSE_NONE);
 }
 
 /** @brief Build @p c's frame after its draws are looked at; whether it is a new one. */
@@ -1104,7 +1092,8 @@ TEST_CASE("a stage canvas with two buffers: frames read one in place while draws
     kode_stages_t *const e = engine();
     const sw_t           c = sw_make(e, SLOT_A, true);
 
-    /* The first frame reads the canvas in place: no copy is made. */
+    /* Drawn on, it has its second buffer: the first frame reads one in place, no copy made. */
+    sw_rows(&c, SW_H - 1U, 1U, SW_INK_B);
     const uint16_t *const first = sw_frame(&c);
 
     TEST_ASSERT_NULL(stage_support_block(kode_stage_screen_stage(c.h), c.h->place[PLACE_0].node));
@@ -1134,6 +1123,39 @@ TEST_CASE("a stage canvas with two buffers: frames read one in place while draws
     TEST_ASSERT_TRUE(sw_row_is(third, 1U, SW_INK_A));
     TEST_ASSERT_TRUE(sw_row_is(third, 2U, SW_INK_B));
     TEST_ASSERT_TRUE(sw_row_is(third, 3U, 0U));
+    sw_end(e, &c);
+}
+
+TEST_CASE("a stage canvas takes its second buffer at its first draw, and is copied until then", "[kode_stage_screen]")
+{
+    kode_stages_t *const e = engine();
+    const sw_t           c = sw_make(e, SLOT_A, true);
+
+    /* Not drawn on: one buffer, which the frame copies. */
+    TEST_ASSERT_NOT_NULL(sw_frame(&c));
+    TEST_ASSERT_NOT_NULL(stage_support_block(kode_stage_screen_stage(c.h), c.h->place[PLACE_0].node));
+
+    uint32_t const before = fake_psram_alloc_count();
+
+    /* The first draw takes the pixels and the row sets. */
+    sw_rows(&c, 1U, 1U, SW_INK_A);
+    TEST_ASSERT_EQUAL_UINT(before + 2U, fake_psram_alloc_count());
+
+    /* From then the frames read a buffer in place, with the draw. */
+    const uint16_t *const first = sw_frame(&c);
+
+    TEST_ASSERT_NULL(stage_support_block(kode_stage_screen_stage(c.h), c.h->place[PLACE_0].node));
+    TEST_ASSERT_TRUE(sw_row_is(first, 1U, SW_INK_A));
+    TEST_ASSERT_TRUE(sw_row_is(first, 0U, 0U));
+    sw_rows(&c, 0U, 1U, SW_INK_B);
+    TEST_ASSERT_TRUE(sw_row_is(first, 0U, 0U));
+
+    const uint16_t *const second = sw_frame(&c);
+
+    TEST_ASSERT_TRUE(first != second);
+    TEST_ASSERT_TRUE(sw_row_is(second, 0U, SW_INK_B));
+    TEST_ASSERT_TRUE(sw_row_is(second, 1U, SW_INK_A));
+    TEST_ASSERT_EQUAL_UINT(before + 2U, fake_psram_alloc_count());
     sw_end(e, &c);
 }
 
@@ -1228,9 +1250,11 @@ TEST_CASE("a stage canvas with no memory for a second buffer says so and is copi
     for ( uint32_t refused = 0U; refused < 2U; refused++ )
     {
         kode_stages_t *const e = engine();
-        /* The pixels, then the row sets. */
-        const sw_t           c = sw_make_refused(e, SLOT_A, true, refused);
+        const sw_t           c = sw_make(e, SLOT_A, true);
 
+        /* Taken at the first draw: the pixels, then the row sets. */
+        fake_psram_refuse_after(refused, 1U);
+        sw_rows(&c, 0U, 1U, SW_INK_B);
         TEST_ASSERT_NOT_NULL(fake_klog_last());
         TEST_ASSERT_NOT_NULL(strstr(fake_klog_last(), "no memory for a second buffer of 96 bytes"));
         TEST_ASSERT_NOT_NULL(sw_frame(&c));

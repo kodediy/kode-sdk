@@ -82,6 +82,8 @@ struct kode_canvasbuf {
                                     is drawn on, the second for a row drawn on since the last
                                     swap (rows_drawn()). */
     bool              changed; /**< With @c shown: drawn on since the last swap; guarded by s_canvas_lock. */
+    bool              pair;    /**< A stage canvas that takes its second buffer at its first draw;
+                                    guarded by s_canvas_lock. */
     uint8_t          *argb;    /**< An image: w * h * 4 bytes; fixed until freed. NULL for a canvas. */
     atomic_bool       dirty;   /**< Drawn on since the screen last looked.            */
     bool              closed;  /**< A stage canvas whose node is removed: no draw finds it; guarded by s_canvas_lock. */
@@ -667,6 +669,44 @@ static rows_t rows_on(int64_t top, int64_t end, bool whole, uint32_t h)
 }
 
 /**
+ * @brief Take the second buffer a stage canvas asked for (kode_canvasbuf_pair()),
+ *        at its first draw: the pixels are in place by then, wherever the app
+ *        loaded the rest. Both buffers start alike. With no memory for it the
+ *        canvas keeps one buffer and the log says so; it is asked once. The
+ *        caller holds the mutex.
+ * @param b The canvas.
+ */
+static void pair_take(kode_canvasbuf_t *b)
+{
+    if ( b->pair )
+    {
+        const uint32_t pixels = b->w * b->h * KODE_CANVAS_PIXEL_BYTES;
+        const uint32_t set    = set_bytes(b->h);
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is pixels */
+        uint16_t *const shown = (uint16_t *)khal_alloc_psram(KODE_CANVAS_ALIGN, (size_t)pixels);
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is two row sets */
+        uint8_t *const  sets  = (uint8_t *)khal_alloc_psram(ROW_SET_ALIGN, (size_t)set * ROW_SETS);
+
+        b->pair = false;
+        if ( (NULL == shown) || (NULL == sets) )
+        {
+            khal_free(shown);
+            khal_free(sets);
+            KLOG_W(TAG, "canvas: no memory for a second buffer of %" PRIu32 " bytes: its frames copy it",
+                   pixels);
+        }
+        else
+        {
+            (void)memset(sets, 0, (size_t)set * ROW_SETS);
+            (void)memcpy(shown, b->px, (size_t)pixels);
+            b->shown   = shown;
+            b->owed    = sets;
+            b->changed = false;
+        }
+    }
+}
+
+/**
  * @brief Before @p rows of a canvas with two buffers are drawn on: the ones
  *        it owes and the draw does not write over whole copied from the
  *        buffer the frames read, then all of them marked drawn. The caller
@@ -676,6 +716,7 @@ static rows_t rows_on(int64_t top, int64_t end, bool whole, uint32_t h)
  */
 static void rows_pay(kode_canvasbuf_t *b, rows_t rows)
 {
+    pair_take(b);
     if ( NULL != b->shown )
     {
         for ( uint32_t y = rows.top; y < rows.end; y++ )
@@ -750,6 +791,7 @@ kode_canvasbuf_t *kode_canvasbuf_open(kode_canvas_t handle, uint32_t w, uint32_t
         b->shown   = NULL;
         b->owed    = NULL;
         b->changed = false;
+        b->pair    = false;
         b->closed  = false;
         b->held    = false;
         /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is pixels */
@@ -796,6 +838,7 @@ kode_canvasbuf_t *kode_canvasbuf_adopt(kode_canvas_t handle, uint8_t *argb, uint
         b->shown   = NULL;
         b->owed    = NULL;
         b->changed = false;
+        b->pair    = false;
         b->closed  = false;
         b->held    = false;
         b->argb    = argb;
@@ -918,32 +961,10 @@ void kode_canvasbuf_hold(void *ctx, bool hold)
 
 void kode_canvasbuf_pair(kode_canvasbuf_t *b)
 {
-    if ( (NULL != b) && (NULL != b->px) && (NULL == b->shown) )
+    if ( (NULL != b) && (NULL != b->px) && (NULL == b->shown) && reg_lock() )
     {
-        const uint32_t pixels = b->w * b->h * KODE_CANVAS_PIXEL_BYTES;
-        const uint32_t set    = set_bytes(b->h);
-        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is pixels */
-        uint16_t *const shown = (uint16_t *)khal_alloc_psram(KODE_CANVAS_ALIGN, (size_t)pixels);
-        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is two row sets */
-        uint8_t *const  sets  = (uint8_t *)khal_alloc_psram(ROW_SET_ALIGN, (size_t)set * ROW_SETS);
-
-        if ( (NULL == shown) || (NULL == sets) || !reg_lock() )
-        {
-            khal_free(shown);
-            khal_free(sets);
-            KLOG_W(TAG, "canvas: no memory for a second buffer of %" PRIu32 " bytes: its frames copy it",
-                   pixels);
-        }
-        else
-        {
-            (void)memset(sets, 0, (size_t)set * ROW_SETS);
-            /* Drawn on already, maybe: both buffers start alike. */
-            (void)memcpy(shown, b->px, (size_t)pixels);
-            b->shown   = shown;
-            b->owed    = sets;
-            b->changed = false;
-            khal_mutex_unlock(s_canvas_lock);
-        }
+        b->pair = true;
+        khal_mutex_unlock(s_canvas_lock);
     }
 }
 

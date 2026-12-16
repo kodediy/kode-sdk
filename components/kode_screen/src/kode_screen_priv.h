@@ -1073,10 +1073,13 @@ void kode_canvasbuf_close(kode_canvas_t handle);
 void kode_canvasbuf_hold(void *ctx, bool hold);
 
 /**
- * @brief Give a stage canvas a second buffer, for frames to read while the
- *        app draws on the other (kode_canvasbuf_front()). Both start with
- *        the canvas's pixels. With no memory for it the canvas keeps one
- *        buffer, which frames copy, and the log says so once for the canvas.
+ * @brief Ask for a stage canvas's second buffer, for frames to read while the
+ *        app draws on the other (kode_canvasbuf_front()). It is taken at the
+ *        canvas's first draw, so pictures loaded after the canvas is added
+ *        find the memory as one buffer left it; until then frames copy the
+ *        canvas. Both buffers start with the canvas's pixels. With no memory
+ *        for it the canvas keeps one buffer, which frames copy, and the log
+ *        says so once for the canvas.
  * @param b The canvas, from kode_canvasbuf_open(); NULL, an image, or a canvas
  *          paired already does nothing.
  */
