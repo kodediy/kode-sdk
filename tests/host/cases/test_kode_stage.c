@@ -3628,3 +3628,119 @@ TEST_CASE("an opaque canvas scaled is one copy of its copy", "[kode_stage]")
     TEST_ASSERT_EQUAL_PTR(stage_support_block(s, can), s_frame.pass[1].src.px);
     done(e, s);
 }
+
+/** @brief The copies a frame makes straight into the stage. */
+static uint32_t copies_into_stage(void)
+{
+    uint32_t n = 0U;
+
+    for ( uint32_t i = 0U; i < (uint32_t)s_frame.count; i++ )
+    {
+        if ( (KDRV_COMPOSE_PASS_COPY == s_frame.pass[i].kind) && (KDRV_COMPOSE_INTO_DST == s_frame.pass[i].into) )
+        {
+            n++;
+        }
+    }
+    return n;
+}
+
+TEST_CASE("opaque copies on: a picture copied straight covers its rows as its blend did", "[kode_stage]")
+{
+    kode_stages_t         *e = NULL;
+    kode_stage_t *const    s = fresh_opaque(&e);
+    kode_stage_dst_t const d = dst_glass();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(s, BLUE));
+    (void)solid(e, s, GLASS_W, 100U, 0.0f, 200.0f);
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT32(1U, copies_into_stage());
+    TEST_ASSERT_EQUAL_UINT32(GLASS_H - 100U, fill_rows(BLUE));
+    all_decided();
+
+    /* Covering the whole stage, no fill at all. */
+    (void)solid(e, s, GLASS_W, GLASS_H, 0.0f, 0.0f);
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT32(0U, fill_rows(BLUE));
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    all_decided();
+    done(e, s);
+}
+
+TEST_CASE("opaque copies on: tiles copied straight cover their rows together, a gap of one row is filled",
+          "[kode_stage]")
+{
+    kode_stages_t         *e = NULL;
+    kode_stage_t *const    s = fresh_opaque(&e);
+    kode_stage_dst_t const d = dst_glass();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(s, BLUE));
+    (void)solid(e, s, 205U, 100U, 0.0f, 0.0f);
+    (void)solid(e, s, 205U, 100U, 205.0f, 0.0f);
+    (void)solid(e, s, 205U, 100U, 0.0f, 101.0f);
+    (void)solid(e, s, 205U, 100U, 205.0f, 101.0f);
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT32(4U, copies_into_stage());
+    TEST_ASSERT_EQUAL_UINT32(1U + (GLASS_H - 201U), fill_rows(BLUE));
+    all_decided();
+    done(e, s);
+}
+
+TEST_CASE("opaque copies on: a picture cut by the stage's edge or a group's clip covers only what it shows",
+          "[kode_stage]")
+{
+    kode_stages_t         *e  = NULL;
+    kode_stage_t *const    s  = fresh_opaque(&e);
+    kode_stage_dst_t const d  = dst_glass();
+    uint32_t const         g  = node(s, KSTAGE_NODE_GROUP, 0.0f, 300.0f);
+    uint32_t               in = KSTAGE_NODE_NONE;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(s, BLUE));
+    (void)solid(e, s, GLASS_W, 100U, 0.0f, -50.0f);
+    (void)solid(e, s, GLASS_W, 100U, 100.0f, 100.0f);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, g, 300.0f, 100.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_clip(s, g, true));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_add(s, KSTAGE_NODE_SPRITE, g, &in));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, in, texture_wh(e, GLASS_W, 100U, WIDE_565), 0, 0));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT32(3U, copies_into_stage());
+    /* Rows 0 to 50 covered, nothing else across the stage. */
+    TEST_ASSERT_EQUAL_UINT32(GLASS_H - 50U, fill_rows(BLUE));
+    all_decided();
+    done(e, s);
+}
+
+TEST_CASE("opaque copies on: the race's ground at twice its size, copied straight, covers its rows", "[kode_stage]")
+{
+    static uint16_t        px[205U * 192U];
+    kode_stages_t         *e   = NULL;
+    kode_stage_t *const    s   = fresh_opaque(&e);
+    kode_stage_dst_t const d   = dst_glass();
+    uint32_t const         can = node(s, KSTAGE_NODE_CANVAS, 102.5f, 214.0f);
+    kstage_canvas_t        c   = { px, 205U, 192U, 205U, KSTAGE_FMT_RGB565, canvas_lock, NULL, NULL };
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(s, BLUE));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_canvas(s, can, &c));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, can, 2.0f, 2.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT32(1U, copies_into_stage());
+    /* Landed from row 118 to the foot: only rows 0 to 118 are the background's. */
+    TEST_ASSERT_EQUAL_UINT32(118U, fill_rows(BLUE));
+    all_decided();
+    done(e, s);
+}
+
+TEST_CASE("opaque copies on: opacity 254 keeps the blend and the fill under it", "[kode_stage]")
+{
+    kode_stages_t         *e = NULL;
+    kode_stage_t *const    s = fresh_opaque(&e);
+    kode_stage_dst_t const d = dst_glass();
+    uint32_t const         a = solid(e, s, GLASS_W, 100U, 0.0f, 0.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(s, BLUE));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_opacity(s, a, (uint8_t)OPA_254));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT32(0U, copies_into_stage());
+    TEST_ASSERT_EQUAL_UINT32(GLASS_H, fill_rows(BLUE));
+    all_decided();
+    done(e, s);
+}

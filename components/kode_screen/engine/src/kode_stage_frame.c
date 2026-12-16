@@ -614,7 +614,8 @@ static void copy_straight(build_t *b, const kdrv_compose_pass_t *copy, const kst
     p.x    = (int16_t)item->to.x;
     p.y    = (int16_t)item->to.y;
     p.clip = rect_of(&at);
-    (void)pass_push(b, &p);
+    /* An opaque picture's copy writes its block whatever was under it. */
+    cover_note(b, pass_push(b, &p));
 }
 
 /**
@@ -761,7 +762,7 @@ static void land(build_t *b, const kdrv_compose_pic_t *src, const kstage_item_t 
         p.x    = (int16_t)item->clip.x;
         p.y    = (int16_t)item->clip.y;
         p.clip = rect_of(&item->clip);
-        (void)pass_push(b, &p);
+        cover_note(b, pass_push(b, &p));
     }
     else if ( item->plain )
     {
