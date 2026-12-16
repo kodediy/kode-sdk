@@ -1675,8 +1675,8 @@ static kode_status_t stage_node_add(kode_stage_screen_t *h, uint32_t slot, KodeS
 }
 
 /**
- * @brief Apply a request for a kept screen's stage: a node added or set, the
- *        stage's size, or its background picture. A refused one is said once
+ * @brief Apply a request for a kept screen's stage: a node added or set, a
+ *        sprite's picture, the stage's size, or its background picture. A refused one is said once
  *        and answered with the next frame.
  * @param g The glass.
  * @param r The request.
@@ -1714,6 +1714,14 @@ static void stage_request(glass_t *g, KodeScreenReqEvt const *r)
         else if ( KODE_SCREEN_OP_STAGE_SIZE == r->op )
         {
             st = kode_stage_screen_size(h, (uint32_t)r->num[0], (uint32_t)r->num[1]);
+        }
+        else if ( KODE_SCREEN_OP_STAGE_IMAGE == r->op )
+        {
+            st = kode_stage_screen_tex(h->e, r->text, r->pixels, (uint32_t)r->num[1], &tex);
+            if ( KODE_OK == st )
+            {
+                st = kode_stage_screen_image(h, (uint32_t)r->num[3], tex);
+            }
         }
         else
         {
@@ -2393,7 +2401,8 @@ static void request_apply(glass_t *g, KodeScreenReqEvt const *r)
         case KODE_SCREEN_OP_STAGE_ADD:
         case KODE_SCREEN_OP_STAGE_SET:
         case KODE_SCREEN_OP_STAGE_SIZE:
-        case KODE_SCREEN_OP_STAGE_BG: {
+        case KODE_SCREEN_OP_STAGE_BG:
+        case KODE_SCREEN_OP_STAGE_IMAGE: {
             stage_request(g, r);
             break;
         }

@@ -303,6 +303,20 @@ kode_status_t kode_stage_screen_add(kode_stage_screen_t *s, uint32_t place, uint
 kode_status_t kode_stage_screen_set(kode_stage_screen_t *s, uint32_t node, uint32_t prop, int32_t a, int32_t b);
 
 /**
+ * @brief Give a sprite another texture: it keeps its position, scale, turn,
+ *        layer, opacity, connections and frames (kstage_node_set_texture()).
+ * @param s    The holder.
+ * @param node The sprite's handle, kode_stage_node_make().
+ * @param tex  A texture of the engine's table, its reference taken over on
+ *             every outcome: a reserved place keeps it as it kept the one it
+ *             replaces; a refused one is given back.
+ * @return KODE_OK; KODE_ERROR for a handle dropped as kode_stage_screen_set()
+ *         drops one; KODE_DENIED for a node that is no sprite or a texture
+ *         its frames do not cut evenly, which keeps the texture it had.
+ */
+kode_status_t kode_stage_screen_image(kode_stage_screen_t *s, uint32_t node, uint32_t tex);
+
+/**
  * @brief Give a label the mask of its text, held by the label's place: the
  *        mask it showed is taken off its node and freed before the new one
  *        is set. None of the engine's textures is taken.

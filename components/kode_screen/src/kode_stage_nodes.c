@@ -39,6 +39,9 @@
 #define LABEL_WHO         "kode_screen_add_label"  /**< The label call's name, for its errors. */
 #define LABEL_SET_WHO     "kode_label_set_text"    /**< The label's text call's name. */
 #define LABEL_RGB         KUI_PALETTE_LIGHT_GREY   /**< A new label's colour: the kit's text on the page (KUI_COLOR_TEXT_ON_BG). */
+#define IMAGE_WHO         "kode_sprite_set_image"  /**< The sprite's picture call's name. */
+#define FRAMES_WHO        "kode_sprite_set_frames" /**< The sprite's cut call's name. */
+#define FRAME_WHO         "kode_sprite_set_frame"  /**< The sprite's frame call's name. */
 
 /**
  * @brief Whether a handle names a stage node; when not, say what it names.
@@ -321,37 +324,66 @@ static uint8_t *png_to_565(const char *path, kode_png_t *png)
     return (uint8_t *)px;
 }
 
-kode_node_t kode_stage_sprite_add(const char *path, kode_png_t *png)
+/**
+ * @brief A decoded picture as a sprite's texture: RGB565 when nothing shows
+ *        through it, BGRA8888 else.
+ * @param path The file's path: the texture's key, and its name in an error.
+ * @param png  The picture; its pixels are taken on every outcome.
+ * @param tex  Out: the texture, its pixels the caller's to hand on.
+ * @return true with the texture; false with the error set.
+ */
+static bool sprite_tex(const char *path, kode_png_t *png, kode_stage_tex_in_t *tex)
 {
-    kode_node_t node = 0U;
+    bool ok = kode_stage_tex_ok(png->w, png->h);
 
-    if ( !kode_stage_tex_ok(png->w, png->h) )
+    tex->key    = path;
+    tex->pixels = NULL;
+    tex->w      = png->w;
+    tex->h      = png->h;
+    tex->fmt    = KSTAGE_FMT_BGRA8888;
+    if ( !ok )
     {
         kode_err_set("%s is %" PRIu32 " x %" PRIu32 ": a sprite is 1 to %" PRIu32 " pixels a side", path, png->w,
                      png->h, (uint32_t)KDRV_COMPOSE_SIDE_MAX);
         kode_png_free(png);
     }
+    else if ( png_opaque(png) )
+    {
+        tex->fmt    = KSTAGE_FMT_RGB565;
+        tex->pixels = png_to_565(path, png);
+        ok          = (NULL != tex->pixels);
+    }
     else
     {
-        kode_stage_tex_in_t tex = { path, NULL, png->w, png->h, KSTAGE_FMT_BGRA8888 };
+        kstage_tex_from_rgba(png->rgba, png->w * png->h);
+        tex->pixels = png->rgba;
+        png->rgba   = NULL;
+    }
+    return ok;
+}
 
-        if ( png_opaque(png) )
-        {
-            tex.fmt    = KSTAGE_FMT_RGB565;
-            tex.pixels = png_to_565(path, png);
-        }
-        else
-        {
-            kstage_tex_from_rgba(png->rgba, png->w * png->h);
-            tex.pixels = png->rgba;
-            png->rgba  = NULL;
-        }
-        if ( NULL != tex.pixels )
-        {
-            node = kode_stage_node_add(SPRITE_WHO, KSTAGE_NODE_SPRITE, 0U, &tex);
-        }
+kode_node_t kode_stage_sprite_add(const char *path, kode_png_t *png)
+{
+    kode_node_t         node = 0U;
+    kode_stage_tex_in_t tex;
+
+    if ( sprite_tex(path, png, &tex) )
+    {
+        node = kode_stage_node_add(SPRITE_WHO, KSTAGE_NODE_SPRITE, 0U, &tex);
     }
     return node;
+}
+
+bool kode_stage_sprite_image(kode_node_t n, const char *path, kode_png_t *png)
+{
+    bool                ok = false;
+    kode_stage_tex_in_t tex;
+
+    if ( sprite_tex(path, png, &tex) )
+    {
+        ok = kode_stage_image_set(IMAGE_WHO, n, &tex);
+    }
+    return ok;
 }
 
 kode_sprite_t kode_screen_add_sprite(const char *path)
@@ -394,6 +426,114 @@ kode_sprite_t kode_screen_add_sprite(const char *path)
         }
     }
     return node;
+}
+
+/**
+ * @brief Whether a handle names a stage node; when not, say it is no sprite.
+ * @param n The handle.
+ * @return true for a stage node's handle, live or not; false with the error set.
+ */
+static bool sprite_handle(kode_node_t n)
+{
+    uint32_t   place = KODE_NODE_PLACE_ROOT;
+    const bool ok    = kode_stage_node_split(n, NULL, NULL, NULL);
+
+    if ( ok )
+    {
+        /* the app's half checks it is a live sprite */
+    }
+    else if ( !kode_node_split(n, NULL, NULL, &place) )
+    {
+        kode_err_set("no such stage node");
+    }
+    else if ( KODE_NODE_PLACE_ROOT == place )
+    {
+        kode_err_set("a screen is no sprite");
+    }
+    else
+    {
+        kode_err_set("a widget is no sprite");
+    }
+    return ok;
+}
+
+bool kode_sprite_set_image(kode_sprite_t s, const char *path)
+{
+    bool same = false;
+    bool load = false;
+    bool ok   = kode_screen_enter(IMAGE_WHO);
+
+    if ( ok && (NULL == path) )
+    {
+        kode_err_set("path is NULL");
+        ok = false;
+    }
+    if ( ok )
+    {
+        ok = sprite_handle(s);
+    }
+    if ( ok )
+    {
+        ok = kode_stage_sprite_shows(IMAGE_WHO, s, path, &same);
+    }
+    if ( ok && !same )
+    {
+        load = !kode_stage_tex_held(path);
+        if ( !load )
+        {
+            /* One file, one texture: the sprite shows the one held. */
+            kode_stage_tex_in_t tex = { path, NULL, 0U, 0U, KSTAGE_FMT_BGRA8888 };
+
+            ok = kode_stage_image_set(IMAGE_WHO, s, &tex);
+            if ( !ok )
+            {
+                /* The texture may have gone between the question and the post: read the file after all. */
+                load = !kode_stage_tex_held(path);
+            }
+        }
+    }
+    if ( load )
+    {
+        kode_png_t png = { 0U, 0U, NULL };
+
+        /* The file is read and decoded before the screen's lock is taken. */
+        ok = kode_png_load(IMAGE_WHO, path, &png);
+        if ( ok )
+        {
+            ok = kode_stage_sprite_image(s, path, &png);
+        }
+    }
+    return ok;
+}
+
+bool kode_sprite_set_frames(kode_sprite_t s, uint32_t columns, uint32_t rows)
+{
+    bool ok = kode_screen_enter(FRAMES_WHO);
+
+    if ( ok )
+    {
+        ok = sprite_handle(s);
+    }
+    if ( ok )
+    {
+        ok = kode_stage_frames_set(FRAMES_WHO, s, columns, rows);
+    }
+    return ok;
+}
+
+bool kode_sprite_set_frame(kode_sprite_t s, uint32_t frame)
+{
+    bool ok = kode_screen_enter(FRAME_WHO);
+
+    if ( ok )
+    {
+        ok = sprite_handle(s);
+    }
+    if ( ok )
+    {
+        ok = kode_stage_frame_show(FRAME_WHO, s, frame);
+    }
+    return ok;
 }
 
 bool kode_screen_set_stage_size(uint32_t w, uint32_t h)

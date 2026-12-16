@@ -35,7 +35,9 @@
  *
  * A sprite holds one reference to a texture of a kstage_tex_table_t, which
  * the stage never keeps a pointer to: every call that may give a reference
- * back takes the table. A label draws a mask its owner holds
+ * back takes the table. A sprite cuts its texture into columns and rows of
+ * equal frames and shows one (kstage_node_set_frame()); its size is a
+ * frame's, and the whole texture is one frame of one column and one row. A label draws a mask its owner holds
  * (kstage_node_set_mask()) and never a texture of the table, as a canvas
  * draws pixels its owner holds.
  */
@@ -46,6 +48,7 @@
 #include <stdint.h>
 
 #include "kode_defs.h"
+#include "kstage_px.h"
 #include "kstage_tex.h"
 
 #ifdef __cplusplus
@@ -59,6 +62,7 @@ extern "C" {
 #define KSTAGE_WHOLE_DEG   360.0f              /**< Degrees of a whole turn. */
 #define KSTAGE_RGB_WHITE   0xFFFFFFUL          /**< A new node's colour, 0xRRGGBB. */
 #define KSTAGE_RGB_BLACK   0x000000UL          /**< A new stage's background, 0xRRGGBB. */
+#define KSTAGE_FRAMES_ONE  1U                  /**< A sprite's columns and rows of frames until it is cut: the whole texture. */
 
 /** @brief What a node is, and so what it draws. */
 typedef enum {
@@ -147,6 +151,9 @@ typedef struct {
     kstage_canvas_t canvas;  /**< A canvas node's pixels. */
     kstage_mask_t   mask;    /**< A label's mask by reference; @c a8 NULL for none. */
     uint32_t        mask_gen; /**< Raised by every kstage_node_set_mask() accepted. */
+    uint32_t        cols;    /**< A sprite's frames across its texture; 1 when made. */
+    uint32_t        rows;    /**< Its frames down; 1 when made. */
+    uint32_t        frame;   /**< The frame it shows, left to right and then down, from 0. */
 } kstage_node_t;
 
 /** @brief A stage. Its own PSRAM block: read through the calls, written by them alone. */
@@ -449,14 +456,16 @@ kode_status_t kstage_node_set_touch(kstage_t *s, uint32_t node, bool takes);
 kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r);
 
 /**
- * @brief Give a sprite its texture; its size becomes the texture's.
+ * @brief Give a sprite its texture; its size becomes a frame's.
  *
- * The texture is drawn with its top-left corner at the position plus
+ * The sprite keeps its columns and rows of frames and the frame it shows
+ * (kstage_node_set_frame()); a texture they do not cut into equal frames is
+ * refused. The frame is drawn with its top-left corner at the position plus
  * (@p ox, @p oy). The position, and so every child's, stays where it was
- * set; the box, the walk and kstage_hit() (kstage_item.h) follow the
- * texture, and scales, turns and mirrors keep the texture's centre still.
- * So a scaled, turned or mirrored node's origin moves on the glass when a
- * new texture of another size or offset changes that centre.
+ * set; the box, the walk and kstage_hit() (kstage_item.h) follow the frame,
+ * and scales, turns and mirrors keep the frame's centre still. So a scaled,
+ * turned or mirrored node's origin moves on the glass when a new texture of
+ * another size or offset changes that centre.
  *
  * The node takes over one reference the caller holds, on every outcome: a
  * refused one is given back here, except with a NULL @p tex, which gives
@@ -467,13 +476,43 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r);
  * @param tex  The table the texture belongs to.
  * @param node A sprite.
  * @param id   The texture.
- * @param ox   Columns from the position to the texture's left edge.
- * @param oy   Rows from the position to the texture's top edge.
- * @return KODE_OK; KODE_DENIED for a NULL argument, a handle that names no
- *         sprite, or an id that names no held texture, KSTAGE_TEX_NONE included.
+ * @param ox   Columns from the position to the frame's left edge.
+ * @param oy   Rows from the position to the frame's top edge.
+ * @return KODE_OK; KODE_DENIED, with the texture it had kept, for a NULL
+ *         argument, a handle that names no sprite, an id that names no held
+ *         texture, KSTAGE_TEX_NONE included, or a texture whose width its
+ *         columns, or whose height its rows, do not divide.
  */
 kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint32_t node,
                                       uint32_t id, int32_t ox, int32_t oy);
+
+/**
+ * @brief Cut a sprite's texture into equal frames and show one; its size becomes a frame's.
+ *
+ * Frame 0 is the top-left one; they count left to right and then down. The
+ * same cut and frame again change nothing; any other raises the changed flag.
+ *
+ * @param s     The stage.
+ * @param tex   The table its texture belongs to.
+ * @param node  A sprite with a texture.
+ * @param cols  Frames across, 1 or more, dividing the texture's width.
+ * @param rows  Frames down, 1 or more, dividing its height.
+ * @param frame The frame shown, below @p cols * @p rows.
+ * @return KODE_OK; KODE_DENIED, with the cut and the frame kept, for a NULL
+ *         argument, a handle that names no sprite with a texture, a 0, a cut
+ *         that does not divide the texture, or a frame past the last.
+ */
+kode_status_t kstage_node_set_frame(kstage_t *s, const kstage_tex_table_t *tex, uint32_t node, uint32_t cols,
+                                    uint32_t rows, uint32_t frame);
+
+/**
+ * @brief Where a sprite's frame lies in its texture.
+ * @param n The node.
+ * @param t Its texture.
+ * @param r Receives the frame's corner and size in the texture's pixels.
+ * @return true for a sprite whose cut divides @p t; false, with @p r untouched, else.
+ */
+bool kstage_node_frame_rect(const kstage_node_t *n, const kstage_tex_t *t, kstage_px_rect_t *r);
 
 /**
  * @brief Give a label the coverage it draws in its colour; a new mask is a new generation.

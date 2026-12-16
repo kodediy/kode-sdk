@@ -427,7 +427,8 @@ static bool fake_event(QEvt const *e)
             atomic_store(&s_buttons[s_last.slot], 0U);
             (void)memset(s_wop[s_last.slot], 0, sizeof(s_wop[s_last.slot]));
         }
-        else if ( ((uint8_t)KODE_SCREEN_OP_STAGE_ADD == s_last.op) || ((uint8_t)KODE_SCREEN_OP_STAGE_BG == s_last.op) )
+        else if ( ((uint8_t)KODE_SCREEN_OP_STAGE_ADD == s_last.op) || ((uint8_t)KODE_SCREEN_OP_STAGE_BG == s_last.op)
+                  || ((uint8_t)KODE_SCREEN_OP_STAGE_IMAGE == s_last.op) )
         {
             /* What the real table does with a texture's pixels: they are the screen's. */
             if ( NULL != s_last.pixels )
@@ -7186,4 +7187,214 @@ TEST_CASE("an event queued for a stage node reaches nobody once a new screen tak
     TEST_ASSERT_EQUAL_UINT32(1U, atomic_load(&s_sig_n));
     TEST_ASSERT_EQUAL_INT(SIG_GATE, s_sig[0].who);
     screen_drop(s2);
+}
+
+
+/* ---- A sprite's picture and frames ---- */
+
+#define STRIP_W 8U /**< A picture of frames' width: four of 2 x 2 across, two rows. */
+#define STRIP_H 4U /**< Its height. */
+
+TEST_CASE("a sprite cut into frames shows one by a property change that waits for the frame, the last kept",
+          "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    kode_png_t          png = picture(STRIP_W, STRIP_H);
+    const kode_sprite_t a   = kode_stage_sprite_add("flash/f.png", &png);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, a);
+    TEST_ASSERT_TRUE(seen_wait(1U));
+
+    /* Before the first wait a change goes at once. */
+    TEST_ASSERT_TRUE(kode_sprite_set_frames(a, 4U, 2U));
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    stage_set_is(a, KODE_NODE_PROP_FRAME, 0, (int32_t)(4U | (2U << KODE_NODE_FRAME_ROWS_SHIFT)));
+    TEST_ASSERT_TRUE(kode_sprite_set_frame(a, 7U));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    stage_set_is(a, KODE_NODE_PROP_FRAME, 7, (int32_t)(4U | (2U << KODE_NODE_FRAME_ROWS_SHIFT)));
+
+    /* After it, frames shown in one frame travel as one change, the last. */
+    (void)frame_wait();
+
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_TRUE(kode_sprite_set_frame(a, 1U));
+    TEST_ASSERT_TRUE(kode_sprite_set_frame(a, 2U));
+    TEST_ASSERT_TRUE(kode_sprite_set_frame(a, 3U));
+    frame_quiet(before);
+    (void)frame_wait();
+    TEST_ASSERT_EQUAL_UINT32(1U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT32(a, s_frame.change[0].node);
+    TEST_ASSERT_EQUAL_UINT32(KODE_NODE_PROP_FRAME, s_frame.change[0].prop);
+    TEST_ASSERT_EQUAL_INT32(3, s_frame.change[0].a);
+    TEST_ASSERT_EQUAL_INT32((int32_t)(4U | (2U << KODE_NODE_FRAME_ROWS_SHIFT)), s_frame.change[0].b);
+
+    /* A new cut and a frame of it in one frame: one change carries both. */
+    TEST_ASSERT_TRUE(kode_sprite_set_frames(a, 2U, 1U));
+    TEST_ASSERT_TRUE(kode_sprite_set_frame(a, 1U));
+    (void)frame_wait();
+    TEST_ASSERT_EQUAL_UINT32(1U, s_frame.count);
+    TEST_ASSERT_EQUAL_INT32(1, s_frame.change[0].a);
+    TEST_ASSERT_EQUAL_INT32((int32_t)(2U | (1U << KODE_NODE_FRAME_ROWS_SHIFT)), s_frame.change[0].b);
+    screen_drop(s);
+}
+
+TEST_CASE("a cut of 0, one that does not divide the picture, a frame past the last and a node that is no sprite are refused",
+          "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    kode_png_t          png = picture(STRIP_W, STRIP_H);
+    const kode_sprite_t a   = kode_stage_sprite_add("flash/f.png", &png);
+    const kode_node_t   r   = kode_screen_add_rect(4.0f, 4.0f, KODE_RED);
+    const kode_widget_t w   = kode_screen_add_text("w");
+
+    TEST_ASSERT_TRUE(seen_wait(3U));
+
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_FALSE(kode_sprite_set_frames(a, 0U, 2U));
+    TEST_ASSERT_EQUAL_STRING("a sprite's columns and rows are 1 or more", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_set_frames(a, 4U, 0U));
+    TEST_ASSERT_EQUAL_STRING("a sprite's columns and rows are 1 or more", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_set_frames(a, 3U, 1U));
+    TEST_ASSERT_EQUAL_STRING("a picture of 8 x 4 does not cut into 3 x 1 equal frames", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_set_frame(a, 1U));
+    TEST_ASSERT_EQUAL_STRING("frame 1 is past the sprite's last, 0", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_set_frames(r, 1U, 1U));
+    TEST_ASSERT_EQUAL_STRING("this stage node is not a sprite", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_set_frame(w, 0U));
+    TEST_ASSERT_EQUAL_STRING("a widget is no sprite", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_set_frame(s, 0U));
+    TEST_ASSERT_EQUAL_STRING("a screen is no sprite", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_set_frame(0U, 0U));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_set_image(r, "flash/f.png"));
+    TEST_ASSERT_EQUAL_STRING("this stage node is not a sprite", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_set_image(a, NULL));
+    TEST_ASSERT_EQUAL_STRING("path is NULL", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+
+    /* Cut 4 x 2, the last frame is 7. */
+    TEST_ASSERT_TRUE(kode_sprite_set_frames(a, 4U, 2U));
+    TEST_ASSERT_FALSE(kode_sprite_set_frame(a, 8U));
+    TEST_ASSERT_EQUAL_STRING("frame 8 is past the sprite's last, 7", kode_error());
+
+    /* A removed sprite names nothing. */
+    TEST_ASSERT_TRUE(kode_node_remove(a));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_FALSE(kode_sprite_set_frame(a, 0U));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+    screen_drop(s);
+}
+
+TEST_CASE("another picture keeps the sprite's frames, is posted at once, and the one before is let go",
+          "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    kode_png_t          png = picture(STRIP_W, STRIP_H);
+    const kode_sprite_t a   = kode_stage_sprite_add("flash/f.png", &png);
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_sprite_set_frames(a, 4U, 2U));
+    TEST_ASSERT_TRUE(kode_sprite_set_frame(a, 6U));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    (void)frame_wait();
+
+    /* 16 x 8 cuts into the same 4 x 2: posted now, not with the frame; the first file let go. */
+    kode_png_t big = picture(2U * STRIP_W, 2U * STRIP_H);
+
+    TEST_ASSERT_TRUE(kode_stage_sprite_image(a, "flash/g.png", &big));
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    TEST_ASSERT_NULL(big.rgba);
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_IMAGE, s_last.op);
+    TEST_ASSERT_EQUAL_UINT32(a, (uint32_t)s_last.num[3]);
+    TEST_ASSERT_EQUAL_UINT32(kode_stage_tex_word(2U * STRIP_W, 2U * STRIP_H, KSTAGE_FMT_BGRA8888),
+                             (uint32_t)s_last.num[1]);
+    TEST_ASSERT_EQUAL_STRING("flash/g.png", s_last.text);
+    TEST_ASSERT_TRUE(kode_stage_tex_held("flash/g.png"));
+    TEST_ASSERT_FALSE(kode_stage_tex_held("flash/f.png"));
+
+    /* The frame it showed is still a frame of it; the cut still bounds it. */
+    TEST_ASSERT_TRUE(kode_sprite_set_frame(a, 7U));
+    TEST_ASSERT_FALSE(kode_sprite_set_frame(a, 8U));
+
+    /* The file it shows: nothing posted, nothing read. */
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_TRUE(kode_sprite_set_image(a, "flash/g.png"));
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+
+    /* A picture its frames do not cut: refused, the picture it had kept, nothing posted. */
+    kode_png_t odd  = picture(6U, 4U);
+    const uint32_t kept = held();
+
+    TEST_ASSERT_FALSE(kode_stage_sprite_image(a, "flash/h.png", &odd));
+    TEST_ASSERT_EQUAL_STRING("flash/h.png is 6 x 4: it does not cut into the sprite's 4 x 2 frames", kode_error());
+    TEST_ASSERT_NULL(odd.rgba);
+    TEST_ASSERT_EQUAL_UINT32(kept - 1U, held());
+    TEST_ASSERT_FALSE(kode_stage_tex_held("flash/h.png"));
+    TEST_ASSERT_TRUE(kode_stage_tex_held("flash/g.png"));
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+
+    /* Too large a side: as the sprite's own add says it. */
+    kode_png_t wide = picture(KDRV_COMPOSE_SIDE_MAX + 1U, 1U);
+
+    TEST_ASSERT_FALSE(kode_stage_sprite_image(a, "flash/w.png", &wide));
+    TEST_ASSERT_EQUAL_STRING("flash/w.png is 503 x 1: a sprite is 1 to 502 pixels a side", kode_error());
+    TEST_ASSERT_NULL(wide.rgba);
+
+    /* No file: the reader's words, the picture kept. */
+    TEST_ASSERT_FALSE(kode_sprite_set_image(a, "flash/nope.png"));
+    TEST_ASSERT_EQUAL_INT(0, strncmp("flash/nope.png: ", kode_error(), strlen("flash/nope.png: ")));
+    TEST_ASSERT_TRUE(kode_stage_tex_held("flash/g.png"));
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+    screen_drop(s);
+}
+
+TEST_CASE("a sprite given a file another sprite shows shares its texture and reads nothing", "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    kode_png_t          one = picture(STRIP_W, STRIP_H);
+    kode_png_t          two = picture(STRIP_W, STRIP_H);
+    const kode_sprite_t a   = kode_stage_sprite_add("flash/a.png", &one);
+    const kode_sprite_t b   = kode_stage_sprite_add("flash/b.png", &two);
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_TRUE(kode_sprite_set_frames(a, 4U, 1U));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+
+    /* No such file is on the medium: b shows the one a holds, with no pixels. */
+    TEST_ASSERT_TRUE(kode_sprite_set_image(b, "flash/a.png"));
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_IMAGE, s_last.op);
+    TEST_ASSERT_NULL(s_last.pixels);
+    TEST_ASSERT_EQUAL_STRING("flash/a.png", s_last.text);
+    TEST_ASSERT_FALSE(kode_stage_tex_held("flash/b.png"));
+
+    /* Each keeps its own frames: a cut 4 x 1, b whole. */
+    TEST_ASSERT_TRUE(kode_sprite_set_frame(a, 3U));
+    TEST_ASSERT_FALSE(kode_sprite_set_frame(b, 1U));
+    TEST_ASSERT_TRUE(kode_node_remove(a));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_TRUE(kode_stage_tex_held("flash/a.png"));
+    TEST_ASSERT_TRUE(kode_node_remove(b));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_FALSE(kode_stage_tex_held("flash/a.png"));
+    screen_drop(s);
 }

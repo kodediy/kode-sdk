@@ -43,6 +43,8 @@ typedef struct {
     kode_stage_hold_t hold;   /**< What it holds. */
     uint32_t          tex;    /**< The texture it was drawn from; a label's, its held mask's
                                    generation; a canvas's copy, its format. */
+    int32_t           fx;     /**< A texture's first column read: a sprite's frame's, or a row copy's. */
+    int32_t           fy;     /**< Its first row read. */
     uint32_t          lw;     /**< The whole landing's width in pixels. */
     uint32_t          lh;     /**< Its height. */
     int32_t           ox;     /**< The block's first column in the landing. */

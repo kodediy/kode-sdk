@@ -20,8 +20,8 @@
  * copied as they are; scaled, turned or mirrored it is drawn as a turned
  * picture. A block is drawn when its node first draws, and drawn again
  * only when what it holds changes: a radius, a circle's centre within its
- * pixel, a line's run, a texture, a size, an angle, a mirror, or the part the
- * stage's edge cuts. So a node the stage's edge cuts is drawn again in every
+ * pixel, a line's run, a texture or a sprite's frame of it, a size, an
+ * angle, a mirror, or the part the stage's edge cuts. So a node the stage's edge cuts is drawn again in every
  * frame it moves, and a picture turned by an angle that is no quarter turn in
  * every frame its scale changes. A colour, an opacity or a move by whole
  * pixels that keeps the node whole on the stage never draws one. A block is
@@ -375,6 +375,20 @@ kode_status_t kode_stage_set_radius(kode_stage_t *s, uint32_t node, float r);
  * @return As kstage_node_set_texture(); KODE_DENIED for a NULL stage.
  */
 kode_status_t kode_stage_set_texture(kode_stage_t *s, uint32_t node, uint32_t id, int32_t ox, int32_t oy);
+
+/**
+ * @brief As kstage_node_set_frame(), in the engine's table: a sprite's cut
+ *        and the frame it shows. A frame drawn plain or through the scratch
+ *        picture reads its part of the texture in place; one the CPU turns is
+ *        a block keyed by its frame, drawn again when the frame changes.
+ * @param s     The stage.
+ * @param node  A sprite.
+ * @param cols  Frames across.
+ * @param rows  Frames down.
+ * @param frame The frame shown.
+ * @return As kstage_node_set_frame(); KODE_DENIED for a NULL stage.
+ */
+kode_status_t kode_stage_set_frame(kode_stage_t *s, uint32_t node, uint32_t cols, uint32_t rows, uint32_t frame);
 
 /**
  * @brief As kstage_node_set_mask(): a label's mask, which its owner keeps

@@ -1262,3 +1262,72 @@ TEST_CASE("a child of a moved group is found at its place on the stage", "[kode_
     kode_stage_screen_free(h);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
 }
+
+/** @brief A frame change as the app's side carries it: the frame, then the columns and rows in one word. */
+static kode_status_t frame_set(kode_stage_screen_t *h, uint32_t n, uint32_t cols, uint32_t rows, uint32_t frame)
+{
+    return kode_stage_screen_set(h, n, KODE_NODE_PROP_FRAME, (int32_t)frame,
+                                 (int32_t)(cols | (rows << KODE_NODE_FRAME_ROWS_SHIFT)));
+}
+
+TEST_CASE("a sprite's frame change carries its cut; another picture keeps them, a foreign node's is dropped",
+          "[kode_stage_screen]")
+{
+    kode_stages_t *const       e  = engine();
+    kode_stage_screen_t *const h  = holder(e, SLOT_A);
+    const uint32_t             id = texture(e, "data/a.png");
+    const uint32_t             n  = kode_stage_node_make(SLOT_A, GEN_A, PLACE_0);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_add(h, PLACE_0, GEN_A, KSTAGE_NODE_SPRITE, 0U, id));
+    TEST_ASSERT_EQUAL(KODE_OK, frame_set(h, n, 4U, 2U, 5U));
+
+    const kstage_node_t *const k = node_at(h, PLACE_0);
+
+    TEST_ASSERT_EQUAL_UINT32(4U, k->cols);
+    TEST_ASSERT_EQUAL_UINT32(2U, k->rows);
+    TEST_ASSERT_EQUAL_UINT32(5U, k->frame);
+    TEST_ASSERT_EQUAL_FLOAT((float)SIDE / 4.0f, k->w);
+    TEST_ASSERT_EQUAL_FLOAT((float)SIDE / 2.0f, k->h);
+    TEST_ASSERT_EQUAL(KODE_DENIED, frame_set(h, n, 4U, 2U, 8U));
+    TEST_ASSERT_EQUAL(KODE_DENIED, frame_set(h, n, 3U, 2U, 0U));
+    TEST_ASSERT_EQUAL_UINT32(5U, k->frame);
+
+    /* Another picture: the sprite's frames stay, the first texture goes. */
+    const uint32_t other = texture(e, "data/b.png");
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_image(h, n, other));
+    TEST_ASSERT_EQUAL_UINT32(other, k->tex);
+    TEST_ASSERT_EQUAL_UINT32(5U, k->frame);
+    TEST_ASSERT_NULL(kstage_tex_get(kode_stages_tex(e), id));
+
+    /* A node of another generation: dropped, and the reference given back. */
+    const uint32_t third = texture(e, "data/c.png");
+
+    TEST_ASSERT_EQUAL(KODE_ERROR, kode_stage_screen_image(h, kode_stage_node_make(SLOT_A, GEN_B, PLACE_0), third));
+    TEST_ASSERT_NULL(kstage_tex_get(kode_stages_tex(e), third));
+    TEST_ASSERT_EQUAL(KODE_ERROR, frame_set(h, kode_stage_node_make(SLOT_A, GEN_B, PLACE_0), 1U, 1U, 0U));
+    kode_stage_screen_free(h);
+    TEST_ASSERT_NULL(kstage_tex_get(kode_stages_tex(e), other));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("a refused sprite's place keeps the picture it is given, and gives back the one before", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e  = engine();
+    kode_stage_screen_t *const h  = holder(e, SLOT_A);
+    const uint32_t             id = texture(e, "data/a.png");
+    const uint32_t             n  = kode_stage_node_make(SLOT_A, GEN_A, PLACE_0);
+
+    fake_psram_refuse(1U);
+    TEST_ASSERT_EQUAL(KODE_NO_RESOURCES, kode_stage_screen_add(h, PLACE_0, GEN_A, KSTAGE_NODE_SPRITE, 0U, id));
+
+    const uint32_t other = texture(e, "data/b.png");
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_image(h, n, other));
+    TEST_ASSERT_NULL(kstage_tex_get(kode_stages_tex(e), id));
+    TEST_ASSERT_EQUAL_UINT32(1U, kstage_tex_get(kode_stages_tex(e), other)->refs);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_set(h, n, KODE_NODE_PROP_REMOVE, 0, 0));
+    TEST_ASSERT_NULL(kstage_tex_get(kode_stages_tex(e), other));
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}

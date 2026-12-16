@@ -390,6 +390,8 @@ kode_status_t kstage_node_add(kstage_t *s, kstage_kind_t kind, uint32_t parent, 
             n->sy      = NODE_SCALE_ONE;
             n->rgb     = KSTAGE_RGB_WHITE;
             n->tex     = KSTAGE_TEX_NONE;
+            n->cols    = KSTAGE_FRAMES_ONE;
+            n->rows    = KSTAGE_FRAMES_ONE;
             s->made++;
             order_insert(s, at);
             s->changed = true;
@@ -810,6 +812,43 @@ kode_status_t kstage_node_set_mask(kstage_t *s, uint32_t node, const kstage_mask
     return st;
 }
 
+/**
+ * @brief Whether a cut divides a texture into equal frames, and one of them is shown.
+ * @param t     The texture.
+ * @param cols  Frames across.
+ * @param rows  Frames down.
+ * @param frame The frame shown.
+ * @return true for columns and rows of 1 or more that divide its sides, and a frame below their product.
+ */
+static bool cut_ok(const kstage_tex_t *t, uint32_t cols, uint32_t rows, uint32_t frame)
+{
+    bool ok = (0U != cols) && (0U != rows);
+
+    if ( ok )
+    {
+        ok = (0U == (t->w % cols)) && (0U == (t->h % rows)) && ((frame / cols) < rows);
+    }
+    return ok;
+}
+
+bool kstage_node_frame_rect(const kstage_node_t *n, const kstage_tex_t *t, kstage_px_rect_t *r)
+{
+    bool const ok = (NULL != n) && (NULL != t) && (NULL != r) && (KSTAGE_NODE_SPRITE == n->kind) &&
+                    cut_ok(t, n->cols, n->rows, n->frame);
+
+    if ( ok )
+    {
+        uint32_t const fw = t->w / n->cols;
+        uint32_t const fh = t->h / n->rows;
+
+        r->x = (int32_t)((n->frame % n->cols) * fw);
+        r->y = (int32_t)((n->frame / n->cols) * fh);
+        r->w = (int32_t)fw;
+        r->h = (int32_t)fh;
+    }
+    return ok;
+}
+
 kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint32_t node,
                                       uint32_t id, int32_t ox, int32_t oy)
 {
@@ -820,12 +859,12 @@ kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint
 
     if ( ok )
     {
-        ok = (KSTAGE_NODE_SPRITE == n->kind);
+        ok = (KSTAGE_NODE_SPRITE == n->kind) && cut_ok(t, n->cols, n->rows, n->frame);
     }
     if ( ok )
     {
-        float const w = (float)t->w;
-        float const h = (float)t->h;
+        float const w = (float)(t->w / n->cols);
+        float const h = (float)(t->h / n->rows);
 
         if ( tex_hold(&n->tex, tex, id) || (n->w != w) || (n->h != h) || (n->ox != ox) || (n->oy != oy) )
         {
@@ -840,6 +879,43 @@ kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint
     else
     {
         kstage_tex_unref(tex, id);
+    }
+    return st;
+}
+
+kode_status_t kstage_node_set_frame(kstage_t *s, const kstage_tex_table_t *tex, uint32_t node, uint32_t cols,
+                                    uint32_t rows, uint32_t frame)
+{
+    kode_status_t        st = KODE_DENIED;
+    kstage_node_t *const n  = live(s, node);
+    bool                 ok = (NULL != n) && (NULL != tex);
+
+    if ( ok )
+    {
+        ok = (KSTAGE_NODE_SPRITE == n->kind);
+    }
+    if ( ok )
+    {
+        const kstage_tex_t *const t = kstage_tex_get(tex, n->tex);
+
+        ok = (NULL != t);
+        if ( ok )
+        {
+            ok = cut_ok(t, cols, rows, frame);
+        }
+        if ( ok )
+        {
+            if ( (n->cols != cols) || (n->rows != rows) || (n->frame != frame) )
+            {
+                n->cols    = cols;
+                n->rows    = rows;
+                n->frame   = frame;
+                n->w       = (float)(t->w / cols);
+                n->h       = (float)(t->h / rows);
+                s->changed = true;
+            }
+            st = KODE_OK;
+        }
     }
     return st;
 }

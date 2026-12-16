@@ -884,6 +884,70 @@ bool kode_stage_node_at(const char *who, kode_node_t n, float *x, float *y);
 kode_node_t kode_stage_sprite_add(const char *path, kode_png_t *png);
 
 /**
+ * @brief Give a sprite a decoded PNG as its picture.
+ *
+ * kode_sprite_set_image() after the file is read, as kode_stage_sprite_add()
+ * makes its texture.
+ *
+ * @param n    The sprite.
+ * @param path The file's path: the texture's key, and its name in an error.
+ * @param png  The picture; its pixels are taken on every outcome.
+ * @return true when posted, or when the sprite shows @p path already; false
+ *         with kode_error() saying why: a picture kode_stage_tex_ok()
+ *         refuses, no memory, or a refusal of kode_stage_image_set().
+ */
+bool kode_stage_sprite_image(kode_node_t n, const char *path, kode_png_t *png);
+
+/**
+ * @brief Whether a sprite shows a file, so it need not be read again.
+ * @param who  The public call, for its errors.
+ * @param n    The sprite.
+ * @param path The file's path.
+ * @param same Out: true when the sprite shows it; untouched on a refusal.
+ * @return true when @p n names a live sprite; false with kode_error() saying
+ *         why ("no such stage node", "this stage node is not a sprite").
+ */
+bool kode_stage_sprite_shows(const char *who, kode_node_t n, const char *path, bool *same);
+
+/**
+ * @brief Give a sprite another texture. Posted; it does not wait for a frame.
+ *
+ * The sprite keeps its cut and the frame it shows; the texture it showed is
+ * given back. A texture it shows already posts nothing.
+ *
+ * @param who The public call, for its errors.
+ * @param n   The sprite.
+ * @param tex The texture, its pixels taken on every outcome; NULL pixels for
+ *            the one held under its key.
+ * @return true when posted or the same; false with kode_error() saying why:
+ *         no such sprite, a texture its frames do not cut evenly, or a
+ *         refusal of kode_stage_node_add() for a texture.
+ */
+bool kode_stage_image_set(const char *who, kode_node_t n, kode_stage_tex_in_t *tex);
+
+/**
+ * @brief Cut a sprite's picture into equal frames and show the first.
+ *        Posted, or noted for the next frame, as kode_stage_node_set().
+ * @param who  The public call, for its errors.
+ * @param n    The sprite.
+ * @param cols Frames across.
+ * @param rows Frames down.
+ * @return true when posted or noted; false with kode_error() saying why.
+ */
+bool kode_stage_frames_set(const char *who, kode_node_t n, uint32_t cols, uint32_t rows);
+
+/**
+ * @brief Show one of a sprite's frames. Posted, or noted for the next
+ *        frame, as kode_stage_node_set(): one change a frame, the last
+ *        noted kept.
+ * @param who   The public call, for its errors.
+ * @param n     The sprite.
+ * @param frame The frame.
+ * @return true when posted or noted; false with kode_error() saying why.
+ */
+bool kode_stage_frame_show(const char *who, kode_node_t n, uint32_t frame);
+
+/**
  * @brief Set the size of the stage of the screen being built. Posted.
  * @param who The public call, for its errors.
  * @param w   Width, 1 to KSTAGE_SIDE_MAX.

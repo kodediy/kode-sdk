@@ -20,6 +20,7 @@ _Static_assert(KODE_STAGE_NODES_MAX == KSTAGE_NODES_MAX, "a screen holds the nod
 _Static_assert(KSTAGE_TEX_KEY_MAX >= KODE_FILE_PATH_MAX, "a texture's key holds any path the file layer takes");
 _Static_assert(KODE_STAGE_REFUSED_GLASS > (uint32_t)KODE_STAGE_WHY_MEMORY, "a refusal of the screen's is no frame's reason");
 _Static_assert(KODE_STAGE_REFUSED_NODE <= KODE_STAGE_REFUSAL_WHY_MASK, "every reason fits its bits");
+_Static_assert(KSTAGE_TEX_SIDE_MAX <= KODE_NODE_FRAME_COLS_MASK, "a sprite's columns and rows fit a frame change's halves");
 
 /* ---- The refusal ---- */
 
@@ -727,6 +728,13 @@ static kode_status_t prop_apply(kode_stage_screen_t *s, uint32_t node, uint32_t 
             st = kode_stage_set_radius(k, node, kode_bits_f32(a));
             break;
         }
+        case KODE_NODE_PROP_FRAME: {
+            uint32_t const cut = (uint32_t)b;
+
+            st = kode_stage_set_frame(k, node, cut & KODE_NODE_FRAME_COLS_MASK, cut >> KODE_NODE_FRAME_ROWS_SHIFT,
+                                      (uint32_t)a);
+            break;
+        }
         case KODE_NODE_PROP_REMOVE: {
             st = kode_stage_remove(k, node);
             if ( KODE_OK == st )
@@ -780,6 +788,41 @@ kode_status_t kode_stage_screen_set(kode_stage_screen_t *s, uint32_t node, uint3
     if ( KSTAGE_NODE_NONE != n )
     {
         st = prop_apply(s, n, prop, a, b);
+    }
+    return st;
+}
+
+kode_status_t kode_stage_screen_image(kode_stage_screen_t *s, uint32_t node, uint32_t tex)
+{
+    kode_status_t st    = KODE_ERROR;
+    uint32_t      place = KSTAGE_NODES_MAX;
+    uint32_t      owed  = tex;
+
+    if ( NULL != s )
+    {
+        place = place_held(s, node);
+    }
+    if ( KSTAGE_NODES_MAX == place )
+    {
+        /* dropped: not a place the app holds */
+    }
+    else if ( place_reserved(&s->place[place]) )
+    {
+        /* No node to show it: the place keeps it, as it kept the one before. */
+        kstage_tex_unref(kode_stages_tex(s->e), s->place[place].tex);
+        s->place[place].tex = tex;
+        owed                = KSTAGE_TEX_NONE;
+        st                  = KODE_OK;
+    }
+    else
+    {
+        /* The stage takes the reference over on every outcome. */
+        owed = KSTAGE_TEX_NONE;
+        st   = kode_stage_set_texture(s->stage, s->place[place].node, tex, 0, 0);
+    }
+    if ( (KSTAGE_TEX_NONE != owed) && (NULL != s) )
+    {
+        kstage_tex_unref(kode_stages_tex(s->e), owed);
     }
     return st;
 }

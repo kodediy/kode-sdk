@@ -46,6 +46,9 @@ typedef struct {
     uint32_t slot;                      /**< The kept screen the table is for. */
     char    *text[KSTAGE_NODES_MAX];    /**< A label's text, KODE_WIDGET_TEXT_MAX bytes of PSRAM; NULL for others. */
     bool     known[KSTAGE_NODES_MAX];   /**< A label's text is the one last handed to the screen, not refused since. */
+    uint32_t cols[KSTAGE_NODES_MAX];    /**< A sprite's frames across its picture, as last set; 1 for others. */
+    uint32_t rows[KSTAGE_NODES_MAX];    /**< Its frames down, likewise. */
+    uint32_t frame[KSTAGE_NODES_MAX];   /**< The frame it shows, as last set. */
 } app_stage_t;
 
 /** @brief One texture as the Active Object's table holds it. */
@@ -88,6 +91,8 @@ static app_stage_t *stage_take(uint32_t slot)
             {
                 t->tex[i]    = TEX_NONE;
                 t->parent[i] = PLACE_NONE;
+                t->cols[i]   = KSTAGE_FRAMES_ONE;
+                t->rows[i]   = KSTAGE_FRAMES_ONE;
             }
             s_stages[slot] = t;
         }
@@ -295,6 +300,9 @@ static void place_free(app_stage_t *t, uint32_t place)
     t->parent[place] = PLACE_NONE;
     t->x[place]      = 0.0f;
     t->y[place]      = 0.0f;
+    t->cols[place]   = KSTAGE_FRAMES_ONE;
+    t->rows[place]   = KSTAGE_FRAMES_ONE;
+    t->frame[place]  = 0U;
     t->count--;
 }
 
@@ -790,6 +798,258 @@ static bool change_post(uint32_t slot, kode_node_t n, uint32_t prop, int32_t a, 
     s.num[3] = (int32_t)n;
     s.text   = "";
     return kode_screen_change_send(&s);
+}
+
+/**
+ * @brief The live sprite a handle names; the caller holds the screen lock.
+ * @param n     The handle.
+ * @param slot  Out: its screen's slot.
+ * @param place Out: its place.
+ * @return The slot's table; NULL with the error set when it names no live
+ *         node, or one that is no sprite.
+ */
+static app_stage_t *sprite_find(kode_node_t n, uint32_t *slot, uint32_t *place)
+{
+    app_stage_t *t = node_find(n, slot, place);
+
+    if ( (NULL != t) && ((uint8_t)KSTAGE_NODE_SPRITE != t->kind[*place]) )
+    {
+        kode_err_set("this stage node is not a sprite");
+        t = NULL;
+    }
+    return t;
+}
+
+/**
+ * @brief Whether a picture of a size cuts into equal frames.
+ * @param w    Its width.
+ * @param h    Its height.
+ * @param cols Frames across, 1 or more.
+ * @param rows Frames down, 1 or more.
+ * @return true when the columns divide its width and the rows its height.
+ */
+static bool cut_even(uint32_t w, uint32_t h, uint32_t cols, uint32_t rows)
+{
+    return (0U == (w % cols)) && (0U == (h % rows));
+}
+
+/**
+ * @brief Post or note a sprite's cut and frame, and keep them once posted.
+ * @param t     The slot's table.
+ * @param slot  The sprite's slot.
+ * @param place Its place.
+ * @param n     Its handle.
+ * @param cols  Frames across, checked.
+ * @param rows  Frames down, checked.
+ * @param frame The frame shown, checked.
+ * @return true when posted or noted; false with the error set.
+ */
+static bool frame_post(app_stage_t *t, uint32_t slot, uint32_t place, kode_node_t n, uint32_t cols, uint32_t rows,
+                       uint32_t frame)
+{
+    /* One change carries the cut with the frame: the last one noted for a frame is the whole state. */
+    uint32_t const cut = cols | (rows << KODE_NODE_FRAME_ROWS_SHIFT);
+    bool const     ok  = change_post(slot, n, KODE_NODE_PROP_FRAME, (int32_t)frame, (int32_t)cut);
+
+    if ( ok )
+    {
+        t->cols[place]  = cols;
+        t->rows[place]  = rows;
+        t->frame[place] = frame;
+    }
+    return ok;
+}
+
+bool kode_stage_frames_set(const char *who, kode_node_t n, uint32_t cols, uint32_t rows)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t           slot  = KODE_SLOT_NONE;
+        uint32_t           place = 0U;
+        app_stage_t *const t     = sprite_find(n, &slot, &place);
+        uint32_t           tw    = 0U;
+        uint32_t           th    = 0U;
+
+        ok = (NULL != t);
+        if ( ok && ((0U == cols) || (0U == rows)) )
+        {
+            kode_err_set("a sprite's columns and rows are 1 or more");
+            ok = false;
+        }
+        if ( ok && ((TEX_NONE == t->tex[place]) || (NULL == s_tex)) )
+        {
+            kode_err_set("this sprite shows no picture");
+            ok = false;
+        }
+        if ( ok )
+        {
+            tw = s_tex[t->tex[place]].w;
+            th = s_tex[t->tex[place]].h;
+            if ( !cut_even(tw, th, cols, rows) )
+            {
+                kode_err_set("a picture of %" PRIu32 " x %" PRIu32 " does not cut into %" PRIu32 " x %" PRIu32
+                             " equal frames", tw, th, cols, rows);
+                ok = false;
+            }
+        }
+        if ( ok )
+        {
+            ok = frame_post(t, slot, place, n, cols, rows, 0U);
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+bool kode_stage_frame_show(const char *who, kode_node_t n, uint32_t frame)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t           slot  = KODE_SLOT_NONE;
+        uint32_t           place = 0U;
+        app_stage_t *const t     = sprite_find(n, &slot, &place);
+
+        ok = (NULL != t);
+        if ( ok && ((frame / t->cols[place]) >= t->rows[place]) )
+        {
+            kode_err_set("frame %" PRIu32 " is past the sprite's last, %" PRIu32, frame,
+                         (t->cols[place] * t->rows[place]) - 1U);
+            ok = false;
+        }
+        if ( ok )
+        {
+            ok = frame_post(t, slot, place, n, t->cols[place], t->rows[place], frame);
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+/**
+ * @brief Whether a sprite shows the texture held under a key.
+ * @param t     The slot's table.
+ * @param place The sprite's place.
+ * @param key   The file's path.
+ * @return true when it does.
+ */
+static bool sprite_shows(const app_stage_t *t, uint32_t place, const char *key)
+{
+    return (TEX_NONE != t->tex[place]) && (NULL != s_tex) && ('\0' != key[0]) &&
+           (0 == strcmp(s_tex[t->tex[place]].key, key));
+}
+
+bool kode_stage_sprite_shows(const char *who, kode_node_t n, const char *path, bool *same)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t                 slot  = KODE_SLOT_NONE;
+        uint32_t                 place = 0U;
+        const app_stage_t *const t     = sprite_find(n, &slot, &place);
+
+        ok = (NULL != t);
+        if ( ok )
+        {
+            *same = sprite_shows(t, place, path);
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+/**
+ * @brief Post a sprite's other texture, and hand the reference it held back.
+ * @param t     The slot's table.
+ * @param slot  The sprite's slot.
+ * @param place Its place.
+ * @param n     Its handle.
+ * @param tex   The texture, its pixels taken on every outcome.
+ * @return true when posted; false with the error set.
+ */
+static bool image_post(app_stage_t *t, uint32_t slot, uint32_t place, kode_node_t n, kode_stage_tex_in_t *tex)
+{
+    uint32_t       word = 0U;
+    uint32_t const i    = tex_take(tex, &word);
+    bool           ok   = (TEX_NONE != i);
+
+    if ( ok && !cut_even(s_tex[i].w, s_tex[i].h, t->cols[place], t->rows[place]) )
+    {
+        kode_err_set("%s is %" PRIu32 " x %" PRIu32 ": it does not cut into the sprite's %" PRIu32 " x %" PRIu32
+                     " frames", s_tex[i].key, s_tex[i].w, s_tex[i].h, t->cols[place], t->rows[place]);
+        ok = false;
+    }
+    if ( ok )
+    {
+        kode_send_t s;
+
+        (void)memset(&s, 0, sizeof(s));
+        s.op     = KODE_SCREEN_OP_STAGE_IMAGE;
+        s.slot   = slot;
+        s.widget = place;
+        s.num[1] = (int32_t)word;
+        s.num[3] = (int32_t)n;
+        s.text   = s_tex[i].key;
+        s.pixels = tex->pixels;
+        ok       = kode_screen_send(&s);
+    }
+    if ( ok )
+    {
+        tex_unref(t->tex[place]);
+        t->tex[place] = (uint8_t)i;
+    }
+    else
+    {
+        tex_unref(i);
+        khal_free(tex->pixels);
+    }
+    tex->pixels = NULL;
+    return ok;
+}
+
+bool kode_stage_image_set(const char *who, kode_node_t n, kode_stage_tex_in_t *tex)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( !ok )
+    {
+        khal_free(tex->pixels);
+        tex->pixels = NULL;
+    }
+    else
+    {
+        uint32_t           slot  = KODE_SLOT_NONE;
+        uint32_t           place = 0U;
+        app_stage_t *const t     = sprite_find(n, &slot, &place);
+        const char        *key   = "";
+
+        if ( NULL != tex->key )
+        {
+            key = tex->key;
+        }
+        ok = (NULL != t);
+        if ( ok && sprite_shows(t, place, key) )
+        {
+            /* The picture it shows: nothing to post. */
+            khal_free(tex->pixels);
+            tex->pixels = NULL;
+        }
+        else if ( ok )
+        {
+            ok = image_post(t, slot, place, n, tex);
+        }
+        else
+        {
+            khal_free(tex->pixels);
+            tex->pixels = NULL;
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
 }
 
 /**

@@ -949,3 +949,58 @@ TEST_CASE("a BGRA canvas is accepted, an A8 one refused; its item carries the fo
     TEST_ASSERT_EQUAL(KSTAGE_FMT_RGB565, it[1].fmt);
     TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
 }
+
+/* ---- A sprite's frames ---- */
+
+TEST_CASE("a sprite's frame is the source part its item reads, plain, cut at the stage's edge or not plain",
+          "[kstage_item]")
+{
+    kstage_t *const s  = stage_fresh();
+    uint32_t const  sp = sprite(s, 16U, 8U, 5.0f, 6.0f);
+    kstage_item_t   it[2];
+
+    /* 4 across, 2 down: frames of 4 x 4; frame 6 is the second row's third, at (8, 4). */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_frame(s, &s_tex, sp, 4U, 2U, 6U));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 2U));
+    TEST_ASSERT_TRUE(it[1].plain);
+    px_is(&it[1].to, 5, 6, 4, 4);
+    px_is(&it[1].from, 8, 4, 4, 4);
+    TEST_ASSERT_EQUAL_UINT32(8U, it[1].src_x);
+    TEST_ASSERT_EQUAL_UINT32(4U, it[1].src_y);
+    TEST_ASSERT_EQUAL_UINT32(4U, it[1].src_w);
+    TEST_ASSERT_EQUAL_UINT32(4U, it[1].src_h);
+
+    /* Past the stage's left and bottom edges: the part of the frame the stage shows, no more. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, sp, -1.0f, (float)STAGE_H - 3.0f));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 2U));
+    TEST_ASSERT_TRUE(it[1].plain);
+    px_is(&it[1].clip, 0, (int32_t)STAGE_H - 3, 3, 3);
+    px_is(&it[1].from, 9, 4, 3, 3);
+
+    /* Past the right edge: the frame's right column is the last read, never the next frame's. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, sp, (float)STAGE_W - 2.0f, 0.0f));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 2U));
+    px_is(&it[1].from, 8, 4, 2, 4);
+
+    /* Scaled, mirrored or a quarter turned: the whole frame, never the texture. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, sp, 5.0f, 6.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, sp, 2.0f, 2.0f));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 2U));
+    TEST_ASSERT_FALSE(it[1].plain);
+    px_is(&it[1].to, 3, 4, 8, 8);
+    px_is(&it[1].from, 8, 4, 4, 4);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, sp, 1.0f, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_mirror(s, sp, true, true));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_turn(s, sp, 90.0f));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 2U));
+    TEST_ASSERT_FALSE(it[1].plain);
+    px_is(&it[1].from, 8, 4, 4, 4);
+
+    /* Any angle: the frame's turned box. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_turn(s, sp, 45.0f));
+    TEST_ASSERT_EQUAL_UINT(2U, walk(s, it, 2U));
+    TEST_ASSERT_TRUE(it[1].free);
+    px_is(&it[1].from, 8, 4, 4, 4);
+    TEST_ASSERT_EQUAL_INT(6, it[1].to.w);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
+}

@@ -55,7 +55,9 @@ typedef enum {
 /**
  * @brief One thing drawn: a node, or a layer of the background.
  *
- * A texture or a canvas lands on @c to mirrored, then turned, then scaled to
+ * A sprite draws one frame of its texture (kstage_node_set_frame()): the
+ * part @c src_x, @c src_y, @c src_w by @c src_h, as if it were the whole
+ * picture. A texture or a canvas lands on @c to mirrored, then turned, then scaled to
  * fill it. With @c free it is stretched by @c sx and @c sy in its own axes,
  * then turned by @c deg itself, and @c to holds its turned bounding box;
  * without, it is turned by @c turns and @c to, from the box, already holds
@@ -78,7 +80,11 @@ typedef struct {
     uint32_t           mask_gen; /**< The label's mask generation while @c mask names one: a key for what
                                       a consumer keeps of it. */
     kstage_fmt_t       fmt;     /**< A texture's or a canvas's pixels' format; KSTAGE_FMT_A8 for a held mask. */
-    uint32_t           src_w;   /**< A texture's or a canvas's width in pixels. */
+    uint32_t           src_x;   /**< The first column of the part of a texture drawn: a sprite's frame's;
+                                     0 for any other source, drawn whole. */
+    uint32_t           src_y;   /**< Its first row. */
+    uint32_t           src_w;   /**< The width in pixels of the part drawn: a sprite's frame's, or a
+                                     texture's, a mask's or a canvas's whole. */
     uint32_t           src_h;   /**< Its height. */
     kstage_box_t       box;     /**< Its box on the stage at the nearest quarter turn, as
                                      kstage_node_box() gives it; a rectangle's cut to the window. */
@@ -86,7 +92,9 @@ typedef struct {
     kstage_px_rect_t   to;      /**< The stage pixels it lands on, whole, not clipped. */
     kstage_px_rect_t   clip;    /**< @c to cut to the stage and to every clipping group's box above
                                      it, each box in whole pixels as a rectangle's; never empty. */
-    kstage_px_rect_t   from;    /**< With @c plain, the source pixels @c clip shows; else the whole source. */
+    kstage_px_rect_t   from;    /**< In the source's pixels: with @c plain, those @c clip shows; else the
+                                     whole part drawn, @c src_x, @c src_y, @c src_w by @c src_h. A
+                                     sprite's never reach past its frame. */
     float              deg;     /**< The node's turn, degrees clockwise. */
     float              sx;      /**< The node's scale across its own axes; 1 for the background. */
     float              sy;      /**< Its scale down them; 1 for the background. */

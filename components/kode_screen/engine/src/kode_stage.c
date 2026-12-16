@@ -356,7 +356,8 @@ static bool same_f(float a, float b)
  */
 static bool key_same(const kode_stage_key_t *a, const kode_stage_key_t *b)
 {
-    return (a->hold == b->hold) && (a->tex == b->tex) && (a->lw == b->lw) && (a->lh == b->lh) &&
+    return (a->hold == b->hold) && (a->tex == b->tex) && (a->fx == b->fx) && (a->fy == b->fy) &&
+           (a->lw == b->lw) && (a->lh == b->lh) &&
            (a->ox == b->ox) && (a->oy == b->oy) && (a->w == b->w) && (a->h == b->h) &&
            (a->a == b->a) && (a->b == b->b) && (a->c == b->c) && (a->d == b->d) &&
            (a->across == b->across) && (a->down == b->down) &&
@@ -728,6 +729,17 @@ kode_status_t kode_stage_set_texture(kode_stage_t *s, uint32_t node, uint32_t id
     if ( NULL != s )
     {
         st = kstage_node_set_texture(s->stage, &s->e->tex, node, id, ox, oy);
+    }
+    return st;
+}
+
+kode_status_t kode_stage_set_frame(kode_stage_t *s, uint32_t node, uint32_t cols, uint32_t rows, uint32_t frame)
+{
+    kode_status_t st = KODE_DENIED;
+
+    if ( NULL != s )
+    {
+        st = kstage_node_set_frame(s->stage, &s->e->tex, node, cols, rows, frame);
     }
     return st;
 }

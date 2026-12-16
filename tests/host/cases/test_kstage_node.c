@@ -1193,3 +1193,126 @@ TEST_CASE("a canvas takes RGB565 or BGRA8888 pixels and refuses any other format
     TEST_ASSERT_EQUAL(KSTAGE_FMT_RGB565, kstage_node_get(s, canvas)->canvas.fmt);
     TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
 }
+
+/* ---- A sprite's frames ---- */
+
+#define STRIP_W 12U /**< A texture of frames' width. */
+#define STRIP_H 6U  /**< Its height. */
+
+/** @brief A BGRA8888 texture of w x h, one reference held. */
+static uint32_t texture_wh(uint32_t w, uint32_t h)
+{
+    uint32_t id = KSTAGE_TEX_NONE;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(&s_tex, NULL,
+                                              khal_alloc_psram(TEX_ALIGN, (size_t)w * h * KSTAGE_BGRA_BYTES), w, h,
+                                              KSTAGE_FMT_BGRA8888, &id));
+    return id;
+}
+
+TEST_CASE("a sprite cut into frames is a frame's size; a cut that does not divide, a 0 or a frame past the last is refused",
+          "[kstage_node]")
+{
+    kstage_t *const s      = stage_fresh();
+    const uint32_t  sprite = add(s, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
+    const uint32_t  bare   = add(s, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
+    const uint32_t  r      = rect(s, 0.0f, 0.0f, 4.0f, 4.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sprite, texture_wh(STRIP_W, STRIP_H), 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, sprite, 10.0f, 20.0f));
+
+    /* A new sprite is one frame of one column and one row: the whole texture. */
+    const kstage_node_t *const n = kstage_node_get(s, sprite);
+
+    TEST_ASSERT_EQUAL_UINT32(1U, n->cols);
+    TEST_ASSERT_EQUAL_UINT32(1U, n->rows);
+    TEST_ASSERT_EQUAL_UINT32(0U, n->frame);
+    box_is(s, sprite, 10.0f, 20.0f, (float)STRIP_W, (float)STRIP_H);
+
+    /* Four across, two down: 3 x 3 frames; the sixth is the second row's second. */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_frame(s, &s_tex, sprite, 4U, 2U, 5U));
+    box_is(s, sprite, 10.0f, 20.0f, 3.0f, 3.0f);
+
+    kstage_px_rect_t at = { 0, 0, 0, 0 };
+
+    TEST_ASSERT_TRUE(kstage_node_frame_rect(n, kstage_tex_get(&s_tex, n->tex), &at));
+    TEST_ASSERT_EQUAL_INT(3, at.x);
+    TEST_ASSERT_EQUAL_INT(3, at.y);
+    TEST_ASSERT_EQUAL_INT(3, at.w);
+    TEST_ASSERT_EQUAL_INT(3, at.h);
+
+    /* Refused, the cut and the frame kept. */
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_frame(s, &s_tex, sprite, 0U, 2U, 0U));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_frame(s, &s_tex, sprite, 4U, 0U, 0U));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_frame(s, &s_tex, sprite, 5U, 2U, 0U));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_frame(s, &s_tex, sprite, 4U, 4U, 0U));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_frame(s, &s_tex, sprite, 4U, 2U, 8U));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_frame(s, &s_tex, sprite, 4U, 2U, UINT32_MAX));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_frame(s, &s_tex, bare, 1U, 1U, 0U));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_frame(s, &s_tex, r, 1U, 1U, 0U));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_frame(s, NULL, sprite, 1U, 1U, 0U));
+    TEST_ASSERT_EQUAL_UINT32(4U, n->cols);
+    TEST_ASSERT_EQUAL_UINT32(2U, n->rows);
+    TEST_ASSERT_EQUAL_UINT32(5U, n->frame);
+    box_is(s, sprite, 10.0f, 20.0f, 3.0f, 3.0f);
+
+    /* The same cut and frame change nothing; another frame is drawn again. */
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_frame(s, &s_tex, sprite, 4U, 2U, 5U));
+    TEST_ASSERT_FALSE(kstage_changed(s));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_frame(s, &s_tex, sprite, 4U, 2U, 6U));
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_frame(s, &s_tex, sprite, 2U, 1U, 0U));
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    box_is(s, sprite, 10.0f, 20.0f, 6.0f, (float)STRIP_H);
+    kstage_delete(s, &s_tex);
+}
+
+TEST_CASE("a new texture keeps a sprite's frames; one they do not cut evenly is refused, the old one kept",
+          "[kstage_node]")
+{
+    kstage_t *const s      = stage_fresh();
+    const uint32_t  sprite = add(s, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
+    const uint32_t  first  = texture_wh(STRIP_W, STRIP_H);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sprite, first, 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_frame(s, &s_tex, sprite, 4U, 2U, 7U));
+
+    /* 8 x 4 cuts into the same 4 x 2: frames of 2 x 2, the last one still shown. */
+    const uint32_t second = texture_wh(8U, 4U);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sprite, second, 0, 0));
+    box_is(s, sprite, 0.0f, 0.0f, 2.0f, 2.0f);
+    TEST_ASSERT_NULL(kstage_tex_get(&s_tex, first));
+    TEST_ASSERT_EQUAL_UINT32(7U, kstage_node_get(s, sprite)->frame);
+
+    /* 10 x 4 does not: refused, its reference given back, the second kept. */
+    const unsigned freed = fake_psram_free_count();
+
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_node_set_texture(s, &s_tex, sprite, texture_wh(10U, 4U), 0, 0));
+    TEST_ASSERT_EQUAL_UINT(freed + 1U, fake_psram_free_count());
+    TEST_ASSERT_EQUAL_UINT32(second, kstage_node_get(s, sprite)->tex);
+    box_is(s, sprite, 0.0f, 0.0f, 2.0f, 2.0f);
+    kstage_delete(s, &s_tex);
+}
+
+TEST_CASE("the hit test finds a sprite in its frame's box, not its texture's", "[kstage_node]")
+{
+    kstage_t *const s      = stage_fresh();
+    const uint32_t  sprite = add(s, KSTAGE_NODE_SPRITE, KSTAGE_NODE_NONE);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_texture(s, &s_tex, sprite, texture_wh(40U, 10U), 0, 0));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_pos(s, sprite, 20.0f, 20.0f));
+    TEST_ASSERT_EQUAL_UINT32(sprite, kstage_hit(s, &s_tex, 50.0f, 25.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_frame(s, &s_tex, sprite, 4U, 1U, 3U));
+    TEST_ASSERT_EQUAL_UINT32(sprite, kstage_hit(s, &s_tex, 29.5f, 29.5f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 30.0f, 25.0f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 50.0f, 25.0f));
+
+    /* Scaled about the frame's centre (25, 25). */
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_scale(s, sprite, 2.0f, 2.0f));
+    TEST_ASSERT_EQUAL_UINT32(sprite, kstage_hit(s, &s_tex, 15.5f, 15.5f));
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 35.5f, 25.0f));
+    kstage_delete(s, &s_tex);
+}

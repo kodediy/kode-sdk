@@ -193,6 +193,9 @@ setBrightness	KEYWORD2
 setChargeCurrent	KEYWORD2
 setCharging	KEYWORD2
 setColor	KEYWORD2
+setFrame	KEYWORD2
+setFrames	KEYWORD2
+setImage	KEYWORD2
 setLayer	KEYWORD2
 setManufacturerData	KEYWORD2
 setMaxCurrent	KEYWORD2

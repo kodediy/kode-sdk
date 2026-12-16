@@ -3832,6 +3832,62 @@ typedef uint32_t kode_label_t;
 kode_sprite_t kode_screen_add_sprite(const char *path);
 
 /**
+ * @brief Show another PNG file in a sprite; the file it shows already changes nothing.
+ *
+ * Read and decoded as kode_screen_add_sprite() reads one, and shared by its
+ * path the same way. The sprite keeps its position, scale, mirror, turn,
+ * layer, opacity, parent, connections and frames: the picture given is cut
+ * into the same columns and rows and shows the same frame, and its size is
+ * a frame's of it. The picture changes as a node is added, not with the
+ * frame. A refusal leaves the picture the sprite had.
+ *
+ * @param s    A sprite.
+ * @param path "sd/..." or "flash/...".
+ * @return true when the change is on its way, or the sprite shows @p path;
+ *         false with kode_error() saying why, as kode_screen_add_sprite()
+ *         does for the file, also "<path> is <w> x <h>: it does not cut into
+ *         the sprite's <c> x <r> frames", "no such stage node", "this stage
+ *         node is not a sprite", "a widget is no sprite" or "the screens hold
+ *         64 textures at most".
+ */
+bool kode_sprite_set_image(kode_sprite_t s, const char *path);
+
+/**
+ * @brief Cut a sprite's picture into equal frames and show the first.
+ *
+ * Frame 0 is the top-left one; they count left to right and then down, so
+ * a strip of four across is frames 0 to 3. The sprite's own size is a
+ * frame's: its position, scale, mirror, turn and a finger landing on it
+ * follow the frame, and no pixel of another frame shows. 1 x 1 is the whole
+ * picture, as kode_screen_add_sprite() shows it. Sprites of one file keep sharing its
+ * pixels; each has its own frames.
+ *
+ * @param s       A sprite.
+ * @param columns Frames across, 1 or more, dividing the picture's width.
+ * @param rows    Frames down, 1 or more, dividing its height.
+ * @return true when the change is on its way; false with kode_error() saying
+ *         why ("a sprite's columns and rows are 1 or more", "a picture of
+ *         <w> x <h> does not cut into <c> x <r> equal frames", "no such stage
+ *         node", "this stage node is not a sprite" or "a widget is no sprite").
+ */
+bool kode_sprite_set_frames(kode_sprite_t s, uint32_t columns, uint32_t rows);
+
+/**
+ * @brief Show one of a sprite's frames (kode_sprite_set_frames()).
+ *
+ * One property change, which waits for the frame as a position does; no
+ * picture is read again. A changed frame is drawn in the next frame; the
+ * frame shown already draws nothing.
+ *
+ * @param s     A sprite.
+ * @param frame From 0, left to right and then down, below columns times rows.
+ * @return true when the change is on its way; false with kode_error() saying
+ *         why ("frame <f> is past the sprite's last, <n>", "no such stage
+ *         node", "this stage node is not a sprite" or "a widget is no sprite").
+ */
+bool kode_sprite_set_frame(kode_sprite_t s, uint32_t frame);
+
+/**
  * @brief Add a filled rectangle to the stage.
  * @param w Width, stage pixels, 0 or more; 0 draws nothing.
  * @param h Height, likewise.

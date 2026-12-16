@@ -527,7 +527,7 @@ static uint32_t side_parts(int32_t at, int32_t len, int32_t whole, uint32_t s,
  * KDRV_COMPOSE_SIDE_MAX is drawn in two halves, a copy and a blend each.
  *
  * @param b    The frame being built.
- * @param src  The picture, RGB565 or BGRA8888, the walk's @c from all of it.
+ * @param src  The picture, RGB565 or BGRA8888; the walk's @c from is the part drawn, a sprite's frame.
  * @param item The item.
  */
 static void through_scratch(build_t *b, const kdrv_compose_pic_t *src, const kstage_item_t *item)
@@ -536,8 +536,8 @@ static void through_scratch(build_t *b, const kdrv_compose_pic_t *src, const kst
     bool const    odd = (0U != (q & 1U));
     bool          mx  = item->across;
     bool          my  = item->down;
-    uint32_t      ax  = src->w; /* Source pixels along the landed width. */
-    uint32_t      ay  = src->h; /* And along the landed height. */
+    uint32_t      ax  = (uint32_t)item->from.w; /* Source pixels along the landed width: the part drawn. */
+    uint32_t      ay  = (uint32_t)item->from.h; /* And along the landed height. */
 
     if ( odd )
     {
@@ -545,8 +545,8 @@ static void through_scratch(build_t *b, const kdrv_compose_pic_t *src, const kst
 
         mx = my;
         my = t;
-        ax = src->h;
-        ay = src->w;
+        ax = (uint32_t)item->from.h;
+        ay = (uint32_t)item->from.w;
     }
 
     scratch_copy_t c;
@@ -807,56 +807,6 @@ static bool tex_src_of(const build_t *b, const kstage_item_t *item, tex_src_t *s
 }
 
 /**
- * @brief A texture the accelerator cannot land: a label's mask not drawn as
- *        it is, a sprite turned by an angle that is no quarter turn, or a
- *        texture wider or taller than the accelerator reads, scaled, turned
- *        or mirrored. It is
- *        stretched by its two scales, mirrored, turned and fitted to its
- *        landing into a block of the part
- *        of the landing on the stage: A8 for a mask, BGRA8888 else.
- * @param b    The frame being built.
- * @param item The item.
- * @param t    What it draws from.
- */
-static void draw_baked(build_t *b, const kstage_item_t *item, const tex_src_t *t)
-{
-    bool const       a8    = (KSTAGE_FMT_A8 == t->px.fmt);
-    kstage_fmt_t     fmt   = KSTAGE_FMT_BGRA8888;
-    uint32_t         bytes = KSTAGE_BGRA_BYTES;
-    kode_stage_key_t key;
-    bool             fresh = false;
-
-    if ( a8 )
-    {
-        fmt   = KSTAGE_FMT_A8;
-        bytes = KSTAGE_A8_BYTES;
-    }
-    key_clip(&key, KODE_STAGE_HOLD_BAKED, item);
-    key.tex    = t->key;
-    key.deg    = item->deg;
-    key.sx     = item->sx;
-    key.sy     = item->sy;
-    key.across = item->across;
-    key.down   = item->down;
-
-    kode_stage_block_t *const nb = block_for(b, item, &key, key.w * key.h * bytes, &fresh);
-
-    if ( NULL != nb )
-    {
-        if ( fresh )
-        {
-            kstage_px_pic_t const  out   = { nb->px, key.w, key.h, fmt };
-            kstage_px_rect_t const whole = px_rect(-key.ox, -key.oy, item->to.w, item->to.h);
-
-            kstage_px_turn(&out, &whole, &t->px, item->across, item->down, item->deg, item->sx, item->sy);
-        }
-        kdrv_compose_pic_t const pic = pic_of(nb->px, key.w, key.h, fmt_of(fmt));
-
-        blend_clip(b, &pic, item);
-    }
-}
-
-/**
  * @brief The bytes of a texture's pixel.
  * @param fmt Its format.
  * @return 1, 2 or 4.
@@ -878,6 +828,67 @@ static uint32_t tex_px_bytes(kstage_fmt_t fmt)
         /* RGB565 */
     }
     return n;
+}
+
+/**
+ * @brief A texture the accelerator cannot land: a label's mask not drawn as
+ *        it is, a sprite turned by an angle that is no quarter turn, or a
+ *        texture wider or taller than the accelerator reads, scaled, turned
+ *        or mirrored. The part drawn, a sprite's frame, is
+ *        stretched by its two scales, mirrored, turned and fitted to its
+ *        landing into a block of the part
+ *        of the landing on the stage: A8 for a mask, BGRA8888 else. A
+ *        frame changed is another key, so its block is drawn again.
+ * @param b    The frame being built.
+ * @param item The item.
+ * @param t    What it draws from.
+ */
+static void draw_baked(build_t *b, const kstage_item_t *item, const tex_src_t *t)
+{
+    bool const       a8    = (KSTAGE_FMT_A8 == t->px.fmt);
+    kstage_fmt_t     fmt   = KSTAGE_FMT_BGRA8888;
+    uint32_t         bytes = KSTAGE_BGRA_BYTES;
+    kode_stage_key_t key;
+    bool             fresh = false;
+
+    if ( a8 )
+    {
+        fmt   = KSTAGE_FMT_A8;
+        bytes = KSTAGE_A8_BYTES;
+    }
+    key_clip(&key, KODE_STAGE_HOLD_BAKED, item);
+    key.tex    = t->key;
+    key.fx     = item->from.x;
+    key.fy     = item->from.y;
+    key.deg    = item->deg;
+    key.sx     = item->sx;
+    key.sy     = item->sy;
+    key.across = item->across;
+    key.down   = item->down;
+
+    kode_stage_block_t *const nb = block_for(b, item, &key, key.w * key.h * bytes, &fresh);
+
+    if ( NULL != nb )
+    {
+        if ( fresh )
+        {
+            kstage_px_pic_t const  out   = { nb->px, key.w, key.h, fmt };
+            kstage_px_rect_t const whole = px_rect(-key.ox, -key.oy, item->to.w, item->to.h);
+            kstage_px_src_t        part  = t->px;
+            /* cppcheck-suppress misra-c2012-11.5 ; a texture's pixels are untyped, and its format says how its bytes lie */
+            const uint8_t *const   px    = (const uint8_t *)t->px.px;
+
+            /* The part drawn alone, rows a texture's stride apart: nothing past its edges is read. */
+            part.px = &px[(((size_t)(uint32_t)item->from.y * t->px.stride) + (size_t)(uint32_t)item->from.x) *
+                          tex_px_bytes(t->px.fmt)];
+            part.w  = (uint32_t)item->from.w;
+            part.h  = (uint32_t)item->from.h;
+            kstage_px_turn(&out, &whole, &part, item->across, item->down, item->deg, item->sx, item->sy);
+        }
+        kdrv_compose_pic_t const pic = pic_of(nb->px, key.w, key.h, fmt_of(fmt));
+
+        blend_clip(b, &pic, item);
+    }
 }
 
 /**
@@ -916,6 +927,8 @@ static bool draw_plain_big(build_t *b, const kstage_item_t *item, const tex_src_
 
         key_clip(&key, KODE_STAGE_HOLD_ROWS, item);
         key.tex    = t->key;
+        key.fx     = item->from.x;
+        key.fy     = item->from.y;
         block      = true;
 
         kode_stage_block_t *const nb = block_for(b, item, &key, key.w * key.h * bytes, &fresh);

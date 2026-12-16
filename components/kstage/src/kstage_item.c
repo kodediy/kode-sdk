@@ -241,15 +241,15 @@ static void item_source_set(kstage_item_t *item)
                   ((uint32_t)item->to.w == item->src_w) && ((uint32_t)item->to.h == item->src_h);
     if ( item->plain )
     {
-        item->from.x = item->clip.x - item->to.x;
-        item->from.y = item->clip.y - item->to.y;
+        item->from.x = (int32_t)item->src_x + (item->clip.x - item->to.x);
+        item->from.y = (int32_t)item->src_y + (item->clip.y - item->to.y);
         item->from.w = item->clip.w;
         item->from.h = item->clip.h;
     }
     else
     {
-        item->from.x = 0;
-        item->from.y = 0;
+        item->from.x = (int32_t)item->src_x;
+        item->from.y = (int32_t)item->src_y;
         item->from.w = (int32_t)item->src_w;
         item->from.h = (int32_t)item->src_h;
     }
@@ -363,17 +363,24 @@ static bool rect_item(kstage_item_t *item, const kstage_node_t *n)
 }
 
 /**
- * @brief A sprite or a label: a sprite's texture, or a label's held mask, into its box.
+ * @brief A sprite or a label: a sprite's frame of its texture, or a label's held mask, into its box.
  * @param item The item, its box set.
  * @param n    The node.
  * @param tex  The table.
- * @return false with neither texture nor mask, or a box outside the window.
+ * @return false with neither texture nor mask, a cut that does not divide
+ *         the texture, or a box outside the window.
  */
 static bool tex_item(kstage_item_t *item, const kstage_node_t *n, const kstage_tex_table_t *tex)
 {
-    const kstage_tex_t *const t    = kstage_tex_get(tex, n->tex);
-    bool const                held = (NULL != n->mask.a8);
-    bool                      ok   = held || (NULL != t);
+    const kstage_tex_t *const t     = kstage_tex_get(tex, n->tex);
+    bool const                held  = (NULL != n->mask.a8);
+    kstage_px_rect_t          frame = { 0, 0, 0, 0 };
+    bool                      ok    = held;
+
+    if ( !held )
+    {
+        ok = kstage_node_frame_rect(n, t, &frame);
+    }
 
     if ( ok )
     {
@@ -396,8 +403,10 @@ static bool tex_item(kstage_item_t *item, const kstage_node_t *n, const kstage_t
         {
             item->tex   = n->tex;
             item->fmt   = t->fmt;
-            item->src_w = t->w;
-            item->src_h = t->h;
+            item->src_x = (uint32_t)frame.x;
+            item->src_y = (uint32_t)frame.y;
+            item->src_w = (uint32_t)frame.w;
+            item->src_h = (uint32_t)frame.h;
         }
         item->free = is_free(n->turn);
         if ( item->free )
