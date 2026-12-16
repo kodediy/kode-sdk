@@ -27,6 +27,7 @@ CONFIG_KODEOS_MIRROR=n
 # are compiled here and nowhere else.
 CONFIG_KODE_SCHEDULER=n
 
-# Composing off, as the SDK ships it: the call that refuses and an AO_Display
-# that claims no accelerator are compiled here. (kaos)
+# Composing off, which kode_screen's Kconfig turns on by default and a project
+# may turn off: the call that refuses and an AO_Display that claims no
+# accelerator are compiled here. (kaos)
 CONFIG_KODE_COMPOSE=n

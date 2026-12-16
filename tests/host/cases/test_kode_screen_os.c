@@ -51,6 +51,7 @@
 #define kode_node_connect              kode_node_connect_os
 #define kode_node_disconnect           kode_node_disconnect_os
 #define kode_node_connection           kode_node_connection_os
+#define kode_widget_stage_dropped      kode_widget_stage_dropped_os
 #define kode_screen_wait_frame         kode_screen_wait_frame_os
 #define kode_widget_frame_done         kode_widget_frame_done_os
 #define kode_widget_frame_forget       kode_widget_frame_forget_os
@@ -63,6 +64,15 @@
 #define kode_screen_add_list           kode_screen_add_list_os
 #define kode_widget_add_row            kode_widget_add_row_os
 #define kode_screen_add_icon           kode_screen_add_icon_os
+#define kode_screen_enter              kode_screen_enter_os
+#define kode_screen_frames_waited      kode_screen_frames_waited_os
+#define kode_screen_lock_enter         kode_screen_lock_enter_os
+#define kode_screen_lock_leave         kode_screen_lock_leave_os
+#define kode_screen_lock_quiet         kode_screen_lock_quiet_os
+#define kode_screen_send               kode_screen_send_os
+#define kode_screen_change_send        kode_screen_change_send_os
+#define kode_text_too_long             kode_text_too_long_os
+#define kode_text_vformat              kode_text_vformat_os
 #include "kode_standard_ao.c"
 #include "kode_widget.c"
 

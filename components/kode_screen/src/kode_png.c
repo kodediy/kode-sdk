@@ -703,6 +703,12 @@ kode_png_result_t kode_png_decode(const uint8_t *data, uint32_t len, kode_png_t 
             khal_free(z);
         }
     }
+    if ( KODE_PNG_NO_MEMORY == r )
+    {
+        /* The size names the bytes in the refusal's words. */
+        out->w = w;
+        out->h = h;
+    }
     return r;
 }
 
@@ -726,7 +732,7 @@ void kode_png_say(const char *path, kode_png_result_t r, uint32_t w, uint32_t h)
     }
     else
     {
-        kode_err_set("%s: out of memory", path);
+        kode_err_set("%s: out of memory (%" PRIu32 " bytes)", path, w * h * PNG_RGBA_BYTES);
     }
 }
 

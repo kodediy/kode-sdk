@@ -147,9 +147,22 @@ kode_status_t display_ask_end(display_ask_t *ask, uint32_t gen, uint32_t timeout
             answered = ask_await(ask, gen, run_ms);
             if ( !answered )
             {
-                KLOG_E(TAG, "%s: it did not end in %u ms; it may still be writing its destination", what,
-                       (unsigned)run_ms);
-                rc = KODE_IO_ERROR;
+                /* Marked, so work in steps does nothing more for it. Work
+                 * that ended just before the mark has answered already:
+                 * that answer is the request's, and its signal is taken if
+                 * it came. */
+                (void)tag_swap(&ask->gen, gen | ASK_TAG_RUNNING, tag_next(gen));
+                if ( tag_get(&ask->ack) == gen )
+                {
+                    (void)khal_sem_wait_timeout(ask->done, 0U);
+                    answered = true;
+                }
+                else
+                {
+                    KLOG_E(TAG, "%s: it did not end in %u ms; it may still be writing its destination",
+                           what, (unsigned)run_ms);
+                    rc = KODE_IO_ERROR;
+                }
             }
         }
     }
@@ -165,6 +178,11 @@ bool display_ask_take(display_ask_t *ask, uint32_t gen)
     /* Taken, or already given up: the asker tries the same tag the other
      * way when its time runs out, and only one of the two changes it. */
     return tag_swap(&ask->gen, gen, gen | ASK_TAG_RUNNING);
+}
+
+bool display_ask_kept(display_ask_t const *ask, uint32_t gen)
+{
+    return tag_get(&ask->gen) == (gen | ASK_TAG_RUNNING);
 }
 
 void display_ask_answer(display_ask_t *ask, uint32_t gen, kode_status_t rc, uint32_t out)

@@ -101,8 +101,13 @@ static size_t s_psram_largest = PSRAM_LARGEST_DEFAULT;
 
 /** @brief What sits in front of every fake PSRAM block. */
 typedef union {
-    size_t      size;   /**< The block's length, for khal_free().  */
-    max_align_t align;  /**< Keeps the block itself aligned.       */
+    struct {
+        size_t size;    /**< The block's length, for khal_free().              */
+        void  *base;    /**< What calloc() gave, for khal_free(): the header
+                             itself, or memory before it when the block was
+                             aligned past max_align_t.                         */
+    } b;
+    max_align_t align;  /**< Keeps the block itself aligned.                   */
 } psram_hdr_t;
 
 /** @brief The seed every case starts from; any odd value would do. */
@@ -609,7 +614,6 @@ void fake_psram_refuse_after(unsigned ok, unsigned n)
 
 void *khal_alloc_psram(size_t align, size_t size)
 {
-    (void)align;
     if ( 0U < s_psram_grants )
     {
         --s_psram_grants;
@@ -623,12 +627,27 @@ void *khal_alloc_psram(size_t align, size_t size)
     {
         /* Nothing armed: the host's heap answers. */
     }
-    psram_hdr_t *const h = calloc(1U, sizeof(psram_hdr_t) + size);
-    if ( NULL == h )
+    /* An alignment past what calloc() guarantees (max_align_t's) is
+     * honoured, as the board's allocator honours it: a picture the
+     * accelerator writes is checked for it. */
+    size_t pad = 0U;
+    if ( align > _Alignof(max_align_t) )
+    {
+        pad = align;
+    }
+    uint8_t *const base = calloc(1U, sizeof(psram_hdr_t) + size + pad);
+    if ( NULL == base )
     {
         return NULL;
     }
-    h->size = size;
+    uintptr_t at = (uintptr_t)base + sizeof(psram_hdr_t);
+    if ( 0U != pad )
+    {
+        at = (at + align - 1U) & ~((uintptr_t)align - 1U);
+    }
+    psram_hdr_t *const h = (psram_hdr_t *)at - 1;
+    h->b.size = size;
+    h->b.base = base;
     s_psram_held += size;
     ++s_psram_allocs;
     return &h[1];
@@ -652,19 +671,42 @@ void *khal_realloc_psram(void *p, size_t size)
         {
             return NULL;
         }
-        h->size = size;
+        h->b.size = size;
+        h->b.base = h;
         s_psram_held += size;
         ++s_psram_allocs;
         return &h[1];
     }
     psram_hdr_t *const old = (psram_hdr_t *)p - 1;
-    size_t const was = old->size;
+    size_t const was = old->b.size;
+    if ( old->b.base != (void *)old )
+    {
+        /* An aligned block moves to an unaligned one, as realloc() may move it. */
+        psram_hdr_t *const n = malloc(sizeof(psram_hdr_t) + size);
+        if ( NULL == n )
+        {
+            return NULL;
+        }
+        size_t keep = size;
+        if ( was < size )
+        {
+            keep = was;
+        }
+        (void)memcpy(&n[1], p, keep);
+        free(old->b.base);
+        n->b.size = size;
+        n->b.base = n;
+        psram_unhold(was);
+        s_psram_held += size;
+        return &n[1];
+    }
     psram_hdr_t *const h = realloc(old, sizeof(psram_hdr_t) + size);
     if ( NULL == h )
     {
         return NULL;
     }
-    h->size = size;
+    h->b.size = size;
+    h->b.base = h;
     psram_unhold(was);
     s_psram_held += size;
     return &h[1];
@@ -681,8 +723,8 @@ void khal_free(void *p)
         psram_hdr_t *const h = (psram_hdr_t *)p - 1;
 
         ++s_psram_frees;
-        psram_unhold(h->size);
-        free(h);
+        psram_unhold(h->b.size);
+        free(h->b.base);
     }
 }
 

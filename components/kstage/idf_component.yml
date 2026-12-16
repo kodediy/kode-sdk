@@ -1,0 +1,15 @@
+version: "0.1.6"
+description: "Kode Dot SDK: the graphics engine's stage, with no LVGL"
+repository: "https://github.com/kodediy/kode-sdk.git"
+repository_info:
+  path: "components/kstage"
+license: "GPL-3.0-or-later"
+targets:
+  - esp32p4
+
+## kstage is named by the component that draws a stage. The siblings arrive at
+## the same release (see khal's manifest for the mechanism).
+dependencies:
+  idf: ">=6.1"
+  kodediy/kdefs: {version: "==0.1.6", override_path: "../kdefs"}
+  kodediy/khal:  {version: "==0.1.6", override_path: "../khal"}

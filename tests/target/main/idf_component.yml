@@ -3,6 +3,7 @@
 ## the same way it does in an app that pins a release. kui and kscreen are
 ## named too, as in an app that draws: kode brings neither, and they bring
 ## LVGL. kode_screen, the standard layer's screen, is named for the same reason.
+## kstage is named because no other component requires it: this compiles it for the chip.
 dependencies:
   kodediy/kode:
     override_path: "../../../components/kode"
@@ -12,3 +13,5 @@ dependencies:
     override_path: "../../../components/kui"
   kodediy/kscreen:
     override_path: "../../../components/kscreen"
+  kodediy/kstage:
+    override_path: "../../../components/kstage"

@@ -24,7 +24,9 @@ bool display_ask_begin(display_ask_t *ask, uint32_t *gen);
  *
  * A request AO_Display has not taken when the time runs out is given up: it is
  * dropped unread when its turn comes. One it has taken is waited for, since
- * its work may be writing the asker's memory.
+ * its work may be writing the asker's memory; if that never ends, it is
+ * marked abandoned (display_ask_kept()) and the asker is told so, unless its
+ * answer was written by then: that answer is returned.
  *
  * @param ask        The asker's state.
  * @param gen        The request's tag.
@@ -44,6 +46,18 @@ kode_status_t display_ask_end(display_ask_t *ask, uint32_t gen, uint32_t timeout
  * @return false when its asker stopped waiting: nothing may run for it.
  */
 bool display_ask_take(display_ask_t *ask, uint32_t gen);
+
+/**
+ * @brief AO_Display's side: whether the asker of a request it took is still waiting.
+ *
+ * Work in steps reads this between them: a request whose asker gave up on it
+ * (KODE_IO_ERROR) ends with nothing more done for it.
+ *
+ * @param ask The asker's state.
+ * @param gen The request's tag.
+ * @return false once the asker gave it up.
+ */
+bool display_ask_kept(display_ask_t const *ask, uint32_t gen);
 
 /**
  * @brief AO_Display's side: answer a request that was taken.

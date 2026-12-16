@@ -9,13 +9,12 @@
 
 #define TAG "kaos.display"
 
-kode_status_t display_compose_run(display_ask_t *ask, display_compose_t const *job,
-                                  uint32_t timeout_ms, uint32_t *us)
+kode_status_t display_compose_run(display_ask_t *ask, struct kdrv_compose_frame *frame,
+                                  uint32_t timeout_ms)
 {
     (void)ask;
-    (void)job;
+    (void)frame;
     (void)timeout_ms;
-    (void)us;
-    KLOG_W(TAG, "compose not built (CONFIG_KODE_COMPOSE): the pass is refused");
+    KLOG_W(TAG, "compose not built (CONFIG_KODE_COMPOSE): the frame is refused");
     return KODE_DENIED;
 }

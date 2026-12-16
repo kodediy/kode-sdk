@@ -20,6 +20,14 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kdrv/compose/src/kdrv_compose_check.c"
     # kscreen's arithmetic for a composed picture: no LVGL in it.
     "${SDK_DIR}/components/kscreen/src/kscreen_geom.c"
+    # The stage: textures, pixel loops, nodes, the walk and the fit, pure C
+    # over blocks of PSRAM.
+    "${SDK_DIR}/components/kstage/src/kstage_num.c"
+    "${SDK_DIR}/components/kstage/src/kstage_tex.c"
+    "${SDK_DIR}/components/kstage/src/kstage_px.c"
+    "${SDK_DIR}/components/kstage/src/kstage_node.c"
+    "${SDK_DIR}/components/kstage/src/kstage_item.c"
+    "${SDK_DIR}/components/kstage/src/kstage_fit.c"
     "${SDK_DIR}/components/kdrv/jpeg/src/kdrv_jpeg_head.c"
     "${SDK_DIR}/components/kdrv/led/src/kdrv_led.c"
     "${SDK_DIR}/components/kdrv/power/src/kdrv_bq25896.c"
@@ -120,6 +128,11 @@ set(SOURCES_UNDER_TEST
     # no LVGL; the LVGL side (kode_screen.c) is test_kode_screen.c's fake.
     "${SDK_DIR}/components/kode_screen/src/kode_widget.c"
     "${SDK_DIR}/components/kode_screen/src/kode_look.c"
+    "${SDK_DIR}/components/kode_screen/src/kode_stage.c"
+    "${SDK_DIR}/components/kode_screen/src/kode_stage_frame.c"
+    "${SDK_DIR}/components/kode_screen/src/kode_stage_screen.c"
+    "${SDK_DIR}/components/kode_screen/src/kode_stage_app.c"
+    "${SDK_DIR}/components/kode_screen/src/kode_stage_nodes.c"
     "${SDK_DIR}/components/kode_screen/src/kode_canvas.c"
     "${SDK_DIR}/components/kode_screen/src/kode_png.c"
     "${SDK_DIR}/components/kode_screen/src/kode_compass.c"
@@ -337,6 +350,7 @@ idf_component_register(
                  "${SDK_DIR}/components/kbsp/exp/include"
                  # kscreen_geom.h is private to the component
                  "${SDK_DIR}/components/kscreen/src"
+                 "${SDK_DIR}/components/kstage/include"
                  "${SDK_DIR}/components/kui/core/include"
                  "${SDK_DIR}/components/kui/drag/include"
                  "${SDK_DIR}/components/kui/glass/include"
@@ -425,8 +439,9 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
     # AO_Scheduler, off in the SDK and on in kodeOS, spelled out for the same
     # reason: without it test_scheduler_ao.c would compile out and pass.
     "CONFIG_KODE_SCHEDULER=1"
-    # The compose passes behind AO_Display, off in the SDK: on here, or the
-    # cases in test_display_ao.c would ask a call that only refuses.
+    # The compose frames behind AO_Display, on by default only where
+    # kode_screen is in the build: on here, or the cases in test_display_ao.c
+    # would ask a call that only refuses.
     "CONFIG_KODE_COMPOSE=1"
     # The JPEG codec's calls, off in the SDK: on here for the same reason.
     "CONFIG_KODE_JPEG=1"

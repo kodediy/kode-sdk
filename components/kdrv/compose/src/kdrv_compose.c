@@ -28,10 +28,16 @@ _Static_assert((KDRV_COMPOSE_SIDE_MAX >= KBSP_LCD_H_RES) && (KDRV_COMPOSE_SIDE_M
 _Static_assert((KDRV_COMPOSE_ALIGN == KDRV_DISPLAY_CACHE_LINE)
                && (KDRV_COMPOSE_PX_BYTES == KDRV_DISPLAY_BYTES_PER_PIXEL),
                "a framebuffer is a picture this door can write");
+_Static_assert(KDRV_COMPOSE_SIDE_MAX <= (uint32_t)INT16_MAX,
+               "a landing point inside any picture is a pass's int16_t");
 
 #define COMPOSE_CLIENTS      3U     /**< One client per kind of pass. */
 #define COMPOSE_PENDING      1U     /**< Passes a client may hold: every pass here blocks. */
 #define COMPOSE_SCALE_ONE_F  ((float)KDRV_COMPOSE_SCALE_ONE)  /**< The same size, as the driver's float. */
+#define COMPOSE_ALPHA_STEPS  256.0f /**< The driver scales an alpha in 256ths. */
+#define COMPOSE_RGB_R_SHIFT  16U    /**< Red's place in 0x00RRGGBB. */
+#define COMPOSE_RGB_G_SHIFT  8U     /**< Green's. */
+#define COMPOSE_RGB_MASK     0xFFU  /**< One channel. */
 
 /** @brief The kinds of pass, in the order their clients are kept. */
 enum {
@@ -95,7 +101,7 @@ kode_status_t kdrv_compose_init(void)
  */
 static void out_rows_write_back(const kdrv_compose_pic_t *dst, uint32_t y, uint32_t rows)
 {
-    uint32_t const row   = (uint32_t)dst->w * KDRV_COMPOSE_PX_BYTES;
+    uint32_t const row   = (uint32_t)dst->w * kdrv_compose_px_bytes(dst->fmt);
     uint32_t const first = ((y * row) / KDRV_COMPOSE_ALIGN) * KDRV_COMPOSE_ALIGN;
     uint32_t       end   = ((((y + rows) * row) + (KDRV_COMPOSE_ALIGN - 1U))
                             / KDRV_COMPOSE_ALIGN) * KDRV_COMPOSE_ALIGN;
@@ -152,60 +158,80 @@ static void in_of(ppa_in_pic_blk_config_t *in, const kdrv_compose_pic_t *src, ui
 }
 
 /**
- * @brief Whether a pass may be handed to the accelerator, and to which client.
- * @param checked The arithmetic's verdict.
- * @param kind    The kind of pass.
- * @param client  Receives the kind's client when KODE_OK is returned.
- * @return @p checked when it refuses; KODE_NO_RESOURCES with no client; else KODE_OK.
+ * @brief The accelerator's colour mode of a format.
+ *
+ * Every input is read with both of the accelerator's swaps off. Its 32-bit
+ * mode reads memory blue, green, red, alpha, and its two input swaps cannot
+ * make it read red, green, blue, alpha: the RGB swap reverses all four bytes,
+ * the byte swap changes byte 0 with 1 and byte 2 with 3, and the four
+ * settings read the bytes 0..3 of memory as
+ *
+ *     RGB swap  byte swap  memory order read
+ *     off       off        B, G, R, A
+ *     on        off        A, R, G, B
+ *     off       on         G, B, A, R
+ *     on        on         R, A, B, G
+ *
+ * So a 32-bit picture is kept in the first order, KDRV_COMPOSE_FMT_BGRA8888,
+ * converted once when it is loaded. A board checks it with one frame that
+ * blends each of these over black (white for the last) into RGB565:
+ *
+ *     red      memory 00,00,FF,FF              0xF800
+ *     green    memory 00,FF,00,FF              0x07E0
+ *     blue     memory FF,00,00,FF              0x001F
+ *     white    memory FF,FF,FF,FF              0xFFFF
+ *     half red memory 00,00,FF,80, over white  0xFBEF
+ *
+ * @param fmt A KDRV_COMPOSE_FMT_*, checked.
+ * @return The mode, as a four character code; every pass's union takes it.
  */
-static kode_status_t pass_ready(kode_status_t checked, size_t kind, ppa_client_handle_t *client)
+static esp_color_fourcc_t mode_of(uint8_t fmt)
 {
-    kode_status_t rc = checked;
+    esp_color_fourcc_t cm = (esp_color_fourcc_t)PPA_BLEND_COLOR_MODE_RGB565;
 
-    if ( KODE_OK == rc )
+    if ( KDRV_COMPOSE_FMT_BGRA8888 == fmt )
     {
-        *client = client_get(kind);
-        if ( NULL == *client )
-        {
-            rc = KODE_NO_RESOURCES;
-        }
+        cm = (esp_color_fourcc_t)PPA_BLEND_COLOR_MODE_ARGB8888;
+    }
+    else if ( KDRV_COMPOSE_FMT_A8 == fmt )
+    {
+        cm = (esp_color_fourcc_t)PPA_BLEND_COLOR_MODE_A8;
+    }
+    else
+    {
+        /* RGB565 */
+    }
+    return cm;
+}
+
+/**
+ * @brief The client of a kind of pass, when the arithmetic let it run.
+ * @param kind   The kind of pass.
+ * @param client Receives the kind's client.
+ * @return KODE_OK; KODE_NO_RESOURCES with no client.
+ */
+static kode_status_t client_ready(size_t kind, ppa_client_handle_t *client)
+{
+    kode_status_t rc = KODE_OK;
+
+    *client = client_get(kind);
+    if ( NULL == *client )
+    {
+        rc = KODE_NO_RESOURCES;
     }
     return rc;
 }
 
-#if defined(CONFIG_KODE_COMPOSE)
-kode_status_t kdrv_compose_fill(const kdrv_compose_pic_t *dst, const kdrv_compose_rect_t *at,
-                                uint32_t argb8888)
-{
-    ppa_client_handle_t client = NULL;
-    kode_status_t rc = pass_ready(kdrv_compose_check_fill(dst, at), COMPOSE_FILL, &client);
-
-    if ( KODE_OK == rc )
-    {
-        ppa_fill_oper_config_t cfg;
-
-        (void)memset(&cfg, 0, sizeof(cfg));
-        out_of(&cfg.out, dst, at->x, at->y);
-        cfg.out.fill_cm         = PPA_FILL_COLOR_MODE_RGB565;
-        cfg.fill_block_w        = at->w;
-        cfg.fill_block_h        = at->h;
-        cfg.fill_argb_color.val = argb8888;
-        cfg.mode                = PPA_TRANS_MODE_BLOCKING;
-
-        /* The driver writes the block's rows back before it fills them. */
-        if ( ppa_do_fill(client, &cfg) != ESP_OK )
-        {
-            KLOG_W(TAG, "the PPA refused a %ux%u fill", (unsigned)at->w, (unsigned)at->h);
-            rc = KODE_ERROR;
-        }
-    }
-    return rc;
-}
-#endif /* CONFIG_KODE_COMPOSE */
-
-kode_status_t kdrv_compose_scale(const kdrv_compose_pic_t *dst, uint16_t x, uint16_t y,
-                                 const kdrv_compose_pic_t *src, const kdrv_compose_rect_t *from,
-                                 uint16_t sx, uint16_t sy, uint8_t turns)
+/**
+ * @brief A copy: scaled, turned and mirrored.
+ * @param dst  The destination.
+ * @param pass The pass, checked.
+ * @param src  The picture it reads.
+ * @param cut  What of it is written.
+ * @return KODE_OK; KODE_NO_RESOURCES with no client; KODE_ERROR when refused.
+ */
+static kode_status_t copy_run(const kdrv_compose_pic_t *dst, const kdrv_compose_pass_t *pass,
+                              const kdrv_compose_pic_t *src, kdrv_compose_cut_t const *cut)
 {
     /* The driver's angles, by quarter turns counter-clockwise. */
     static const ppa_srm_rotation_angle_t ANGLES[KDRV_COMPOSE_TURNS] = {
@@ -213,32 +239,32 @@ kode_status_t kdrv_compose_scale(const kdrv_compose_pic_t *dst, uint16_t x, uint
         PPA_SRM_ROTATION_ANGLE_180, PPA_SRM_ROTATION_ANGLE_270,
     };
     ppa_client_handle_t client = NULL;
-    kode_status_t rc = pass_ready(kdrv_compose_check_scale(dst, x, y, src, from, sx, sy, turns),
-                                  COMPOSE_SRM, &client);
+    kode_status_t       rc     = client_ready(COMPOSE_SRM, &client);
 
     if ( KODE_OK == rc )
     {
         ppa_srm_oper_config_t cfg;
-        uint32_t              out_w = 0U;
-        uint32_t              out_h = 0U;
 
         (void)memset(&cfg, 0, sizeof(cfg));
-        in_of(&cfg.in, src, from->x, from->y, from->w, from->h);
-        cfg.in.srm_cm      = PPA_SRM_COLOR_MODE_RGB565;
-        out_of(&cfg.out, dst, x, y);
-        cfg.out.srm_cm     = PPA_SRM_COLOR_MODE_RGB565;
-        cfg.rotation_angle = ANGLES[turns];
-        cfg.scale_x        = (float)sx / COMPOSE_SCALE_ONE_F;
-        cfg.scale_y        = (float)sy / COMPOSE_SCALE_ONE_F;
+        in_of(&cfg.in, src, cut->from.x, cut->from.y, cut->from.w, cut->from.h);
+        cfg.in.cm          = mode_of(src->fmt);
+        cfg.rgb_swap       = false;  /* Both swaps off: see mode_of(). */
+        cfg.byte_swap      = false;
+        out_of(&cfg.out, dst, cut->x, cut->y);
+        cfg.out.cm         = mode_of(dst->fmt);
+        cfg.rotation_angle = ANGLES[pass->turns];
+        cfg.scale_x        = (float)pass->sx / COMPOSE_SCALE_ONE_F;
+        cfg.scale_y        = (float)pass->sy / COMPOSE_SCALE_ONE_F;
+        cfg.mirror_x       = (0U != (pass->flags & KDRV_COMPOSE_MIRROR_X));
+        cfg.mirror_y       = (0U != (pass->flags & KDRV_COMPOSE_MIRROR_Y));
         cfg.mode           = PPA_TRANS_MODE_BLOCKING;
 
-        kdrv_compose_landed(from, sx, sy, turns, &out_w, &out_h);
-        out_rows_write_back(dst, y, out_h);
+        out_rows_write_back(dst, cut->y, cut->h);
         if ( ppa_do_scale_rotate_mirror(client, &cfg) != ESP_OK )
         {
-            KLOG_W(TAG, "the PPA refused a %ux%u scale at %u/16 by %u/16, %u turn(s)",
-                   (unsigned)from->w, (unsigned)from->h, (unsigned)sx, (unsigned)sy,
-                   (unsigned)turns);
+            KLOG_W(TAG, "the PPA refused a %ux%u copy at %u/16 by %u/16, %u turn(s)",
+                   (unsigned)cut->from.w, (unsigned)cut->from.h, (unsigned)pass->sx,
+                   (unsigned)pass->sy, (unsigned)pass->turns);
             rc = KODE_ERROR;
         }
     }
@@ -246,13 +272,53 @@ kode_status_t kdrv_compose_scale(const kdrv_compose_pic_t *dst, uint16_t x, uint
 }
 
 #if defined(CONFIG_KODE_COMPOSE)
-kode_status_t kdrv_compose_blend(const kdrv_compose_pic_t *dst, uint16_t x, uint16_t y,
-                                 const kdrv_compose_pic_t *fg, const kdrv_compose_rect_t *from,
-                                 uint8_t opa)
+/**
+ * @brief A fill.
+ * @param dst  The destination.
+ * @param pass The pass, checked.
+ * @param cut  The block written.
+ * @return As copy_run().
+ */
+static kode_status_t fill_run(const kdrv_compose_pic_t *dst, const kdrv_compose_pass_t *pass,
+                              kdrv_compose_cut_t const *cut)
 {
     ppa_client_handle_t client = NULL;
-    kode_status_t rc = pass_ready(kdrv_compose_check_blend(dst, x, y, fg, from), COMPOSE_BLEND,
-                                  &client);
+    kode_status_t       rc     = client_ready(COMPOSE_FILL, &client);
+
+    if ( KODE_OK == rc )
+    {
+        ppa_fill_oper_config_t cfg;
+
+        (void)memset(&cfg, 0, sizeof(cfg));
+        out_of(&cfg.out, dst, cut->x, cut->y);
+        cfg.out.cm              = mode_of(dst->fmt);
+        cfg.fill_block_w        = cut->w;
+        cfg.fill_block_h        = cut->h;
+        cfg.fill_argb_color.val = pass->colour;
+        cfg.mode                = PPA_TRANS_MODE_BLOCKING;
+
+        /* The driver writes the block's rows back before it fills them. */
+        if ( ppa_do_fill(client, &cfg) != ESP_OK )
+        {
+            KLOG_W(TAG, "the PPA refused a %ux%u fill", (unsigned)cut->w, (unsigned)cut->h);
+            rc = KODE_ERROR;
+        }
+    }
+    return rc;
+}
+
+/**
+ * @brief A blend: the source over the destination, by its own alpha and the pass's opacity.
+ * @param dst  The destination, also the background.
+ * @param pass The pass, checked; its opacity is not 0.
+ * @param cut  What of it is written.
+ * @return As copy_run().
+ */
+static kode_status_t blend_run(const kdrv_compose_pic_t *dst, const kdrv_compose_pass_t *pass,
+                               kdrv_compose_cut_t const *cut)
+{
+    ppa_client_handle_t client = NULL;
+    kode_status_t       rc     = client_ready(COMPOSE_BLEND, &client);
 
     if ( KODE_OK == rc )
     {
@@ -261,24 +327,115 @@ kode_status_t kdrv_compose_blend(const kdrv_compose_pic_t *dst, uint16_t x, uint
         /* The background is the destination itself: the driver writes its
          * rows back before the pass, so nothing beside the block is lost. */
         (void)memset(&cfg, 0, sizeof(cfg));
-        in_of(&cfg.in_bg, dst, x, y, from->w, from->h);
-        cfg.in_bg.blend_cm       = PPA_BLEND_COLOR_MODE_RGB565;
-        cfg.bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE;
-        cfg.bg_alpha_fix_val     = KDRV_COMPOSE_OPA_MAX;
-        in_of(&cfg.in_fg, fg, from->x, from->y, from->w, from->h);
-        cfg.in_fg.blend_cm       = PPA_BLEND_COLOR_MODE_RGB565;
-        cfg.fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE;
-        cfg.fg_alpha_fix_val     = opa;
-        out_of(&cfg.out, dst, x, y);
-        cfg.out.blend_cm         = PPA_BLEND_COLOR_MODE_RGB565;
-        cfg.mode                 = PPA_TRANS_MODE_BLOCKING;
+        in_of(&cfg.in_bg, dst, cut->x, cut->y, cut->from.w, cut->from.h);
+        cfg.in_bg.cm = mode_of(dst->fmt);
+        if ( KDRV_COMPOSE_FMT_RGB565 == dst->fmt )
+        {
+            cfg.bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE;
+            cfg.bg_alpha_fix_val     = KDRV_COMPOSE_OPA_MAX;
+        }
+        in_of(&cfg.in_fg, &pass->src, cut->from.x, cut->from.y, cut->from.w, cut->from.h);
+        cfg.in_fg.cm     = mode_of(pass->src.fmt);
+        cfg.fg_rgb_swap  = false;  /* Both swaps off: see mode_of(). */
+        cfg.fg_byte_swap = false;
+        if ( KDRV_COMPOSE_FMT_RGB565 == pass->src.fmt )
+        {
+            /* No alpha of its own: the opacity is its alpha. */
+            cfg.fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE;
+            cfg.fg_alpha_fix_val     = pass->opa;
+        }
+        else if ( KDRV_COMPOSE_OPA_MAX != pass->opa )
+        {
+            /* Each pixel's own alpha, scaled by the opacity. */
+            cfg.fg_alpha_update_mode = PPA_ALPHA_SCALE;
+            cfg.fg_alpha_scale_ratio = (float)pass->opa / COMPOSE_ALPHA_STEPS;
+        }
+        else
+        {
+            cfg.fg_alpha_update_mode = PPA_ALPHA_NO_CHANGE;
+        }
+        cfg.fg_fix_rgb_val.r = (uint8_t)((pass->colour >> COMPOSE_RGB_R_SHIFT) & COMPOSE_RGB_MASK);
+        cfg.fg_fix_rgb_val.g = (uint8_t)((pass->colour >> COMPOSE_RGB_G_SHIFT) & COMPOSE_RGB_MASK);
+        cfg.fg_fix_rgb_val.b = (uint8_t)(pass->colour & COMPOSE_RGB_MASK);
+        out_of(&cfg.out, dst, cut->x, cut->y);
+        cfg.out.cm = mode_of(dst->fmt);
+        cfg.mode   = PPA_TRANS_MODE_BLOCKING;
 
         if ( ppa_do_blend(client, &cfg) != ESP_OK )
         {
-            KLOG_W(TAG, "the PPA refused a %ux%u blend", (unsigned)from->w, (unsigned)from->h);
+            KLOG_W(TAG, "the PPA refused a %ux%u blend", (unsigned)cut->from.w,
+                   (unsigned)cut->from.h);
             rc = KODE_ERROR;
         }
     }
     return rc;
 }
 #endif /* CONFIG_KODE_COMPOSE */
+
+kode_status_t kdrv_compose_pass_run(const kdrv_compose_pic_t *dst, const kdrv_compose_pass_t *pass,
+                                    const kdrv_compose_pic_t *glass)
+{
+    kode_status_t      rc = kdrv_compose_pass_check(dst, pass, glass, NULL);
+    kdrv_compose_cut_t cut;
+
+    (void)memset(&cut, 0, sizeof(cut));
+    if ( KODE_OK != rc )
+    {
+        /* refused as it stands */
+    }
+    else if ( (KDRV_COMPOSE_PASS_BLEND == pass->kind) && (0U == pass->opa) )
+    {
+        /* Nothing of it shows. */
+    }
+    else if ( !kdrv_compose_cut(pass, &cut) )
+    {
+        /* Nothing of it lands inside its clip. */
+    }
+    else if ( KDRV_COMPOSE_PASS_COPY == pass->kind )
+    {
+        const kdrv_compose_pic_t *src = &pass->src;
+
+        if ( 0U != (pass->flags & KDRV_COMPOSE_GLASS) )
+        {
+            src = glass;
+        }
+        rc = copy_run(dst, pass, src, &cut);
+    }
+    else
+    {
+#if defined(CONFIG_KODE_COMPOSE)
+        if ( KDRV_COMPOSE_PASS_FILL == pass->kind )
+        {
+            rc = fill_run(dst, pass, &cut);
+        }
+        else
+        {
+            rc = blend_run(dst, pass, &cut);
+        }
+#else
+        KLOG_W(TAG, "a fill or a blend needs CONFIG_KODE_COMPOSE");
+        rc = KODE_DENIED;
+#endif
+    }
+    return rc;
+}
+
+kode_status_t kdrv_compose_scale(const kdrv_compose_pic_t *dst, uint16_t x, uint16_t y,
+                                 const kdrv_compose_pic_t *src, const kdrv_compose_rect_t *from,
+                                 uint16_t sx, uint16_t sy, uint8_t turns)
+{
+    kdrv_compose_pass_t pass;
+    kode_status_t       rc = KODE_DENIED;
+
+    if ( (NULL != src) && kdrv_compose_pass_make(&pass, KDRV_COMPOSE_PASS_COPY, x, y, src, from) )
+    {
+        pass.sx    = sx;
+        pass.sy    = sy;
+        pass.turns = turns;
+        if ( kdrv_compose_pass_whole(&pass) )
+        {
+            rc = kdrv_compose_pass_run(dst, &pass, NULL);
+        }
+    }
+    return rc;
+}

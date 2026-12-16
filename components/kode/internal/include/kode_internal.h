@@ -157,6 +157,20 @@ bool kode_name_is(const char *name, const char *word);
 bool kode_event_push_node(const char *name, uint32_t node, int32_t value);
 
 /**
+ * @brief Queue a stage node's KODE_EVENT_NODE_TOUCHED with the landing's
+ *        point, as kode_event_push_node() queues a signal: the event's x and
+ *        y carry the point, the value is 0.
+ *
+ * Callable from any task. Does nothing before the layer is up.
+ *
+ * @param node The node the finger landed on; not 0.
+ * @param x    The landing's x, in glass pixels, as the touch sample has it.
+ * @param y    The landing's y, in glass pixels.
+ * @return true when queued; false when the layer is not up or the queue is full.
+ */
+bool kode_event_push_touched(uint32_t node, int16_t x, int16_t y);
+
+/**
  * @brief The listener connected to @p name of @p node, if the node still has one.
  *
  * Defined by kode_screen; called by the listener task for each node's event,

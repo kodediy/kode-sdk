@@ -178,6 +178,8 @@ CONFIG_LV_COLOR_FORMAT_RGB565=y
 CONFIG_LV_COLOR_MIX_ROUND_OFS=128
 # The QR code of the empty launcher. (LVGL)
 CONFIG_LV_USE_QRCODE=y
+# lv_snapshot, which draws the widgets over an app's stage into their layer. (LVGL)
+CONFIG_LV_USE_SNAPSHOT=y
 # lv_obj_set_name_static(), which the kit's screens call. (LVGL)
 CONFIG_LV_USE_OBJ_NAME=y
 # Fonts lv_font_conv compressed, as it does without --no-compress: without

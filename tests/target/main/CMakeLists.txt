@@ -2,7 +2,9 @@
 # component arrives behind them, exactly as it does in an app that draws, and
 # kode_sys.h reaches kaos and kqp through kode_sys's public requirements.
 # kscreen is compiled, not started: this project runs no Active Object of its
-# own, and the screen calls are linked, never made.
+# own, and the screen calls are linked, never made. kstage, the graphics
+# engine's stage, is named because no other component requires it: naming it
+# here compiles it for the chip, though no call reaches it.
 #
 # The variants `minimal`, `minimal_noradio` and `minimal_ble`
 # (KODE_TARGET_VARIANT) build minimal.c instead: the LED and the buttons on an
@@ -32,6 +34,6 @@ else()
     idf_component_register(
         SRCS "main.c"
         INCLUDE_DIRS "."
-        REQUIRES kode kode_screen kui kscreen
+        REQUIRES kode kode_screen kui kscreen kstage
     )
 endif()

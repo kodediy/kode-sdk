@@ -2031,10 +2031,14 @@ enum KodeSignals {
                                  *   through the JPEG codec
                                  *   (DisplayJpegReqEvt), display_jpeg_encode(),
                                  *   display_jpeg_decode().                   */
-    DISPLAY_COMPOSE_REQ_SIG,    /**< AO_Display: run one pass of the pixel
-                                 *   accelerator on the requester's pictures
+    DISPLAY_COMPOSE_REQ_SIG,    /**< AO_Display: run a frame of the pixel
+                                 *   accelerator's passes on the requester's
+                                 *   pictures and answer once
                                  *   (DisplayComposeReqEvt),
                                  *   display_compose_run().                   */
+    DISPLAY_COMPOSE_MORE_SIG,   /**< AO_Display private, self-posted: run the
+                                 *   next passes of the frame it has begun.
+                                 *   No payload.                              */
 
     NET_SHOT_REQ_SIG,           /**< AO_Net (direct post, from
                                  *   net_shot_request()): upload the glass to
@@ -6247,7 +6251,7 @@ typedef struct {
 
 /**
  * @brief An asker's own state for a blocking request of AO_Display: a compose
- *        pass or a picture through the JPEG codec. One per asking thread.
+ *        frame or a picture through the JPEG codec. One per asking thread.
  *
  * Static storage, zeroed, for the life of the image: AO_Display may still
  * read and write it for a request the asker stopped waiting for, and the
@@ -6263,7 +6267,7 @@ typedef struct {
     uint32_t   gen;   /**< The tag of the request waited on now.                    */
     uint32_t   ack;   /**< The tag AO_Display answered last.                        */
     uint32_t   rc;    /**< The answer's kode_status_t.                              */
-    uint32_t   out;   /**< What the answer carries: a pass's microseconds, a
+    uint32_t   out;   /**< What the answer carries: a frame's microseconds, a
                        *   JPEG's bytes.                                            */
 } display_ask_t;
 
@@ -6305,52 +6309,26 @@ typedef struct {
 } DisplayJpegReqEvt;
 #endif
 
-#define DISPLAY_COMPOSE_FILL   0U  /**< Paint a block of @c dst one colour.          */
-#define DISPLAY_COMPOSE_SCALE  1U  /**< Copy a block of @c src into @c dst, scaled.  */
-#define DISPLAY_COMPOSE_BLEND  2U  /**< Lay a block of @c src over @c dst.           */
-
-/** @brief A picture a compose pass reads or writes: RGB565, @c w * 2 bytes a row. */
-typedef struct {
-    uint8_t *px;     /**< The pixels: the requester's, held until the answer. */
-    uint32_t bytes;  /**< The allocation's size.                              */
-    uint16_t w;      /**< Width in pixels.                                    */
-    uint16_t h;      /**< Height in pixels.                                   */
-} display_pic_t;
-
-/** @brief What display_compose_run() runs: one pass, as kdrv_compose.h takes it. */
-typedef struct {
-    uint8_t       op;       /**< DISPLAY_COMPOSE_*.                              */
-    bool          glass;    /**< The source is the frame on the glass, not
-                             *   @c src: a scale only.                           */
-    display_pic_t dst;      /**< The picture written.                            */
-    display_pic_t src;      /**< The picture read; unused by a fill.             */
-    uint16_t      dst_x;    /**< Column of @c dst the block lands on.            */
-    uint16_t      dst_y;    /**< Row of @c dst the block lands on.               */
-    uint16_t      x;        /**< The block's first column: of @c src, or of
-                             *   @c dst for a fill.                              */
-    uint16_t      y;        /**< The block's first row, likewise.                */
-    uint16_t      w;        /**< The block's columns.                            */
-    uint16_t      h;        /**< The block's rows.                               */
-    uint16_t      scale_x;  /**< A scale's horizontal factor, in sixteenths.     */
-    uint16_t      scale_y;  /**< Its vertical factor.                            */
-    uint32_t      colour;   /**< A fill's colour, 0xAARRGGBB; the alpha is not
-                             *   used.                                           */
-    uint8_t       opa;      /**< A blend's opacity, 0..255.                      */
-    uint8_t       turns;    /**< A scale's quarter turns counter-clockwise, 0..3. */
-} display_compose_t;
-
 #if defined(CONFIG_KODE_COMPOSE)
+/* The frame's layout is kdrv_compose_frame.h's: the event names it and carries it. */
+struct kdrv_compose_frame;
+
 /**
- * @brief Run one pass of the pixel accelerator (DISPLAY_COMPOSE_REQ_SIG).
+ * @brief Run a frame of the pixel accelerator's passes (DISPLAY_COMPOSE_REQ_SIG).
  *
- * The blocking request of a renderer inside its own pass, or of a worker:
- * AO_Display owns the accelerator and runs the pass in its step.
+ * The blocking request of a renderer, or of a worker: AO_Display owns the
+ * accelerator. The frame is a PSRAM block of the requester's; it is
+ * AO_Display's from the moment it takes the request to its answer, which it
+ * writes into the frame, and the requester's again after.
  */
 typedef struct {
-    QEvt              super;
-    display_compose_t job;  /**< The pass.                                   */
-    display_ask_t    *ask;  /**< The requester: where the answer lands.      */
-    uint32_t          gen;  /**< The requester's tag for this request.       */
+    QEvt                       super;
+    struct kdrv_compose_frame *frame;  /**< The passes, their destination,
+                                        *   and the answer.               */
+    display_ask_t             *ask;    /**< The requester: where the answer
+                                        *   lands.                        */
+    uint32_t                   gen;    /**< The requester's tag for this
+                                        *   request.                      */
 } DisplayComposeReqEvt;
 #endif
 
@@ -7819,12 +7797,33 @@ typedef struct {
                                    *   @c num[0], from 0.                               */
 #define KODE_SCREEN_OP_ICON   22U /**< An icon at @c widget: @c glyphs its glyph's images,
                                    *   @c text the glyph's name.                        */
-#define KODE_SCREEN_OP_BACKGROUND 23U /**< The background of the screen at @c slot, behind every widget;
-                                   *   @c num[0] is its generation. @c num[2] 0: a colour, @c num[1]
-                                   *   its 0xRRGGBB, and a picture it had is let go. Else: a picture,
-                                   *   centred, @c num[1] wide and @c num[2] high, whose pixels are
-                                   *   @c pixels; they replace the picture it had, which is let go,
-                                   *   and the colour stays under it.                    */
+#define KODE_SCREEN_OP_BACKGROUND 23U /**< The background colour of the screen at @c slot, behind every
+                                   *   widget and the first layer of its stage: @c num[0] is its
+                                   *   generation, @c num[1] its 0xRRGGBB. A picture it had
+                                   *   (KODE_SCREEN_OP_STAGE_BG) is let go.               */
+#define KODE_SCREEN_OP_STAGE_ADD 24U /**< A stage node on the screen at @c slot, at place @c widget
+                                   *   (0 to 255): @c num[0] its kstage kind, with
+                                   *   KODE_STAGE_ADD_HIDDEN to add it hidden, @c num[1] its
+                                   *   generation, @c num[2] its parent's handle or 0, @c num[3]
+                                   *   its texture's size and layout, 0 for none (kode_screen_priv.h,
+                                   *   KODE_STAGE_TEX_*). @c text the texture's key, "" for an
+                                   *   anonymous one; @c pixels the decoded texture, which the
+                                   *   screen takes, or NULL for a key the screen holds already.
+                                   *   A canvas's pixels are found by the node's handle
+                                   *   (kode_canvasbuf_find()). */
+#define KODE_SCREEN_OP_STAGE_SET 25U /**< A property of a stage node: @c num[0] the KODE_NODE_PROP_*,
+                                   *   @c num[1] and @c num[2] its values (a float's bits for a
+                                   *   position, a size, a scale, a turn or a radius), @c num[3]
+                                   *   the node's handle. KODE_NODE_PROP_REMOVE removes it and
+                                   *   every node under it; KODE_NODE_PROP_TEXT gives a label
+                                   *   @c text.                                         */
+#define KODE_SCREEN_OP_STAGE_SIZE 26U /**< The size of the stage of the screen at @c slot: @c num[0]
+                                   *   wide, @c num[1] high, pixels.                    */
+#define KODE_SCREEN_OP_STAGE_BG 27U /**< The picture behind the screen at @c slot, a texture as
+                                   *   KODE_SCREEN_OP_STAGE_ADD's: over the background of its stage,
+                                   *   and drawn centred by its page while the stage does not draw
+                                   *   the glass; the colour under it is the screen's
+                                   *   (KODE_SCREEN_OP_BACKGROUND). */
 
 /** @brief Which property a KODE_SCREEN_OP_NODE changes. */
 #define KODE_NODE_PROP_VISIBLE 1U /**< @c num[1] is 1 to show the node, 0 to hide it.  */
@@ -7832,12 +7831,21 @@ typedef struct {
 #define KODE_NODE_PROP_REMOVE  3U /**< Take the node off its screen for good.          */
 #define KODE_NODE_PROP_POSITION 4U /**< Place the widget: @c num[1] is x, @c num[2] is y, glass pixels. */
 #define KODE_NODE_PROP_SIZE    5U /**< Size a placed widget: @c num[1] is width, @c num[2] height, glass pixels. */
-#define KODE_NODE_PROP_TEXT    6U /**< A frame's change only: the node says the change's text (KODE_SCREEN_OP_SET). */
+#define KODE_NODE_PROP_TEXT    6U /**< A frame's change, or a stage label's KODE_SCREEN_OP_STAGE_SET: the node says the text (KODE_SCREEN_OP_SET). */
 #define KODE_NODE_PROP_COLOR   7U /**< A frame's change only: the node is painted the change's first value (KODE_SCREEN_OP_COLOR). */
 #define KODE_NODE_PROP_VALUE   8U /**< A frame's change only: the node's value is the change's first value (KODE_SCREEN_OP_VALUE_SET). */
+#define KODE_NODE_PROP_PARENT  9U /**< A stage node's parent: the first value its handle, 0 for the stage. */
+#define KODE_NODE_PROP_SCALE   10U /**< A stage node's scales, as floats' bits: the first across, the second down, 1 its own size. */
+#define KODE_NODE_PROP_MIRROR  11U /**< A stage node's mirrors: the first value 1 left for right, the second 1 top for bottom. */
+#define KODE_NODE_PROP_TURN    12U /**< A stage node's turn: the first value a float's bits, degrees clockwise. */
+#define KODE_NODE_PROP_OPACITY 13U /**< A stage node's opacity: the first value, 0 to 255. */
+#define KODE_NODE_PROP_RADIUS  14U /**< A stage circle's radius: the first value a float's bits. */
 
 /** @brief A frame's changes: a block of PSRAM the screen's two halves agree on (kode_screen_priv.h). */
 struct kode_frame;
+
+/** @brief A kept screen's stage holder: a block of PSRAM the screen's two halves agree on (kode_stage_screen.h). */
+struct kode_stage_screen;
 
 /**
  * @brief One change to the standard layer's screen (KODE_SCREEN_REQ_SIG).
@@ -7860,9 +7868,12 @@ typedef struct {
                                                  *   images, kui_glyph_row(); NULL for every other op.
                                                  *   It is the kit's const rodata, not the app's state,
                                                  *   so the screen reads nothing of the app's side. */
-    uint8_t *pixels;                            /**< KODE_SCREEN_OP_BACKGROUND's picture: w * h * 4 bytes of ARGB8888 from
-                                                 *   khal_alloc_psram() with KODE_CANVAS_ALIGN, which the screen frees,
-                                                 *   also when it drops the request; NULL for a colour and every other op. */
+    uint8_t *pixels;                            /**< KODE_SCREEN_OP_STAGE_ADD's and _STAGE_BG's texture, from
+                                                 *   khal_alloc_psram(), which the screen takes, also when it drops
+                                                 *   the request; NULL for a texture held already and every other op. */
+    struct kode_stage_screen *stage;            /**< KODE_SCREEN_OP_NEW's and _MAKE's stage holder, made by the
+                                                 *   caller, which the screen takes, also when it drops the
+                                                 *   request; NULL for every other op. */
 } KodeScreenReqEvt;
 
 /** @brief One line of console input (CONSOLE_LINE_SIG): published by AO_Log

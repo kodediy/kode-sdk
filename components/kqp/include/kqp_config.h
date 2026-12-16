@@ -2128,6 +2128,9 @@ _Static_assert((KQP_BOOT_CMD_MARGIN > 0U) && (KQP_BOOT_CMD_MARGIN < KQP_BOOT_QUE
                "a command leaves AO_Boot's no-margin posts their room");
 _Static_assert((KQP_DISPLAY_CMD_MARGIN > 0U) && (KQP_DISPLAY_CMD_MARGIN < KQP_AO_QUEUE_LEN),
                "a command leaves AO_Display's no-margin posts their room");
+#define KQP_DISPLAY_SELF_MARGIN 2U    /**< Slots a frame's own posts, its next step and its flip, leave free in AO_Display's queue: room for its no-margin doors. */
+_Static_assert((KQP_DISPLAY_SELF_MARGIN > 0U) && (KQP_DISPLAY_SELF_MARGIN < KQP_DISPLAY_CMD_MARGIN),
+               "a frame's own posts leave the no-margin doors their room, and go before a new request");
 _Static_assert((KQP_HAPTIC_CMD_MARGIN > 0U) && (KQP_HAPTIC_CMD_MARGIN < KQP_AO_QUEUE_LEN),
                "a request leaves AO_Haptic's timers and no-margin posts their room");
 _Static_assert((KQP_NET_MQTT_MARGIN > KQP_NET_WAKE_MARGIN) && (KQP_NET_MQTT_MARGIN > KQP_NET_LINK_MARGIN)

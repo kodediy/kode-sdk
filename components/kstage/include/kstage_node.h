@@ -1,0 +1,467 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/**
+ * @file kstage_node.h
+ * @brief The stage and its nodes: sprites, shapes, labels, canvases and
+ *        groups placed on a picture of a set size.
+ *
+ * A stage is one PSRAM block, made by kstage_create() and given back by
+ * kstage_delete(). It holds up to KSTAGE_NODES_MAX nodes and keeps them in
+ * draw order: by layer, a higher one in front, and in the order they were
+ * made within a layer.
+ *
+ * A node is named by a handle: its place plus the place's generation, so a
+ * handle kept past its node's removal names nothing when the place is taken
+ * again, for 2^23 - 1 reuses of that place; at the 2^23rd the generation
+ * returns to its first value and the old handle names the new node. Every
+ * call refuses a handle that names nothing. A freed place is taken again only
+ * after every place freed before it, so reuse spreads over the free places:
+ * with 255 nodes held one place takes every reuse, which at 30 removals a
+ * second reaches 2^23 in about 78 hours.
+ *
+ * Positions and sizes are in stage pixels, as float. A node's position is
+ * its top-left corner; a circle's is its centre and a line's its first end.
+ * A node is scaled in its own axes, across by one scale and down by the
+ * other, then mirrored, then turned, all about its centre, which stays still:
+ * scales that differ, turned, stretch the picture before it turns, never
+ * skew it. A circle scaled by two scales is an ellipse. A turn is kept in
+ * degrees, clockwise. A box, a circle and a line's ends take the nearest
+ * quarter turn; the walk (kstage_item.h) hands a sprite's or a label's angle
+ * itself as well. A child's position counts
+ * from its parent's, and it is shown only while every parent is: it follows
+ * neither their scale, turn, mirror nor opacity.
+ *
+ * A sprite and a label each hold one reference to a texture of a
+ * kstage_tex_table_t, which the stage never keeps a pointer to: every call
+ * that may give a reference back takes the table.
+ */
+#ifndef KSTAGE_NODE_H_
+#define KSTAGE_NODE_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "kode_defs.h"
+#include "kstage_tex.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define KSTAGE_NODES_MAX   256U                /**< Nodes one stage holds. */
+#define KSTAGE_NODE_NONE   0U                  /**< The handle of no node; as a parent, the stage itself. */
+#define KSTAGE_SIDE_MAX    KSTAGE_TEX_SIDE_MAX /**< Longest side of a stage, in pixels. */
+#define KSTAGE_QUARTER_DEG 90.0f               /**< Degrees of a quarter turn. */
+#define KSTAGE_WHOLE_DEG   360.0f              /**< Degrees of a whole turn. */
+#define KSTAGE_RGB_WHITE   0xFFFFFFUL          /**< A new node's colour, 0xRRGGBB. */
+#define KSTAGE_RGB_BLACK   0x000000UL          /**< A new stage's background, 0xRRGGBB. */
+
+/** @brief What a node is, and so what it draws. */
+typedef enum {
+    KSTAGE_NODE_SPRITE = 0, /**< A texture, at its own size times the scales. */
+    KSTAGE_NODE_RECT,       /**< A filled rectangle in one colour. */
+    KSTAGE_NODE_CIRCLE,     /**< A filled circle in one colour, an ellipse when its scales differ;
+                                 its position is its centre. */
+    KSTAGE_NODE_LINE,       /**< A line one pixel wide in one colour; its position is its first end. */
+    KSTAGE_NODE_LABEL,      /**< An A8 mask texture drawn in the node's colour. */
+    KSTAGE_NODE_CANVAS,     /**< RGB565 pixels its owner holds, read under the owner's lock. */
+    KSTAGE_NODE_GROUP,      /**< Draws nothing: a parent that moves and hides its children. */
+    KSTAGE_NODE_KIND_COUNT  /**< How many kinds there are; not a kind. */
+} kstage_kind_t;
+
+/**
+ * @brief The lock a canvas's owner gives with its pixels.
+ * @param ctx  What the owner gave with the callback.
+ * @param hold true before the pixels are read, false once they are read.
+ */
+typedef void (*kstage_lock_fn_t)(void *ctx, bool hold);
+
+/** @brief The pixels a canvas node draws; its owner keeps them alive while the node shows them. */
+typedef struct {
+    const uint16_t  *px;     /**< RGB565 pixels, row after row. */
+    uint32_t         w;      /**< Width in pixels, 1 to KSTAGE_SIDE_MAX. */
+    uint32_t         h;      /**< Height in pixels, 1 to KSTAGE_SIDE_MAX. */
+    uint32_t         stride; /**< Pixels from a row to the next, @c w to KSTAGE_SIDE_MAX. */
+    kstage_lock_fn_t lock;   /**< Called around every read of @c px; NULL for none. */
+    void            *ctx;    /**< Handed to @c lock. */
+} kstage_canvas_t;
+
+/** @brief A box on the stage, in stage pixels. */
+typedef struct {
+    float x; /**< Left edge. */
+    float y; /**< Top edge. */
+    float w; /**< Width; 0 for a node that covers nothing. */
+    float h; /**< Height; 0 for a node that covers nothing. */
+} kstage_box_t;
+
+/** @brief A line's two ends on the stage, in stage pixels. */
+typedef struct {
+    float x0; /**< First end's column. */
+    float y0; /**< First end's row. */
+    float x1; /**< Last end's column. */
+    float y1; /**< Last end's row. */
+} kstage_ends_t;
+
+/** @brief One node. Read through kstage_node_get(); written by the calls below alone. */
+typedef struct {
+    kstage_kind_t   kind;    /**< What it is. */
+    bool            used;    /**< The place holds a node. */
+    bool            visible; /**< Its own visibility; parents may still hide it. */
+    bool            across;  /**< Mirrored left for right. */
+    bool            down;    /**< Mirrored top for bottom. */
+    uint8_t         opacity; /**< 0 (nothing drawn) to KSTAGE_OPAQUE. */
+    uint32_t        gen;     /**< The place's generation: an old handle stops naming it. */
+    int32_t         layer;   /**< Higher is in front. */
+    uint32_t        made;    /**< Order of making: earlier is behind within a layer. */
+    uint32_t        parent;  /**< The parent's handle, or KSTAGE_NODE_NONE. */
+    float           x;       /**< Position's column, from the parent's position. */
+    float           y;       /**< Position's row, from the parent's position. */
+    float           w;       /**< Width; a line's other end lies @c w across from its first. */
+    float           h;       /**< Height; a line's other end lies @c h down from its first. */
+    float           r;       /**< A circle's radius. */
+    float           sx;      /**< Scale across its own axes: 1 is its own width; 0 or less draws nothing. */
+    float           sy;      /**< Scale down its own axes: 1 is its own height; 0 or less draws nothing. */
+    float           turn;    /**< Degrees clockwise; its box takes the nearest quarter turn. */
+    uint32_t        rgb;     /**< 0xRRGGBB of a shape or a label. */
+    uint32_t        tex;     /**< A sprite's or a label's texture, one reference held. */
+    int32_t         ox;      /**< Where the texture's left edge lies from the position, in pixels. */
+    int32_t         oy;      /**< Where the texture's top edge lies from the position, in pixels. */
+    kstage_canvas_t canvas;  /**< A canvas node's pixels. */
+} kstage_node_t;
+
+/** @brief A stage. Its own PSRAM block: read through the calls, written by them alone. */
+typedef struct {
+    uint32_t      w;                       /**< Width in pixels. */
+    uint32_t      h;                       /**< Height in pixels. */
+    uint32_t      bg_rgb;                  /**< The background's colour, 0xRRGGBB. */
+    uint32_t      bg_tex;                  /**< A background texture over it, one reference held; KSTAGE_TEX_NONE for none. */
+    bool          changed;                 /**< Something drawn changed since kstage_changed_clear(). */
+    uint32_t      count;                   /**< Nodes held. */
+    uint32_t      made;                    /**< The next node's order of making. */
+    uint16_t      order[KSTAGE_NODES_MAX]; /**< Places of the held nodes, back to front; the first @c count count. */
+    uint16_t      free_q[KSTAGE_NODES_MAX]; /**< Free places, freed longest ago first: KSTAGE_NODES_MAX - @c count of them from @c free_head, wrapping. */
+    uint32_t      free_head;               /**< Where in @c free_q the next place to take is. */
+    kstage_node_t node[KSTAGE_NODES_MAX];  /**< The nodes by place. */
+} kstage_t;
+
+/**
+ * @brief Make an empty stage with a black background, changed.
+ * @param w Width in pixels, 1 to KSTAGE_SIDE_MAX.
+ * @param h Height in pixels, 1 to KSTAGE_SIDE_MAX.
+ * @return The stage, a block of PSRAM; NULL for a size out of range or no PSRAM.
+ */
+kstage_t *kstage_create(uint32_t w, uint32_t h);
+
+/**
+ * @brief Give back every node's texture reference and the background's, then
+ *        free the stage.
+ * @param s   The stage.
+ * @param tex The table its textures belong to.
+ * @return KODE_OK; KODE_DENIED for a NULL argument, with the stage kept.
+ */
+kode_status_t kstage_delete(kstage_t *s, kstage_tex_table_t *tex);
+
+/**
+ * @brief Change the stage's size; raises the changed flag when it differs.
+ * @param s The stage.
+ * @param w Width in pixels, 1 to KSTAGE_SIDE_MAX.
+ * @param h Height in pixels, 1 to KSTAGE_SIDE_MAX.
+ * @return KODE_OK; KODE_DENIED for a NULL stage or a size out of range.
+ */
+kode_status_t kstage_set_size(kstage_t *s, uint32_t w, uint32_t h);
+
+/**
+ * @brief Set the background's colour, painted under everything.
+ * @param s   The stage.
+ * @param rgb 0xRRGGBB.
+ * @return KODE_OK; KODE_DENIED for a NULL stage.
+ */
+kode_status_t kstage_set_bg_rgb(kstage_t *s, uint32_t rgb);
+
+/**
+ * @brief Set a texture drawn over the background's colour at the stage's
+ *        top-left corner, at its own size.
+ *
+ * The stage takes over one reference the caller holds, on every outcome: a
+ * refused one is given back here, except with a NULL @p tex, which gives
+ * nothing back. The reference to the texture it replaces is given back. A
+ * mask is refused: it would draw in the background's own colour.
+ *
+ * @param s   The stage.
+ * @param tex The table the texture belongs to.
+ * @param id  The texture, or KSTAGE_TEX_NONE for the colour alone.
+ * @return KODE_OK; KODE_DENIED for a NULL argument, an id that names no
+ *         held texture or a KSTAGE_FMT_A8 texture.
+ */
+kode_status_t kstage_set_bg_tex(kstage_t *s, kstage_tex_table_t *tex, uint32_t id);
+
+/**
+ * @brief Whether anything drawn changed since the flag was cleared.
+ * @param s The stage.
+ * @return true when the stage must be drawn again; false for a NULL stage.
+ */
+bool kstage_changed(const kstage_t *s);
+
+/**
+ * @brief Lower the changed flag, once the stage is drawn.
+ * @param s The stage, or NULL for nothing.
+ */
+void kstage_changed_clear(kstage_t *s);
+
+/**
+ * @brief Add a node in front of every other node of layer 0.
+ *
+ * A new node is visible, at (0, 0), of size 0, scales 1, no turn, no mirror,
+ * opaque, white, with no texture and no pixels.
+ *
+ * @param s      The stage.
+ * @param kind   What it is.
+ * @param parent Its parent's handle, or KSTAGE_NODE_NONE for the stage.
+ * @param node   Receives its handle; KSTAGE_NODE_NONE on a refusal.
+ * @return KODE_OK; KODE_DENIED for a NULL argument, an unknown kind or a
+ *         parent that names no node; KODE_NO_RESOURCES with
+ *         KSTAGE_NODES_MAX nodes held.
+ */
+kode_status_t kstage_node_add(kstage_t *s, kstage_kind_t kind, uint32_t parent, uint32_t *node);
+
+/**
+ * @brief Remove a node and every node under it, giving back their texture
+ *        references.
+ * @param s    The stage.
+ * @param tex  The table the textures belong to.
+ * @param node The node.
+ * @return KODE_OK; KODE_DENIED for a NULL argument or a handle that names no node.
+ */
+kode_status_t kstage_node_remove(kstage_t *s, kstage_tex_table_t *tex, uint32_t node);
+
+/**
+ * @brief A node, to read it.
+ * @param s    The stage.
+ * @param node The node's handle.
+ * @return The node, valid until it is removed; NULL for a handle that names no node.
+ */
+const kstage_node_t *kstage_node_get(const kstage_t *s, uint32_t node);
+
+/**
+ * @brief How many nodes the stage holds.
+ * @param s The stage.
+ * @return The count; 0 for a NULL stage.
+ */
+uint32_t kstage_count(const kstage_t *s);
+
+/**
+ * @brief A node by its place in the draw order.
+ * @param s The stage.
+ * @param i 0 for the back-most, up to kstage_count() - 1 for the front-most.
+ * @return Its handle; KSTAGE_NODE_NONE for @p i past the last.
+ */
+uint32_t kstage_node_at(const kstage_t *s, uint32_t i);
+
+/**
+ * @brief Move a node, from its parent's position.
+ * @param s    The stage.
+ * @param node The node.
+ * @param x    Column, finite.
+ * @param y    Row, finite.
+ * @return KODE_OK; KODE_DENIED for a NULL stage, a handle that names no node
+ *         or a coordinate that is not finite.
+ */
+kode_status_t kstage_node_set_pos(kstage_t *s, uint32_t node, float x, float y);
+
+/**
+ * @brief Show or hide a node, and with it every node under it.
+ * @param s       The stage.
+ * @param node    The node.
+ * @param visible true to show it.
+ * @return KODE_OK; KODE_DENIED for a NULL stage or a handle that names no node.
+ */
+kode_status_t kstage_node_set_visible(kstage_t *s, uint32_t node, bool visible);
+
+/**
+ * @brief Put a node on a layer, in front of the nodes of that layer made
+ *        before it and behind those made after it.
+ * @param s     The stage.
+ * @param node  The node.
+ * @param layer Higher is in front.
+ * @return KODE_OK; KODE_DENIED for a NULL stage or a handle that names no node.
+ */
+kode_status_t kstage_node_set_layer(kstage_t *s, uint32_t node, int32_t layer);
+
+/**
+ * @brief Move a node under another, or under the stage.
+ * @param s      The stage.
+ * @param node   The node.
+ * @param parent The new parent, or KSTAGE_NODE_NONE for the stage.
+ * @return KODE_OK; KODE_DENIED for a NULL stage, a handle that names no node,
+ *         or a parent that is the node itself or under it.
+ */
+kode_status_t kstage_node_set_parent(kstage_t *s, uint32_t node, uint32_t parent);
+
+/**
+ * @brief Scale a node in its own axes, before its turn, about its centre.
+ * @param s    The stage.
+ * @param node The node.
+ * @param sx   Across: 1 for its own width, finite; 0 or less draws nothing.
+ * @param sy   Down: 1 for its own height, finite; 0 or less draws nothing.
+ * @return KODE_OK; KODE_DENIED for a NULL stage, a handle that names no node
+ *         or a scale that is not finite.
+ */
+kode_status_t kstage_node_set_scale(kstage_t *s, uint32_t node, float sx, float sy);
+
+/**
+ * @brief Mirror a node's picture or line.
+ * @param s      The stage.
+ * @param node   The node.
+ * @param across Left for right.
+ * @param down   Top for bottom.
+ * @return KODE_OK; KODE_DENIED for a NULL stage or a handle that names no node.
+ */
+kode_status_t kstage_node_set_mirror(kstage_t *s, uint32_t node, bool across, bool down);
+
+/**
+ * @brief Turn a node about its centre.
+ * @param s    The stage.
+ * @param node The node.
+ * @param deg  Degrees clockwise, finite.
+ * @return KODE_OK; KODE_DENIED for a NULL stage, a handle that names no node
+ *         or an angle that is not finite.
+ */
+kode_status_t kstage_node_set_turn(kstage_t *s, uint32_t node, float deg);
+
+/**
+ * @brief Set a node's opacity, its own alone: its children keep theirs.
+ * @param s       The stage.
+ * @param node    The node.
+ * @param opacity 0 (nothing drawn, yet still found by kstage_hit(): an invisible
+ *                touch area) to KSTAGE_OPAQUE.
+ * @return KODE_OK; KODE_DENIED for a NULL stage or a handle that names no node.
+ */
+kode_status_t kstage_node_set_opacity(kstage_t *s, uint32_t node, uint8_t opacity);
+
+/**
+ * @brief Set the colour of a shape or a label.
+ * @param s    The stage.
+ * @param node The node.
+ * @param rgb  0xRRGGBB.
+ * @return KODE_OK; KODE_DENIED for a NULL stage or a handle that names no node.
+ */
+kode_status_t kstage_node_set_rgb(kstage_t *s, uint32_t node, uint32_t rgb);
+
+/**
+ * @brief Set a rectangle's size, or where a line's other end lies from its first.
+ * @param s    The stage.
+ * @param node A rectangle or a line.
+ * @param w    A rectangle's width, 0 or more; a line's run across, either sign.
+ * @param h    A rectangle's height, 0 or more; a line's run down, either sign.
+ * @return KODE_OK; KODE_DENIED for a NULL stage, a handle that names no
+ *         rectangle or line, a value that is not finite or a rectangle's
+ *         side under 0.
+ */
+kode_status_t kstage_node_set_size(kstage_t *s, uint32_t node, float w, float h);
+
+/**
+ * @brief Set a circle's radius.
+ * @param s    The stage.
+ * @param node A circle.
+ * @param r    The radius, finite, 0 or more.
+ * @return KODE_OK; KODE_DENIED for a NULL stage, a handle that names no
+ *         circle or a radius that is not finite or under 0.
+ */
+kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r);
+
+/**
+ * @brief Give a sprite or a label its texture; its size becomes the texture's.
+ *
+ * The texture is drawn with its top-left corner at the position plus
+ * (@p ox, @p oy): a label's ink may reach left of and above where its text
+ * starts. The position, and so every child's, stays where it was set; the
+ * box, the walk and kstage_hit() (kstage_item.h) follow the texture, and scales, turns and
+ * mirrors keep the texture's centre still. So a scaled, turned or mirrored
+ * node's origin moves on the glass when a new texture of another size or
+ * offset changes that centre. KSTAGE_TEX_NONE puts the offset back to 0.
+ *
+ * The node takes over one reference the caller holds, on every outcome: a
+ * refused one is given back here, except with a NULL @p tex, which gives
+ * nothing back. The reference to the texture it replaces is given back.
+ * KSTAGE_TEX_NONE takes a label's mask off: the label is 0 x 0 and draws
+ * nothing.
+ *
+ * @param s    The stage.
+ * @param tex  The table the texture belongs to.
+ * @param node A sprite, or a label.
+ * @param id   The texture; a label's must be KSTAGE_FMT_A8, or KSTAGE_TEX_NONE.
+ * @param ox   Columns from the position to the texture's left edge.
+ * @param oy   Rows from the position to the texture's top edge.
+ * @return KODE_OK; KODE_DENIED for a NULL argument, a handle that names no
+ *         sprite or label, an id that names no held texture, KSTAGE_TEX_NONE
+ *         for a sprite, or a label's texture that is not a mask.
+ */
+kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint32_t node,
+                                      uint32_t id, int32_t ox, int32_t oy);
+
+/**
+ * @brief Give a canvas node its owner's pixels; its size becomes theirs.
+ * @param s    The stage.
+ * @param node A canvas.
+ * @param c    The pixels, copied: the struct, not the pixels it points to.
+ * @return KODE_OK; KODE_DENIED for a NULL argument, a handle that names no
+ *         canvas, NULL pixels or a side or stride out of range.
+ */
+kode_status_t kstage_node_set_canvas(kstage_t *s, uint32_t node, const kstage_canvas_t *c);
+
+/**
+ * @brief Say a canvas's pixels changed: raises the changed flag.
+ * @param s    The stage.
+ * @param node A canvas.
+ * @return KODE_OK; KODE_DENIED for a NULL stage or a handle that names no canvas.
+ */
+kode_status_t kstage_node_redraw(kstage_t *s, uint32_t node);
+
+/**
+ * @brief Whether a node is shown: it and every parent visible.
+ * @param s    The stage.
+ * @param node The node.
+ * @return true when shown; false for a handle that names no node.
+ */
+bool kstage_node_shown(const kstage_t *s, uint32_t node);
+
+/**
+ * @brief The nearest quarter turn to an angle.
+ * @param deg Degrees clockwise, finite.
+ * @return 0 to 3 quarter turns clockwise, as a blit takes them; 0 for an
+ *         angle that is not finite.
+ */
+uint8_t kstage_quarters(float deg);
+
+/**
+ * @brief A node's box on the stage, after its parents' positions, its
+ *        scales and its turn.
+ *
+ * Its own width times @c sx and height times @c sy (a circle's diameter
+ * times each), then turned: a quarter turn of 1 or 3 swaps the two. A
+ * group's box, and that of a node scaled to 0 or less on either axis, has no
+ * size and sits at its centre.
+ *
+ * @param s    The stage.
+ * @param node The node.
+ * @param box  Receives the box.
+ * @return KODE_OK; KODE_DENIED for a NULL argument or a handle that names no node.
+ */
+kode_status_t kstage_node_box(const kstage_t *s, uint32_t node, kstage_box_t *box);
+
+/**
+ * @brief A line's two ends on the stage, after its parents' positions, its
+ *        scales (the run across times @c sx, the run down times @c sy), its
+ *        mirror and its turn about its centre. A scale of 0 or less on either
+ *        axis puts both ends at the centre.
+ * @param s    The stage.
+ * @param node A line.
+ * @param ends Receives the ends.
+ * @return KODE_OK; KODE_DENIED for a NULL argument or a handle that names no line.
+ */
+kode_status_t kstage_node_ends(const kstage_t *s, uint32_t node, kstage_ends_t *ends);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* KSTAGE_NODE_H_ */

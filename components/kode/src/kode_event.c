@@ -828,7 +828,17 @@ void kode_event_push(const char *name, const char *source, int32_t value, const 
     }
 }
 
-bool kode_event_push_node(const char *name, uint32_t node, int32_t value)
+/**
+ * @brief Queue a node's signal with its number and its point.
+ *
+ * @param name  The signal's event.
+ * @param node  The node that sends it.
+ * @param value The signal's number.
+ * @param x     The point's x; 0 for a signal with no point.
+ * @param y     The point's y; 0 for a signal with no point.
+ * @return true when queued; false when the layer is not up or the queue is full.
+ */
+static bool node_push(const char *name, uint32_t node, int32_t value, int16_t x, int16_t y)
 {
     kode_events_t *const s   = events_get();
     bool                 put = false;
@@ -844,12 +854,24 @@ bool kode_event_push_node(const char *name, uint32_t node, int32_t value)
         if ( NULL != en )
         {
             en->node = node;
+            en->x    = x;
+            en->y    = y;
             put      = true;
         }
         khal_mutex_unlock(s->lock);
         entry_after(s, put, lost);
     }
     return put;
+}
+
+bool kode_event_push_node(const char *name, uint32_t node, int32_t value)
+{
+    return node_push(name, node, value, 0, 0);
+}
+
+bool kode_event_push_touched(uint32_t node, int16_t x, int16_t y)
+{
+    return node_push(KODE_EVENT_NODE_TOUCHED, node, 0, x, y);
 }
 
 /* cppcheck-suppress misra-c2012-8.7 ; kode_standard_ao.c calls it */

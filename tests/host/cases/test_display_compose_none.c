@@ -12,11 +12,12 @@
 
 #include "fakes.h"
 #include "kaos.h"
+#include "kdrv_compose_frame.h"
 
 /* This binary is built with the option on, so display_compose_none.c is
  * compiled beside the real call under another name (main/CMakeLists.txt). */
-kode_status_t display_compose_run_none(display_ask_t *ask, display_compose_t const *job,
-                                       uint32_t timeout_ms, uint32_t *us);
+kode_status_t display_compose_run_none(display_ask_t *ask, kdrv_compose_frame_t *frame,
+                                       uint32_t timeout_ms);
 
 /** @brief Whether a log line holds @p what. */
 static bool logged(const char *what)
@@ -32,20 +33,20 @@ static bool logged(const char *what)
     return seen;
 }
 
-TEST_CASE("without the option a compose pass is refused at once, and the log says it is not built",
+TEST_CASE("without the option a compose frame is refused at once, and the log says it is not built",
           "[display_compose_none]")
 {
-    static display_ask_t ask;
-    display_compose_t    job;
-    uint32_t             us      = 7U;
-    unsigned const       created = fake_sem_creates();
+    static display_ask_t        ask;
+    static kdrv_compose_frame_t frame;
+    unsigned const              created = fake_sem_creates();
 
-    (void)memset(&job, 0, sizeof(job));
+    (void)memset(&frame, 0, sizeof(frame));
+    frame.us = 7U;
     fake_klog_reset();
 
-    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run_none(&ask, &job, 500U, &us));
+    TEST_ASSERT_EQUAL(KODE_DENIED, display_compose_run_none(&ask, &frame, 500U));
     TEST_ASSERT_TRUE(logged("compose not built (CONFIG_KODE_COMPOSE)"));
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(7U, us, "nothing is answered");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(7U, frame.us, "nothing is answered");
     TEST_ASSERT_NULL_MESSAGE(ask.done, "nothing is taken to wait on");
     TEST_ASSERT_EQUAL_UINT(created, fake_sem_creates());
 }

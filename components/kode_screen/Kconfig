@@ -1,0 +1,11 @@
+# kode_screen's choices for an app that draws through kode.h.
+
+config KODE_SCREEN_COMPOSE
+    bool
+    default y
+    imply KODE_COMPOSE
+    help
+        A stage draws its frames with the pixel accelerator's passes, so
+        KODE_COMPOSE is on wherever kode_screen is in the build, with no line
+        in the app's sdkconfig.defaults. A project's CONFIG_KODE_COMPOSE=n
+        wins: its stages are then refused and LVGL keeps the glass.

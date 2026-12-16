@@ -6,13 +6,17 @@
 #ifndef KODE_SCREEN_PRIV_H_
 #define KODE_SCREEN_PRIV_H_
 
+/* cppcheck-suppress misra-c2012-17.1 ; the printf-style calls hand their list to kode_text_vformat() */
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "kdrv_qmc5883p.h"
 #include "kode.h"
 #include "kode_internal.h"
+#include "kstage_node.h"
 
 /** @brief Bits of a node handle that hold its place on the screen: 0 is the screen, 1 and up its widgets. */
 #define KODE_WIDGET_PLACE_BITS 6U
@@ -26,8 +30,11 @@
 /** @brief Mask of the slot bits, before they are shifted into a handle. */
 #define KODE_NODE_SLOT_MASK (((uint32_t)1U << KODE_NODE_SLOT_BITS) - 1U)
 
+/** @brief Bits of a node handle that say it names a stage node: one, under the slot. */
+#define KODE_NODE_STAGE_BITS 1U
+
 /** @brief Bits of a node handle that hold a screen's generation. */
-#define KODE_NODE_GEN_BITS (32U - KODE_NODE_SLOT_BITS - KODE_WIDGET_PLACE_BITS)
+#define KODE_NODE_GEN_BITS (32U - KODE_NODE_SLOT_BITS - KODE_NODE_STAGE_BITS - KODE_WIDGET_PLACE_BITS)
 
 /** @brief Mask of a screen's generation before it is shifted into a node. */
 #define KODE_WIDGET_GEN_MASK (((uint32_t)1U << KODE_NODE_GEN_BITS) - 1U)
@@ -35,8 +42,34 @@
 /** @brief Where the generation sits in a node handle. */
 #define KODE_NODE_GEN_SHIFT KODE_WIDGET_PLACE_BITS
 
+/** @brief Where the stage flag sits in a node handle: over the generation. */
+#define KODE_NODE_STAGE_SHIFT (KODE_WIDGET_PLACE_BITS + KODE_NODE_GEN_BITS)
+
+/** @brief The stage flag in a node handle: set for a stage node, clear for a screen or a widget. */
+#define KODE_NODE_STAGE_FLAG ((uint32_t)1U << KODE_NODE_STAGE_SHIFT)
+
+/** @brief KODE_SCREEN_OP_STAGE_ADD's num[0]: the node's kind in the low byte. */
+#define KODE_STAGE_ADD_KIND_MASK 0xFFU
+
+/** @brief KODE_SCREEN_OP_STAGE_ADD's num[0]: the node is added hidden, its showing noted for the frame. */
+#define KODE_STAGE_ADD_HIDDEN ((uint32_t)1U << 8U)
+
+_Static_assert((uint32_t)KSTAGE_NODE_KIND_COUNT <= KODE_STAGE_ADD_KIND_MASK, "a kind fits the add's low byte");
+
 /** @brief Where the slot sits in a node handle: the top bits. */
-#define KODE_NODE_SLOT_SHIFT (KODE_WIDGET_PLACE_BITS + KODE_NODE_GEN_BITS)
+#define KODE_NODE_SLOT_SHIFT (KODE_NODE_STAGE_SHIFT + KODE_NODE_STAGE_BITS)
+
+/** @brief Bits of a stage node's handle that hold its place on its screen's stage. */
+#define KODE_STAGE_PLACE_BITS 8U
+
+/** @brief Mask of those bits. */
+#define KODE_STAGE_PLACE_MASK (((uint32_t)1U << KODE_STAGE_PLACE_BITS) - 1U)
+
+/** @brief Bits of a stage node's handle that hold its generation. */
+#define KODE_STAGE_GEN_BITS (KODE_NODE_STAGE_SHIFT - KODE_STAGE_PLACE_BITS)
+
+/** @brief Mask of a stage node's generation before it is shifted into a handle. */
+#define KODE_STAGE_GEN_MASK (((uint32_t)1U << KODE_STAGE_GEN_BITS) - 1U)
 
 /** @brief The place that names the screen itself; its widgets are 1 and up. */
 #define KODE_NODE_PLACE_ROOT 0U
@@ -44,6 +77,7 @@
 _Static_assert(((uint32_t)1U << KODE_NODE_SLOT_BITS) >= KODE_SCREENS_MAX, "a slot fits its bits");
 _Static_assert(((uint32_t)1U << KODE_WIDGET_PLACE_BITS) >= (KODE_WIDGETS_MAX + 1U),
                "the root and every widget fit the place bits");
+_Static_assert(((uint32_t)1U << KODE_STAGE_PLACE_BITS) == KSTAGE_NODES_MAX, "every stage node fits the place bits");
 
 /** @brief Alignment of a canvas's pixels: a cache line of the PSRAM. */
 #define KODE_CANVAS_ALIGN 64U
@@ -91,16 +125,17 @@ static inline uint32_t kode_node_make(uint32_t slot, uint32_t gen, uint32_t plac
 }
 
 /**
- * @brief Take a node handle apart.
+ * @brief Take a node handle of a screen or a widget apart.
  * @param node  The handle.
  * @param slot  Out: the kept screen; may be NULL.
  * @param gen   Out: the screen's generation; may be NULL.
  * @param place Out: the place, KODE_NODE_PLACE_ROOT for the screen itself; may be NULL.
- * @return false for the handle 0, which names nothing; the outs are then untouched.
+ * @return false for the handle 0, which names nothing, and for a stage node's;
+ *         the outs are then untouched.
  */
 static inline bool kode_node_split(uint32_t node, uint32_t *slot, uint32_t *gen, uint32_t *place)
 {
-    const bool named = (0U != node);
+    const bool named = (0U != node) && (0U == (node & KODE_NODE_STAGE_FLAG));
 
     if ( named )
     {
@@ -119,6 +154,79 @@ static inline bool kode_node_split(uint32_t node, uint32_t *slot, uint32_t *gen,
     }
     return named;
 }
+
+/**
+ * @brief The handle of a stage node.
+ * @param slot  The kept screen, from 0 to KODE_SCREENS_MAX - 1.
+ * @param gen   The node's generation, 1 to KODE_STAGE_GEN_MASK.
+ * @param place Its place on the screen's stage, 0 to KSTAGE_NODES_MAX - 1.
+ * @return The handle; never 0, since the stage flag is set.
+ */
+static inline uint32_t kode_stage_node_make(uint32_t slot, uint32_t gen, uint32_t place)
+{
+    return ((slot & KODE_NODE_SLOT_MASK) << KODE_NODE_SLOT_SHIFT) | KODE_NODE_STAGE_FLAG
+           | ((gen & KODE_STAGE_GEN_MASK) << KODE_STAGE_PLACE_BITS) | (place & KODE_STAGE_PLACE_MASK);
+}
+
+/**
+ * @brief Take a stage node's handle apart.
+ * @param node  The handle.
+ * @param slot  Out: the kept screen; may be NULL.
+ * @param gen   Out: the node's generation; may be NULL.
+ * @param place Out: its place on the stage; may be NULL.
+ * @return false for a handle that is no stage node's; the outs are then untouched.
+ */
+static inline bool kode_stage_node_split(uint32_t node, uint32_t *slot, uint32_t *gen, uint32_t *place)
+{
+    const bool named = (0U != (node & KODE_NODE_STAGE_FLAG));
+
+    if ( named )
+    {
+        if ( NULL != slot )
+        {
+            *slot = (node >> KODE_NODE_SLOT_SHIFT) & KODE_NODE_SLOT_MASK;
+        }
+        if ( NULL != gen )
+        {
+            *gen = (node >> KODE_STAGE_PLACE_BITS) & KODE_STAGE_GEN_MASK;
+        }
+        if ( NULL != place )
+        {
+            *place = node & KODE_STAGE_PLACE_MASK;
+        }
+    }
+    return named;
+}
+
+/**
+ * @brief A float's bits, as a request or a frame's change carries them.
+ * @param v The value.
+ * @return Its bits.
+ */
+static inline int32_t kode_f32_bits(float v)
+{
+    int32_t bits = 0;
+
+    /* cppcheck-suppress misra-c2012-21.15 ; a float's bits are copied whole into a word of its size */
+    (void)memcpy(&bits, &v, sizeof(bits));
+    return bits;
+}
+
+/**
+ * @brief The float a request's or a change's bits carry.
+ * @param bits The bits, from kode_f32_bits().
+ * @return The value.
+ */
+static inline float kode_bits_f32(int32_t bits)
+{
+    float v = 0.0f;
+
+    /* cppcheck-suppress misra-c2012-21.15 ; a float's bits are copied whole into a word of its size */
+    (void)memcpy(&v, &bits, sizeof(v));
+    return v;
+}
+
+_Static_assert(sizeof(float) == sizeof(int32_t), "a float's bits fit a request's number");
 
 /** @brief No kept screen: none is being built, none is on the glass. */
 #define KODE_SLOT_NONE KODE_SCREENS_MAX
@@ -393,8 +501,8 @@ kode_png_result_t kode_png_size(const uint8_t *data, uint32_t len, uint32_t *w, 
  *
  * @param data The file.
  * @param len  Its size.
- * @param out  Out: the picture on KODE_PNG_OK; on KODE_PNG_TOO_BIG only the
- *             size; zeroed at entry, so empty otherwise.
+ * @param out  Out: the picture on KODE_PNG_OK; on KODE_PNG_TOO_BIG and
+ *             KODE_PNG_NO_MEMORY only the size; zeroed at entry, so empty otherwise.
  * @return The result.
  */
 kode_png_result_t kode_png_decode(const uint8_t *data, uint32_t len, kode_png_t *out);
@@ -403,7 +511,8 @@ kode_png_result_t kode_png_decode(const uint8_t *data, uint32_t len, kode_png_t 
  * @brief Set the task's error for a PNG that did not decode.
  * @param path The file's path, as the caller typed it.
  * @param r    The result, not KODE_PNG_OK.
- * @param w    The PNG's width, for KODE_PNG_TOO_BIG.
+ * @param w    The PNG's width, for KODE_PNG_TOO_BIG and KODE_PNG_NO_MEMORY,
+ *             whose words name the bytes of its pixels.
  * @param h    Its height.
  */
 void kode_png_say(const char *path, kode_png_result_t r, uint32_t w, uint32_t h);
@@ -451,29 +560,41 @@ void kode_widget_text_done(uint32_t wait, bool drawn);
  * @brief Say that the screen has answered a frame a caller is waiting for.
  *
  * Called by the screen's half on the Active Object's thread, after the render
- * pass. Takes no lock. A word whose slot is KODE_WAIT_NONE is nobody's.
+ * pass. Takes no lock. A word whose slot is KODE_WAIT_NONE is nobody's. The
+ * wait sets the caller's error once for each refusal it hears: a word it
+ * heard already says nothing. One answer's refusal and bytes go to one of
+ * its waiters, the one posted last, and 0 to the others.
  *
- * @param wait  The request's num[3], as the caller made it.
- * @param at_us The frame's time: khal_time_us() when it was answered, cut to 32 bits.
+ * @param wait    The request's num[3], as the caller made it.
+ * @param at_us   The frame's time: khal_time_us() when it was answered, cut to 32 bits.
+ * @param refused The refusal that kept a stage's frame off the glass since the
+ *                last answer, kode_stage_refusal_answer(); 0 for none.
+ * @param bytes   The mask a label text refused since the last answer asked
+ *                for, bytes, with KODE_STAGE_TEXT_NO_MEMORY for its cause
+ *                (kode_glass_stage_answer()); 0 for none.
  */
-void kode_widget_frame_done(uint32_t wait, uint32_t at_us);
+void kode_widget_frame_done(uint32_t wait, uint32_t at_us, uint32_t refused, uint32_t bytes);
 
 /**
  * @brief Forget the frames: the app's changes post one at a time again, as before its first wait.
  *
- * Changes noted and not yet handed over are dropped. For a host case's setup,
- * which is an app that has not waited yet.
+ * Changes noted and not yet handed over are dropped. The host cases' seam,
+ * for a case's setup, which is an app that has not waited yet; the firmware
+ * never forgets.
  */
 void kode_widget_frame_forget(void);
 
 /* ---- A frame's changes, handed to the Active Object whole ---- */
 
-/** @brief Texts one frame holds: a whole screen's; a text past them sends the frame's changes ahead. */
-#define KODE_FRAME_TEXTS_MAX KODE_WIDGETS_MAX
+/** @brief Texts one frame holds: a whole screen's widgets and every node of its
+ *         stage, so no text set between two waits sends the frame's changes
+ *         ahead; the block is PSRAM (khal_alloc_psram()). */
+#define KODE_FRAME_TEXTS_MAX (KODE_WIDGETS_MAX + KODE_STAGE_NODES_MAX)
 
 /** @brief One property change of a frame. */
 typedef struct {
-    uint32_t node;  /**< The widget: kode_node_make() of its screen, generation and place. */
+    uint32_t node;  /**< The widget or the stage node: kode_node_make() of its screen, generation
+                         and place. */
     uint32_t prop;  /**< KODE_NODE_PROP_*.                                                 */
     int32_t  a;     /**< The property's first value.                                       */
     int32_t  b;     /**< Its second value.                                                 */
@@ -492,6 +613,327 @@ struct kode_frame {
 typedef struct kode_frame kode_frame_t;
 
 _Static_assert(KODE_FRAME_TEXTS_MAX <= KODE_FRAME_CHANGES_MAX, "every text a frame holds is a change's");
+
+/* ---- Posting to the Active Object, for the app's halves ---- */
+
+/** @brief What one request posts: a KodeScreenReqEvt's fields, the text by pointer. */
+typedef struct {
+    uint8_t       op;                         /**< KODE_SCREEN_OP_*.                                   */
+    uint32_t      slot;                       /**< The kept screen it is for.                          */
+    uint32_t      widget;                     /**< The widget's place, or a stage node's.              */
+    int32_t       num[KODE_SCREEN_REQ_NUMS];  /**< The request's numbers.                              */
+    const char   *text;                       /**< Its text; "" for none.                              */
+    const char   *unit;                       /**< Sent after the text's NUL, or NULL.                 */
+    kode_frame_t *frame;                      /**< KODE_SCREEN_OP_FRAME's changes, or NULL; the screen's once posted. */
+    const void   *glyphs;                     /**< KODE_SCREEN_OP_ICON: the kit's row of the glyph's images, or NULL. */
+    uint8_t      *pixels;                     /**< A picture or a texture, or NULL; the screen's once posted. */
+    struct kode_stage_screen *stage;          /**< KODE_SCREEN_OP_NEW's and _MAKE's stage holder, or NULL; the
+                                                   screen's once posted. */
+} kode_send_t;
+
+/**
+ * @brief Whether the app waits for frames: a property change is then noted for the frame.
+ * @return true from the app's first kode_screen_wait_frame() until the screen starts over.
+ */
+bool kode_screen_frames_waited(void);
+
+/**
+ * @brief The prologue of a public screen call: kode_enter(), then the screen attached.
+ * @param name The public name of the call, for its errors.
+ * @return true when the call may go on; false with the error set.
+ */
+bool kode_screen_enter(const char *name);
+
+/**
+ * @brief The prologue of a screen call that posts: kode_enter(), the screen
+ *        attached, then the screen lock taken.
+ * @param name The public name of the call, for its errors.
+ * @return true with the lock held; false with the error set and no lock.
+ */
+bool kode_screen_lock_enter(const char *name);
+
+/**
+ * @brief Take the screen lock for a question that changes nothing, leaving
+ *        the caller's kode_error() as it is.
+ * @return true when held; false when no screen call has run yet.
+ */
+bool kode_screen_lock_quiet(void);
+
+/** @brief Give back the lock kode_screen_lock_enter() or kode_screen_lock_quiet() took. */
+void kode_screen_lock_leave(void);
+
+/**
+ * @brief Post a request in its turn: the changes noted for a frame go first.
+ *
+ * The caller holds the screen lock.
+ *
+ * @param s What to post, already checked to fit.
+ * @return true when posted; false with the error set ("the screen is busy").
+ */
+bool kode_screen_send(kode_send_t *s);
+
+/**
+ * @brief Send a property change of a stage node (KODE_SCREEN_OP_STAGE_SET):
+ *        posted by itself, or noted in the frame once the app has waited for one.
+ *
+ * The caller holds the screen lock. A change of a property the frame holds
+ * already takes its place, except a parent's, which keeps its order.
+ *
+ * @param s The request, already checked.
+ * @return true when posted or noted; false with the error set.
+ */
+bool kode_screen_change_send(kode_send_t *s);
+
+/* ---- A screen's stage: the app's half (kode_stage_app.c) ----
+ *
+ * What the app sees of a stage:
+ * - A screen's stage is made with its first node and kept while the screen
+ *   is kept: once its last node is removed it still draws its background,
+ *   and the glass stays the stage's.
+ * - What the Active Object alone can refuse (a frame's passes, the display,
+ *   the widget layer's memory, a node it has no memory for) is said once in
+ *   the log and once to a kode_screen_wait_frame(): two refusals between
+ *   two waits reach the next wait and the one after it, the node's word
+ *   first, then the frame's. A node the Active
+ *   Object refused keeps its handle here; its changes are dropped there.
+ */
+
+/** @brief A texture handed with a stage node or a background, decoded in the caller's task. */
+typedef struct {
+    const char  *key;    /**< The file's path; NULL or "" for an anonymous texture, which is never shared. */
+    uint8_t     *pixels; /**< @c w by @c h pixels of @c fmt from khal_alloc_psram(), taken on every
+                              outcome; NULL to show the texture held under @c key. */
+    uint32_t     w;      /**< Width, 1 to KSTAGE_TEX_SIDE_MAX. */
+    uint32_t     h;      /**< Height, 1 to KSTAGE_TEX_SIDE_MAX. */
+    kstage_fmt_t fmt;    /**< Their layout; a label's is KSTAGE_FMT_A8. */
+} kode_stage_tex_in_t;
+
+/**
+ * @brief Whether the screen holds a texture under a key, so the caller need not decode it again.
+ *
+ * True from the post that carried it to the last removal of the nodes and
+ * backgrounds that show it.
+ *
+ * @param key The file's path.
+ * @return true when a node or a background of a kept screen shows it.
+ */
+bool kode_stage_tex_held(const char *key);
+
+/**
+ * @brief Add a node to the stage of the screen being built: the screen's
+ *        stage is made with its first node.
+ *
+ * Posted to the Active Object; it does not wait for a frame. A sprite
+ * carries its texture; any other kind carries none. A label starts with no
+ * text and counts a texture for its mask.
+ *
+ * @param who    The public call, for its errors.
+ * @param kind   What the node is; a canvas is refused (kode_stage_canvas_add()).
+ * @param parent Its parent, a node of the same stage; 0 for the stage.
+ * @param tex    A sprite's texture, its pixels taken on every outcome; NULL
+ *               for any other kind.
+ * @return The node's handle; 0 with kode_error() saying why: no screen, a
+ *         stage that holds KODE_STAGE_NODES_MAX nodes already, a parent that
+ *         names no node of it, a texture missing, of a size past
+ *         KSTAGE_TEX_SIDE_MAX, one more than the KSTAGE_TEX_MAX textures the
+ *         screens hold, no memory, or a busy screen.
+ */
+kode_node_t kode_stage_node_add(const char *who, kstage_kind_t kind, kode_node_t parent,
+                                kode_stage_tex_in_t *tex);
+
+/**
+ * @brief Add a canvas node to the stage of the screen being built: RGB565
+ *        pixels in PSRAM, opened under the node's handle, which the draw
+ *        calls take. Posted; it does not wait for a frame.
+ * @param who The public call, for its errors.
+ * @param w   Width, 1 to KODE_CANVAS_WIDTH_MAX.
+ * @param h   Height, 1 to KODE_CANVAS_HEIGHT_MAX.
+ * @return The node's handle; 0 with kode_error() saying why: a size out of
+ *         range, no memory (the bytes named), or a refusal of
+ *         kode_stage_node_add().
+ */
+kode_node_t kode_stage_canvas_add(const char *who, uint32_t w, uint32_t h);
+
+/**
+ * @brief Give a stage label a new text, posted or noted for the next frame
+ *        as kode_stage_node_set(); the text it has already posts nothing.
+ * @param who  The public call, for its errors.
+ * @param n    The label.
+ * @param text The text, shorter than KODE_WIDGET_TEXT_MAX bytes.
+ * @return true when posted, noted or the same; false with kode_error() saying
+ *         why: no such node, a node that is no label, or a busy screen.
+ */
+bool kode_stage_label_set(const char *who, kode_node_t n, const char *text);
+
+/**
+ * @brief Say that a text is longer than its call takes:
+ *        "<what> is too long (<max - 1> bytes at most)".
+ * @param what "text", "title", "number", "unit" or "label".
+ * @param max  The bytes it may take, NUL included.
+ */
+void kode_text_too_long(const char *what, uint32_t max);
+
+/**
+ * @brief Print a printf-style call's text, whole or not at all.
+ * @param text Out: KODE_WIDGET_TEXT_MAX bytes.
+ * @param fmt  The format, not NULL.
+ * @param ap   Its arguments.
+ * @return true when it fit; false with kode_error() set ("the format could
+ *         not be printed", or "text is too long (127 bytes at most)").
+ */
+/* cppcheck-suppress misra-c2012-17.1 ; the list a printf-style call was given */
+bool kode_text_vformat(char *text, const char *fmt, va_list ap);
+
+/**
+ * @brief Forget which text each label shows: a label's text was refused at a
+ *        frame, which one is not said, so each label posts its next text even
+ *        when it is the same. The caller holds the screen lock.
+ */
+void kode_stage_label_texts_forget(void);
+
+/**
+ * @brief The kind of the live stage node a handle names; the caller holds the screen lock.
+ * @param n    The handle.
+ * @param kind Out: the node's kstage_kind_t, untouched on false.
+ * @return true when the handle names one; false with kode_error() "no such stage node".
+ */
+bool kode_stage_node_kind(kode_node_t n, uint32_t *kind);
+
+/**
+ * @brief Drop the connections of the stage node at @p place of the kept
+ *        screen @p slot: the node is gone, and a node made in its place
+ *        starts with none.
+ *
+ * Called by the app's half of the stage with the screen lock held; takes the
+ * connections' lock. A slot with no kept screen does nothing.
+ *
+ * @param slot  The kept screen.
+ * @param place The node's place on its stage.
+ */
+void kode_widget_stage_dropped(uint32_t slot, uint32_t place);
+
+/**
+ * @brief Whether a handle names a live stage canvas; the caller holds the screen lock.
+ * @param n The handle.
+ * @return true when it does; false with kode_error() "no such canvas".
+ */
+bool kode_stage_canvas_named(kode_node_t n);
+
+/**
+ * @brief Remove a stage node and every node under it. Posted; it does not wait for a frame.
+ * @param who The public call, for its errors.
+ * @param n   The node.
+ * @return true when posted; false with kode_error() saying why.
+ */
+bool kode_stage_node_remove(const char *who, kode_node_t n);
+
+/**
+ * @brief Change a stage node's property of whole numbers: VISIBLE, LAYER,
+ *        COLOR, PARENT, MIRROR or OPACITY.
+ *
+ * Posted by itself, or noted for the next frame once the app has waited for one.
+ * A colour is refused on a sprite, a group or a canvas.
+ *
+ * @param who  The public call, for its errors.
+ * @param n    The node.
+ * @param prop The KODE_NODE_PROP_*.
+ * @param a    Its first value.
+ * @param b    Its second value.
+ * @return true when posted or noted; false with kode_error() saying why.
+ */
+bool kode_stage_node_set(const char *who, kode_node_t n, uint32_t prop, int32_t a, int32_t b);
+
+/**
+ * @brief Change a stage node's property of floats: POSITION, SIZE, SCALE, TURN or RADIUS.
+ *
+ * As kode_stage_node_set(). The values are finite; a rectangle's size and a
+ * circle's radius are 0 or more, a line's run takes either sign, and the
+ * other kinds have neither. A position is kept for kode_stage_node_move()
+ * and kode_stage_node_at(); any other check is the caller's.
+ *
+ * @param who  The public call, for its errors.
+ * @param n    The node.
+ * @param prop The KODE_NODE_PROP_*.
+ * @param a    Its first value.
+ * @param b    Its second value; 0 for a property of one.
+ * @return true when posted or noted; false with kode_error() saying why.
+ */
+bool kode_stage_node_setf(const char *who, kode_node_t n, uint32_t prop, float a, float b);
+
+/**
+ * @brief Move a stage node by a distance from the position kept for it, as
+ *        kode_stage_node_setf() sets one; a new node's is (0, 0).
+ * @param who The public call, for its errors.
+ * @param n   The node.
+ * @param dx  Stage pixels to the right; negative to the left.
+ * @param dy  Stage pixels down; negative up.
+ * @return true when posted or noted; false with kode_error() saying why.
+ */
+bool kode_stage_node_move(const char *who, kode_node_t n, float dx, float dy);
+
+/**
+ * @brief The position kept for a stage node.
+ * @param who The public call, for its errors.
+ * @param n   The node.
+ * @param x   Out: across, stage pixels; untouched on a refusal.
+ * @param y   Out: down, likewise.
+ * @return true when it names a node; false with kode_error() saying why.
+ */
+bool kode_stage_node_at(const char *who, kode_node_t n, float *x, float *y);
+
+/**
+ * @brief Add a decoded PNG to the stage of the screen being built as a sprite.
+ *
+ * kode_screen_add_sprite() after the file is read. A picture with no
+ * transparency becomes KSTAGE_FMT_RGB565, any other KSTAGE_FMT_BGRA8888.
+ *
+ * @param path The file's path: the texture's key, and its name in an error.
+ * @param png  The picture; its pixels are taken on every outcome.
+ * @return The node; 0 with kode_error() saying why: a picture
+ *         kode_stage_tex_ok() refuses, no memory, or a refusal of
+ *         kode_stage_node_add().
+ */
+kode_node_t kode_stage_sprite_add(const char *path, kode_png_t *png);
+
+/**
+ * @brief Set the size of the stage of the screen being built. Posted.
+ * @param who The public call, for its errors.
+ * @param w   Width, 1 to KSTAGE_SIDE_MAX.
+ * @param h   Height, 1 to KSTAGE_SIDE_MAX.
+ * @return true when posted; false with kode_error() saying why.
+ */
+bool kode_stage_size_set(const char *who, uint32_t w, uint32_t h);
+
+
+/**
+ * @brief Set the picture behind the screen being built: the texture over
+ *        the background of its stage, made now or later, which its page also
+ *        draws while the stage does not. Posted.
+ * @param who The public call, for its errors.
+ * @param tex The texture, its pixels taken on every outcome; not a mask.
+ * @return true when posted; false with kode_error() saying why, as kode_stage_node_add().
+ */
+bool kode_stage_bg_tex_set(const char *who, kode_stage_tex_in_t *tex);
+
+/**
+ * @brief Give back the reference a slot's background texture held: a colour
+ *        set on its screen took the picture away.
+ *
+ * Called with the screen lock held.
+ *
+ * @param slot The kept screen.
+ */
+void kode_stage_app_bg_drop(uint32_t slot);
+
+/**
+ * @brief Forget a slot's stage nodes and give back the textures they held:
+ *        the slot's screen started over or went.
+ *
+ * Called with the screen lock held.
+ *
+ * @param slot The kept screen.
+ */
+void kode_stage_app_screen_changed(uint32_t slot);
 
 /**
  * @brief Add a decoded picture to the screen as an image widget.
@@ -528,9 +970,11 @@ typedef struct kode_canvasbuf kode_canvasbuf_t;
  * @param handle The canvas's number: kode_node_make() of its screen and place.
  * @param w      Width, 1 to KODE_CANVAS_WIDTH_MAX.
  * @param h      Height, 1 to KODE_CANVAS_HEIGHT_MAX.
+ * @param refused Out: on NULL, the bytes of the block PSRAM refused, the
+ *               canvas's record or its pixels; may be NULL.
  * @return The canvas; NULL when PSRAM has no room.
  */
-kode_canvasbuf_t *kode_canvasbuf_open(kode_canvas_t handle, uint32_t w, uint32_t h);
+kode_canvasbuf_t *kode_canvasbuf_open(kode_canvas_t handle, uint32_t w, uint32_t h, uint32_t *refused);
 
 /**
  * @brief Keep a picture's pixels under @p handle: an image the screen shows.
@@ -548,10 +992,34 @@ kode_canvasbuf_t *kode_canvasbuf_open(kode_canvas_t handle, uint32_t w, uint32_t
 kode_canvasbuf_t *kode_canvasbuf_adopt(kode_canvas_t handle, uint8_t *argb, uint32_t w, uint32_t h);
 
 /**
- * @brief Free a canvas or image whose post was refused.
- * @param b The buffer from kode_canvasbuf_open() or kode_canvasbuf_adopt().
+ * @brief Free a canvas or image whose post was refused, or a stage canvas
+ *        whose node is gone.
+ * @param b The buffer from kode_canvasbuf_open() or kode_canvasbuf_adopt(); NULL does nothing.
  */
 void kode_canvasbuf_drop(kode_canvasbuf_t *b);
+
+/**
+ * @brief The canvas kept under a handle: a stage canvas's, which the Active
+ *        Object looks up by its node's handle.
+ * @param handle The handle it was opened under.
+ * @return The canvas, closed or not; NULL when none is kept under it.
+ */
+kode_canvasbuf_t *kode_canvasbuf_find(kode_canvas_t handle);
+
+/**
+ * @brief Close a stage canvas to the draw calls: its node is removed. The
+ *        Active Object frees it (kode_canvasbuf_drop()) once the node is gone there.
+ * @param handle The canvas's handle; one that names none does nothing.
+ */
+void kode_canvasbuf_close(kode_canvas_t handle);
+
+/**
+ * @brief The canvases' lock, as a stage canvas node takes it (kstage_lock_fn_t):
+ *        the lock every draw holds, held while a frame copies the pixels.
+ * @param ctx  The canvas; unused, the lock is every canvas's.
+ * @param hold true to take it, false to give it back.
+ */
+void kode_canvasbuf_hold(void *ctx, bool hold);
 
 /**
  * @brief Say which screen a slot holds now; a canvas of any other screen of the slot fails its draws.

@@ -1,0 +1,14 @@
+kstage
+======
+
+The stage of the graphics engine, in pure C over blocks of PSRAM: its textures, its nodes, the walk that hands what it draws, and the loops that bake masks and turned pictures. No LVGL, no ESP-IDF and no Active Object, so the host suite runs all of it.
+
+Textures. A texture table belongs to its caller (`kstage_tex.h`). It holds blocks of pixels, RGB565, BGRA8888 or A8 for a label's mask, each under the file's path as the app gave it, so two nodes that show one file share one texture. A texture is freed with its last reference. The table never opens a file, and a texture with no key is never shared. BGRA8888 is memory blue, green, red, alpha, the order the P4's pixel accelerator reads with no swap: neither of its two input swaps, nor both, reads red, green, blue, alpha. A decoded PNG (red, green, blue, alpha) is turned into it once, in place, by `kstage_tex_from_rgba()`.
+
+Pixel loops. `kstage_px.h` marks a filled ellipse (a circle when its radii are equal) and a line one pixel wide in an A8 mask, a pixel marked when its centre lies inside the shape, and `kstage_px_turn()` draws a texture stretched by a scale on each of its own axes, mirrored, then turned by any angle and fitted to a landing, into a block that holds the landing or a part of it. These loops bake the textures a frame of accelerator passes draws; the file builds at -O2 whatever the app is built for.
+
+The walk. `kstage_item.h` hands what a stage draws, back to front, one draw item at a time: the background's colour and texture, then every shown node with its box in whole pixels (its own size times its scale across and its scale down, then turned), cut to the stage, and the source pixels that show. It decides the order, what shows and the clipping for a frame of accelerator passes, which is built from its items.
+
+The hit. `kstage_hit()` (`kstage_item.h`) finds the front-most node the walk draws in the whole pixel that holds a stage point, a node at opacity 0 included where the walk would draw it (an invisible touch area); a line, like a group, is never found. `kstage_fit()` places a stage's picture on the glass and `kstage_to_stage()` (`kstage_fit.h`) brings a glass pixel back to that point through a smaller stage's fit. A finger landing on a node is found this way.
+
+Depends on: kdefs, khal

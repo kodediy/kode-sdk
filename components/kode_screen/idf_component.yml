@@ -15,6 +15,7 @@ dependencies:
   idf: ">=6.1"
   kodediy/kode:    {version: "==0.1.6", override_path: "../kode"}
   kodediy/kscreen: {version: "==0.1.6", override_path: "../kscreen"}
+  kodediy/kstage:  {version: "==0.1.6", override_path: "../kstage"}
   kodediy/kui:     {version: "==0.1.6", override_path: "../kui"}
   kodediy/kbsp:    {version: "==0.1.6", override_path: "../kbsp"}
   kodediy/kdrv:    {version: "==0.1.6", override_path: "../kdrv"}

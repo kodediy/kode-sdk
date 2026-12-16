@@ -67,9 +67,9 @@ bool kscreen_geom_point(uint16_t pic_w, uint16_t pic_h, int32_t x, int32_t y)
     return (0 <= x) && (0 <= y) && (x < (int32_t)pic_w) && (y < (int32_t)pic_h);
 }
 
-bool kscreen_geom_packed(uint16_t w, uint32_t stride)
+bool kscreen_geom_packed(uint16_t w, uint32_t px_bytes, uint32_t stride)
 {
-    return ((uint32_t)w * KDRV_COMPOSE_PX_BYTES) == stride;
+    return ((uint32_t)w * px_bytes) == stride;
 }
 
 bool kscreen_geom_pair(const void *dst, const void *src, uint16_t dst_w, uint16_t dst_h,

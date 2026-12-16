@@ -13,7 +13,7 @@
 #include "kaos.h"
 #include "kbsp_board.h"
 #include "kdrv_compose.h"
-#include "kdrv_display.h"
+#include "kdrv_compose_frame.h"
 #include "khal_system.h"
 #include "kode_log.h"
 /* Private in 9.6, and only these two: lvgl_private.h brings a driver's TAG()
@@ -32,8 +32,11 @@
 
 #define TAG "kscreen"
 
-/** @brief How long a pass may take to be answered: the flush's own bound. */
+/** @brief How long a frame may wait for AO_Display to take it: the flush's own bound. */
 #define KSCREEN_COMPOSE_TIMEOUT_MS 500U
+
+/** @brief Bytes of a layer pixel: BGRA8888, LVGL's ARGB8888 as it lies in memory. */
+#define KSCREEN_LAYER_PX_BYTES    4U
 
 /** @brief Black, as a fill takes it (0xAARRGGBB): what a dimmed picture fades to. */
 #define KSCREEN_BLACK_FILL        0xFF000000U
@@ -41,37 +44,126 @@
 _Static_assert((KSCREEN_SCALE_ONE == KDRV_COMPOSE_SCALE_ONE) && (KSCREEN_SCALE_MIN == KDRV_COMPOSE_SCALE_MIN)
                && (KSCREEN_SCALE_MAX == KDRV_COMPOSE_SCALE_MAX),
                "a scale is counted as the accelerator counts it");
+_Static_assert((KSCREEN_GEOM_STRIPS + 1U) <= KDRV_COMPOSE_FRAME_MAX,
+               "a present's strips and its picture are one frame");
 
 /**
- * @brief Hand one pass to the accelerator's owner and wait for it.
+ * @brief The renderer's frame block, in PSRAM, taken at its first use.
  *
- * The one place that knows who runs a pass: AO_Display, by request.
- *
- * @param job The pass.
- * @return The pass's answer.
+ * One renderer per image, and only its thread composes - an app's passes,
+ * its presents and its frames' copies alike - so it needs no lock. A frame
+ * that never ended is left to AO_Display, which may still read it: a new
+ * block is taken for the next.
  */
-static kode_status_t compose_run(display_compose_t const *job)
-{
-    /* The renderer's place in AO_Display's answers. One renderer per image,
-     * and only its thread composes - an app's passes and its frames' copies
-     * alike - so it needs no lock. */
-    static display_ask_t ask;
+static kdrv_compose_frame_t *s_compose_frame;
 
-    return display_compose_run(&ask, job, KSCREEN_COMPOSE_TIMEOUT_MS, NULL);
+/**
+ * @brief The frame block, cleared, written into @p dst.
+ * @param dst The picture the frame writes; NULL for the panel's back framebuffer.
+ * @return The frame, or NULL, logged, when PSRAM could not give it.
+ */
+static kdrv_compose_frame_t *compose_frame_begin(kdrv_compose_pic_t const *dst)
+{
+    if ( NULL == s_compose_frame )
+    {
+        /* cppcheck-suppress misra-c2012-11.5 ; khal hands memory back as void * */
+        s_compose_frame = (kdrv_compose_frame_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, sizeof(*s_compose_frame));
+        if ( NULL == s_compose_frame )
+        {
+            KLOG_E(TAG, "no PSRAM for a compose frame (%u bytes)", (unsigned)sizeof(*s_compose_frame));
+        }
+    }
+    if ( NULL != s_compose_frame )
+    {
+        (void)memset(&s_compose_frame->dst, 0, sizeof(s_compose_frame->dst));
+        s_compose_frame->scratches = 0U;
+        s_compose_frame->count     = 0U;
+        s_compose_frame->flip      = false;
+        s_compose_frame->to        = (uint8_t)KDRV_COMPOSE_TO_BACK;
+        if ( NULL != dst )
+        {
+            s_compose_frame->dst = *dst;
+            s_compose_frame->to  = (uint8_t)KDRV_COMPOSE_TO_PIC;
+        }
+    }
+    return s_compose_frame;
 }
 
 /**
- * @brief Run one of the app's passes, and say when it was not done.
- * @param job The pass.
- * @return The pass's answer.
+ * @brief Add a pass that lands whole, its top left at @p x, @p y.
+ * @param f    The frame; it has room.
+ * @param kind KDRV_COMPOSE_PASS_*.
+ * @param x    Column of the destination it lands on.
+ * @param y    Row it lands on.
+ * @param src  The picture read; NULL for a fill, or for a copy of the glass.
+ * @param from The block of @p src; a fill's size.
+ * @return The pass, to be given the rest of what it needs.
  */
-static kode_status_t compose_pass(display_compose_t const *job)
+static kdrv_compose_pass_t *frame_add(kdrv_compose_frame_t *f, uint8_t kind, uint16_t x, uint16_t y,
+                                      kdrv_compose_pic_t const *src, kscreen_geom_block_t const *from)
 {
-    kode_status_t const rc = compose_run(job);
+    kdrv_compose_pass_t * const p = &f->pass[f->count];
 
-    if ( KODE_OK != rc )
+    (void)memset(p, 0, sizeof(*p));
+    p->kind   = kind;
+    p->x      = (int16_t)x;
+    p->y      = (int16_t)y;
+    p->from.x = from->x;
+    p->from.y = from->y;
+    p->from.w = from->w;
+    p->from.h = from->h;
+    p->sx     = (uint16_t)KDRV_COMPOSE_SCALE_ONE;
+    p->sy     = (uint16_t)KDRV_COMPOSE_SCALE_ONE;
+    if ( NULL != src )
     {
-        KLOG_W(TAG, "compose pass %u was not done (status %d)", (unsigned)job->op, (int)rc);
+        p->src = *src;
+    }
+    f->count++;
+    return p;
+}
+
+/**
+ * @brief Hand a frame to the accelerator's owner and wait for its answer.
+ *
+ * The one place that knows who runs a pass: AO_Display, by request.
+ *
+ * @param f The frame.
+ * @return The frame's answer.
+ */
+static kode_status_t frame_run(kdrv_compose_frame_t *f)
+{
+    /* The renderer's place in AO_Display's answers. */
+    static display_ask_t ask;
+    kode_status_t const rc = display_compose_run(&ask, f, KSCREEN_COMPOSE_TIMEOUT_MS);
+
+    if ( KODE_IO_ERROR == rc )
+    {
+        /* Lost for good, and on purpose: a block AO_Display may still read
+         * is not written again. */
+        s_compose_frame = NULL;
+    }
+    return rc;
+}
+
+/**
+ * @brief Run one of the app's frames, and say when it was not done.
+ * @param f The frame; NULL when there was no block for it.
+ * @return The frame's answer; KODE_NO_RESOURCES with no block.
+ */
+static kode_status_t compose_frame(kdrv_compose_frame_t *f)
+{
+    kode_status_t rc = KODE_NO_RESOURCES;
+
+    if ( NULL != f )
+    {
+        uint16_t const count = f->count;
+
+        rc = frame_run(f);
+        if ( KODE_OK != rc )
+        {
+            KLOG_W(TAG, "a compose frame of %u passes was not done at pass %u, why %u (status %d)",
+                   (unsigned)count, (unsigned)f->failed, (unsigned)f->why, (int)rc);
+        }
     }
     return rc;
 }
@@ -82,7 +174,7 @@ static kode_status_t compose_pass(display_compose_t const *job)
  * @param out Filled in.
  * @return true for a picture kscreen_pic_create() made, its rows still packed.
  */
-static bool pic_view(const kscreen_pic_t *pic, display_pic_t *out)
+static bool pic_view(const kscreen_pic_t *pic, kdrv_compose_pic_t *out)
 {
     bool ok = false;
 
@@ -90,12 +182,14 @@ static bool pic_view(const kscreen_pic_t *pic, display_pic_t *out)
      * accelerator reads them with nothing between. */
     if ( (NULL != pic) && (NULL != pic->buf.data)
         && ((uint32_t)LV_COLOR_FORMAT_RGB565 == (uint32_t)pic->buf.header.cf)
-        && kscreen_geom_packed((uint16_t)pic->buf.header.w, (uint32_t)pic->buf.header.stride) )
+        && kscreen_geom_packed((uint16_t)pic->buf.header.w, KDRV_COMPOSE_PX_BYTES, (uint32_t)pic->buf.header.stride) )
     {
+        (void)memset(out, 0, sizeof(*out));
         out->px    = pic->buf.data;
         out->bytes = pic->buf.data_size;
         out->w     = (uint16_t)pic->buf.header.w;
         out->h     = (uint16_t)pic->buf.header.h;
+        out->fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB565;
         ok = true;
     }
     return ok;
@@ -105,15 +199,13 @@ static bool pic_view(const kscreen_pic_t *pic, display_pic_t *out)
  * @brief An area of a picture as a pass's block: first column and row, columns, rows.
  * @param pic  The picture's view.
  * @param area The area, inclusive as LVGL's are; NULL is the whole picture.
- * @param job  Receives the block in @c x, @c y, @c w and @c h.
+ * @param blk  Receives the block.
  * @return true when the area is not empty and lies inside the picture.
  */
-static bool area_block(display_pic_t const *pic, const lv_area_t *area, display_compose_t *job)
+static bool area_block(kdrv_compose_pic_t const *pic, const lv_area_t *area, kscreen_geom_block_t *blk)
 {
     kscreen_geom_area_t        in  = { 0, 0, 0, 0 };
     const kscreen_geom_area_t *ask = NULL;
-    kscreen_geom_block_t       blk = { 0U, 0U, 0U, 0U };
-    bool                       ok;
 
     if ( NULL != area )
     {
@@ -123,40 +215,21 @@ static bool area_block(display_pic_t const *pic, const lv_area_t *area, display_
         in.y2 = area->y2;
         ask   = &in;
     }
-    ok = kscreen_geom_block(pic->w, pic->h, ask, &blk);
-    if ( ok )
-    {
-        job->x = blk.x;
-        job->y = blk.y;
-        job->w = blk.w;
-        job->h = blk.h;
-    }
-    return ok;
+    return kscreen_geom_block(pic->w, pic->h, ask, blk);
 }
 
-/**
- * @brief A point of a picture as a pass's landing point.
- * @param pic The picture's view.
- * @param x   Its column.
- * @param y   Its row.
- * @param job Receives @c dst_x and @c dst_y.
- * @return true when the point is inside the picture.
- */
-static bool point_inside(display_pic_t const *pic, int32_t x, int32_t y, display_compose_t *job)
-{
-    bool const ok = kscreen_geom_point(pic->w, pic->h, x, y);
-
-    if ( ok )
-    {
-        job->dst_x = (uint16_t)x;
-        job->dst_y = (uint16_t)y;
-    }
-    return ok;
-}
+/** @brief One pass that lands an area of a picture on a point of another, as an app names it. */
+typedef struct {
+    kdrv_compose_pic_t   dst;   /**< The picture written. */
+    kdrv_compose_pic_t   src;   /**< The picture read. */
+    kscreen_geom_block_t from;  /**< The block of @c src. */
+    uint16_t             x;     /**< Column of @c dst it lands on. */
+    uint16_t             y;     /**< Row of @c dst it lands on. */
+} block_onto_t;
 
 /**
  * @brief Fill in a pass that lands an area of one picture on a point of another.
- * @param job  Receives both pictures, the block and the landing point.
+ * @param out  Receives both pictures, the block and the landing point.
  * @param dst  The picture written.
  * @param x    Column of @p dst the area lands on.
  * @param y    Row of @p dst the area lands on.
@@ -164,24 +237,61 @@ static bool point_inside(display_pic_t const *pic, int32_t x, int32_t y, display
  * @param from The area of @p src; NULL is all of it.
  * @return true when both are pictures, the area is in @p src and the point in @p dst.
  */
-static bool block_onto(display_compose_t *job, const kscreen_pic_t *dst, int32_t x, int32_t y,
+static bool block_onto(block_onto_t *out, const kscreen_pic_t *dst, int32_t x, int32_t y,
                        const kscreen_pic_t *src, const lv_area_t *from)
 {
-    bool ok = pic_view(dst, &job->dst);
+    bool ok = pic_view(dst, &out->dst);
 
     if ( ok )
     {
-        ok = pic_view(src, &job->src);
+        ok = pic_view(src, &out->src);
     }
     if ( ok )
     {
-        ok = area_block(&job->src, from, job);
+        ok = area_block(&out->src, from, &out->from);
     }
     if ( ok )
     {
-        ok = point_inside(&job->dst, x, y, job);
+        ok = kscreen_geom_point(out->dst.w, out->dst.h, x, y);
+    }
+    if ( ok )
+    {
+        out->x = (uint16_t)x;
+        out->y = (uint16_t)y;
     }
     return ok;
+}
+
+/**
+ * @brief Run a frame of one pass that lands an area of one picture on another.
+ * @param on   The pictures, the block and the point.
+ * @param kind KDRV_COMPOSE_PASS_COPY or _BLEND.
+ * @param sx   A copy's scale, in sixteenths.
+ * @param opa  A blend's opacity.
+ * @return The frame's answer; KODE_DENIED, with no request, for a block that lands empty.
+ */
+static kode_status_t onto_run(block_onto_t const *on, uint8_t kind, uint16_t sx, uint8_t opa)
+{
+    kdrv_compose_frame_t * const f  = compose_frame_begin(&on->dst);
+    kode_status_t                rc = KODE_NO_RESOURCES;
+
+    if ( NULL != f )
+    {
+        kdrv_compose_pass_t * const p = frame_add(f, kind, on->x, on->y, &on->src, &on->from);
+
+        p->sx  = sx;
+        p->sy  = sx;
+        p->opa = opa;
+        if ( kdrv_compose_pass_whole(p) )
+        {
+            rc = compose_frame(f);
+        }
+        else
+        {
+            rc = KODE_DENIED;
+        }
+    }
+    return rc;
 }
 
 /* cppcheck-suppress misra-c2012-8.7 ; the API an app composes with; no app is in this build */
@@ -238,20 +348,24 @@ void kscreen_pic_delete(kscreen_pic_t *pic)
 /* cppcheck-suppress [misra-c2012-8.7,constParameterPointer] ; an app's call, none in this build; its pixels are written */
 kode_status_t kscreen_pic_fill(kscreen_pic_t *dst, const lv_area_t *area, lv_color_t colour)
 {
-    display_compose_t job;
-    kode_status_t     rc = KODE_DENIED;
-    bool              ok = false;
+    kdrv_compose_pic_t   view;
+    kscreen_geom_block_t blk = { 0U, 0U, 0U, 0U };
+    kode_status_t        rc  = KODE_DENIED;
 
-    (void)memset(&job, 0, sizeof(job));
-    job.op     = DISPLAY_COMPOSE_FILL;
-    job.colour = lv_color_to_u32(colour);
-    if ( pic_view(dst, &job.dst) )
+    if ( pic_view(dst, &view) && area_block(&view, area, &blk) )
     {
-        ok = area_block(&job.dst, area, &job);
-    }
-    if ( ok )
-    {
-        rc = compose_pass(&job);
+        kdrv_compose_frame_t * const f = compose_frame_begin(&view);
+
+        rc = KODE_NO_RESOURCES;
+        if ( NULL != f )
+        {
+            kdrv_compose_pass_t * const p = frame_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL, blk.x, blk.y,
+                                                      NULL, &blk);
+
+            p->colour = lv_color_to_u32(colour);
+            (void)kdrv_compose_pass_whole(p);
+            rc = compose_frame(f);
+        }
     }
     return rc;
 }
@@ -260,16 +374,13 @@ kode_status_t kscreen_pic_fill(kscreen_pic_t *dst, const lv_area_t *area, lv_col
 kode_status_t kscreen_pic_scale(kscreen_pic_t *dst, int32_t x, int32_t y, const kscreen_pic_t *src,
                                 const lv_area_t *from, uint16_t sixteenths)
 {
-    display_compose_t job;
-    kode_status_t     rc = KODE_DENIED;
+    block_onto_t  on;
+    kode_status_t rc = KODE_DENIED;
 
-    (void)memset(&job, 0, sizeof(job));
-    job.op      = DISPLAY_COMPOSE_SCALE;
-    job.scale_x = sixteenths;
-    job.scale_y = sixteenths;
-    if ( block_onto(&job, dst, x, y, src, from) )
+    (void)memset(&on, 0, sizeof(on));
+    if ( block_onto(&on, dst, x, y, src, from) )
     {
-        rc = compose_pass(&job);
+        rc = onto_run(&on, (uint8_t)KDRV_COMPOSE_PASS_COPY, sixteenths, 0U);
     }
     return rc;
 }
@@ -278,15 +389,14 @@ kode_status_t kscreen_pic_scale(kscreen_pic_t *dst, int32_t x, int32_t y, const 
 kode_status_t kscreen_pic_blend(kscreen_pic_t *dst, int32_t x, int32_t y, const kscreen_pic_t *fg,
                                 const lv_area_t *from, lv_opa_t opa)
 {
-    display_compose_t job;
-    kode_status_t     rc = KODE_DENIED;
+    block_onto_t  on;
+    kode_status_t rc = KODE_DENIED;
 
-    (void)memset(&job, 0, sizeof(job));
-    job.op  = DISPLAY_COMPOSE_BLEND;
-    job.opa = (uint8_t)opa;
-    if ( block_onto(&job, dst, x, y, fg, from) )
+    (void)memset(&on, 0, sizeof(on));
+    if ( block_onto(&on, dst, x, y, fg, from) )
     {
-        rc = compose_pass(&job);
+        rc = onto_run(&on, (uint8_t)KDRV_COMPOSE_PASS_BLEND, (uint16_t)KDRV_COMPOSE_SCALE_ONE,
+                      (uint8_t)opa);
     }
     return rc;
 }
@@ -294,25 +404,32 @@ kode_status_t kscreen_pic_blend(kscreen_pic_t *dst, int32_t x, int32_t y, const 
 /* cppcheck-suppress [misra-c2012-8.7,constParameterPointer] ; an app's call, none in this build; its pixels are written */
 kode_status_t kscreen_pic_dim(kscreen_pic_t *dst, const kscreen_pic_t *src, lv_opa_t level)
 {
-    display_compose_t job;
-    kode_status_t     rc = KODE_DENIED;
+    block_onto_t  on;
+    kode_status_t rc = KODE_DENIED;
 
     /* The accelerator does not multiply: black first, then the source over
-     * it at the level asked. */
-    (void)memset(&job, 0, sizeof(job));
-    job.op     = DISPLAY_COMPOSE_FILL;
-    job.colour = KSCREEN_BLACK_FILL;
-    /* Judged before anything is painted: a picture is never dimmed onto
-     * itself, and the black must not reach it first. */
-    if ( block_onto(&job, dst, 0, 0, src, NULL)
-        && kscreen_geom_pair(job.dst.px, job.src.px, job.dst.w, job.dst.h, job.src.w, job.src.h) )
+     * it at the level asked, one frame. Judged before anything is painted:
+     * a picture is never dimmed onto itself, and the black must not reach
+     * it first. */
+    (void)memset(&on, 0, sizeof(on));
+    if ( block_onto(&on, dst, 0, 0, src, NULL)
+        && kscreen_geom_pair(on.dst.px, on.src.px, on.dst.w, on.dst.h, on.src.w, on.src.h) )
     {
-        rc = compose_pass(&job);
-        if ( KODE_OK == rc )
+        kdrv_compose_frame_t * const f = compose_frame_begin(&on.dst);
+
+        rc = KODE_NO_RESOURCES;
+        if ( NULL != f )
         {
-            job.op  = DISPLAY_COMPOSE_BLEND;
-            job.opa = (uint8_t)level;
-            rc = compose_pass(&job);
+            kdrv_compose_pass_t * const black = frame_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL, 0U, 0U,
+                                                          NULL, &on.from);
+            kdrv_compose_pass_t * const over  = frame_add(f, (uint8_t)KDRV_COMPOSE_PASS_BLEND, 0U,
+                                                          0U, &on.src, &on.from);
+
+            black->colour = KSCREEN_BLACK_FILL;
+            over->opa     = (uint8_t)level;
+            (void)kdrv_compose_pass_whole(black);
+            (void)kdrv_compose_pass_whole(over);
+            rc = compose_frame(f);
         }
     }
     return rc;
@@ -321,26 +438,32 @@ kode_status_t kscreen_pic_dim(kscreen_pic_t *dst, const kscreen_pic_t *src, lv_o
 /* cppcheck-suppress [misra-c2012-8.7,constParameterPointer] ; an app's call, none in this build; its pixels are written */
 kode_status_t kscreen_pic_grab(const kscreen_t *s, kscreen_pic_t *dst)
 {
-    display_compose_t job;
-    kode_status_t     rc = KODE_DENIED;
+    kdrv_compose_pic_t   view;
+    kode_status_t        rc = KODE_DENIED;
 
-    (void)memset(&job, 0, sizeof(job));
-    job.op      = DISPLAY_COMPOSE_SCALE;
-    job.glass   = true;
-    job.w       = (uint16_t)KBSP_LCD_H_RES;
-    job.h       = (uint16_t)KBSP_LCD_V_RES;
-    job.scale_x = (uint16_t)KSCREEN_SCALE_ONE;
-    job.scale_y = (uint16_t)KSCREEN_SCALE_ONE;
-    if ( (NULL != s) && (NULL != s->disp) && pic_view(dst, &job.dst) )
+    if ( (NULL != s) && (NULL != s->disp) && pic_view(dst, &view) )
     {
         uint8_t const rot = (uint8_t)s->rot;
 
         /* The panel's memory holds the frame as the panel is wired; the
          * same pass turns it to what the glass shows. */
-        if ( kscreen_geom_grab_fits(rot, job.dst.w, job.dst.h) )
+        if ( kscreen_geom_grab_fits(rot, view.w, view.h) )
         {
-            job.turns = kscreen_geom_grab_turns(rot);
-            rc = compose_pass(&job);
+            kscreen_geom_block_t const whole = { 0U, 0U, (uint16_t)KBSP_LCD_H_RES,
+                                                 (uint16_t)KBSP_LCD_V_RES };
+            kdrv_compose_frame_t * const f = compose_frame_begin(&view);
+
+            rc = KODE_NO_RESOURCES;
+            if ( NULL != f )
+            {
+                kdrv_compose_pass_t * const p = frame_add(f, (uint8_t)KDRV_COMPOSE_PASS_COPY, 0U, 0U,
+                                                          NULL, &whole);
+
+                p->flags = (uint8_t)KDRV_COMPOSE_GLASS;
+                p->turns = kscreen_geom_grab_turns(rot);
+                (void)kdrv_compose_pass_whole(p);
+                rc = compose_frame(f);
+            }
         }
     }
     return rc;
@@ -348,8 +471,9 @@ kode_status_t kscreen_pic_grab(const kscreen_t *s, kscreen_pic_t *dst)
 
 /* ---- Presenting -------------------------------------------------------------
  * An app that draws whole frames itself hands each one to kscreen_present():
- * one pass scales it into the panel's back buffer and the panel flips to it,
- * with no LVGL pass and no picture between. */
+ * one frame paints the strips still owed, scales the picture into the
+ * panel's back buffer and flips the panel to it, with no LVGL pass and no
+ * picture between. */
 
 #if defined(CONFIG_KODE_COMPOSE)
 
@@ -411,50 +535,20 @@ static void present_take(kscreen_t *s)
 }
 
 /**
- * @brief Paint the strips round a presented picture.
- * @param dst    The back buffer.
- * @param place  Where the picture lands and the strips it leaves.
- * @param colour Their colour, 0xAARRGGBB.
- * @return KODE_OK when every strip was painted, else the pass's answer.
- */
-static kode_status_t present_border(display_pic_t const *dst, kscreen_geom_present_t const *place,
-                                    uint32_t colour)
-{
-    display_compose_t fill;
-    kode_status_t     rc = KODE_OK;
-    uint8_t           i  = 0U;
-
-    (void)memset(&fill, 0, sizeof(fill));
-    fill.op     = DISPLAY_COMPOSE_FILL;
-    fill.colour = colour;
-    fill.dst    = *dst;
-    while ( (KODE_OK == rc) && (i < place->strips) )
-    {
-        fill.x = place->strip[i].x;
-        fill.y = place->strip[i].y;
-        fill.w = place->strip[i].w;
-        fill.h = place->strip[i].h;
-        rc = compose_run(&fill);
-        i++;
-    }
-    return rc;
-}
-
-/**
- * @brief Compose one frame in the back buffer and post its flip.
+ * @brief Compose one frame in the back buffer, flipped at the panel's next refresh.
  * @param s      The renderer, allowed to present.
- * @param job    The scale, its source and factors filled in.
+ * @param src    The picture.
+ * @param sx     Its scale.
  * @param place  Where the picture lands and the strips it leaves.
- * @param back   The back buffer.
  * @param colour The strips' colour, 0xAARRGGBB.
- * @return KODE_OK once the flip is posted, else the pass's answer.
+ * @return KODE_OK once the flip is posted, else the frame's answer.
  */
-static kode_status_t present_frame(kscreen_t *s, display_compose_t *job,
-                                   kscreen_geom_present_t const *place, uint8_t *back,
-                                   uint32_t colour)
+static kode_status_t present_frame(kscreen_t *s, kdrv_compose_pic_t const *src, uint16_t sx,
+                                   kscreen_geom_present_t const *place, uint32_t colour)
 {
-    static const lv_area_t whole = { 0, 0, (int32_t)KBSP_LCD_H_RES - 1, (int32_t)KBSP_LCD_V_RES - 1 };
-    kode_status_t rc = KODE_OK;
+    kdrv_compose_frame_t * const f  = compose_frame_begin(NULL);
+    kode_status_t                rc = KODE_NO_RESOURCES;
+    bool                         strips = false;
 
     present_take(s);
     if ( (place->at.w != s->present_w) || (place->at.h != s->present_h) || (colour != s->border) )
@@ -464,33 +558,44 @@ static kode_status_t present_frame(kscreen_t *s, display_compose_t *job,
         s->border      = colour;
         s->border_owed = (uint8_t)KSCREEN_PRESENT_BUFFERS;
     }
-    /* The framebuffer's real size, whole cache lines: the PPA refuses an
-     * output that is not (kdrv_display_back_buffer()). */
-    job->dst.px    = back;
-    job->dst.bytes = (uint32_t)KDRV_DISPLAY_FB_BYTES;
-    job->dst.w     = (uint16_t)KBSP_LCD_H_RES;
-    job->dst.h     = (uint16_t)KBSP_LCD_V_RES;
-    job->dst_x     = place->at.x;
-    job->dst_y     = place->at.y;
-    if ( s->border_owed > 0U )
+    if ( NULL != f )
     {
-        rc = present_border(&job->dst, place, colour);
-        if ( KODE_OK == rc )
+        kscreen_geom_block_t const whole = { 0U, 0U, src->w, src->h };
+        kdrv_compose_pass_t       *p;
+
+        if ( s->border_owed > 0U )
         {
-            s->border_owed--;
+            for ( uint8_t i = 0U; i < place->strips; i++ )
+            {
+                p = frame_add(f, (uint8_t)KDRV_COMPOSE_PASS_FILL, place->strip[i].x,
+                              place->strip[i].y, NULL, &place->strip[i]);
+                p->colour = colour;
+                (void)kdrv_compose_pass_whole(p);
+            }
+            strips = true;
+        }
+        p = frame_add(f, (uint8_t)KDRV_COMPOSE_PASS_COPY, place->at.x, place->at.y, src, &whole);
+        p->sx = sx;
+        p->sy = sx;
+        (void)kdrv_compose_pass_whole(p);
+        f->flip = true;
+        rc = frame_run(f);
+        if ( (KODE_IO_ERROR != rc) && f->owed )
+        {
+            /* The flip's completion is kdrv_display's to give, as any flush's. */
+            s->posted = true;
         }
     }
     if ( KODE_OK == rc )
     {
-        rc = compose_run(job);
-    }
-    if ( KODE_OK == rc )
-    {
-        kscreen_flush_post(s, &whole, back, true);
+        if ( strips )
+        {
+            s->border_owed--;
+        }
     }
     else
     {
-        KLOG_W(TAG, "present: a pass was not done (status %d); the glass is LVGL's", (int)rc);
+        KLOG_W(TAG, "present: a frame was not done (status %d); the glass is LVGL's", (int)rc);
         kscreen_present_end(s);
     }
     return rc;
@@ -505,16 +610,15 @@ kode_status_t kscreen_present(kscreen_t *s, const kscreen_pic_t *pic, uint16_t s
     kode_status_t rc = KODE_DENIED;
 
 #if defined(CONFIG_KODE_COMPOSE)
-    display_compose_t      job;
+    kdrv_compose_pic_t     src;
     kscreen_geom_present_t place;
 
-    (void)memset(&job, 0, sizeof(job));
+    (void)memset(&src, 0, sizeof(src));
     (void)memset(&place, 0, sizeof(place));
     rc = present_may(s);
     if ( KODE_OK == rc )
     {
-        if ( !pic_view(pic, &job.src)
-            || !kscreen_geom_present(job.src.w, job.src.h, sixteenths, &place) )
+        if ( !pic_view(pic, &src) || !kscreen_geom_present(src.w, src.h, sixteenths, &place) )
         {
             KLOG_W(TAG, "present: not a picture, or a scale of %u that is out of range or "
                         "leaves it empty or larger than the glass", (unsigned)sixteenths);
@@ -523,27 +627,10 @@ kode_status_t kscreen_present(kscreen_t *s, const kscreen_pic_t *pic, uint16_t s
     }
     if ( KODE_OK == rc )
     {
-        uint8_t *back;
-
         /* Until the flush posted last is done, the engine may still read the
          * buffer this frame is about to be drawn in. */
         kscreen_flush_settle(s);
-        /* cppcheck-suppress misra-c2012-11.5 ; kdrv_display hands the framebuffer back as void * */
-        back = (uint8_t *)kdrv_display_back_buffer();
-        if ( NULL == back )
-        {
-            KLOG_D(TAG, "present: the panel gives no back buffer");
-            rc = KODE_NO_RESOURCES;
-        }
-        else
-        {
-            job.op      = DISPLAY_COMPOSE_SCALE;
-            job.scale_x = sixteenths;
-            job.scale_y = sixteenths;
-            job.w       = job.src.w;
-            job.h       = job.src.h;
-            rc = present_frame(s, &job, &place, back, lv_color_to_u32(border));
-        }
+        rc = present_frame(s, &src, sixteenths, &place, lv_color_to_u32(border));
     }
 #else
     (void)s;
@@ -552,6 +639,180 @@ kode_status_t kscreen_present(kscreen_t *s, const kscreen_pic_t *pic, uint16_t s
     (void)border;
     KLOG_W(TAG, "present: this build has no CONFIG_KODE_COMPOSE");
 #endif
+    return rc;
+}
+
+/* ---- A stage -----------------------------------------------------------------
+ * The owner's frames draw the glass and LVGL draws into a layer the frame
+ * blends over them. */
+
+_Static_assert(KSCREEN_STAGE_TAKE_MS == KSCREEN_COMPOSE_TIMEOUT_MS, "a stage's frame is taken as any frame is");
+_Static_assert(KSCREEN_STAGE_RUN_MS == DISPLAY_COMPOSE_RUN_MAX_MS, "a stage's frame runs within AO_Display's own bound");
+
+#ifdef CONFIG_ESP_TASK_WDT_TIMEOUT_S
+/** @brief Milliseconds in a second. */
+#define KSCREEN_MS_PER_S 1000U
+_Static_assert(KSCREEN_STAGE_WORST_MS < ((uint32_t)CONFIG_ESP_TASK_WDT_TIMEOUT_S * KSCREEN_MS_PER_S),
+               "a stage's frame blocks its owner for less than the task watchdog's period");
+#endif
+
+/** @brief Bytes of the layer: the glass in BGRA8888, whole cache lines. */
+#define KSCREEN_LAYER_BYTES \
+    (((((uint32_t)KBSP_LCD_H_RES * (uint32_t)KBSP_LCD_V_RES) * KSCREEN_LAYER_PX_BYTES) + (KDRV_COMPOSE_ALIGN - 1U)) \
+     & ~(KDRV_COMPOSE_ALIGN - 1U))
+
+bool kscreen_stage_ready(const kscreen_t *s)
+{
+    bool ready = false;
+
+#if defined(CONFIG_KODE_COMPOSE)
+    ready = (NULL != s) && (NULL != s->disp) && !s->parked && (LV_DISPLAY_ROTATION_0 == s->rot) && s->direct
+            && !s->stage_lost;
+#else
+    (void)s;
+#endif
+    return ready;
+}
+
+void kscreen_stage_take(kscreen_t *s)
+{
+    if ( (NULL != s->disp) && !s->staging )
+    {
+        lv_timer_t * const refr = lv_display_get_refr_timer(s->disp);
+
+        if ( NULL != refr )
+        {
+            lv_timer_pause(refr);
+        }
+        s->presenting = true;
+        s->staging    = true;
+        s->layer_owed = true;
+        KLOG_I(TAG, "stage: the app's frames draw the glass; LVGL draws its layer");
+    }
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; the standard layer's call; no stage is in this build */
+kode_status_t kscreen_stage_frame(kscreen_t *s, struct kdrv_compose_frame *f)
+{
+    kode_status_t rc = KODE_DENIED;
+
+#if defined(CONFIG_KODE_COMPOSE)
+    /* The stage's place in AO_Display's answers: its own, beside frame_run()'s. */
+    static display_ask_t ask;
+
+    if ( (NULL != s) && (NULL != f) && s->staging )
+    {
+        /* Until the flip posted last is done, the panel may still show the
+         * buffer this frame is about to write. */
+        kscreen_flush_settle(s);
+        rc = display_compose_run(&ask, f, KSCREEN_STAGE_TAKE_MS);
+        if ( KODE_IO_ERROR == rc )
+        {
+            /* The accelerator still holds the frame: no stage draws again
+             * this boot, so no second block is ever lent to it. */
+            s->stage_lost = true;
+            KLOG_E(TAG, "stage: a frame never ended; the stage stops for this boot");
+        }
+        else if ( f->owed )
+        {
+            /* The flip's completion is kdrv_display's to give, as any flush's. */
+            s->posted = true;
+        }
+        else
+        {
+            /* no flip posted */
+        }
+    }
+#else
+    (void)s;
+    (void)f;
+#endif
+    return rc;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; the standard layer's call; no stage is in this build */
+kscreen_layer_t *kscreen_layer_create(void)
+{
+    uint32_t const   row = (uint32_t)KBSP_LCD_H_RES * KSCREEN_LAYER_PX_BYTES;
+    kscreen_layer_t *l   = NULL;
+
+    if ( lv_draw_buf_width_to_stride((uint32_t)KBSP_LCD_H_RES, LV_COLOR_FORMAT_ARGB8888) != row )
+    {
+        /* The accelerator reads rows with nothing between them. */
+        KLOG_E(TAG, "LVGL pads ARGB8888 rows in this build; no layer");
+    }
+    else
+    {
+        void * const px   = khal_alloc_psram(KDRV_COMPOSE_ALIGN, (size_t)KSCREEN_LAYER_BYTES);
+        bool         made = false;
+
+        /* cppcheck-suppress misra-c2012-11.5 ; khal hands memory back as void * */
+        l = (kscreen_layer_t *)khal_alloc_psram(sizeof(void *), sizeof(*l));
+        if ( (NULL != l) && (NULL != px) )
+        {
+            made = (lv_draw_buf_init(&l->buf, (uint32_t)KBSP_LCD_H_RES, (uint32_t)KBSP_LCD_V_RES,
+                                     LV_COLOR_FORMAT_ARGB8888, row, px, KSCREEN_LAYER_BYTES) == LV_RESULT_OK);
+        }
+        if ( made )
+        {
+            lv_draw_buf_clear(&l->buf, NULL);
+        }
+        else
+        {
+            KLOG_D(TAG, "no PSRAM for the stage's layer (%u bytes)", (unsigned)KSCREEN_LAYER_BYTES);
+            khal_free(px);    /* takes NULL */
+            khal_free(l);
+            l = NULL;
+        }
+    }
+    return l;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; the standard layer's call; no stage is in this build */
+void kscreen_layer_delete(kscreen_layer_t *l)
+{
+    if ( NULL != l )
+    {
+        khal_free(l->buf.data);
+        khal_free(l);
+    }
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; the standard layer's call; no stage is in this build */
+kode_status_t kscreen_layer_draw(kscreen_t *s, kscreen_layer_t *l, lv_obj_t *obj, bool force, bool *drawn)
+{
+    kode_status_t rc = KODE_OK;
+
+    *drawn = false;
+    if ( (NULL != s->disp) && (NULL != l) && (NULL != obj) && (force || s->layer_owed) )
+    {
+        lv_obj_t *what = obj;
+
+        if ( NULL != s->critical )
+        {
+            what = lv_layer_top();
+        }
+        s->layer_owed = false;
+        if ( (lv_snapshot_take_to_draw_buf(what, LV_COLOR_FORMAT_ARGB8888, &l->buf) == LV_RESULT_OK)
+             && kscreen_geom_packed((uint16_t)l->buf.header.w, KSCREEN_LAYER_PX_BYTES, (uint32_t)l->buf.header.stride) )
+        {
+            *drawn = true;
+        }
+        else
+        {
+            KLOG_D(TAG, "stage: LVGL did not draw the layer");
+            rc = KODE_ERROR;
+        }
+    }
+    else if ( NULL == l )
+    {
+        /* No widget shows over the stage: nothing LVGL marks is owed. */
+        s->layer_owed = false;
+    }
+    else
+    {
+        /* nothing owed */
+    }
     return rc;
 }
 
@@ -640,7 +901,7 @@ static bool frame_hooks(lv_obj_t *obj, bool *taken)
 static bool frame_plain(lv_obj_t *obj, const kscreen_pic_t *pic, lv_layer_t *layer, bool *taken)
 {
     lv_draw_image_dsc_t dsc;
-    display_pic_t       view;
+    kdrv_compose_pic_t  view;
     bool                plain = false;
 
     *taken = false;
@@ -726,7 +987,7 @@ static bool layer_direct(lv_layer_t const *layer)
         && (LV_DISPLAY_ROTATION_0 == lv_display_get_rotation(disp))
         && (lv_display_get_buf_active(disp) == buf)
         && ((uint32_t)LV_COLOR_FORMAT_RGB565 == (uint32_t)buf->header.cf)
-        && kscreen_geom_packed((uint16_t)buf->header.w, (uint32_t)buf->header.stride)
+        && kscreen_geom_packed((uint16_t)buf->header.w, KDRV_COMPOSE_PX_BYTES, (uint32_t)buf->header.stride)
         && (lv_area_get_width(&layer->buf_area) == (int32_t)buf->header.w)
         && (lv_area_get_height(&layer->buf_area) == (int32_t)buf->header.h) )
     {
@@ -863,11 +1124,10 @@ static void frame_draw_cb(lv_event_t *e)
         kscreen_geom_block_t from = { 0U, 0U, 0U, 0U };
         kscreen_geom_block_t at   = { 0U, 0U, 0U, 0U };
         lv_area_t            coords;
-        display_compose_t    job;
+        kdrv_compose_pic_t   src;
         bool                 taken;
 
         lv_obj_get_coords(obj, &coords);
-        (void)memset(&job, 0, sizeof(job));
         f.direct = layer_direct(layer);
         f.plain  = frame_plain(obj, pic, layer, &taken);
         f.hooked = taken;
@@ -881,22 +1141,27 @@ static void frame_draw_cb(lv_event_t *e)
         kscreen_geom_frame_why_t const why = kscreen_geom_frame_judge(&f, &from, &at);
 
         frame_tell(why);
-        if ( (KSCREEN_GEOM_FRAME_COPY == why) && pic_view(pic, &job.src) )
+        if ( (KSCREEN_GEOM_FRAME_COPY == why) && pic_view(pic, &src) )
         {
-            job.op        = DISPLAY_COMPOSE_SCALE;
-            job.scale_x   = (uint16_t)KSCREEN_SCALE_ONE;
-            job.scale_y   = (uint16_t)KSCREEN_SCALE_ONE;
-            job.dst.px    = layer->draw_buf->data;
-            job.dst.bytes = layer->draw_buf->data_size;
-            job.dst.w     = (uint16_t)layer->draw_buf->header.w;
-            job.dst.h     = (uint16_t)layer->draw_buf->header.h;
-            job.x         = from.x;
-            job.y         = from.y;
-            job.w         = from.w;
-            job.h         = from.h;
-            job.dst_x     = at.x;
-            job.dst_y     = at.y;
-            rc = compose_run(&job);
+            kdrv_compose_pic_t dst;
+            kdrv_compose_frame_t *fr;
+
+            (void)memset(&dst, 0, sizeof(dst));
+            dst.px    = layer->draw_buf->data;
+            dst.bytes = layer->draw_buf->data_size;
+            dst.w     = (uint16_t)layer->draw_buf->header.w;
+            dst.h     = (uint16_t)layer->draw_buf->header.h;
+            dst.fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB565;
+            fr = compose_frame_begin(&dst);
+            rc = KODE_NO_RESOURCES;
+            if ( NULL != fr )
+            {
+                kdrv_compose_pass_t * const p = frame_add(fr, (uint8_t)KDRV_COMPOSE_PASS_COPY, at.x,
+                                                          at.y, &src, &from);
+
+                (void)kdrv_compose_pass_whole(p);
+                rc = frame_run(fr);
+            }
             /* Any answer but KODE_OK ends the copies for the boot. A pass that
              * never ended may still be writing the framebuffer LVGL now
              * draws. Any other refusal - the accelerator's, a full queue, a

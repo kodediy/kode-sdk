@@ -1,0 +1,1254 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/**
+ * @file kode_stage_app.c
+ * @brief A screen's stage: the app's half. It numbers the nodes, keeps what
+ *        a call can be refused for, and posts to the Active Object.
+ *
+ * Every table here is guarded by the screen lock (kode_screen_lock_enter()).
+ * The texture table mirrors the Active Object's: one reference for each node
+ * and background that shows a texture, the slot freed with the last, so a
+ * call knows at once that a texture is held, or that no slot is left. A
+ * label counts one slot from its add, for the mask of its text.
+ */
+#include "kode_screen_priv.h"
+
+#include <inttypes.h>
+#include <math.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "khal_system.h"
+#include "kode_stage.h"
+#include "kode_stage_screen.h"
+#include "kstage_node.h"
+#include "kstage_px.h"
+#include "kstage_tex.h"
+
+#define STAGE_ALIGN  8U                  /**< Alignment asked for a table's block. */
+#define TEX_NONE     0xFFU               /**< A place that shows no texture. */
+#define PLACE_NONE   0xFFFFU             /**< A node whose parent is the stage. */
+
+_Static_assert(KSTAGE_TEX_MAX < TEX_NONE, "a texture's index fits a byte and is never TEX_NONE");
+_Static_assert(KSTAGE_NODES_MAX < PLACE_NONE, "a place fits a uint16_t and is never PLACE_NONE");
+
+/** @brief One kept screen's stage nodes, by place. */
+typedef struct {
+    uint32_t count;                     /**< Nodes held. */
+    uint32_t gen[KSTAGE_NODES_MAX];     /**< Each place's node's generation; 0 for a free place. */
+    uint16_t parent[KSTAGE_NODES_MAX];  /**< Each node's parent's place; PLACE_NONE for the stage. */
+    uint8_t  tex[KSTAGE_NODES_MAX];     /**< The texture each node shows; TEX_NONE for none. */
+    uint8_t  kind[KSTAGE_NODES_MAX];    /**< Each node's kstage_kind_t. */
+    float    x[KSTAGE_NODES_MAX];       /**< Each node's position across, as last set; stage pixels. */
+    float    y[KSTAGE_NODES_MAX];       /**< Each node's position down, likewise. */
+    uint8_t  bg_tex;                    /**< The texture over the background; TEX_NONE for none. */
+    uint32_t slot;                      /**< The kept screen the table is for. */
+    char    *text[KSTAGE_NODES_MAX];    /**< A label's text, KODE_WIDGET_TEXT_MAX bytes of PSRAM; NULL for others. */
+    bool     known[KSTAGE_NODES_MAX];   /**< A label's text is the one last handed to the screen, not refused since. */
+} app_stage_t;
+
+/** @brief One texture as the Active Object's table holds it. */
+typedef struct {
+    char         key[KSTAGE_TEX_KEY_MAX]; /**< The file's path; "" for an anonymous one. */
+    uint32_t     refs;                    /**< Nodes and backgrounds that show it; 0 for a free slot. */
+    uint32_t     w;                       /**< Width. */
+    uint32_t     h;                       /**< Height. */
+    kstage_fmt_t fmt;                     /**< Layout. */
+} app_tex_t;
+
+/** @brief Each slot's nodes, from khal_alloc_psram() at its first node; NULL for none. */
+static app_stage_t *s_stages[KODE_SCREENS_MAX];
+
+/** @brief The textures, from khal_alloc_psram() at the first; NULL before. */
+static app_tex_t *s_tex;
+
+/**
+ * @brief A slot's table, taken when it has none.
+ * @param slot The kept screen.
+ * @return It; NULL with the error set when PSRAM has no room.
+ */
+static app_stage_t *stage_take(uint32_t slot)
+{
+    if ( NULL == s_stages[slot] )
+    {
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a stage's table */
+        app_stage_t *const t = (app_stage_t *)khal_alloc_psram(STAGE_ALIGN, sizeof(app_stage_t));
+
+        if ( NULL == t )
+        {
+            kode_err_set("out of memory");
+        }
+        else
+        {
+            (void)memset(t, 0, sizeof(*t));
+            t->bg_tex = TEX_NONE;
+            t->slot   = slot;
+            for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+            {
+                t->tex[i]    = TEX_NONE;
+                t->parent[i] = PLACE_NONE;
+            }
+            s_stages[slot] = t;
+        }
+    }
+    return s_stages[slot];
+}
+
+/**
+ * @brief The texture table, taken at its first use.
+ * @return It; NULL with the error set when PSRAM has no room.
+ */
+static app_tex_t *tex_table(void)
+{
+    if ( NULL == s_tex )
+    {
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is the textures */
+        s_tex = (app_tex_t *)khal_alloc_psram(STAGE_ALIGN, sizeof(app_tex_t) * KSTAGE_TEX_MAX);
+        if ( NULL == s_tex )
+        {
+            kode_err_set("out of memory");
+        }
+        else
+        {
+            (void)memset(s_tex, 0, sizeof(app_tex_t) * KSTAGE_TEX_MAX);
+        }
+    }
+    return s_tex;
+}
+
+/**
+ * @brief The texture held under a key.
+ * @param key The file's path; "" finds none.
+ * @return Its index; TEX_NONE for none.
+ */
+static uint32_t tex_find(const char *key)
+{
+    uint32_t found = TEX_NONE;
+
+    if ( (NULL != s_tex) && (NULL != key) && ('\0' != key[0]) )
+    {
+        for ( uint32_t i = 0U; (i < KSTAGE_TEX_MAX) && (TEX_NONE == found); i++ )
+        {
+            if ( (0U != s_tex[i].refs) && (0 == strcmp(s_tex[i].key, key)) )
+            {
+                found = i;
+            }
+        }
+    }
+    return found;
+}
+
+/**
+ * @brief Give one reference back; the last frees the slot.
+ * @param i The texture's index; TEX_NONE does nothing.
+ */
+static void tex_unref(uint32_t i)
+{
+    if ( (TEX_NONE != i) && (NULL != s_tex) && (0U != s_tex[i].refs) )
+    {
+        s_tex[i].refs--;
+    }
+}
+
+/**
+ * @brief A free slot of the texture table, which tex_table() has made.
+ * @return Its index; TEX_NONE with the error set when every slot is held.
+ */
+static uint32_t tex_slot_free(void)
+{
+    uint32_t i = TEX_NONE;
+
+    for ( uint32_t n = 0U; (n < KSTAGE_TEX_MAX) && (TEX_NONE == i); n++ )
+    {
+        if ( 0U == s_tex[n].refs )
+        {
+            i = n;
+        }
+    }
+    if ( TEX_NONE == i )
+    {
+        kode_err_set("the screens hold %" PRIu32 " textures at most", (uint32_t)KSTAGE_TEX_MAX);
+    }
+    return i;
+}
+
+/**
+ * @brief Check a texture handed with a call, and take a reference to it.
+ *
+ * A texture held under its key needs no pixels: any given are freed here and
+ * the post carries none.
+ *
+ * @param tex  The texture; its pixels are freed here on a refusal.
+ * @param kind What the caller needs it as: KSTAGE_NODE_SPRITE, which takes
+ *             any; or KSTAGE_NODE_KIND_COUNT for a background, whose is no mask.
+ * @param word Out: its size and layout, a texture word.
+ * @return Its index; TEX_NONE with the error set.
+ */
+static uint32_t tex_take(kode_stage_tex_in_t *tex, kstage_kind_t kind, uint32_t *word)
+{
+    const char *key = "";
+    uint32_t    i;
+    bool        ok = (NULL != tex_table());
+
+    if ( NULL != tex->key )
+    {
+        key = tex->key;
+    }
+    i = tex_find(key);
+
+    if ( ok && (KSTAGE_TEX_KEY_MAX <= strlen(key)) )
+    {
+        kode_err_set("a texture's path is longer than %" PRIu32 " bytes", (uint32_t)KSTAGE_TEX_KEY_MAX - 1U);
+        ok = false;
+    }
+    if ( ok && (TEX_NONE != i) )
+    {
+        khal_free(tex->pixels);
+        tex->pixels = NULL;
+    }
+    else if ( ok && (NULL == tex->pixels) )
+    {
+        kode_err_set("no texture is held under '%s'", key);
+        ok = false;
+    }
+    else if ( ok )
+    {
+        if ( ((uint32_t)KSTAGE_FMT_COUNT <= (uint32_t)tex->fmt) || (0U == tex->w) || (0U == tex->h)
+             || (KSTAGE_TEX_SIDE_MAX < tex->w) || (KSTAGE_TEX_SIDE_MAX < tex->h) )
+        {
+            kode_err_set("a texture is 1 to %" PRIu32 " pixels a side", (uint32_t)KSTAGE_TEX_SIDE_MAX);
+            ok = false;
+        }
+        if ( ok )
+        {
+            i  = tex_slot_free();
+            ok = (TEX_NONE != i);
+        }
+        if ( ok )
+        {
+            (void)memset(&s_tex[i], 0, sizeof(s_tex[i]));
+            (void)memcpy(s_tex[i].key, key, strlen(key));
+            s_tex[i].w   = tex->w;
+            s_tex[i].h   = tex->h;
+            s_tex[i].fmt = tex->fmt;
+        }
+    }
+    else
+    {
+        /* no table: the error is set */
+    }
+    if ( ok )
+    {
+        const bool is_mask = (KSTAGE_FMT_A8 == s_tex[i].fmt);
+
+        if ( (KSTAGE_NODE_KIND_COUNT == kind) && is_mask )
+        {
+            kode_err_set("a background's texture is no mask");
+            ok = false;
+        }
+        else
+        {
+            *word = kode_stage_tex_word(s_tex[i].w, s_tex[i].h, s_tex[i].fmt);
+            s_tex[i].refs++;
+        }
+    }
+    if ( !ok )
+    {
+        khal_free(tex->pixels);
+        tex->pixels = NULL;
+        i           = TEX_NONE;
+    }
+    return i;
+}
+
+/**
+ * @brief Count a slot of the table for a label's mask, which the Active
+ *        Object makes from its text.
+ * @return Its index; TEX_NONE with the error set when the table is full.
+ */
+static uint32_t mask_take(void)
+{
+    uint32_t i = TEX_NONE;
+
+    if ( NULL != tex_table() )
+    {
+        i = tex_slot_free();
+        if ( TEX_NONE != i )
+        {
+            (void)memset(&s_tex[i], 0, sizeof(s_tex[i]));
+            s_tex[i].fmt  = KSTAGE_FMT_A8;
+            s_tex[i].refs = 1U;
+        }
+    }
+    return i;
+}
+
+/**
+ * @brief The place a stage node's handle names, checked.
+ * @param n     The handle.
+ * @param slot  Out: its screen's slot.
+ * @param place Out: its place.
+ * @return The slot's table; NULL with the error set when it names no live node.
+ */
+static app_stage_t *node_find(kode_node_t n, uint32_t *slot, uint32_t *place)
+{
+    uint32_t     gen = 0U;
+    app_stage_t *t   = NULL;
+
+    if ( kode_stage_node_split(n, slot, &gen, place) && (KODE_SCREENS_MAX > *slot) )
+    {
+        t = s_stages[*slot];
+    }
+    if ( (NULL == t) || (0U == gen) || (t->gen[*place] != gen) )
+    {
+        kode_err_set("no such stage node");
+        t = NULL;
+    }
+    return t;
+}
+
+/**
+ * @brief Free a place, and give back the texture it showed, a label's text
+ *        and a canvas's pixels, closed to the draw calls; its connections go.
+ * @param t     The slot's table.
+ * @param place The place.
+ */
+static void place_free(app_stage_t *t, uint32_t place)
+{
+    if ( (uint8_t)KSTAGE_NODE_CANVAS == t->kind[place] )
+    {
+        kode_canvasbuf_close(kode_stage_node_make(t->slot, t->gen[place], place));
+    }
+    kode_widget_stage_dropped(t->slot, place);
+    khal_free(t->text[place]);
+    t->text[place] = NULL;
+    tex_unref(t->tex[place]);
+    t->tex[place]    = TEX_NONE;
+    t->gen[place]    = 0U;
+    t->parent[place] = PLACE_NONE;
+    t->x[place]      = 0.0f;
+    t->y[place]      = 0.0f;
+    t->count--;
+}
+
+/**
+ * @brief Whether @p place is @p top or a node under it.
+ * @param t     The slot's table.
+ * @param place The node.
+ * @param top   The node it may be under.
+ * @return true when it is.
+ */
+static bool place_under(const app_stage_t *t, uint32_t place, uint32_t top)
+{
+    uint32_t at    = place;
+    bool     under = false;
+
+    /* A chain is at most every place long: the bound ends a cycle the stage would never hold. */
+    for ( uint32_t steps = 0U; (steps <= KSTAGE_NODES_MAX) && (PLACE_NONE != at) && !under; steps++ )
+    {
+        under = (at == top);
+        at    = t->parent[at];
+    }
+    return under;
+}
+
+/**
+ * @brief Free a node's place and the places of every node under it.
+ * @param t   The slot's table.
+ * @param top The node removed.
+ */
+static void places_remove(app_stage_t *t, uint32_t top)
+{
+    bool gone[KSTAGE_NODES_MAX];
+
+    for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+    {
+        gone[i] = (0U != t->gen[i]) && place_under(t, i, top);
+    }
+    for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+    {
+        if ( gone[i] )
+        {
+            place_free(t, i);
+        }
+    }
+}
+
+/**
+ * @brief The next stage node's generation, never 0.
+ * @return It.
+ */
+static uint32_t node_gen_next(void)
+{
+    /** @brief The last generation given to a stage node. */
+    static uint32_t s_node_gen;
+    uint32_t        gen = (s_node_gen + 1U) & KODE_STAGE_GEN_MASK;
+
+    if ( 0U == gen )
+    {
+        gen = 1U;
+    }
+    s_node_gen = gen;
+    return gen;
+}
+
+bool kode_stage_tex_held(const char *key)
+{
+    bool held = false;
+
+    if ( kode_screen_lock_quiet() )
+    {
+        held = (TEX_NONE != tex_find(key));
+        kode_screen_lock_leave();
+    }
+    return held;
+}
+
+/**
+ * @brief Whether a kind takes a texture, and whether the caller gave one as it must.
+ * @param kind The kind.
+ * @param tex  The caller's texture, or NULL.
+ * @return true when they agree; false with the error set and any pixels freed.
+ */
+static bool kind_ok(kstage_kind_t kind, kode_stage_tex_in_t *tex)
+{
+    const bool textured = (KSTAGE_NODE_SPRITE == kind);
+    bool       ok       = true;
+
+    if ( ((uint32_t)KSTAGE_NODE_KIND_COUNT <= (uint32_t)kind) || (KSTAGE_NODE_CANVAS == kind) )
+    {
+        kode_err_set("no stage node of that kind");
+        ok = false;
+    }
+    else if ( textured && (NULL == tex) )
+    {
+        kode_err_set("a sprite needs its texture");
+        ok = false;
+    }
+    else if ( !textured && (NULL != tex) )
+    {
+        kode_err_set("only a sprite takes a texture");
+        ok = false;
+    }
+    else
+    {
+        /* they agree */
+    }
+    if ( !ok && (NULL != tex) )
+    {
+        khal_free(tex->pixels);
+        tex->pixels = NULL;
+    }
+    return ok;
+}
+
+static bool change_post(uint32_t slot, kode_node_t n, uint32_t prop, int32_t a, int32_t b);
+
+/**
+ * @brief Note a node added hidden to be shown with the next frame, or take it back.
+ *
+ * While the app waits for frames a node is added hidden, so it first shows
+ * with the frame that carries its first properties; a kode_node_set_visible()
+ * of the app before that frame takes this change's place.
+ *
+ * @param t     The slot's table.
+ * @param slot  The node's slot.
+ * @param place Its place.
+ * @param node  Its handle.
+ * @return @p node; 0 with the error set when the change cannot be noted, the node removed.
+ */
+static kode_node_t shown_with_frame(app_stage_t *t, uint32_t slot, uint32_t place, kode_node_t node)
+{
+    kode_node_t n = node;
+
+    if ( !change_post(slot, node, KODE_NODE_PROP_VISIBLE, 1, 0) )
+    {
+        kode_send_t s;
+
+        /* The note's error is the one said, or the remove's when that is
+         * refused too: the node then stays hidden, its place counted, until
+         * its screen goes. */
+        (void)memset(&s, 0, sizeof(s));
+        s.op     = KODE_SCREEN_OP_STAGE_SET;
+        s.slot   = slot;
+        s.num[0] = (int32_t)KODE_NODE_PROP_REMOVE;
+        s.num[3] = (int32_t)node;
+        s.text   = "";
+        if ( kode_screen_send(&s) )
+        {
+            places_remove(t, place);
+        }
+        n = 0U;
+    }
+    return n;
+}
+
+/**
+ * @brief Add a node of a kind already checked; the caller holds the screen lock.
+ *
+ * A label takes its text block and a slot of the table for its mask; a
+ * canvas opens its pixels under the node's handle, where the Active Object
+ * finds them.
+ *
+ * @param kind   The kind.
+ * @param parent The parent's handle; 0 for the stage.
+ * @param tex    A sprite's texture; NULL for the other kinds. Its pixels are
+ *               taken on every outcome.
+ * @param cw     A canvas's width; 0 for the other kinds.
+ * @param ch     A canvas's height; 0 for the other kinds.
+ * @return The node; 0 with the error set.
+ */
+static kode_node_t app_node_add(kstage_kind_t kind, kode_node_t parent, kode_stage_tex_in_t *tex, uint32_t cw,
+                            uint32_t ch)
+{
+    kode_node_t  node    = 0U;
+    uint32_t     slot    = KODE_SLOT_NONE;
+    uint32_t     gen     = 0U;
+    uint32_t     place   = KSTAGE_NODES_MAX;
+    uint32_t     up      = PLACE_NONE;
+    uint32_t     t_index = TEX_NONE;
+    uint32_t     word    = 0U;
+    char        *text    = NULL;
+    app_stage_t *t       = NULL;
+    bool         ok      = kode_built_slot(&slot, &gen);
+
+    if ( ok )
+    {
+        t  = stage_take(slot);
+        ok = (NULL != t);
+    }
+    if ( ok && (KSTAGE_NODES_MAX <= t->count) )
+    {
+        kode_err_set("a stage holds %" PRIu32 " nodes at most", (uint32_t)KODE_STAGE_NODES_MAX);
+        ok = false;
+    }
+    if ( ok && (0U != parent) )
+    {
+        uint32_t up_slot = KODE_SLOT_NONE;
+
+        ok = (NULL != node_find(parent, &up_slot, &up)) && (up_slot == slot);
+        if ( !ok )
+        {
+            kode_err_set("the parent is no node of this screen's stage");
+        }
+    }
+    for ( uint32_t i = 0U; ok && (i < KSTAGE_NODES_MAX) && (KSTAGE_NODES_MAX == place); i++ )
+    {
+        if ( 0U == t->gen[i] )
+        {
+            place = i;
+        }
+    }
+    if ( ok && (NULL != tex) )
+    {
+        t_index = tex_take(tex, kind, &word);
+        ok      = (TEX_NONE != t_index);
+    }
+    else if ( NULL != tex )
+    {
+        khal_free(tex->pixels);
+        tex->pixels = NULL;
+    }
+    else
+    {
+        /* no texture */
+    }
+    if ( ok && (KSTAGE_NODE_LABEL == kind) )
+    {
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a label's text */
+        text = (char *)khal_alloc_psram(STAGE_ALIGN, KODE_WIDGET_TEXT_MAX);
+        if ( NULL == text )
+        {
+            kode_err_set("out of memory (%" PRIu32 " bytes)", (uint32_t)KODE_WIDGET_TEXT_MAX);
+            ok = false;
+        }
+        else
+        {
+            text[0] = '\0';
+            t_index = mask_take();
+            ok      = (TEX_NONE != t_index);
+        }
+    }
+    if ( ok )
+    {
+        const uint32_t    ngen   = node_gen_next();
+        const bool        hidden = kode_screen_frames_waited();
+        const char       *key    = "";
+        uint32_t          what   = (uint32_t)kind;
+        kode_canvasbuf_t *b      = NULL;
+        kode_send_t       s;
+
+        if ( NULL != tex )
+        {
+            key = s_tex[t_index].key;
+        }
+        if ( hidden )
+        {
+            what |= KODE_STAGE_ADD_HIDDEN;
+        }
+        if ( KSTAGE_NODE_CANVAS == kind )
+        {
+            uint32_t refused = 0U;
+
+            /* Black from the allocator. */
+            b = kode_canvasbuf_open(kode_stage_node_make(slot, ngen, place), cw, ch, &refused);
+            if ( NULL == b )
+            {
+                kode_err_set("out of memory (%" PRIu32 " bytes)", refused);
+                ok = false;
+            }
+        }
+        (void)memset(&s, 0, sizeof(s));
+        s.op     = KODE_SCREEN_OP_STAGE_ADD;
+        s.slot   = slot;
+        s.widget = place;
+        s.num[0] = (int32_t)what;
+        s.num[1] = (int32_t)ngen;
+        s.num[2] = (int32_t)parent;
+        s.num[3] = (int32_t)word;
+        s.text   = key;
+        if ( NULL != tex )
+        {
+            s.pixels = tex->pixels;
+        }
+        if ( ok )
+        {
+            ok = kode_screen_send(&s);
+        }
+        if ( ok )
+        {
+            t->gen[place]    = ngen;
+            t->parent[place] = (uint16_t)up;
+            t->tex[place]    = (uint8_t)t_index;
+            t->kind[place]   = (uint8_t)kind;
+            t->text[place]   = text;
+            t->known[place]  = true;
+            text             = NULL;
+            t->count++;
+            node = kode_stage_node_make(slot, ngen, place);
+            if ( hidden )
+            {
+                node = shown_with_frame(t, slot, place, node);
+            }
+        }
+        else
+        {
+            tex_unref(t_index);
+            kode_canvasbuf_drop(b);
+            if ( NULL != tex )
+            {
+                khal_free(tex->pixels);
+            }
+        }
+        if ( NULL != tex )
+        {
+            tex->pixels = NULL;
+        }
+    }
+    khal_free(text);
+    return node;
+}
+
+kode_node_t kode_stage_node_add(const char *who, kstage_kind_t kind, kode_node_t parent,
+                                kode_stage_tex_in_t *tex)
+{
+    kode_node_t node = 0U;
+
+    if ( !kode_screen_lock_enter(who) )
+    {
+        if ( NULL != tex )
+        {
+            khal_free(tex->pixels);
+            tex->pixels = NULL;
+        }
+    }
+    else
+    {
+        if ( kind_ok(kind, tex) )
+        {
+            node = app_node_add(kind, parent, tex, 0U, 0U);
+        }
+        kode_screen_lock_leave();
+    }
+    return node;
+}
+
+kode_node_t kode_stage_canvas_add(const char *who, uint32_t w, uint32_t h)
+{
+    kode_node_t node = 0U;
+
+    if ( kode_screen_lock_enter(who) )
+    {
+        if ( (0U == w) || (0U == h) || (KODE_CANVAS_WIDTH_MAX < w) || (KODE_CANVAS_HEIGHT_MAX < h) )
+        {
+            kode_err_set("a stage canvas is 1 to %" PRIu32 " wide and 1 to %" PRIu32 " high",
+                         (uint32_t)KODE_CANVAS_WIDTH_MAX, (uint32_t)KODE_CANVAS_HEIGHT_MAX);
+        }
+        else
+        {
+            node = app_node_add(KSTAGE_NODE_CANVAS, 0U, NULL, w, h);
+        }
+        kode_screen_lock_leave();
+    }
+    return node;
+}
+
+bool kode_stage_label_set(const char *who, kode_node_t n, const char *text)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t           slot  = KODE_SLOT_NONE;
+        uint32_t           place = 0U;
+        app_stage_t *const t     = node_find(n, &slot, &place);
+
+        ok = (NULL != t);
+        if ( ok && ((uint8_t)KSTAGE_NODE_LABEL != t->kind[place]) )
+        {
+            kode_err_set("this stage node is not a label");
+            ok = false;
+        }
+        if ( ok && ((!t->known[place]) || (0 != strcmp(t->text[place], text))) )
+        {
+            kode_send_t s;
+
+            (void)memset(&s, 0, sizeof(s));
+            s.op     = KODE_SCREEN_OP_STAGE_SET;
+            s.slot   = slot;
+            s.num[0] = (int32_t)KODE_NODE_PROP_TEXT;
+            s.num[3] = (int32_t)n;
+            s.text   = text;
+            ok       = kode_screen_change_send(&s);
+            if ( ok )
+            {
+                /* Kept once it is posted or in the frame: the same text again posts nothing. */
+                (void)memcpy(t->text[place], text, strlen(text) + 1U);
+                t->known[place] = true;
+            }
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+void kode_stage_label_texts_forget(void)
+{
+    for ( uint32_t slot = 0U; slot < KODE_SCREENS_MAX; slot++ )
+    {
+        app_stage_t *const t = s_stages[slot];
+
+        for ( uint32_t i = 0U; (NULL != t) && (i < KSTAGE_NODES_MAX); i++ )
+        {
+            t->known[i] = false;
+        }
+    }
+}
+
+bool kode_stage_node_kind(kode_node_t n, uint32_t *kind)
+{
+    uint32_t                 slot  = KODE_SLOT_NONE;
+    uint32_t                 place = 0U;
+    const app_stage_t *const t     = node_find(n, &slot, &place);
+
+    if ( NULL != t )
+    {
+        *kind = (uint32_t)t->kind[place];
+    }
+    return NULL != t;
+}
+
+bool kode_stage_canvas_named(kode_node_t n)
+{
+    uint32_t                 slot  = KODE_SLOT_NONE;
+    uint32_t                 place = 0U;
+    const app_stage_t *const t     = node_find(n, &slot, &place);
+    const bool               ok    = (NULL != t) && ((uint8_t)KSTAGE_NODE_CANVAS == t->kind[place]);
+
+    if ( !ok )
+    {
+        kode_err_set("no such canvas");
+    }
+    return ok;
+}
+
+bool kode_stage_node_remove(const char *who, kode_node_t n)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t           slot  = KODE_SLOT_NONE;
+        uint32_t           place = 0U;
+        app_stage_t *const t     = node_find(n, &slot, &place);
+
+        ok = (NULL != t);
+        if ( ok )
+        {
+            kode_send_t s;
+
+            (void)memset(&s, 0, sizeof(s));
+            s.op     = KODE_SCREEN_OP_STAGE_SET;
+            s.slot   = slot;
+            s.num[0] = (int32_t)KODE_NODE_PROP_REMOVE;
+            s.num[3] = (int32_t)n;
+            s.text   = "";
+            ok       = kode_screen_send(&s);
+            if ( ok )
+            {
+                places_remove(t, place);
+            }
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+/**
+ * @brief Post or note one property change of a node whose handle is checked.
+ * @param slot Its screen's slot.
+ * @param n    The node.
+ * @param prop The property.
+ * @param a    Its first value.
+ * @param b    Its second value.
+ * @return true when posted or noted; false with the error set.
+ */
+static bool change_post(uint32_t slot, kode_node_t n, uint32_t prop, int32_t a, int32_t b)
+{
+    kode_send_t s;
+
+    (void)memset(&s, 0, sizeof(s));
+    s.op     = KODE_SCREEN_OP_STAGE_SET;
+    s.slot   = slot;
+    s.num[0] = (int32_t)prop;
+    s.num[1] = a;
+    s.num[2] = b;
+    s.num[3] = (int32_t)n;
+    s.text   = "";
+    return kode_screen_change_send(&s);
+}
+
+/**
+ * @brief Check a new parent for a node: of the same stage, and not the node or one under it.
+ * @param t     The slot's table.
+ * @param slot  The node's slot.
+ * @param place The node's place.
+ * @param p     The new parent's handle; 0 for the stage.
+ * @param up    Out: the parent's place; PLACE_NONE for the stage.
+ * @return true when it may be; false with the error set.
+ */
+static bool parent_ok(const app_stage_t *t, uint32_t slot, uint32_t place, kode_node_t p, uint32_t *up)
+{
+    uint32_t up_slot = KODE_SLOT_NONE;
+    bool     ok      = true;
+
+    *up = PLACE_NONE;
+    if ( 0U != p )
+    {
+        ok = (NULL != node_find(p, &up_slot, up)) && (up_slot == slot);
+        if ( !ok )
+        {
+            kode_err_set("the parent is no node of this screen's stage");
+        }
+        else if ( place_under(t, *up, place) )
+        {
+            kode_err_set("a node cannot go under itself");
+            ok = false;
+        }
+        else
+        {
+            /* a parent it may have */
+        }
+    }
+    return ok;
+}
+
+/**
+ * @brief What a kind is called in an error.
+ * @param kind The node's kind.
+ * @return "a sprite", "a rectangle"...
+ */
+static const char *kind_name(kstage_kind_t kind)
+{
+    static const char *const NAMES[KSTAGE_NODE_KIND_COUNT] = {
+        "a sprite", "a rectangle", "a circle", "a line", "a label", "a canvas", "a group",
+    };
+    const char *name = "a stage node";
+
+    if ( (uint32_t)KSTAGE_NODE_KIND_COUNT > (uint32_t)kind )
+    {
+        name = NAMES[kind];
+    }
+    return name;
+}
+
+/**
+ * @brief Whether a kind has a colour of its own: a shape's or a label's.
+ * @param kind The node's kind.
+ * @return true when it has; false with the error set.
+ */
+static bool colour_ok(kstage_kind_t kind)
+{
+    const bool ok = (KSTAGE_NODE_RECT == kind) || (KSTAGE_NODE_CIRCLE == kind) || (KSTAGE_NODE_LINE == kind)
+                    || (KSTAGE_NODE_LABEL == kind);
+
+    if ( !ok )
+    {
+        kode_err_set("%s has no colour", kind_name(kind));
+    }
+    return ok;
+}
+
+/**
+ * @brief Whether a size or a radius fits the kind it is set on.
+ *
+ * A rectangle's size and a circle's radius are 0 or more; a line's run
+ * takes either sign; the other kinds have neither. Any other property passes.
+ *
+ * @param kind The node's kind.
+ * @param prop The KODE_NODE_PROP_*.
+ * @param a    Its first value, finite.
+ * @param b    Its second value, finite.
+ * @return true when it fits; false with the error set.
+ */
+static bool prop_extent_ok(kstage_kind_t kind, uint32_t prop, float a, float b)
+{
+    bool ok = true;
+
+    if ( KODE_NODE_PROP_SIZE == prop )
+    {
+        if ( KSTAGE_NODE_RECT == kind )
+        {
+            ok = (0.0f <= a) && (0.0f <= b);
+            if ( !ok )
+            {
+                kode_err_set("a rectangle's size is 0 or more");
+            }
+        }
+        else if ( KSTAGE_NODE_LINE != kind )
+        {
+            kode_err_set("%s has no size of its own", kind_name(kind));
+            ok = false;
+        }
+        else
+        {
+            /* a line runs either way */
+        }
+    }
+    else if ( KODE_NODE_PROP_RADIUS == prop )
+    {
+        if ( KSTAGE_NODE_CIRCLE != kind )
+        {
+            kode_err_set("%s has no radius", kind_name(kind));
+            ok = false;
+        }
+        else if ( 0.0f > a )
+        {
+            kode_err_set("a circle's radius is 0 or more");
+            ok = false;
+        }
+        else
+        {
+            /* a radius it may have */
+        }
+    }
+    else
+    {
+        /* no extent */
+    }
+    return ok;
+}
+
+bool kode_stage_node_set(const char *who, kode_node_t n, uint32_t prop, int32_t a, int32_t b)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t           slot  = KODE_SLOT_NONE;
+        uint32_t           place = 0U;
+        uint32_t           up    = PLACE_NONE;
+        app_stage_t *const t     = node_find(n, &slot, &place);
+
+        ok = (NULL != t);
+        if ( ok && (KODE_NODE_PROP_VISIBLE != prop) && (KODE_NODE_PROP_LAYER != prop)
+             && (KODE_NODE_PROP_COLOR != prop) && (KODE_NODE_PROP_PARENT != prop)
+             && (KODE_NODE_PROP_MIRROR != prop) && (KODE_NODE_PROP_OPACITY != prop) )
+        {
+            kode_err_set("no such property of whole numbers");
+            ok = false;
+        }
+        if ( ok && (KODE_NODE_PROP_COLOR == prop) )
+        {
+            ok = colour_ok((kstage_kind_t)t->kind[place]);
+        }
+        if ( ok && (KODE_NODE_PROP_PARENT == prop) )
+        {
+            ok = parent_ok(t, slot, place, (kode_node_t)(uint32_t)a, &up);
+        }
+        if ( ok && (KODE_NODE_PROP_OPACITY == prop) && ((0 > a) || ((int32_t)KSTAGE_OPAQUE < a)) )
+        {
+            kode_err_set("an opacity is 0 to %" PRIu32, (uint32_t)KSTAGE_OPAQUE);
+            ok = false;
+        }
+        if ( ok )
+        {
+            ok = change_post(slot, n, prop, a, b);
+        }
+        if ( ok && (KODE_NODE_PROP_PARENT == prop) )
+        {
+            t->parent[place] = (uint16_t)up;
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+bool kode_stage_node_setf(const char *who, kode_node_t n, uint32_t prop, float a, float b)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t           slot  = KODE_SLOT_NONE;
+        uint32_t           place = 0U;
+        app_stage_t *const t     = node_find(n, &slot, &place);
+
+        ok = (NULL != t);
+        if ( ok && (KODE_NODE_PROP_POSITION != prop) && (KODE_NODE_PROP_SIZE != prop)
+             && (KODE_NODE_PROP_SCALE != prop) && (KODE_NODE_PROP_TURN != prop)
+             && (KODE_NODE_PROP_RADIUS != prop) )
+        {
+            kode_err_set("no such property of floats");
+            ok = false;
+        }
+        if ( ok && ((0 == isfinite(a)) || (0 == isfinite(b))) )
+        {
+            kode_err_set("a stage node's values are finite");
+            ok = false;
+        }
+        if ( ok )
+        {
+            ok = prop_extent_ok((kstage_kind_t)t->kind[place], prop, a, b);
+        }
+        if ( ok )
+        {
+            ok = change_post(slot, n, prop, kode_f32_bits(a), kode_f32_bits(b));
+        }
+        if ( ok && (KODE_NODE_PROP_POSITION == prop) )
+        {
+            t->x[place] = a;
+            t->y[place] = b;
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+bool kode_stage_node_move(const char *who, kode_node_t n, float dx, float dy)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t           slot  = KODE_SLOT_NONE;
+        uint32_t           place = 0U;
+        app_stage_t *const t     = node_find(n, &slot, &place);
+        float              x     = 0.0f;
+        float              y     = 0.0f;
+
+        ok = (NULL != t);
+        if ( ok )
+        {
+            x  = t->x[place] + dx;
+            y  = t->y[place] + dy;
+            ok = (0 != isfinite(x)) && (0 != isfinite(y));
+            if ( !ok )
+            {
+                kode_err_set("a position is a number");
+            }
+        }
+        if ( ok )
+        {
+            ok = change_post(slot, n, KODE_NODE_PROP_POSITION, kode_f32_bits(x), kode_f32_bits(y));
+        }
+        if ( ok )
+        {
+            t->x[place] = x;
+            t->y[place] = y;
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+bool kode_stage_node_at(const char *who, kode_node_t n, float *x, float *y)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t                 slot  = KODE_SLOT_NONE;
+        uint32_t                 place = 0U;
+        const app_stage_t *const t     = node_find(n, &slot, &place);
+
+        ok = (NULL != t);
+        if ( ok )
+        {
+            *x = t->x[place];
+            *y = t->y[place];
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+/**
+ * @brief Post a request for the stage of the screen being built.
+ * @param s What to post; its slot is set here.
+ * @return true when posted; false with the error set.
+ */
+static bool built_post(kode_send_t *s)
+{
+    uint32_t gen = 0U;
+    bool     ok  = kode_built_slot(&s->slot, &gen);
+
+    if ( ok )
+    {
+        ok = kode_screen_send(s);
+    }
+    return ok;
+}
+
+bool kode_stage_size_set(const char *who, uint32_t w, uint32_t h)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        if ( (0U == w) || (0U == h) || (KSTAGE_SIDE_MAX < w) || (KSTAGE_SIDE_MAX < h) )
+        {
+            kode_err_set("a stage is 1 to %" PRIu32 " pixels a side", (uint32_t)KSTAGE_SIDE_MAX);
+            ok = false;
+        }
+        else
+        {
+            kode_send_t s;
+
+            (void)memset(&s, 0, sizeof(s));
+            s.op     = KODE_SCREEN_OP_STAGE_SIZE;
+            s.num[0] = (int32_t)w;
+            s.num[1] = (int32_t)h;
+            s.text   = "";
+            ok       = built_post(&s);
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+bool kode_stage_bg_tex_set(const char *who, kode_stage_tex_in_t *tex)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( NULL == tex )
+    {
+        if ( ok )
+        {
+            kode_err_set("a background's texture is needed");
+            kode_screen_lock_leave();
+        }
+        ok = false;
+    }
+    else if ( !ok )
+    {
+        khal_free(tex->pixels);
+        tex->pixels = NULL;
+    }
+    else
+    {
+        uint32_t     slot = KODE_SLOT_NONE;
+        uint32_t     gen  = 0U;
+        uint32_t     word = 0U;
+        uint32_t     i    = TEX_NONE;
+        app_stage_t *t    = NULL;
+
+        ok = kode_built_slot(&slot, &gen);
+        if ( ok )
+        {
+            t  = stage_take(slot);
+            ok = (NULL != t);
+        }
+        if ( ok )
+        {
+            i  = tex_take(tex, KSTAGE_NODE_KIND_COUNT, &word);
+            ok = (TEX_NONE != i);
+        }
+        else
+        {
+            khal_free(tex->pixels);
+        }
+        if ( ok )
+        {
+            kode_send_t s;
+
+            (void)memset(&s, 0, sizeof(s));
+            s.op     = KODE_SCREEN_OP_STAGE_BG;
+            s.slot   = slot;
+            s.num[3] = (int32_t)word;
+            s.text   = s_tex[i].key;
+            s.pixels = tex->pixels;
+            ok       = kode_screen_send(&s);
+            if ( ok )
+            {
+                tex_unref(t->bg_tex);
+                t->bg_tex = (uint8_t)i;
+            }
+            else
+            {
+                tex_unref(i);
+                khal_free(tex->pixels);
+            }
+        }
+        tex->pixels = NULL;
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+void kode_stage_app_bg_drop(uint32_t slot)
+{
+    if ( KODE_SCREENS_MAX > slot )
+    {
+        app_stage_t *const t = s_stages[slot];
+
+        if ( NULL != t )
+        {
+            tex_unref(t->bg_tex);
+            t->bg_tex = TEX_NONE;
+        }
+    }
+}
+
+void kode_stage_app_screen_changed(uint32_t slot)
+{
+    if ( KODE_SCREENS_MAX > slot )
+    {
+        app_stage_t *const t = s_stages[slot];
+
+        if ( NULL != t )
+        {
+            for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+            {
+                if ( 0U != t->gen[i] )
+                {
+                    place_free(t, i);
+                }
+            }
+            tex_unref(t->bg_tex);
+            t->bg_tex = TEX_NONE;
+            t->count  = 0U;
+        }
+    }
+}

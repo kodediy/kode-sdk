@@ -507,6 +507,49 @@ uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick)
     return ticks;
 }
 
+void kode_look_pace_init(kode_look_pace_t *p)
+{
+    p->div  = 1U;
+    p->fits = 0U;
+}
+
+uint32_t kode_look_pace_note(kode_look_pace_t *p, uint32_t cost_us, uint32_t period)
+{
+    if ( 0U != period )
+    {
+        uint32_t need = cost_us / period;
+
+        if ( (0U == need) || (0U != (cost_us % period)) )
+        {
+            need++;
+        }
+        if ( KODE_LOOK_PACE_DIV_MAX < need )
+        {
+            need = KODE_LOOK_PACE_DIV_MAX;
+        }
+        if ( need >= p->div )
+        {
+            p->div  = need;
+            p->fits = 0U;
+        }
+        else
+        {
+            p->fits++;
+            if ( KODE_LOOK_PACE_SETTLE <= p->fits )
+            {
+                p->div  = need;
+                p->fits = 0U;
+            }
+        }
+    }
+    return p->div;
+}
+
+uint32_t kode_look_pace_period(const kode_look_pace_t *p, uint32_t period)
+{
+    return period * p->div;
+}
+
 void kode_look_switch(kode_look_mode_t mode, kode_look_switch_t *out)
 {
     out->gap     = 0;

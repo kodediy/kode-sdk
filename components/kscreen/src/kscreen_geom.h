@@ -63,11 +63,12 @@ bool kscreen_geom_point(uint16_t pic_w, uint16_t pic_h, int32_t x, int32_t y);
 
 /**
  * @brief Whether a picture's rows follow one another with nothing between them.
- * @param w      The picture's width in pixels.
- * @param stride The bytes from one row to the next.
+ * @param w        The picture's width in pixels.
+ * @param px_bytes The bytes of one of its pixels.
+ * @param stride   The bytes from one row to the next.
  * @return true when a row is exactly its pixels.
  */
-bool kscreen_geom_packed(uint16_t w, uint32_t stride);
+bool kscreen_geom_packed(uint16_t w, uint32_t px_bytes, uint32_t stride);
 
 /**
  * @brief Whether two pictures are a pair a dim can take: two of them, of one size.

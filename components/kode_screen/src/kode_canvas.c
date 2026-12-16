@@ -64,6 +64,8 @@ struct kode_canvasbuf {
     uint16_t         *px;      /**< A canvas: w * h pixels; fixed until freed. NULL for an image. */
     uint8_t          *argb;    /**< An image: w * h * 4 bytes; fixed until freed. NULL for a canvas. */
     atomic_bool       dirty;   /**< Drawn on since the screen last looked.            */
+    bool              closed;  /**< A stage canvas whose node is removed: no draw finds it; guarded by s_canvas_lock. */
+    bool              held;    /**< A frame holds s_canvas_lock for it (kode_canvasbuf_hold()). */
 };
 
 /** @brief A block of pixels the app holds. */
@@ -99,14 +101,14 @@ typedef struct {
     bool    steep;    /**< The longer axis is the rows.                        */
 } canvas_walk_t;
 
-/** @brief Guards s_head, s_live and every draw; made by the first call that needs it. */
+/** @brief Guards s_head, s_canvas_live and every draw; made by the first call that needs it. */
 static khal_mutex_t s_canvas_lock;
 
 /** @brief The canvases kept, newest first; guarded by s_canvas_lock. */
 static kode_canvasbuf_t *s_head;
 
 /** @brief Each slot's screen, the one its canvases' draws are checked against; 0 for none; guarded by s_canvas_lock. */
-static uint32_t s_live[KODE_SCREENS_MAX];
+static uint32_t s_canvas_live[KODE_SCREENS_MAX];
 
 /* ---- The rasterizer --------------------------------------------------------------- */
 
@@ -580,17 +582,21 @@ static kode_canvasbuf_t *reg_find(kode_canvas_t handle)
     return found;
 }
 
-kode_canvasbuf_t *kode_canvasbuf_open(kode_canvas_t handle, uint32_t w, uint32_t h)
+kode_canvasbuf_t *kode_canvasbuf_open(kode_canvas_t handle, uint32_t w, uint32_t h, uint32_t *refused)
 {
+    const uint32_t pixels = w * h * KODE_CANVAS_PIXEL_BYTES;
+    uint32_t       asked  = (uint32_t)sizeof(kode_canvasbuf_t);
     /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a canvas */
     kode_canvasbuf_t *b = (kode_canvasbuf_t *)khal_alloc_psram(sizeof(void *), sizeof(*b));
 
     if ( NULL != b )
     {
-        b->argb = NULL;
+        asked = pixels;
+        b->argb   = NULL;
+        b->closed = false;
+        b->held   = false;
         /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is pixels */
-        b->px = (uint16_t *)khal_alloc_psram(KODE_CANVAS_ALIGN,
-                                             (size_t)w * (size_t)h * KODE_CANVAS_PIXEL_BYTES);
+        b->px = (uint16_t *)khal_alloc_psram(KODE_CANVAS_ALIGN, (size_t)pixels);
         b->handle = handle;
         b->w      = w;
         b->h      = h;
@@ -615,6 +621,10 @@ kode_canvasbuf_t *kode_canvasbuf_open(kode_canvas_t handle, uint32_t w, uint32_t
             b = NULL;
         }
     }
+    if ( (NULL == b) && (NULL != refused) )
+    {
+        *refused = asked;
+    }
     return b;
 }
 
@@ -626,6 +636,8 @@ kode_canvasbuf_t *kode_canvasbuf_adopt(kode_canvas_t handle, uint8_t *argb, uint
     if ( NULL != b )
     {
         b->px     = NULL;
+        b->closed = false;
+        b->held   = false;
         b->argb   = argb;
         b->handle = handle;
         b->w      = w;
@@ -649,7 +661,13 @@ kode_canvasbuf_t *kode_canvasbuf_adopt(kode_canvas_t handle, uint8_t *argb, uint
 
 void kode_canvasbuf_drop(kode_canvasbuf_t *b)
 {
-    if ( reg_lock() )
+    bool locked = false;
+
+    if ( NULL != b )
+    {
+        locked = reg_lock();
+    }
+    if ( locked )
     {
         kode_canvasbuf_t **link = &s_head;
 
@@ -670,7 +688,7 @@ void kode_canvasbuf_screen_changed(uint32_t slot, uint32_t gen)
 {
     if ( (KODE_SCREENS_MAX > slot) && reg_lock() )
     {
-        s_live[slot] = gen & KODE_WIDGET_GEN_MASK;
+        s_canvas_live[slot] = gen & KODE_WIDGET_GEN_MASK;
         khal_mutex_unlock(s_canvas_lock);
     }
 }
@@ -685,6 +703,57 @@ kode_canvasbuf_t *kode_canvasbuf_get(uint32_t slot, uint32_t gen, uint32_t place
         khal_mutex_unlock(s_canvas_lock);
     }
     return b;
+}
+
+kode_canvasbuf_t *kode_canvasbuf_find(kode_canvas_t handle)
+{
+    kode_canvasbuf_t *b = NULL;
+
+    if ( reg_lock() )
+    {
+        b = reg_find(handle);
+        khal_mutex_unlock(s_canvas_lock);
+    }
+    return b;
+}
+
+void kode_canvasbuf_close(kode_canvas_t handle)
+{
+    if ( reg_lock() )
+    {
+        kode_canvasbuf_t *const b = reg_find(handle);
+
+        if ( NULL != b )
+        {
+            b->closed = true;
+        }
+        khal_mutex_unlock(s_canvas_lock);
+    }
+}
+
+void kode_canvasbuf_hold(void *ctx, bool hold)
+{
+    /* cppcheck-suppress misra-c2012-11.5 ; the context is the canvas the node was given */
+    kode_canvasbuf_t *const b = (kode_canvasbuf_t *)ctx;
+
+    if ( NULL == b )
+    {
+        /* nothing to hold */
+    }
+    else if ( hold )
+    {
+        /* Noted under the lock it took: the release gives back only that. */
+        b->held = reg_lock();
+    }
+    else if ( b->held )
+    {
+        b->held = false;
+        khal_mutex_unlock(s_canvas_lock);
+    }
+    else
+    {
+        /* the hold took nothing */
+    }
 }
 
 uint8_t *kode_canvasbuf_image_view(const kode_canvasbuf_t *b, uint32_t *w, uint32_t *h)
@@ -811,12 +880,12 @@ static kode_canvasbuf_t *canvas_find(kode_canvas_t c, canvas_why_t *why)
     *why = CANVAS_OK;
 
     if ( kode_node_split(c, &cslot, &cgen, NULL)
-         && ((KODE_SCREENS_MAX <= cslot) || (cgen != s_live[cslot])) )
+         && ((KODE_SCREENS_MAX <= cslot) || (cgen != s_canvas_live[cslot])) )
     {
         *why = CANVAS_OLD;
         b    = NULL;
     }
-    else if ( (NULL == b) || (NULL == b->px) )
+    else if ( (NULL == b) || (NULL == b->px) || b->closed )
     {
         *why = CANVAS_NONE;
         b    = NULL;

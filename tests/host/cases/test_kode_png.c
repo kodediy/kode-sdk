@@ -846,6 +846,8 @@ TEST_CASE("no PSRAM at any step is a refusal that leaks nothing", "[kode_png]")
         fake_psram_refuse_after(ok, 1U);
         TEST_ASSERT_EQUAL_INT(KODE_PNG_NO_MEMORY, kode_png_decode(s_png, s_png_n, &png));
         TEST_ASSERT_NULL(png.rgba);
+        TEST_ASSERT_EQUAL_UINT32(2U, png.w);  /* the size, for the refusal's words */
+        TEST_ASSERT_EQUAL_UINT32(2U, png.h);
         TEST_ASSERT_EQUAL_INT(before, held_now());
         fake_psram_refuse(0U);
     }
@@ -879,8 +881,8 @@ TEST_CASE("each outcome has its words, with the path in front", "[kode_png]")
     TEST_ASSERT_EQUAL_STRING("sd/a.png: damaged PNG", kode_error());
     kode_png_say("sd/a.png", KODE_PNG_UNSUPPORTED, 0U, 0U);
     TEST_ASSERT_EQUAL_STRING("sd/a.png: interlaced PNGs are not supported", kode_error());
-    kode_png_say("sd/a.png", KODE_PNG_NO_MEMORY, 0U, 0U);
-    TEST_ASSERT_EQUAL_STRING("sd/a.png: out of memory", kode_error());
+    kode_png_say("sd/a.png", KODE_PNG_NO_MEMORY, 10U, 3U);
+    TEST_ASSERT_EQUAL_STRING("sd/a.png: out of memory (120 bytes)", kode_error());
 }
 
 TEST_CASE("red and blue swap in place for LVGL's byte order", "[kode_png]")

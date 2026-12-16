@@ -3751,7 +3751,7 @@ static void png_case(uint32_t w, uint32_t h)
     fake_tinfl_set_payload(TEST_PNG_RAW, sizeof(TEST_PNG_RAW));
     kode_canvasbuf_screen_changed(0U, 1U);
     s_png_canvas = kode_node_make(0U, 1U, 1U);
-    s_png_buf    = kode_canvasbuf_open(s_png_canvas, w, h);
+    s_png_buf    = kode_canvasbuf_open(s_png_canvas, w, h, NULL);
     TEST_ASSERT_NOT_NULL(s_png_buf);
 }
 
@@ -3800,6 +3800,24 @@ TEST_CASE("a PNG file is drawn on a canvas at its offset, blended and clipped", 
     png_case_end();
 }
 
+TEST_CASE("a PNG file lands on a stage canvas as on a widget canvas", "[kode_file]")
+{
+    png_case(4U, 4U);
+    kode_canvasbuf_retire(0U, 1U);
+    kode_canvasbuf_screen_changed(0U, 1U);
+    s_png_canvas = kode_stage_node_make(0U, 1U, 0U);
+    s_png_buf    = kode_canvasbuf_open(s_png_canvas, 4U, 4U, NULL);
+    TEST_ASSERT_NOT_NULL(s_png_buf);
+    fake_media_put_fs_path("a.png", TEST_PNG, sizeof(TEST_PNG));
+
+    TEST_ASSERT_TRUE(kode_draw_png(s_png_canvas, 1, 1, "flash/a.png"));
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    TEST_ASSERT_EQUAL_HEX16(0xF800U, png_px(1U, 1U));
+    TEST_ASSERT_EQUAL_HEX16(0x001FU, png_px(2U, 2U));
+    TEST_ASSERT_TRUE(kode_canvasbuf_take_dirty(s_png_buf));
+    png_case_end();
+}
+
 TEST_CASE("a PNG file that is missing, not a PNG, too big or cut says so with its path", "[kode_file]")
 {
     static const uint8_t TOO_BIG_PNG[] = {
@@ -3831,6 +3849,13 @@ TEST_CASE("a PNG file that is missing, not a PNG, too big or cut says so with it
     fake_media_put_fs_path("cut.png", TEST_PNG, sizeof(TEST_PNG) - 9U);
     TEST_ASSERT_FALSE(kode_draw_png(s_png_canvas, 0, 0, "flash/cut.png"));
     TEST_ASSERT_EQUAL_STRING("flash/cut.png: damaged PNG", kode_error());
+
+    /* The file read, the decode's first block refused: the words name the picture's bytes, 2 x 2 x 4. */
+    fake_media_put_fs_path("a.png", TEST_PNG, sizeof(TEST_PNG));
+    fake_psram_refuse_after(1U, 1U);
+    TEST_ASSERT_FALSE(kode_draw_png(s_png_canvas, 0, 0, "flash/a.png"));
+    TEST_ASSERT_EQUAL_STRING("flash/a.png: out of memory (16 bytes)", kode_error());
+    fake_psram_refuse(0U);
 
     TEST_ASSERT_FALSE(kode_canvasbuf_take_dirty(s_png_buf));
     TEST_ASSERT_EQUAL_UINT32(live, psram_live());
