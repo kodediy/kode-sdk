@@ -136,6 +136,9 @@ typedef struct {
                                                   *   cut to 32 bits. */
     uint32_t             waiter[KODE_WAIT_SLOTS]; /**< Their wait words, as their requests carried them; the last is
                                                    *   the caller posted last. */
+    bool                 answered;               /**< A waiter has been answered: answered_at holds when. */
+    uint32_t             answered_at;            /**< When the waiters were last answered, khal_time_us() cut to 32
+                                                  *   bits: the cost line's app step counts from it. */
 } glass_t;
 
 static void glass_change(glass_t *g, kode_glass_change_t what, uint32_t slot);
@@ -2020,6 +2023,11 @@ static void glass_frame_answer(glass_t *g)
         /* Taken only for someone to hear it. */
         told = glass_answer(g, &bytes);
     }
+    if ( 0U != g->waiters )
+    {
+        g->answered    = true;
+        g->answered_at = at;
+    }
     for ( uint32_t i = 0U; i < g->waiters; i++ )
     {
         if ( (i + 1U) == g->waiters )
@@ -2064,6 +2072,17 @@ static void frame_request(glass_t *g, KodeScreenReqEvt const *r)
     if ( KODE_WAIT_SLOTS > (wait & KODE_WAIT_SLOT_MASK) )
     {
         uint32_t at = g->waiters;
+
+        if ( g->answered )
+        {
+            const uint32_t posted = (uint32_t)r->num[0];
+
+            /* The cost line's: the app's step since the answer, then the ask's wait in the queue. */
+            g->answered = false;
+            g->glass.app_us += posted - g->answered_at;
+            g->glass.queue_us += (uint32_t)khal_time_us() - posted;
+            g->glass.app_waits++;
+        }
 
         /* A word of the same slot is a caller that gave up: it goes, and the last word moves to its place. */
         for ( uint32_t i = 0U; i < g->waiters; i++ )
@@ -2143,7 +2162,10 @@ static void screen_frame_run(glass_t *g, const kode_stage_t *app)
 {
     if ( NULL != app )
     {
-        const kode_status_t rc = kode_glass_frame_run(&g->glass, app);
+        kode_status_t rc = KODE_DENIED;
+
+        g->glass.pace = g->pace.div;
+        rc            = kode_glass_frame_run(&g->glass, app);
 
         if ( KODE_OK == rc )
         {

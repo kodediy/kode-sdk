@@ -28,3 +28,6 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
 
 # The console's `tasks` needs the scheduler to be askable.
 CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+
+# The screen's cost line at NOTICE, so the target build compiles it. (kode_screen)
+CONFIG_KODE_SCREEN_COST_LOG=y

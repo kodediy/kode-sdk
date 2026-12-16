@@ -648,3 +648,150 @@ TEST_CASE("a scroll, a screen shown and the power notice lift it, as they change
     TEST_ASSERT_TRUE(kode_glass_lifts(KODE_GLASS_CHANGE_GLASS, 1U, 2U));
     TEST_ASSERT_TRUE(kode_glass_lifts(KODE_GLASS_CHANGE_GLASS, 2U, 2U));
 }
+
+/** @brief A pass of a kind into a picture, at the same size, opaque, landed at x, y as @p w x @p h. */
+static kdrv_compose_pass_t tally_pass(uint8_t kind, uint8_t into, int16_t x, int16_t y, uint16_t w, uint16_t h)
+{
+    kdrv_compose_pass_t p;
+
+    (void)memset(&p, 0, sizeof(p));
+    p.kind   = kind;
+    p.into   = into;
+    p.sx     = (uint16_t)KDRV_COMPOSE_SCALE_ONE;
+    p.sy     = (uint16_t)KDRV_COMPOSE_SCALE_ONE;
+    p.opa    = (uint8_t)KDRV_COMPOSE_OPA_MAX;
+    p.from.w = w;
+    p.from.h = h;
+    p.x      = x;
+    p.y      = y;
+    p.clip.x = (uint16_t)x;
+    p.clip.y = (uint16_t)y;
+    p.clip.w = w;
+    p.clip.h = h;
+    return p;
+}
+
+TEST_CASE("a frame's passes and pixels are counted by kind, cut to their clips; a blend at opacity 0 has none",
+          "[kode_glass]")
+{
+    kdrv_compose_frame_t *const f = frame_block();
+    kode_glass_tally_t          t;
+
+    (void)memset(f, 0, sizeof(*f));
+    f->pass[0] = tally_pass(KDRV_COMPOSE_PASS_FILL, KDRV_COMPOSE_INTO_DST, 0, 0, 10U, 20U);
+    /* 8 x 8 twice as large into the scratch picture: 16 x 16. */
+    f->pass[1]      = tally_pass(KDRV_COMPOSE_PASS_COPY, 1U, 0, 0, 8U, 8U);
+    f->pass[1].sx   = (uint16_t)(2U * KDRV_COMPOSE_SCALE_ONE);
+    f->pass[1].sy   = (uint16_t)(2U * KDRV_COMPOSE_SCALE_ONE);
+    f->pass[1].clip.w = 16U;
+    f->pass[1].clip.h = 16U;
+    /* 16 x 16 cut to 10 columns by its clip. */
+    f->pass[2]        = tally_pass(KDRV_COMPOSE_PASS_BLEND, KDRV_COMPOSE_INTO_DST, 100, 100, 16U, 16U);
+    f->pass[2].clip.w = 10U;
+    f->pass[3]        = tally_pass(KDRV_COMPOSE_PASS_BLEND, KDRV_COMPOSE_INTO_DST, 0, 0, 5U, 5U);
+    f->pass[3].opa    = 0U;
+    /* Landed wholly outside its clip. */
+    f->pass[4]        = tally_pass(KDRV_COMPOSE_PASS_BLEND, KDRV_COMPOSE_INTO_DST, 50, 50, 5U, 5U);
+    f->pass[4].clip.x = 0U;
+    f->pass[4].clip.y = 0U;
+    f->count          = 5U;
+
+    (void)memset(&t, 0xA5, sizeof(t));
+    kode_glass_tally(f, &t);
+    TEST_ASSERT_EQUAL_UINT32(1U, t.passes[KDRV_COMPOSE_PASS_FILL]);
+    TEST_ASSERT_EQUAL_UINT32(1U, t.passes[KDRV_COMPOSE_PASS_COPY]);
+    TEST_ASSERT_EQUAL_UINT32(3U, t.passes[KDRV_COMPOSE_PASS_BLEND]);
+    TEST_ASSERT_EQUAL_UINT32(200U, t.px[KDRV_COMPOSE_PASS_FILL]);
+    TEST_ASSERT_EQUAL_UINT32(256U, t.px[KDRV_COMPOSE_PASS_COPY]);
+    TEST_ASSERT_EQUAL_UINT32(160U, t.px[KDRV_COMPOSE_PASS_BLEND]);
+    TEST_ASSERT_EQUAL_UINT32(1U, t.scratch);
+
+    /* An empty frame counts nothing, whatever the count held before. */
+    f->count = 0U;
+    kode_glass_tally(f, &t);
+    TEST_ASSERT_EQUAL_UINT32(0U, t.passes[KDRV_COMPOSE_PASS_BLEND]);
+    TEST_ASSERT_EQUAL_UINT32(0U, t.px[KDRV_COMPOSE_PASS_FILL]);
+    TEST_ASSERT_EQUAL_UINT32(0U, t.scratch);
+    khal_free(f);
+}
+
+TEST_CASE("a frame built of scaled sprites counts a copy into the scratch picture and a blend of it each",
+          "[kode_glass]")
+{
+    kode_glass_t *const  g   = glass_open();
+    kode_stages_t *const e   = kode_stages_create();
+    kode_stage_t *const  s   = kode_stage_make(e, GLASS_W, GLASS_H);
+    kode_stage_why_t     why = KODE_STAGE_WHY_ARGS;
+    kode_glass_tally_t   t;
+    uint32_t const       landed = (uint32_t)(SIDE * SCALED) * (uint32_t)(SIDE * SCALED);
+
+    TEST_ASSERT_NOT_NULL(s);
+    sprites_scaled(e, s, 3U);
+    g->fr = frame_block();
+    TEST_ASSERT_EQUAL(KODE_OK, kode_glass_build(g, s, NULL, NULL, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
+    kode_glass_tally(g->fr, &t);
+    TEST_ASSERT_EQUAL_UINT32(3U, t.passes[KDRV_COMPOSE_PASS_COPY]);
+    TEST_ASSERT_EQUAL_UINT32(3U, t.passes[KDRV_COMPOSE_PASS_BLEND]);
+    TEST_ASSERT_EQUAL_UINT32(3U, t.scratch);
+    TEST_ASSERT_EQUAL_UINT32(3U * landed, t.px[KDRV_COMPOSE_PASS_COPY]);
+    TEST_ASSERT_EQUAL_UINT32(3U * landed, t.px[KDRV_COMPOSE_PASS_BLEND]);
+    /* The background: the whole glass, one fill. */
+    TEST_ASSERT_EQUAL_UINT32(1U, t.passes[KDRV_COMPOSE_PASS_FILL]);
+    TEST_ASSERT_EQUAL_UINT32(GLASS_W * GLASS_H, t.px[KDRV_COMPOSE_PASS_FILL]);
+
+    khal_free(g->fr);
+    kode_stage_free(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("the cost window sums its frames from the first, keeps the longest, and ends a second after it",
+          "[kode_glass]")
+{
+    kode_glass_cost_t   c;
+    kode_glass_sample_t a;
+    kode_glass_sample_t b;
+    uint32_t const      window = KODE_GLASS_COST_LOG_MS * KODE_GLASS_US_PER_MS;
+
+    (void)memset(&c, 0, sizeof(c));
+    (void)memset(&a, 0, sizeof(a));
+    a.build                                = 3000U;
+    a.run                                  = 9000U;
+    a.late                                 = 400U;
+    a.asks                                 = 50U;
+    a.flip                                 = 700U;
+    a.app                                  = 11000U;
+    a.waits                                = 1U;
+    a.queue                                = 120U;
+    a.pace                                 = 2U;
+    a.tally.passes[KDRV_COMPOSE_PASS_BLEND] = 30U;
+    a.tally.px[KDRV_COMPOSE_PASS_BLEND]     = 200000U;
+    a.tally.scratch                        = 20U;
+    b       = a;
+    b.build = 2000U;
+    b.run   = 8000U;
+    b.late  = 900U;
+    b.pace  = 1U;
+
+    TEST_ASSERT_FALSE(kode_glass_cost_add(&c, &a, T_WRAP));
+    TEST_ASSERT_EQUAL_UINT32(T_WRAP, c.since);
+    /* Across the clock's wrap, short of a second. */
+    TEST_ASSERT_FALSE(kode_glass_cost_add(&c, &b, (T_WRAP + window) - 1U));
+    TEST_ASSERT_EQUAL_UINT32(2U, c.frames);
+    TEST_ASSERT_EQUAL_UINT32(5000U, c.build);
+    TEST_ASSERT_EQUAL_UINT32(17000U, c.run);
+    TEST_ASSERT_EQUAL_UINT32(12000U, c.most);
+    TEST_ASSERT_EQUAL_UINT32(900U, c.late);
+    TEST_ASSERT_EQUAL_UINT32(100U, c.asks);
+    TEST_ASSERT_EQUAL_UINT32(1400U, c.flip);
+    TEST_ASSERT_EQUAL_UINT32(22000U, c.app);
+    TEST_ASSERT_EQUAL_UINT32(2U, c.waits);
+    TEST_ASSERT_EQUAL_UINT32(240U, c.queue);
+    TEST_ASSERT_EQUAL_UINT32(1U, c.pace);
+    TEST_ASSERT_EQUAL_UINT32(60U, c.tally.passes[KDRV_COMPOSE_PASS_BLEND]);
+    TEST_ASSERT_EQUAL_UINT32(400000U, c.tally.px[KDRV_COMPOSE_PASS_BLEND]);
+    TEST_ASSERT_EQUAL_UINT32(40U, c.tally.scratch);
+    /* A second after its first frame: said. */
+    TEST_ASSERT_TRUE(kode_glass_cost_add(&c, &b, T_WRAP + window));
+    TEST_ASSERT_EQUAL_UINT32(3U, c.frames);
+}

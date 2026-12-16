@@ -9,6 +9,7 @@
 #include <inttypes.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "kdrv_display.h"
 #include "khal_system.h"
@@ -17,8 +18,13 @@
 
 #define TAG "kode.glass"
 
-/** @brief The cost window, in the clock's microseconds. */
-#define GLASS_COST_US (KODE_GLASS_COST_LOG_MS * KODE_GLASS_US_PER_MS)
+#ifdef CONFIG_KODE_SCREEN_COST_LOG
+#define GLASS_SAY KLOG_N /**< The cost line's level: NOTICE, asked for in the app's sdkconfig. */
+#else
+#define GLASS_SAY KLOG_D /**< The cost line's level: DEBUG. */
+#endif
+
+#define GLASS_PX_PER_KPX 1000U /**< Pixels in a kilopixel, as the cost line counts them. */
 
 /**
  * @brief Now, khal_time_us() cut to 32 bits.
@@ -30,51 +36,56 @@ static uint32_t glass_now(void)
 }
 
 /**
- * @brief Add a frame shown to the cost window, and say the window at DEBUG
- *        once it is KODE_GLASS_COST_LOG_MS long.
- * @param c      The window.
- * @param passes The frame's passes.
- * @param build  Its build, us.
- * @param run    AO_Display's time in its passes, us.
- * @param late   From its due time to its build's start, us.
- * @param asks   The screen's steps outside the frames since the last, us.
- * @param now    Now, us.
+ * @brief Say the cost window: per frame on average but for the longest ones;
+ *        the app's step per frame asked for.
+ * @param c The window, with a frame at least.
  */
-static void glass_cost(kode_glass_cost_t *c, uint32_t passes, uint32_t build, uint32_t run, uint32_t late,
-                       uint32_t asks, uint32_t now)
+static void glass_cost_say(const kode_glass_cost_t *c)
 {
-    const uint32_t both = build + run;
+    const kode_glass_tally_t *const t     = &c->tally;
+    uint32_t const                  n     = c->frames;
+    uint32_t                        waits = c->waits;
 
-    if ( 0U == c->frames )
+    if ( 0U == waits )
     {
-        c->since = now;
+        waits = 1U;
     }
-    c->frames++;
-    c->passes += passes;
-    c->build += build;
-    c->run += run;
-    c->asks += asks;
-    if ( c->most < both )
+    GLASS_SAY(TAG, "frame: %" PRIu32 " frames, pace %" PRIu32 ", app %" PRIu32 " us (%" PRIu32 " asks), queue %"
+              PRIu32 " us, flip %" PRIu32 " us, build %" PRIu32 " us, run %" PRIu32 " us, max %" PRIu32
+              " us, late %" PRIu32 " us most, asks %" PRIu32 " us", n, c->pace, c->app / waits, c->waits,
+              c->queue / waits, c->flip / n, c->build / n, c->run / n, c->most, c->late, c->asks / n);
+    GLASS_SAY(TAG, "passes: fill %" PRIu32 " %" PRIu32 " kpx, copy %" PRIu32 " %" PRIu32 " kpx, blend %" PRIu32
+              " %" PRIu32 " kpx, %" PRIu32 " into scratch", t->passes[KDRV_COMPOSE_PASS_FILL] / n,
+              (t->px[KDRV_COMPOSE_PASS_FILL] / n) / GLASS_PX_PER_KPX, t->passes[KDRV_COMPOSE_PASS_COPY] / n,
+              (t->px[KDRV_COMPOSE_PASS_COPY] / n) / GLASS_PX_PER_KPX, t->passes[KDRV_COMPOSE_PASS_BLEND] / n,
+              (t->px[KDRV_COMPOSE_PASS_BLEND] / n) / GLASS_PX_PER_KPX, t->scratch / n);
+}
+
+/**
+ * @brief Add a frame run to the cost window, and say the window once it is
+ *        KODE_GLASS_COST_LOG_MS long.
+ * @param g   The glass, its last frame run.
+ * @param now Now, us.
+ */
+static void glass_cost(kode_glass_t *g, uint32_t now)
+{
+    kode_glass_sample_t s;
+
+    (void)memset(&s, 0, sizeof(s));
+    kode_glass_tally(g->fr, &s.tally);
+    s.build = g->build_us;
+    s.run   = g->run_us;
+    s.late  = g->late_us;
+    s.asks  = g->asks_us;
+    s.flip  = g->flip_us;
+    s.app   = g->app_us;
+    s.waits = g->app_waits;
+    s.queue = g->queue_us;
+    s.pace  = g->pace;
+    if ( kode_glass_cost_add(&g->cost, &s, now) )
     {
-        c->most = both;
-    }
-    if ( c->late < late )
-    {
-        c->late = late;
-    }
-    if ( (now - c->since) >= GLASS_COST_US )
-    {
-        KLOG_D(TAG, "frame: %" PRIu32 " frames, %" PRIu32 " passes avg, build %" PRIu32 " us avg, run %" PRIu32
-               " us avg, max %" PRIu32 " us, late %" PRIu32 " us most, asks %" PRIu32 " us avg", c->frames,
-               c->passes / c->frames, c->build / c->frames, c->run / c->frames, c->most, c->late,
-               c->asks / c->frames);
-        c->frames = 0U;
-        c->passes = 0U;
-        c->build  = 0U;
-        c->run    = 0U;
-        c->most   = 0U;
-        c->late   = 0U;
-        c->asks   = 0U;
+        glass_cost_say(&g->cost);
+        (void)memset(&g->cost, 0, sizeof(g->cost));
     }
 }
 
@@ -95,6 +106,8 @@ static kode_status_t glass_build(kode_glass_t *g, uint32_t due_us, kode_stage_t 
     uint32_t      start = 0U;
     bool          shed  = false;
 
+    start      = glass_now();
+    g->flip_us = 0U;
     if ( g->posted )
     {
         /* Until the flip posted last is done, the panel may still show
@@ -104,8 +117,9 @@ static kode_status_t glass_build(kode_glass_t *g, uint32_t due_us, kode_stage_t 
         {
             KLOG_E(TAG, "the panel never reported a flip done in %u ms", (unsigned)KODE_GLASS_SETTLE_MS);
         }
+        g->flip_us = glass_now() - start;
+        start      = glass_now();
     }
-    start     = glass_now();
     g->late_us = 0U;
     if ( kode_time_before(due_us, start) )
     {
@@ -242,10 +256,12 @@ kode_status_t kode_glass_frame_run(kode_glass_t *g, const kode_stage_t *app)
             g->run_us = g->fr->us;
             if ( KODE_OK == rc )
             {
-                glass_cost(&g->cost, (uint32_t)g->fr->count, g->build_us, g->run_us, g->late_us, g->asks_us,
-                           glass_now());
+                glass_cost(g, glass_now());
             }
-            g->asks_us = 0U;
+            g->asks_us   = 0U;
+            g->app_us    = 0U;
+            g->app_waits = 0U;
+            g->queue_us  = 0U;
         }
         kode_glass_after(g, app, rc, owed, glass_now());
     }

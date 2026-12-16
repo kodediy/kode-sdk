@@ -472,7 +472,9 @@ bool kode_screen_change_send(kode_send_t *s)
  */
 static bool frame_hand(uint32_t wait)
 {
-    send_t     s      = { KODE_SCREEN_OP_FRAME, 0U, 0U, { 0, 0, 0, (int32_t)wait }, "", NULL, s_widget_frame, NULL, NULL, NULL, NULL };
+    /* Stamped with the time it is handed, for the cost line's app step. */
+    send_t     s      = { KODE_SCREEN_OP_FRAME, 0U, 0U, { (int32_t)(uint32_t)khal_time_us(), 0, 0, (int32_t)wait },
+                          "", NULL, s_widget_frame, NULL, NULL, NULL, NULL };
     const bool posted = kode_retry(&screen_send_attempt, &s, KODE_SCREEN_BUSY_MS);
 
     if ( posted )

@@ -4540,6 +4540,24 @@ TEST_CASE("an app that never waits for a frame posts each change by itself", "[k
     screen_drop(s);
 }
 
+TEST_CASE("a frame waited for carries the time it was handed, for the screen's cost line", "[kode_frame]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("S");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+
+    const uint32_t before = (uint32_t)khal_time_us();
+
+    (void)frame_wait();
+
+    const uint32_t after  = (uint32_t)khal_time_us();
+    const uint32_t handed = (uint32_t)s_last.num[0];
+
+    TEST_ASSERT_TRUE((handed - before) <= (after - before));
+    screen_drop(s);
+}
+
 TEST_CASE("after a first wait the changes of a frame travel together at the next", "[kode_frame]")
 {
     screens_case();

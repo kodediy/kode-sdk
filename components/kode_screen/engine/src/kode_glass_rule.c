@@ -236,3 +236,67 @@ void kode_glass_after(kode_glass_t *g, const kode_stage_t *app, kode_status_t rc
         }
     }
 }
+
+void kode_glass_tally(const kdrv_compose_frame_t *f, kode_glass_tally_t *t)
+{
+    (void)memset(t, 0, sizeof(*t));
+    for ( uint32_t i = 0U; (i < (uint32_t)f->count) && (i < KDRV_COMPOSE_FRAME_MAX); i++ )
+    {
+        const kdrv_compose_pass_t *const p    = &f->pass[i];
+        uint32_t const                   kind = (uint32_t)p->kind;
+        kdrv_compose_cut_t               cut;
+
+        (void)memset(&cut, 0, sizeof(cut));
+        if ( KDRV_COMPOSE_PASS_KINDS > kind )
+        {
+            bool const shows = (KDRV_COMPOSE_PASS_BLEND != kind) || (0U != p->opa);
+
+            t->passes[kind]++;
+            if ( shows )
+            {
+                if ( kdrv_compose_cut(p, &cut) )
+                {
+                    t->px[kind] += (uint32_t)cut.w * (uint32_t)cut.h;
+                }
+            }
+        }
+        if ( (uint8_t)KDRV_COMPOSE_INTO_DST != p->into )
+        {
+            t->scratch++;
+        }
+    }
+}
+
+bool kode_glass_cost_add(kode_glass_cost_t *c, const kode_glass_sample_t *s, uint32_t now)
+{
+    uint32_t const both = s->build + s->run;
+
+    if ( 0U == c->frames )
+    {
+        c->since = now;
+    }
+    c->frames++;
+    c->build += s->build;
+    c->run += s->run;
+    c->asks += s->asks;
+    c->flip += s->flip;
+    c->app += s->app;
+    c->waits += s->waits;
+    c->queue += s->queue;
+    c->pace = s->pace;
+    if ( c->most < both )
+    {
+        c->most = both;
+    }
+    if ( c->late < s->late )
+    {
+        c->late = s->late;
+    }
+    for ( uint32_t k = 0U; k < KDRV_COMPOSE_PASS_KINDS; k++ )
+    {
+        c->tally.passes[k] += s->tally.passes[k];
+        c->tally.px[k] += s->tally.px[k];
+    }
+    c->tally.scratch += s->tally.scratch;
+    return (now - c->since) >= (KODE_GLASS_COST_LOG_MS * KODE_GLASS_US_PER_MS);
+}

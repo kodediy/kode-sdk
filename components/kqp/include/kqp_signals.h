@@ -7778,7 +7778,8 @@ typedef struct {
                                    *   then @c num[3] answered at the next due frame with
                                    *   the frame's time: a ticket over a slot, as
                                    *   KODE_SCREEN_OP_DRAW_TEXT's, or a slot past the
-                                   *   callers' when nobody waits.                      */
+                                   *   callers' when nobody waits. @c num[0] is when it
+                                   *   was handed, khal_time_us() cut to 32 bits.       */
 #define KODE_SCREEN_OP_SWITCH 16U /**< A switch at @c widget: @c text is its label, @c num[0] 1 for on. */
 #define KODE_SCREEN_OP_VALUE_SET 17U /**< Widget @c widget's value is @c num[0], as the app's side
                                    *   checked it: a switch's 0 or 1, a slider's or a

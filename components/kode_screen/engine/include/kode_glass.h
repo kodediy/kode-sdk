@@ -63,7 +63,8 @@ _Static_assert(KODE_GLASS_WORST_MS < ((uint32_t)CONFIG_ESP_TASK_WDT_TIMEOUT_S * 
 #endif
 
 #define KODE_GLASS_ROOM_PASSES 64U   /**< The backgrounds, a smaller stage's present and one bake. */
-#define KODE_GLASS_COST_LOG_MS 1000U /**< How often the frame's cost is said at DEBUG. */
+#define KODE_GLASS_COST_LOG_MS 1000U /**< How often the frame's cost is said: at NOTICE with
+                                          CONFIG_KODE_SCREEN_COST_LOG, else at DEBUG. */
 #define KODE_GLASS_RETRY_MS    1000U /**< The back-off after the display took no frame in time, or PSRAM gave none. */
 #define KODE_GLASS_RETRY_US    (KODE_GLASS_RETRY_MS * KODE_GLASS_US_PER_MS) /**< The back-off, in the clock's us. */
 
@@ -76,17 +77,43 @@ _Static_assert(KODE_GLASS_WORST_MS < ((uint32_t)CONFIG_ESP_TASK_WDT_TIMEOUT_S * 
 _Static_assert((KODE_STAGE_APP_PASSES + KODE_GLASS_SYSTEM_PASSES + KODE_GLASS_ROOM_PASSES) < KDRV_COMPOSE_FRAME_MAX,
                "the widgets' part has passes of its own");
 
+/** @brief A frame's passes and the pixels they write, by kind (KDRV_COMPOSE_PASS_*). */
+typedef struct {
+    uint32_t passes[KDRV_COMPOSE_PASS_KINDS]; /**< Passes of each kind. */
+    uint32_t px[KDRV_COMPOSE_PASS_KINDS];     /**< Pixels they write, cut to their clips. */
+    uint32_t scratch;                         /**< Passes that write a scratch picture. */
+} kode_glass_tally_t;
+
 /** @brief The frames' cost since the last line that said it. */
 typedef struct {
-    uint32_t since;  /**< When the window began, khal_time_us() cut to 32 bits. */
-    uint32_t frames; /**< Frames run in it. */
-    uint32_t passes; /**< Their passes, summed. */
-    uint32_t build;  /**< Microseconds spent building them, summed. */
-    uint32_t run;    /**< Microseconds AO_Display spent in their passes, summed. */
-    uint32_t most;   /**< The dearest frame's build and run, us. */
-    uint32_t late;   /**< The longest from a frame's due time to its build's start, us. */
-    uint32_t asks;   /**< Microseconds the screen's steps spent outside the frames, summed. */
+    uint32_t           since;  /**< When the window began, khal_time_us() cut to 32 bits. */
+    uint32_t           frames; /**< Frames run in it. */
+    uint32_t           build;  /**< Microseconds spent building them, summed. */
+    uint32_t           run;    /**< Microseconds AO_Display spent in their passes, summed. */
+    uint32_t           most;   /**< The dearest frame's build and run, us. */
+    uint32_t           late;   /**< The longest from a frame's due time to its build's start, us. */
+    uint32_t           asks;   /**< Microseconds the screen's steps spent outside the frames, summed. */
+    uint32_t           flip;   /**< Microseconds the builds waited for the flip before them, summed. */
+    uint32_t           app;    /**< Microseconds from an answer to the next frame asked for, summed. */
+    uint32_t           waits;  /**< The frames asked for that @c app sums. */
+    uint32_t           queue;  /**< Microseconds those asks waited for the screen to take them, summed. */
+    uint32_t           pace;   /**< Refreshes a frame took at the window's last frame. */
+    kode_glass_tally_t tally;  /**< Their passes and pixels, summed. */
 } kode_glass_cost_t;
+
+/** @brief What one frame cost, as kode_glass_cost_add() takes it. */
+typedef struct {
+    kode_glass_tally_t tally; /**< Its passes and pixels. */
+    uint32_t           build; /**< Its build, us. */
+    uint32_t           run;   /**< AO_Display's time in its passes, us. */
+    uint32_t           late;  /**< From its due time to its build's start, us. */
+    uint32_t           asks;  /**< The screen's steps outside the frames since the last, us. */
+    uint32_t           flip;  /**< Its build's wait for the flip before it, us. */
+    uint32_t           app;   /**< Since the last, from an answer to the next frame asked for, us, summed. */
+    uint32_t           waits; /**< The frames asked for that @c app sums. */
+    uint32_t           queue; /**< Their wait for the screen to take them, us, summed. */
+    uint32_t           pace;  /**< Refreshes a frame takes. */
+} kode_glass_sample_t;
 
 /** @brief The glass's state: a field of the screen's own PSRAM block, zeroed before the first call. */
 typedef struct {
@@ -114,6 +141,12 @@ typedef struct {
     uint32_t              run_us;         /**< AO_Display's time in its passes, us. */
     uint32_t              asks_us;        /**< The screen's steps outside the frames since the last frame run: its
                                            *   requests, their layout and what it owes, us; added by the screen. */
+    uint32_t              flip_us;        /**< The last frame's wait for the flip before it, us. */
+    uint32_t              app_us;         /**< Since the last frame run, from an answer to the next frame asked
+                                           *   for, us, summed; added by the screen. */
+    uint32_t              app_waits;      /**< The frames asked for that @c app_us sums; added by the screen. */
+    uint32_t              queue_us;       /**< Their wait for the screen to take them, us, summed; added by the screen. */
+    uint32_t              pace;           /**< Refreshes a frame takes; set by the screen. */
     kode_glass_cost_t     cost;           /**< The cost window. */
 } kode_glass_t;
 
@@ -253,6 +286,27 @@ void kode_glass_refused(kode_glass_t *g, uint32_t now_us);
  */
 void kode_glass_changed(kode_glass_t *g);
 
+/**
+ * @brief Count a frame's passes and the pixels they write, by kind.
+ *
+ * A pass's pixels are those kdrv_compose_cut() says it writes; a pass that
+ * writes none, a blend at opacity 0 included, counts with no pixel.
+ *
+ * @param f The frame, its passes checked by its build.
+ * @param t Receives the count, zeroed first.
+ */
+void kode_glass_tally(const kdrv_compose_frame_t *f, kode_glass_tally_t *t);
+
+/**
+ * @brief Add a frame run to the cost window, its first frame starting it.
+ * @param c   The window.
+ * @param s   What the frame cost.
+ * @param now When it ended, us.
+ * @return true once the window is KODE_GLASS_COST_LOG_MS long: the caller
+ *         says it, then zeroes it.
+ */
+bool kode_glass_cost_add(kode_glass_cost_t *c, const kode_glass_sample_t *s, uint32_t now);
+
 /** @brief What a step changed, as kode_glass_lifts() weighs it. */
 typedef enum {
     KODE_GLASS_CHANGE_SCREEN = 0, /**< A kept screen's widgets, nodes or background. */
@@ -352,10 +406,14 @@ kode_status_t kode_glass_frame_build(kode_glass_t *g, uint32_t due_us, kode_stag
 /**
  * @brief Have AO_Display run the frame built and flip it, while the step
  *        waits (display_compose_run(), KODE_GLASS_TAKE_MS to take it), then
- *        take its answer (kode_glass_after()). Once a second, at DEBUG under
- *        `kode.glass`, the frames' cost is said (KODE_GLASS_COST_LOG_MS),
- *        with the longest from a frame's due time to its build's start and
- *        the steps' time outside the frames (@c asks_us, taken here).
+ *        take its answer (kode_glass_after()). Once a second
+ *        (KODE_GLASS_COST_LOG_MS) the frames' cost is said under
+ *        `kode.glass`, at NOTICE with CONFIG_KODE_SCREEN_COST_LOG, else at
+ *        DEBUG: per frame, the build's wait for the flip, the build, the run,
+ *        the steps' time outside the frames (@c asks_us), the passes and the
+ *        pixels by kind (kode_glass_tally()); the longest frame and lateness;
+ *        and per frame asked for, the app's step and the ask's wait (@c app_us,
+ *        @c queue_us). The sums the screen adds are taken here.
  *
  * @param g   The glass.
  * @param app The app's stage the frame was built of.

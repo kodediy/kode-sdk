@@ -8,3 +8,12 @@ config KODE_SCREEN_COMPOSE
         Every screen is drawn with the pixel accelerator's passes, so
         KODE_COMPOSE is on wherever kode_screen is in the build, with no line
         in the app's sdkconfig.defaults.
+
+config KODE_SCREEN_COST_LOG
+    bool "Say the frames' cost once a second at NOTICE"
+    default n
+    help
+        The screen says what its frames cost once a second under the tag
+        kode.glass: the app's step, the wait for the glass, the build, the
+        accelerator's run, and the passes and pixels by kind. Off, the same
+        line is said at DEBUG.
