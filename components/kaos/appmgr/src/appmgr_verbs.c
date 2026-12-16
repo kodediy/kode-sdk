@@ -23,6 +23,8 @@
 #define APPMGR_V_BYTES_PER_KB 1024U  /**< `size_kb=`'s unit. */
 #define APPMGR_V_ERASE_MARGIN_MS 5000U  /**< What `app_erase` waits past AO_AppMgr's own bound on AO_Storage. */
 #define APPMGR_V_ERASE_MS     (APPMGR_WIPE_MS + APPMGR_V_ERASE_MARGIN_MS) /**< `app_erase`'s deadline. */
+_Static_assert(APPMGR_V_ERASE_MS < KODE_CHAN_LINE_BOUND_MS,
+               "`app_erase` answers a line of the Kode channel before AO_Net gives it up");
 #define APPMGR_V_RUN_MS       (KODE_APPMGR_OPEN_MS + APPMGR_V_ERASE_MARGIN_MS) /**< `app_run`'s: AO_AppMgr's bound on a medium's open, and the margin. */
 #define APPMGR_V_FILE_MS      1000U  /**< `app_list files=on`: what one question to AO_Storage, a page or a manifest, adds to the deadline. */
 #define APPMGR_V_FS_PREFIX    "/storage/"  /**< The internal partition's root, before a file's name. */

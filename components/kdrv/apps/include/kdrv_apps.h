@@ -315,15 +315,40 @@ void kdrv_apps_req_clear(void);
  * would name fewer victims than the decoder's own plan later does.
  *
  * @param[out] img_len     Bytes the mailbox holds: the walk's length for a
- *                         bare image, KFW_HDR_LEN plus the payload for a
- *                         container. May be NULL.
+ *                         bare image; for a container KFW_HDR_LEN, its
+ *                         files block, its app-data block and the payload.
+ *                         May be NULL.
  * @param[out] decoded_len Bytes the image occupies once decoded: equal to
  *                         @p img_len for a bare image, the header's stated
  *                         image length for a container. May be NULL.
  * @return true when the mailbox holds a bare image or a container; false
- *         when it is empty or was broken (and so consumed).
+ *         when it is empty or was broken (and so consumed): a container
+ *         whose files header is not sound is broken.
  */
 bool kdrv_apps_pending_present(uint32_t *img_len, uint32_t *decoded_len);
+
+/**
+ * @brief The files block of the container in the mailbox, from its header.
+ *
+ * The block's 16-byte header sits right after the container's, and is judged
+ * as the decoder judges it (kfw_fl_hdr_parse()). A header that is not sound
+ * leaves the payload nowhere to be found: the mailbox is consumed, as
+ * kdrv_apps_pending_present() does with a broken one.
+ *
+ * @param[out] files_len   The block's total_len, its header included; 0 when
+ *                         there is none.
+ * @param[out] files_count The block's count; 0 when there is none.
+ * @param[out] dest        Where the block asks its files to go;
+ *                         KFW_FL_DEST_AUTO when there is none.
+ * @return KODE_OK with the block, or with none for an empty mailbox, a bare
+ *         image or a container without KFW_FLAG_FILES; KODE_ERROR when its
+ *         files header is not sound (the mailbox is then consumed);
+ *         KODE_IO_ERROR when the mailbox cannot be read; KODE_DENIED for a
+ *         NULL argument or no mailbox. Every output is 0 or KFW_FL_DEST_AUTO
+ *         unless KODE_OK comes with a block.
+ */
+kode_status_t kdrv_apps_pending_files(uint32_t *files_len, uint8_t *files_count,
+                                      kfw_fl_dest_t *dest);
 
 /**
  * @brief Crypto-verify the mailbox image in place (a bare image only).

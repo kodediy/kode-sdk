@@ -1,10 +1,14 @@
 menu.DebugLevel=Core Debug Level
+menu.KodeFiles=Files go to
 
 # Kode Dot (ESP32-P4) running kodeOS, with the Kode SDK in its libraries.
 # Upload writes the sketch, and nothing else, into kodeOS's mailbox at
-# 0x1A00000; kodeOS installs it as an app and runs it in place. Upload Using
-# Programmer does the same, and Tools -> Burn Bootloader reads the board's MAC
-# and writes nothing (the two esptool lines after the debug settings).
+# 0x1A00000; kodeOS installs it as an app and runs it in place. A sketch whose
+# data/ folder holds a file to send travels as one package with it, and
+# kodeOS writes those files into the app's folder, on the medium Tools ->
+# Files go to names. Upload Using Programmer does the same, and Tools -> Burn
+# Bootloader reads the board's MAC and writes nothing (the esptool lines
+# after the debug settings).
 kodedot.name=Kode Dot
 
 kodedot.bootloader.tool=esptool_py
@@ -57,6 +61,15 @@ kodedot.build.defines=-DBOARD_HAS_PSRAM -DKODE_SKETCH_NAME="{build.project_name}
 kodedot.recipe.hooks.objcopy.postobjcopy.3.pattern=
 kodedot.recipe.hooks.objcopy.postobjcopy.3.pattern_args=
 
+# After the core's hooks (1 to 5; arduino-cli runs them in the string order
+# of their keys) the packer writes the upload file: the sketch and its data/
+# folder as one package, or, when data/ is not there or holds only hidden
+# files, the image as it is. It removes the upload file before anything else,
+# so a refusal leaves no upload file behind; its one line on stderr is what
+# the IDE shows. The ceiling is the mailbox's size, upload.maximum_size.
+kodedot.recipe.hooks.objcopy.postobjcopy.9.pattern=python3 "{runtime.platform.path}/tools/mkkfw.py" --target app --files "{build.source.path}/data" --dest {build.kode_files_dest} --bare-without-files --what sketch --ceiling {upload.maximum_size} "{build.path}/{build.project_name}.bin" "{build.path}/{build.project_name}.upload.bin"
+kodedot.recipe.hooks.objcopy.postobjcopy.9.pattern.windows="{runtime.platform.path}\tools\mkkfw.exe" --target app --files "{build.source.path}\data" --dest {build.kode_files_dest} --bare-without-files --what sketch --ceiling {upload.maximum_size} "{build.path}\{build.project_name}.bin" "{build.path}\{build.project_name}.upload.bin"
+
 # Debug settings; see variants/kodedot/kodedot-debug.cfg.
 kodedot.debug_config.kodedot.cortex-debug.custom.name=Arduino on Kode Dot
 kodedot.debug_config.kodedot.cortex-debug.custom.serverArgs.0=-c
@@ -78,12 +91,14 @@ kodedot.debug.svd_file=
 
 # The platform's own esptool recipes erase the whole chip (Burn Bootloader)
 # and write the sketch at 0x10000 (Upload Using Programmer), over kodeOS's
-# NVS, otadata and rescue slot. A board's tools.* lines take the
-# place of the platform's: here Burn Bootloader reads the MAC and changes
-# nothing, and Upload Using Programmer writes the sketch into the mailbox at
-# {build.flash_offset}, as Upload does.
+# NVS, otadata and rescue slot, and its Upload writes the bare image. A
+# board's tools.* lines take the place of the platform's: here Burn
+# Bootloader reads the MAC and changes nothing, and Upload and Upload Using
+# Programmer write the upload file the packer wrote into the mailbox at
+# {build.flash_offset}.
 kodedot.tools.esptool_py.erase.pattern_args=--chip {build.mcu} --port "{serial.port}" --baud {upload.speed} --before default-reset --after hard-reset read-mac
-kodedot.tools.esptool_py.program.pattern_args=--chip {build.mcu} --port "{serial.port}" --baud {upload.speed} {upload.flags} --before default-reset --after hard-reset write-flash --flash-mode {build.flash_mode} --flash-freq {build.flash_freq} --flash-size {build.flash_size} {build.flash_offset} "{build.path}/{build.project_name}.bin"
+kodedot.tools.esptool_py.program.pattern_args=--chip {build.mcu} --port "{serial.port}" --baud {upload.speed} {upload.flags} --before default-reset --after hard-reset write-flash --flash-mode {build.flash_mode} --flash-freq {build.flash_freq} --flash-size {build.flash_size} {build.flash_offset} "{build.path}/{build.project_name}.upload.bin"
+kodedot.tools.esptool_py_app_only.upload.pattern_args=--chip {build.mcu} --port "{serial.port}" --baud {upload.speed} {upload.flags} --before default-reset --after hard-reset write-flash --flash-mode {build.flash_mode} --flash-freq {build.flash_freq} --flash-size {build.flash_size} {build.flash_offset} "{build.path}/{build.project_name}.upload.bin" {upload.extra_flags}
 
 kodedot.menu.DebugLevel.none=None
 kodedot.menu.DebugLevel.none.build.code_debug=0
@@ -97,3 +112,10 @@ kodedot.menu.DebugLevel.debug=Debug
 kodedot.menu.DebugLevel.debug.build.code_debug=4
 kodedot.menu.DebugLevel.verbose=Verbose
 kodedot.menu.DebugLevel.verbose.build.code_debug=5
+
+kodedot.menu.KodeFiles.auto=Automatic
+kodedot.menu.KodeFiles.auto.build.kode_files_dest=auto
+kodedot.menu.KodeFiles.sd=SD card
+kodedot.menu.KodeFiles.sd.build.kode_files_dest=sd
+kodedot.menu.KodeFiles.flash=Internal memory
+kodedot.menu.KodeFiles.flash.build.kode_files_dest=flash

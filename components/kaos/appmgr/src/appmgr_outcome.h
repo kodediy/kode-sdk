@@ -51,7 +51,8 @@ typedef enum {
     APPMGR_INST_STATES        /**< How many.                               */
 } appmgr_inst_state_t;
 
-/** @brief Why an install did not end well (`why=`). */
+/** @brief Why an install did not end well (`why=`). A record keeps the
+ *         number in NVS: a new cause goes last. */
 typedef enum {
     APPMGR_WHY_NONE = 0,     /**< Nothing went wrong.                          */
     APPMGR_WHY_MISSING,      /**< No such file, or the server said no.         */
@@ -74,6 +75,12 @@ typedef enum {
     APPMGR_WHY_UNCONFIRMED,  /**< The new kodeOS never confirmed itself.       */
     APPMGR_WHY_CRASHED,      /**< The new kodeOS crashed until it gave up.     */
     APPMGR_WHY_OTHER,        /**< Anything else; the log says.                 */
+    APPMGR_WHY_FILES_ROOM,    /**< The files the package carries fit on no
+                               *   medium they may go to.                      */
+    APPMGR_WHY_FILES_WRITE,   /**< The medium the files go to would not take
+                               *   them.                                       */
+    APPMGR_WHY_FILES_DAMAGED, /**< A file the package carries does not match
+                               *   its CRC.                                    */
     APPMGR_WHY_COUNT         /**< How many.                                    */
 } appmgr_inst_why_t;
 

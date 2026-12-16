@@ -223,6 +223,31 @@ kode_status_t kode_block_file_status(const char *path, kode_sys_file_status_t *o
     return rc;
 }
 
+kode_status_t kode_block_appfiles_make(const char *project, AppDataMedium *medium)
+{
+    if ( (NULL == project) || (NULL == medium) )
+    {
+        return KODE_ERROR;
+    }
+    kode_status_t const claimed = fs_enter();
+    if ( KODE_OK != claimed )
+    {
+        return claimed;
+    }
+
+    uint32_t const gen = fs_next_gen();
+
+    storage_appfiles_make_wait(&s_fs_wait, gen, project);
+
+    kode_status_t const rc = fs_await(gen);
+    if ( KODE_OK == rc )
+    {
+        *medium = s_fs_wait.medium;
+    }
+    fs_release();
+    return rc;
+}
+
 kode_status_t kode_block_file_space(const char *path, kode_sys_file_space_t *out)
 {
     if ( (NULL == path) || (NULL == out) )

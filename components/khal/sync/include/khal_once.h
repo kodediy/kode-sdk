@@ -64,6 +64,18 @@ void khal_once_run(khal_once_t *once, khal_once_body_t body);
  */
 bool khal_once_try(khal_once_t *once, khal_once_try_body_t body);
 
+/**
+ * @brief Whether a body of @p once has returned for good.
+ *
+ * Never waits and never runs anything: a one-shot whose body is running
+ * reads false.
+ *
+ * @param once The one-shot.
+ * @return true once khal_once_run()'s body has returned, or a
+ *         khal_once_try() body has succeeded.
+ */
+bool khal_once_done(const khal_once_t *once);
+
 #ifdef __cplusplus
 }
 #endif

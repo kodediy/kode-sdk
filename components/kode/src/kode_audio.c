@@ -1752,7 +1752,7 @@ bool kode_audio_record_file(const char *path, uint32_t ms)
         {
             /* The error is set. */
         }
-        else if ( kode_file_path(path, vol, sizeof(vol)) )
+        else if ( kode_file_target_path(path, vol, sizeof(vol)) )
         {
             saved = rec_file(path, vol, ms);
         }

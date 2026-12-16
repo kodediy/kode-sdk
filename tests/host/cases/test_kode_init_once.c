@@ -260,12 +260,14 @@ TEST_CASE("a failed try leaves the one-shot open and a success closes it", "[kod
     s_try_answer = false;
     TEST_ASSERT_FALSE(khal_once_try(&once, &counting_try_body));
     TEST_ASSERT_EQUAL_INT(KHAL_ONCE_IDLE, atomic_load(&once.state));
+    TEST_ASSERT_FALSE(khal_once_done(&once));
     TEST_ASSERT_FALSE(khal_once_try(&once, &counting_try_body));
     TEST_ASSERT_EQUAL_UINT32(2U, s_try_runs);
 
     s_try_answer = true;
     TEST_ASSERT_TRUE(khal_once_try(&once, &counting_try_body));
     TEST_ASSERT_EQUAL_INT(KHAL_ONCE_DONE, atomic_load(&once.state));
+    TEST_ASSERT_TRUE(khal_once_done(&once));
 
     /* Done is done: the body is not run again, and the answer is true. */
     s_try_answer = false;
