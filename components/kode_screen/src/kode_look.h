@@ -72,6 +72,44 @@ typedef struct {
  */
 kode_look_mode_t kode_look_mode(uint32_t count, bool pixels);
 
+/** @brief A widget's flag: it is hidden; it takes no room and is not drawn. */
+#define KODE_LOOK_WIDGET_HIDDEN 0x01U
+
+/** @brief A widget's flag: it is removed; its place is kept and never used again. */
+#define KODE_LOOK_WIDGET_GONE 0x02U
+
+/** @brief A widget's flag: it is a canvas or an image. */
+#define KODE_LOOK_WIDGET_PIXELS 0x04U
+
+/** @brief A widget's flag: it is placed by hand; it leaves the layout and does not count for the look. */
+#define KODE_LOOK_WIDGET_PLACED 0x08U
+
+/**
+ * @brief How big a screen's widgets are drawn, counting only the ones that are laid out and seen.
+ *
+ * A hidden, removed or placed widget is not counted, and a canvas or an image
+ * that is not counted does not make the screen plain.
+ *
+ * @param flags KODE_LOOK_WIDGET_* of each widget, by place.
+ * @param count Widgets on the screen, removed ones included.
+ * @return The mode.
+ */
+kode_look_mode_t kode_look_mode_of(const uint8_t *flags, uint32_t count);
+
+/**
+ * @brief The places of the widgets that are seen, in the order the page lays them.
+ *
+ * Lower layers first, so a higher layer is in front; equal layers keep the
+ * order the widgets were made in. A hidden or removed widget is left out.
+ *
+ * @param layer Each widget's layer, by place.
+ * @param flags KODE_LOOK_WIDGET_* of each widget, by place.
+ * @param count Widgets on the screen, removed ones included.
+ * @param order Out: room for @p count places; the first returned hold the order.
+ * @return How many places @p order holds.
+ */
+uint32_t kode_look_order(const int32_t *layer, const uint8_t *flags, uint32_t count, uint8_t *order);
+
 /**
  * @brief Read a text that stands alone on its screen.
  *
@@ -138,5 +176,308 @@ bool kode_look_face_has(kode_look_face_t face, const char *number, size_t len);
  *         it is then drawn as it is.
  */
 size_t kode_look_mark(const char *text, uint32_t rgb, char *out, size_t cap);
+
+/** @brief A row of one line, px: a text's, a switch's, a slider's. */
+#define KODE_LOOK_LINE_ROW_H 56
+
+/* ---- A switch, px ---- */
+
+#define KODE_LOOK_SWITCH_ONE_LABEL_H 49   /**< Alone: its label's line, the 40 px face's.               */
+#define KODE_LOOK_SWITCH_ONE_GAP     32   /**< Alone: between the label and the toggle under it.        */
+#define KODE_LOOK_SWITCH_ONE_W       176  /**< Alone: the toggle's width.                               */
+#define KODE_LOOK_SWITCH_ONE_H       96   /**< Alone: the toggle's height.                              */
+#define KODE_LOOK_SWITCH_ONE_PAD     8    /**< Alone: between the toggle's edge and its knob.           */
+#define KODE_LOOK_SWITCH_FEW_W       112  /**< Among two or three: the toggle's width.                  */
+#define KODE_LOOK_SWITCH_FEW_H       64   /**< Among two or three: the toggle's height, and the line's. */
+#define KODE_LOOK_SWITCH_FEW_PAD     6    /**< Among two or three: between the toggle's edge and its knob. */
+#define KODE_LOOK_SWITCH_ROW_W       76   /**< In a row: the toggle's width.                            */
+#define KODE_LOOK_SWITCH_ROW_H       44   /**< In a row: the toggle's height.                           */
+#define KODE_LOOK_SWITCH_ROW_PAD     4    /**< In a row: between the toggle's edge and its knob.        */
+#define KODE_LOOK_SWITCH_ROW_END     6    /**< In a row: from the toggle to the row's right edge, and over and under it. */
+
+/** @brief How a switch is drawn in a mode. */
+typedef struct {
+    int32_t h;         /**< The widget's height.                                             */
+    int32_t toggle_w;  /**< The toggle's width.                                              */
+    int32_t toggle_h;  /**< The toggle's height; its corners are half of it.                 */
+    int32_t pad;       /**< Between the toggle's edge and its round knob.                    */
+    int32_t gap;       /**< Alone: between the label and the toggle under it; 0 otherwise.   */
+    int32_t end;       /**< In a row: from the toggle to the row's right edge; 0 otherwise.  */
+    bool    stacked;   /**< The label over the toggle, both centred; else the label left and the toggle right. */
+    bool    row;       /**< In a row's box.                                                  */
+} kode_look_switch_t;
+
+/**
+ * @brief How a switch is drawn in a mode.
+ *
+ * A screen with a canvas or an image, and a placed switch, draw it as a row.
+ *
+ * @param mode The screen's mode.
+ * @param out  Its room and its parts.
+ */
+void kode_look_switch(kode_look_mode_t mode, kode_look_switch_t *out);
+
+/* ---- A slider, px ---- */
+
+#define KODE_LOOK_LEVEL_TRACK        12   /**< A level's track among few and in a row: the kit's KUI_LEVEL_H.        */
+#define KODE_LOOK_LEVEL_KNOB_PAD     8    /**< How far its knob stands out of the track: the kit's KUI_LEVEL_KNOB_PAD. */
+#define KODE_LOOK_WIDGET_NAME_H      34   /**< Alone: a slider's or a progress bar's name line, the name face's.   */
+#define KODE_LOOK_WIDGET_NAME_GAP    4    /**< Alone: between that name and the number under it.                    */
+#define KODE_LOOK_WIDGET_ROW_SIDE    26   /**< In a row: from its sides to its words.                               */
+#define KODE_LOOK_SLIDER_ONE_NUMBER  117  /**< Alone: its number's line, the 160 px face's.                         */
+#define KODE_LOOK_SLIDER_ONE_GAP     36   /**< Alone: between the number and the level.                             */
+#define KODE_LOOK_SLIDER_ONE_TRACK   16   /**< Alone: the level's track.                                             */
+#define KODE_LOOK_SLIDER_ONE_KNOB_PAD 12  /**< Alone: how far the knob stands out of it; the knob is 40.            */
+#define KODE_LOOK_SLIDER_FEW_NUMBER  41   /**< Among two or three: its number's line, the title face's.             */
+#define KODE_LOOK_SLIDER_FEW_GAP     14   /**< Among two or three: between the number and the level.                */
+#define KODE_LOOK_SLIDER_ROW_GAP     14   /**< In a row: between the number and the level.                          */
+#define KODE_LOOK_SLIDER_ROW_END     20   /**< In a row: from the level to the row's right edge.                    */
+#define KODE_LOOK_SLIDER_ROW_LEVEL_W 120  /**< In a row: the level's width.                                         */
+#define KODE_LOOK_BODY_X             32   /**< The body's content from the glass's left: the kit's KUI_SCREEN_SIDE.  */
+#define KODE_LOOK_BODY_W             346  /**< The body's content width.                                             */
+#define KODE_LOOK_SLIDER_TRACK_W     KODE_LOOK_BODY_W /**< Alone and among few: the track's width, the body's.     */
+
+/** @brief How a slider is drawn in a mode. */
+typedef struct {
+    int32_t h;         /**< The widget's height.                                                */
+    int32_t name_h;    /**< Alone: the name's line over the number; 0 otherwise.               */
+    int32_t name_gap;  /**< Alone: between the name and the number; 0 otherwise.               */
+    int32_t number_h;  /**< Stacked: the line of the number (and among few the name); 0 in a row. */
+    int32_t gap;       /**< Stacked: between the number and the level; in a row, between them side by side. */
+    int32_t track;     /**< The level's track.                                                  */
+    int32_t knob_pad;  /**< How far the round knob stands out of the track.                    */
+    int32_t end;       /**< In a row: from the level to the row's right edge; 0 otherwise.       */
+    int32_t track_w;   /**< Stacked: the track's width; 0 in a row, where it fills the rest.     */
+    int32_t overhang;  /**< Stacked: how far the knob stands past each end of the track; 0 in a row. */
+    int32_t box_w;     /**< Stacked: its box, the track and the overhang on each side; 0 in a row. */
+    int32_t level_w;   /**< In a row: the level's width; 0 when stacked.                        */
+    int32_t side;      /**< In a row: from its left edge to the name; 0 when stacked.           */
+    bool    stacked;   /**< The number over the level, both as wide as the body.               */
+    bool    row;       /**< In a row's box: the number at its left, the level filling the rest. */
+} kode_look_slider_t;
+
+/**
+ * @brief How a slider is drawn in a mode.
+ *
+ * A screen with a canvas or an image, and a placed slider, draw it as a row.
+ *
+ * @param mode The screen's mode.
+ * @param out  Its room and its parts.
+ */
+void kode_look_slider(kode_look_mode_t mode, kode_look_slider_t *out);
+
+/** @brief Where the body stands across the glass. */
+typedef struct {
+    int32_t x;    /**< Its left edge on the glass.                                   */
+    int32_t w;    /**< Its width, padding included.                                  */
+    int32_t pad;  /**< Its padding on each side: the content stays KODE_LOOK_BODY_X and KODE_LOOK_BODY_W. */
+} kode_look_body_t;
+
+/**
+ * @brief Where the body stands across the glass in a mode.
+ *
+ * It is wider by a stacked slider's overhang on each side, padded by as
+ * much, so the knob at either end of the track stays inside the body's clip
+ * and under its touch while every widget keeps its place.
+ *
+ * @param mode The screen's mode.
+ * @param out  Its place, width and padding.
+ */
+void kode_look_body(kode_look_mode_t mode, kode_look_body_t *out);
+
+/**
+ * @brief A value held between its ends.
+ * @param min The lowest; less than @p max.
+ * @param max The highest.
+ * @param v   The value asked for.
+ * @return @p v, or the end it is past.
+ */
+int32_t kode_look_value_clamp(int32_t min, int32_t max, int32_t v);
+
+/**
+ * @brief Take a finger's value when its whole number differs from the one shown.
+ * @param shown The value shown; set to @p now when it changes.
+ * @param now   The value under the finger.
+ * @return true when it changed: the widget's signal is due.
+ */
+bool kode_look_value_take(int32_t *shown, int32_t now);
+
+/* ---- A progress bar, px ---- */
+
+#define KODE_LOOK_PROGRESS_ONE_BAR   16  /**< Alone: the bar, under the number as a slider's level is.   */
+#define KODE_LOOK_PROGRESS_FEW_BAR   12  /**< Among two or three: the bar.                              */
+#define KODE_LOOK_PROGRESS_ROW_H     64  /**< In a row: the row.                                         */
+#define KODE_LOOK_PROGRESS_ROW_TOP   9   /**< In a row: over the number.                                 */
+#define KODE_LOOK_PROGRESS_ROW_LINE  34  /**< In a row: the number's line, the name face's.              */
+#define KODE_LOOK_PROGRESS_ROW_GAP   3   /**< In a row: between the number and the bar, at the row's y + 46. */
+#define KODE_LOOK_PROGRESS_ROW_BAR   8   /**< In a row: the bar.                                         */
+#define KODE_LOOK_PROGRESS_ROW_FOOT  10  /**< In a row: under the bar.                                   */
+
+_Static_assert((KODE_LOOK_PROGRESS_ROW_TOP + KODE_LOOK_PROGRESS_ROW_LINE + KODE_LOOK_PROGRESS_ROW_GAP
+                + KODE_LOOK_PROGRESS_ROW_BAR + KODE_LOOK_PROGRESS_ROW_FOOT) == KODE_LOOK_PROGRESS_ROW_H,
+               "a progress bar's row is its parts");
+
+/** @brief The whole of a per cent. */
+#define KODE_LOOK_PERCENT_FULL 100
+
+/** @brief How a progress bar is drawn in a mode: its per cent over a bar with no knob. */
+typedef struct {
+    int32_t h;         /**< The widget's height.                                     */
+    int32_t name_h;    /**< Alone: the name's line over the number; 0 otherwise.    */
+    int32_t name_gap;  /**< Alone: between the name and the number; 0 otherwise.    */
+    int32_t number_h;  /**< The line of the number (and, but alone, of the name).    */
+    int32_t gap;       /**< Between the number and the bar.                          */
+    int32_t bar;       /**< The bar's height; its corners are half of it.            */
+    int32_t top;       /**< In a row: over the number; 0 otherwise.                  */
+    int32_t foot;      /**< In a row: under the bar; 0 otherwise.                    */
+    int32_t side;      /**< In a row: from its sides to its words and its bar; 0 otherwise. */
+    bool    row;       /**< In a row's box.                                          */
+} kode_look_progress_t;
+
+/**
+ * @brief How a progress bar is drawn in a mode.
+ *
+ * Alone and among few the number stands over the bar as a slider's does. A
+ * screen with a canvas or an image, and a placed progress bar, draw it as a row.
+ *
+ * @param mode The screen's mode.
+ * @param out  Its room and its parts.
+ */
+void kode_look_progress(kode_look_mode_t mode, kode_look_progress_t *out);
+
+/**
+ * @brief How far a value is along its range, in whole per cent.
+ * @param min The lowest value; less than @p max.
+ * @param max The highest.
+ * @param v   The value, between them.
+ * @return 0 to KODE_LOOK_PERCENT_FULL, rounded down.
+ */
+uint32_t kode_look_percent(int32_t min, int32_t max, int32_t v);
+
+/* ---- A list, px ---- */
+
+#define KODE_LOOK_LIST_ONE_ROW   64  /**< Alone: a row; its corners are half of it.               */
+#define KODE_LOOK_LIST_FEW_SHOWN 3   /**< Among two or three: the rows in view.                   */
+#define KODE_LOOK_LIST_GAP       8   /**< Between two rows.                                       */
+#define KODE_LOOK_LIST_INSET_L   8   /**< From the body's left edge to the rows.                  */
+#define KODE_LOOK_LIST_INSET_R   16  /**< From the rows to the body's right edge, the scrollbar's room. */
+#define KODE_LOOK_LIST_FADE      40  /**< Alone: the foot of the list that fades to black.         */
+#define KODE_LOOK_LIST_CHEVRON   30  /**< Among many: from either end of the row to its chevron's middle. */
+
+/** @brief How a list is drawn in a mode. */
+typedef struct {
+    int32_t h;           /**< The widget's height.                                       */
+    int32_t row_h;       /**< A row's height; its corners are half of it.                 */
+    int32_t gap;         /**< Between two rows.                                          */
+    int32_t inset_l;     /**< From the widget's left edge to the rows.                   */
+    int32_t inset_r;     /**< From the rows to its right edge.                           */
+    int32_t fade;        /**< Alone: the foot that fades to black; 0 otherwise.          */
+    int32_t chevron_at;  /**< Stepping: from either end to its chevron's middle; 0 otherwise. */
+    bool    big;         /**< The rows' text in the title face; else the name face.      */
+    bool    stepper;     /**< One row: the chosen row's text between two chevrons.       */
+} kode_look_list_t;
+
+/**
+ * @brief How a list is drawn in a mode.
+ *
+ * Alone it fills the body; among two or three it shows three rows of one
+ * line; a screen with a canvas or an image, and a placed list, draw it as
+ * one stepping row, as among many.
+ *
+ * @param mode The screen's mode.
+ * @param room The body's height, px: what a list alone fills.
+ * @param out  Its room and its parts.
+ */
+void kode_look_list(kode_look_mode_t mode, int32_t room, kode_look_list_t *out);
+
+/**
+ * @brief The row a list's chevron steps to.
+ * @param chosen The chosen row, -1 for none.
+ * @param rows   The list's rows.
+ * @param dir    1 for the next row, -1 for the one before.
+ * @return The row stepped to, held among the rows; the first when none was
+ *         chosen; -1 for a list with no rows.
+ */
+int32_t kode_look_list_step(int32_t chosen, uint32_t rows, int32_t dir);
+
+/**
+ * @brief The row a stepping list shows.
+ * @param chosen The chosen row, -1 for none.
+ * @param rows   The list's rows.
+ * @param dim    Out: true when the row shown is not chosen, the first shown
+ *               until one is.
+ * @return The chosen row; the first, dimmed, when none among its rows is
+ *         chosen; -1 for a list with no rows.
+ */
+int32_t kode_look_list_shown(int32_t chosen, uint32_t rows, bool *dim);
+
+/* ---- An icon, px ---- */
+
+#define KODE_LOOK_ICON_ONE 96  /**< Alone: the glyph's size at most, and its room.                     */
+#define KODE_LOOK_ICON_FEW 72  /**< Among two or three: the glyph's size at most, and its room.        */
+#define KODE_LOOK_ICON_ROW 52  /**< Among more: the glyph's size at most, in a slot of a row's height. */
+
+/** @brief How an icon is drawn in a mode: a bare glyph, centred in its room. */
+typedef struct {
+    int32_t at_most;  /**< The biggest the glyph may be.  */
+    int32_t h;        /**< The widget's height.           */
+} kode_look_icon_t;
+
+/**
+ * @brief How an icon is drawn in a mode.
+ *
+ * A screen with a canvas or an image, and a placed icon, draw it as among many.
+ *
+ * @param mode The screen's mode.
+ * @param out  Its room and its glyph's size at most.
+ */
+void kode_look_icon(kode_look_mode_t mode, kode_look_icon_t *out);
+
+/**
+ * @brief The size an icon's glyph is drawn at.
+ * @param drawn   Bit s set: the glyph is drawn at @p sizes[s].
+ * @param sizes   The sizes glyphs are drawn at, px, smallest first.
+ * @param n       How many; at most 8.
+ * @param at_most The room's size.
+ * @return The index into @p sizes of the largest size the glyph has up to
+ *         @p at_most, else of its smallest; -1 when it is drawn at none.
+ */
+int32_t kode_look_icon_pick(uint8_t drawn, const uint16_t sizes[], uint32_t n, int32_t at_most);
+
+/** @brief Half the range of a time in microseconds cut to 32 bits: a difference past it is a time before, not after. */
+#define KODE_LOOK_TIME_HALF 0x80000000U
+
+/** @brief Periods after the last frame's due time past which a wait starts the frames' grid again. */
+#define KODE_LOOK_FRAME_BEHIND 2U
+
+/**
+ * @brief When the next frame is due to its waiters, us.
+ *
+ * Frames fall on a fixed grid, one @p period apart from the last one's due
+ * time. The next is the first grid point after the last and at or after
+ * @p now, so two frames are never due less than a period apart and a loop
+ * that misses a slot stays on the grid. When @p now is more than
+ * KODE_LOOK_FRAME_BEHIND periods past the last, however long the gap and
+ * whatever the clock's wrap, the grid starts again at @p now. The grid is
+ * the same whether a pass draws or the glass is parked.
+ *
+ * @param last_due When the last frame was due, khal_time_us() cut to 32 bits.
+ * @param now      Now, the same way.
+ * @param known    A frame has been answered: @p last_due holds one.
+ * @param period   One refresh of the panel, us.
+ * @return When the next frame is due, never more than a period after
+ *         @p now: @p now for the first, or after a gap.
+ */
+uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, uint32_t period);
+
+/**
+ * @brief The ticks a one-shot is armed for so that it fires no earlier than a frame's due time.
+ * @param due         When the frame is due, us.
+ * @param now         Now, us.
+ * @param us_per_tick One tick of the timer, us.
+ * @return 0 when the frame is due now or already was; else the ticks to its
+ *         due time, rounded up.
+ */
+uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick);
 
 #endif /* KODE_LOOK_H_ */

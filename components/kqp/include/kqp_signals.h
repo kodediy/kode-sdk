@@ -2083,6 +2083,9 @@ enum KodeSignals {
                                  *   change the screen (KodeScreenReqEvt).    */
     KODE_SCREEN_TICK_SIG,       /**< The standard layer's AO private one-shot
                                  *   QTimeEvt: the screen's render pass.     */
+    KODE_SCREEN_FRAME_SIG,      /**< The standard layer's AO private one-shot
+                                 *   QTimeEvt: a frame is due to the callers
+                                 *   waiting for one.                        */
     KODE_TOUCH_LISTEN_SIG,      /**< The standard layer's AO (direct post, from
                                  *   kode_standard_ao_touch_listen()):
                                  *   subscribe to the finger and turn it into
@@ -7756,8 +7759,10 @@ typedef struct {
 } PsramTestEvt;
 
 /** @brief What a KodeScreenReqEvt asks of the screen. */
-#define KODE_SCREEN_OP_NEW    1U  /**< A new screen; @c text is the title, "" for none, and
-                                   *   @c num[0] the screen's generation.               */
+#define KODE_SCREEN_OP_NEW    1U  /**< kode_screen_new(): the screen at @c slot starts over
+                                   *   as a new one and goes on the glass; @c text is the
+                                   *   title, "" for none, and @c num[0] the screen's
+                                   *   generation. What the slot held is let go.        */
 #define KODE_SCREEN_OP_TEXT   2U  /**< A text widget at @c widget, under the others.    */
 #define KODE_SCREEN_OP_SET    3U  /**< Widget @c widget now says @c text: a text, or the
                                    *   number of a value.                               */
@@ -7782,19 +7787,82 @@ typedef struct {
                                    *   screen, says @c text with @c num[0] per cent; an
                                    *   empty @c text takes it down. The app's screen stays
                                    *   as it is, hidden while the sheet is up.          */
+#define KODE_SCREEN_OP_MAKE   11U /**< Keep a new screen at @c slot, not shown; @c text is
+                                   *   the title, "" for none, and @c num[0] the screen's
+                                   *   generation.                                      */
+#define KODE_SCREEN_OP_SHOW   12U /**< Put the screen at @c slot on the glass; the one it
+                                   *   replaces stays kept.                             */
+#define KODE_SCREEN_OP_REMOVE 13U /**< Let the screen at @c slot go, with its objects and
+                                   *   pixels; it is not the one on the glass.          */
+
+#define KODE_SCREEN_OP_NODE   14U /**< A property of the node at @c widget (its place, from 0):
+                                   *   @c num[0] is the KODE_NODE_PROP_*, @c num[1] and
+                                   *   @c num[2] its values.                            */
+#define KODE_SCREEN_OP_FRAME  15U /**< A frame: the changes in @c frame, applied in order,
+                                   *   then @c num[3] answered after the render pass with
+                                   *   the frame's time: a ticket over a slot, as
+                                   *   KODE_SCREEN_OP_DRAW_TEXT's, or a slot past the
+                                   *   callers' when nobody waits.                      */
+#define KODE_SCREEN_OP_SWITCH 16U /**< A switch at @c widget: @c text is its label, @c num[0] 1 for on. */
+#define KODE_SCREEN_OP_VALUE_SET 17U /**< Widget @c widget's value is @c num[0], as the app's side
+                                   *   checked it: a switch's 0 or 1, a slider's or a
+                                   *   progress bar's number between its ends, a list's
+                                   *   chosen row or -1.                                */
+#define KODE_SCREEN_OP_SLIDER 18U /**< A slider at @c widget: @c text its label, "" for none; @c num[0]
+                                   *   its lowest value, @c num[1] its highest, @c num[2] its
+                                   *   first, between them.                             */
+#define KODE_SCREEN_OP_PROGRESS 19U /**< A progress bar at @c widget: @c text its label, "" for none;
+                                   *   @c num[0] its lowest value, @c num[1] its highest,
+                                   *   @c num[2] its first, the lowest.                 */
+#define KODE_SCREEN_OP_LIST   20U /**< A list at @c widget, with no rows and none chosen. */
+#define KODE_SCREEN_OP_ROW    21U /**< A row at the end of the list at @c widget: @c text, its number
+                                   *   @c num[0], from 0.                               */
+#define KODE_SCREEN_OP_ICON   22U /**< An icon at @c widget: @c glyphs its glyph's images,
+                                   *   @c text the glyph's name.                        */
+#define KODE_SCREEN_OP_BACKGROUND 23U /**< The background of the screen at @c slot, behind every widget;
+                                   *   @c num[0] is its generation. @c num[2] 0: a colour, @c num[1]
+                                   *   its 0xRRGGBB, and a picture it had is let go. Else: a picture,
+                                   *   centred, @c num[1] wide and @c num[2] high, whose pixels are
+                                   *   @c pixels; they replace the picture it had, which is let go,
+                                   *   and the colour stays under it.                    */
+
+/** @brief Which property a KODE_SCREEN_OP_NODE changes. */
+#define KODE_NODE_PROP_VISIBLE 1U /**< @c num[1] is 1 to show the node, 0 to hide it.  */
+#define KODE_NODE_PROP_LAYER   2U /**< @c num[1] is the layer: higher is in front.     */
+#define KODE_NODE_PROP_REMOVE  3U /**< Take the node off its screen for good.          */
+#define KODE_NODE_PROP_POSITION 4U /**< Place the widget: @c num[1] is x, @c num[2] is y, glass pixels. */
+#define KODE_NODE_PROP_SIZE    5U /**< Size a placed widget: @c num[1] is width, @c num[2] height, glass pixels. */
+#define KODE_NODE_PROP_TEXT    6U /**< A frame's change only: the node says the change's text (KODE_SCREEN_OP_SET). */
+#define KODE_NODE_PROP_COLOR   7U /**< A frame's change only: the node is painted the change's first value (KODE_SCREEN_OP_COLOR). */
+#define KODE_NODE_PROP_VALUE   8U /**< A frame's change only: the node's value is the change's first value (KODE_SCREEN_OP_VALUE_SET). */
+
+/** @brief A frame's changes: a block of PSRAM the screen's two halves agree on (kode_screen_priv.h). */
+struct kode_frame;
 
 /**
  * @brief One change to the standard layer's screen (KODE_SCREEN_REQ_SIG).
  *
  * Posted by an app task, which has already checked it, and applied on the
- * AO's thread. @c widget is the widget's place on the screen, from 0.
+ * AO's thread. @c slot is the kept screen it is for, from 0 to
+ * KODE_SCREENS_MAX - 1, and @c widget the widget's place on that screen,
+ * from 0.
  */
 typedef struct {
     QEvt     super;
     uint8_t  op;                                /**< KODE_SCREEN_OP_*.       */
+    uint8_t  slot;                              /**< Which kept screen.      */
     uint32_t widget;                            /**< Which widget.           */
     char     text[KODE_SCREEN_TEXT_MAX];        /**< Its text, NUL-ended.    */
     int32_t  num[KODE_SCREEN_REQ_NUMS];         /**< The op's numbers.       */
+    struct kode_frame *frame;                   /**< KODE_SCREEN_OP_FRAME: its changes, which the
+                                                 *   screen frees; NULL for none and every other op. */
+    const void *glyphs;                         /**< KODE_SCREEN_OP_ICON: the kit's row of the glyph's
+                                                 *   images, kui_glyph_row(); NULL for every other op.
+                                                 *   It is the kit's const rodata, not the app's state,
+                                                 *   so the screen reads nothing of the app's side. */
+    uint8_t *pixels;                            /**< KODE_SCREEN_OP_BACKGROUND's picture: w * h * 4 bytes of ARGB8888 from
+                                                 *   khal_alloc_psram() with KODE_CANVAS_ALIGN, which the screen frees,
+                                                 *   also when it drops the request; NULL for a colour and every other op. */
 } KodeScreenReqEvt;
 
 /** @brief One line of console input (CONSOLE_LINE_SIG): published by AO_Log

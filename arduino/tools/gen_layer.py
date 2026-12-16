@@ -80,15 +80,45 @@ OUT_KEYWORDS = Path("keywords.txt")
 # The handles: a function whose first parameter has one of these types is a
 # method of the handle's class, and a function that answers one answers the class.
 HANDLES = {
+    "kode_node_t": "KodeNode",
+    "kode_screen_t": "KodeScreen",
     "kode_widget_t": "KodeWidget",
     "kode_canvas_t": "KodeCanvas",
 }
 
 # What a handle's class says it is, for its @brief.
 HANDLE_BRIEFS = {
+    "kode_node_t": "Any node of a kept screen",
+    "kode_screen_t": "A kept screen",
     "kode_widget_t": "A widget of the screen",
     "kode_canvas_t": "A canvas of the screen",
 }
+
+# A node is a screen, a widget or a canvas, and the calls that take a kode_node_t are methods of each class
+# that stands for one, as the class's own: widget.move(), canvas.setVisible(). KodeNode is any of them, for a
+# node an event names. The table gives, per class, the node calls it takes by their method's name, or None
+# for all of them. A screen takes none of the placing calls, and its remove() is kode_screen_remove()'s.
+NODE_HANDLE = "kode_node_t"
+NODE_CALLS = {
+    "kode_node_t":   None,
+    "kode_widget_t": None,
+    "kode_canvas_t": None,
+    "kode_screen_t": ("connect", "disconnect"),
+}
+
+# The signals, by the constant of kode.h that names the event: one on<Signal>() method, which is
+# kode_node_connect() for that constant, on each class of the third column. kode_node_connect() has no
+# method of its own; a constant of kode.h's signals that has no line here, or a line whose constant kode.h
+# lacks, stops the run.
+SIGNAL_CALL = "kode_node_connect"
+SIGNAL_CONSTANT = re.compile(r"^#[ \t]*define[ \t]+(KODE_EVENT_(?:NODE|SCREEN)_[A-Z0-9_]+)[ \t]+\"", re.M)
+SIGNALS = (
+    ("onPressed",  "KODE_EVENT_NODE_PRESSED",  ("kode_node_t", "kode_widget_t", "kode_canvas_t")),
+    ("onChanged",  "KODE_EVENT_NODE_CHANGED",  ("kode_node_t", "kode_widget_t", "kode_canvas_t")),
+    ("onSelected", "KODE_EVENT_NODE_SELECTED", ("kode_node_t", "kode_widget_t", "kode_canvas_t")),
+    ("onShown",    "KODE_EVENT_SCREEN_SHOWN",  ("kode_node_t", "kode_screen_t")),
+    ("onHidden",   "KODE_EVENT_SCREEN_HIDDEN", ("kode_node_t", "kode_screen_t")),
+)
 
 # The names the rule cannot give, as (group, method); "" is Kode itself.
 # `new` and `delete` are C++ keywords, so a screen is shown and a file removed;
@@ -147,6 +177,7 @@ DEFAULTS = {
     "kode_rest":                 {"wake": "nullptr"},
     "kode_touch_read":           {"x": "nullptr", "y": "nullptr"},
     "kode_screen_new":           {"title": "nullptr"},
+    "kode_screen_make":          {"title": "nullptr"},
     "kode_screen_add_value":     {"unit": "nullptr"},
 }
 
@@ -210,7 +241,7 @@ INLINE_TAGS = frozenset(("brief", "param", "return", "p", "c"))
 
 Param = namedtuple("Param", "type name text")
 Function = namedtuple("Function", "ret name params variadic doc", defaults=(None,))
-Method = namedtuple("Method", "name fn")
+Method = namedtuple("Method", "name fn signal", defaults=(None,))
 
 OBJECT = "Kode"            # The object a sketch names.
 OBJECT_CLASS = "Kode_Sdk"  # Its class: a capital after the underscore, where a group's class has kode.h's lower case.
@@ -414,7 +445,67 @@ def layer_functions(text):
     check_renamed(fns)
     out = left_out(fns, text)
     check_defaults(fns, out)
+    check_signals(fns, text)
     return [fn for fn in fns if fn.name not in out]
+
+
+def check_signals(fns, text):
+    """Stop the run on a signal of kode.h with no on<Signal>() method, or a line of SIGNALS kode.h does not bear out."""
+    names = {fn.name for fn in fns}
+    if SIGNAL_CALL not in names:
+        return
+    found = set(SIGNAL_CONSTANT.findall(COMMENT.sub("", text)))
+    tabled = {constant for _, constant, _ in SIGNALS}
+    for constant in sorted(found - tabled):
+        fail(f"{constant} is a signal of the header with no method: give it a line in SIGNALS")
+    for constant in sorted(tabled - found):
+        fail(f"{constant} is in SIGNALS but is no signal of the header: drop the line")
+    methods = [method for method, _, _ in SIGNALS]
+    if len(methods) != len(set(methods)):
+        fail("two lines of SIGNALS name one method")
+    for method, constant, classes in SIGNALS:
+        for handle in classes:
+            if handle not in NODE_CALLS:
+                fail(f"{method}() is for {handle}, which NODE_CALLS does not name: give it a line or drop the class")
+            if NODE_CALLS[handle] is not None and "connect" not in NODE_CALLS[handle]:
+                fail(f"{method}() is for {handle}, which takes no connect in NODE_CALLS: add it or drop the class")
+
+
+def expand(owners):
+    """The layout with the node's calls on every class that stands for a node, and kode_node_connect() as its signals.
+
+    A class takes what NODE_CALLS gives it; kode_node_connect() becomes one on<Signal>() method of SIGNALS for each
+    class that takes it. A name NODE_CALLS gives that no node call bears out, or a handle it names kode.h has no
+    class for, stops the run, as does a node call that would share a name with a class's own method.
+    """
+    node = owners.get(NODE_HANDLE)
+    if node is None:
+        return owners
+    calls = {method.name for method in node}
+    for handle, given in NODE_CALLS.items():
+        if handle not in HANDLES:
+            fail(f"NODE_CALLS names {handle}, which is no handle of HANDLES: drop the line")
+        for name in given or ():
+            if name not in calls:
+                fail(f"NODE_CALLS gives {handle} '{name}', which is no node call of kode.h: drop it")
+    out = {owner: list(methods) for owner, methods in owners.items()}
+    out[NODE_HANDLE] = []
+    for handle, given in NODE_CALLS.items():
+        methods = out.setdefault(handle, [])
+        for method in node:
+            if given is not None and method.name not in given:
+                continue
+            if method.fn.name == SIGNAL_CALL:
+                for name, constant, classes in SIGNALS:
+                    if handle in classes:
+                        methods.append(Method(name, method.fn, constant))
+            else:
+                methods.append(method)
+        names = [method.name for method in methods]
+        for name in names:
+            if names.count(name) > 1:
+                fail(f"two calls of kode.h would both be '{name}' of {HANDLES[handle]}: take one out of NODE_CALLS")
+    return out
 
 
 def layout(fns):
@@ -493,8 +584,14 @@ def target(owner, method):
 
 def spellings(owners):
     """{function: (its owner, how a sketch names its method)}, for every function of the layer."""
-    return {method.fn.name: (owner, target(owner, method.name)) for owner, methods in owners.items()
-            for method in methods}
+    spelled = {}
+    for owner, methods in owners.items():
+        for method in methods:
+            if method.signal is None and place(method.fn)[0] == owner:
+                spelled[method.fn.name] = (owner, target(owner, method.name))
+    if any(method.signal for methods in owners.values() for method in methods):
+        spelled[SIGNAL_CALL] = (NODE_HANDLE, target(NODE_HANDLE, "on<Signal>"))
+    return spelled
 
 
 def doc_text(block):
@@ -579,8 +676,12 @@ def continued(line, lead):
     return " " * found.end()
 
 
-def comment_lines(fn, handle, names, taken, own=None):
-    """A method's comment: the call's Doxygen in the layer's names, the method's own words if any after its brief."""
+def comment_lines(fn, handle, names, taken, own=None, brief=None, kinds=None):
+    """A method's comment: the call's Doxygen in the layer's names, the method's own words if any after its brief.
+
+    `brief` is the method's own first line in place of the call's, and `kinds` the chunks of the call's block it
+    keeps, the brief aside: both for a method that wraps one call a way that call's own brief does not say.
+    """
     if fn.doc is None:
         fail(f"{fn.name}() has no Doxygen block right above its prototype for the layer to copy")
     chunks = doc_chunks(fn, doc_text(fn.doc))
@@ -589,6 +690,10 @@ def comment_lines(fn, handle, names, taken, own=None):
     for kind, name, block in chunks:
         if kind == "param" and name not in taken:
             continue
+        if kinds is not None and kind != "brief" and kind not in kinds:
+            continue
+        if kind == "brief" and brief is not None:
+            block = [f"@brief {brief}"]
         block = [mapped(fn, line, names, handle, taken) for line in block]
         if kind == "brief":
             opening = f"@brief {fn.name}(): "
@@ -683,6 +788,21 @@ def format_lines(method, given, params, names, handle):
     return lines
 
 
+def signal_lines(method, handle, names):
+    """An on<Signal>() method: kode_node_connect() for its constant, with the call's listener and its answer."""
+    fn = method.fn
+    listener = [param for param in fn.params if param.name == "fn"][0]
+    ret = fn.ret
+    lines = comment_lines(fn, handle, names, {listener.name},
+                          brief=f"Call @p fn when this {' '.join(type_words(handle))} sends {method.signal}.",
+                          kinds=("param", "return"))
+    lines += [f"    {ret} {method.name}({listener.text}) const",
+              "    {",
+              f"        return {fn.name}(handle, {method.signal}, {listener.name});",
+              "    }"]
+    return lines
+
+
 def method_lines(method, handle, names=None):
     """One method: the call's Doxygen and a body that is the call alone; a format function's two more after it.
 
@@ -690,6 +810,8 @@ def method_lines(method, handle, names=None):
     """
     if names is None:
         names = {}
+    if method.signal is not None:
+        return signal_lines(method, handle, names)
     fn = method.fn
     params = fn.params
     given = [passed(param) for param in params]
@@ -943,8 +1065,8 @@ def left_out_lines():
 
 
 def owners_of_the_sdk():
-    """The layout of kode.h's functions."""
-    return layout(sdk_functions())
+    """The layout of kode.h's functions, the node's calls on every class that stands for a node."""
+    return expand(layout(sdk_functions()))
 
 
 def header():
@@ -1011,6 +1133,8 @@ def call_lines(owner, method):
     params = fn.params
     if owner in HANDLES:
         params = params[1:]
+    if method.signal is not None:
+        params = [param for param in params if param.name == "fn"]
     zeros = ", ".join(f"zero<{declared_type(param)}>()" for param in params)
     cast = ""
     if fn.ret != "void":

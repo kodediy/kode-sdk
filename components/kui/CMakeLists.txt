@@ -47,6 +47,8 @@ idf_component_register(
          "core/src/kui_level.c"
          "core/src/kui_swatch.c"
          "core/src/kui_lamp.c"
+         "core/src/kui_glyph_names.c"
+         "core/src/kui_glyph_table.c"
          "kody/src/kui_kody.c"
          "kody/src/kui_kody_anchor.c"
          "multitap/src/kui_multitap.c"

@@ -14,14 +14,36 @@
 #include "kode.h"
 #include "kode_internal.h"
 
-/** @brief Bits of a widget number that hold its place on the screen, counted from 1. */
-#define KODE_WIDGET_PLACE_BITS 8U
+/** @brief Bits of a node handle that hold its place on the screen: 0 is the screen, 1 and up its widgets. */
+#define KODE_WIDGET_PLACE_BITS 6U
 
 /** @brief Mask of those bits. */
 #define KODE_WIDGET_PLACE_MASK (((uint32_t)1U << KODE_WIDGET_PLACE_BITS) - 1U)
 
-/** @brief Mask of a screen's generation before it is shifted into a widget. */
-#define KODE_WIDGET_GEN_MASK (UINT32_MAX >> KODE_WIDGET_PLACE_BITS)
+/** @brief Bits of a node handle that hold the number of the kept screen it belongs to. */
+#define KODE_NODE_SLOT_BITS 4U
+
+/** @brief Mask of the slot bits, before they are shifted into a handle. */
+#define KODE_NODE_SLOT_MASK (((uint32_t)1U << KODE_NODE_SLOT_BITS) - 1U)
+
+/** @brief Bits of a node handle that hold a screen's generation. */
+#define KODE_NODE_GEN_BITS (32U - KODE_NODE_SLOT_BITS - KODE_WIDGET_PLACE_BITS)
+
+/** @brief Mask of a screen's generation before it is shifted into a node. */
+#define KODE_WIDGET_GEN_MASK (((uint32_t)1U << KODE_NODE_GEN_BITS) - 1U)
+
+/** @brief Where the generation sits in a node handle. */
+#define KODE_NODE_GEN_SHIFT KODE_WIDGET_PLACE_BITS
+
+/** @brief Where the slot sits in a node handle: the top bits. */
+#define KODE_NODE_SLOT_SHIFT (KODE_WIDGET_PLACE_BITS + KODE_NODE_GEN_BITS)
+
+/** @brief The place that names the screen itself; its widgets are 1 and up. */
+#define KODE_NODE_PLACE_ROOT 0U
+
+_Static_assert(((uint32_t)1U << KODE_NODE_SLOT_BITS) >= KODE_SCREENS_MAX, "a slot fits its bits");
+_Static_assert(((uint32_t)1U << KODE_WIDGET_PLACE_BITS) >= (KODE_WIDGETS_MAX + 1U),
+               "the root and every widget fit the place bits");
 
 /** @brief Alignment of a canvas's pixels: a cache line of the PSRAM. */
 #define KODE_CANVAS_ALIGN 64U
@@ -56,31 +78,96 @@
 #define KODE_CANVAS_PIXEL_BYTES 2U
 
 /**
- * @brief The number of the widget at @p place of screen @p gen.
+ * @brief The handle of a node of a kept screen.
+ * @param slot  The kept screen, from 0 to KODE_SCREENS_MAX - 1.
  * @param gen   The screen's generation.
- * @param place The widget's place on the screen, from 0.
- * @return The widget (a canvas handle for a canvas).
+ * @param place KODE_NODE_PLACE_ROOT for the screen itself, 1 and up for its widgets.
+ * @return The handle; 0 only for slot 0, generation 0 and the root, which names nothing.
  */
-static inline uint32_t kode_widget_make(uint32_t gen, uint32_t place)
+static inline uint32_t kode_node_make(uint32_t slot, uint32_t gen, uint32_t place)
 {
-    return ((gen & KODE_WIDGET_GEN_MASK) << KODE_WIDGET_PLACE_BITS) | (place + 1U);
+    return ((slot & KODE_NODE_SLOT_MASK) << KODE_NODE_SLOT_SHIFT)
+           | ((gen & KODE_WIDGET_GEN_MASK) << KODE_NODE_GEN_SHIFT) | (place & KODE_WIDGET_PLACE_MASK);
 }
+
+/**
+ * @brief Take a node handle apart.
+ * @param node  The handle.
+ * @param slot  Out: the kept screen; may be NULL.
+ * @param gen   Out: the screen's generation; may be NULL.
+ * @param place Out: the place, KODE_NODE_PLACE_ROOT for the screen itself; may be NULL.
+ * @return false for the handle 0, which names nothing; the outs are then untouched.
+ */
+static inline bool kode_node_split(uint32_t node, uint32_t *slot, uint32_t *gen, uint32_t *place)
+{
+    const bool named = (0U != node);
+
+    if ( named )
+    {
+        if ( NULL != slot )
+        {
+            *slot = (node >> KODE_NODE_SLOT_SHIFT) & KODE_NODE_SLOT_MASK;
+        }
+        if ( NULL != gen )
+        {
+            *gen = (node >> KODE_NODE_GEN_SHIFT) & KODE_WIDGET_GEN_MASK;
+        }
+        if ( NULL != place )
+        {
+            *place = node & KODE_WIDGET_PLACE_MASK;
+        }
+    }
+    return named;
+}
+
+/** @brief No kept screen: none is being built, none is on the glass. */
+#define KODE_SLOT_NONE KODE_SCREENS_MAX
 
 /** @brief The screen's half of the standard layer's Active Object (kode_screen.c). */
 extern const kode_screen_ops_t kode_screen_ops;
 
 /**
- * @brief Say that the button at @p place of screen @p gen was tapped.
+ * @brief Say that the button at @p place of the kept screen @p slot, @p gen was tapped.
  *
  * Called by the screen's half on the Active Object's thread. Takes no lock
- * (the caller's half may hold it while it waits for that very thread), and a
- * tap meant for an older screen, or for a place past the last, counts for
- * nothing.
+ * (the caller's half may hold it while it waits for that very thread). The
+ * caller hands over only taps on the screen it shows. A tap counts for nothing
+ * when it is meant for an older screen of the slot or for a place past the last.
  *
+ * @param slot  The kept screen.
  * @param gen   The screen's generation, as the screen request carried it.
  * @param place The button's place on the screen, from 0.
  */
-void kode_widget_tapped(uint32_t gen, uint32_t place);
+void kode_widget_tapped(uint32_t slot, uint32_t gen, uint32_t place);
+
+/**
+ * @brief Keep the value a finger gave the widget at @p place of the kept screen @p slot, @p gen.
+ *
+ * Called by the screen's half on the Active Object's thread, before it sends
+ * the widget's signal, so the app reads the value its listener hears of.
+ * Takes only the connections' lock, which no caller holds across a request.
+ * A value for an older screen of the slot is dropped.
+ *
+ * @param slot  The kept screen.
+ * @param gen   The screen's generation, as the screen request carried it.
+ * @param place The widget's place on the screen, from 0.
+ * @param value Its value: a switch's 0 or 1, a slider's number.
+ */
+void kode_widget_value_changed(uint32_t slot, uint32_t gen, uint32_t place, int32_t value);
+
+/**
+ * @brief The screen being built: the one every add goes to.
+ *
+ * Called with kode_widget.c's screen lock held. Before any screen was made,
+ * the first add makes a screen with no title and shows it, as a screen of
+ * kode_screen_new() would be.
+ *
+ * @param slot Out: the kept screen.
+ * @param gen  Out: its generation.
+ * @return true when a screen is being built; false with the task's error set
+ *         ("no screen is being built" once it was removed).
+ */
+bool kode_built_slot(uint32_t *slot, uint32_t *gen);
 
 /* ---- The compass ---- */
 
@@ -354,6 +441,58 @@ void kode_png_swap_rb(kode_png_t *p);
  */
 void kode_widget_text_done(uint32_t wait, bool drawn);
 
+/* ---- The callers waiting for the screen's answer: a text drawn, or a frame ---- */
+
+#define KODE_WAIT_SLOTS     4U     /**< Callers waiting at once; each has a semaphore of its own. */
+#define KODE_WAIT_SLOT_MASK 0xFFU  /**< A wait word's low byte: the caller's slot.                 */
+#define KODE_WAIT_NONE      KODE_WAIT_SLOT_MASK /**< The slot of a request nobody waits for.      */
+
+/**
+ * @brief Say that the screen has answered a frame a caller is waiting for.
+ *
+ * Called by the screen's half on the Active Object's thread, after the render
+ * pass. Takes no lock. A word whose slot is KODE_WAIT_NONE is nobody's.
+ *
+ * @param wait  The request's num[3], as the caller made it.
+ * @param at_us The frame's time: khal_time_us() when it was answered, cut to 32 bits.
+ */
+void kode_widget_frame_done(uint32_t wait, uint32_t at_us);
+
+/**
+ * @brief Forget the frames: the app's changes post one at a time again, as before its first wait.
+ *
+ * Changes noted and not yet handed over are dropped. For a host case's setup,
+ * which is an app that has not waited yet.
+ */
+void kode_widget_frame_forget(void);
+
+/* ---- A frame's changes, handed to the Active Object whole ---- */
+
+/** @brief Texts one frame holds: a whole screen's; a text past them sends the frame's changes ahead. */
+#define KODE_FRAME_TEXTS_MAX KODE_WIDGETS_MAX
+
+/** @brief One property change of a frame. */
+typedef struct {
+    uint32_t node;  /**< The widget: kode_node_make() of its screen, generation and place. */
+    uint32_t prop;  /**< KODE_NODE_PROP_*.                                                 */
+    int32_t  a;     /**< The property's first value.                                       */
+    int32_t  b;     /**< Its second value.                                                 */
+    uint32_t text;  /**< KODE_NODE_PROP_TEXT: the index of its text in the block.          */
+} kode_frame_change_t;
+
+/** @brief A frame's changes: from khal_alloc_psram() on the app's side, freed by the Active Object. */
+struct kode_frame {
+    uint32_t            count;                                      /**< Changes held.                 */
+    uint32_t            texts;                                      /**< Texts held.                   */
+    kode_frame_change_t change[KODE_FRAME_CHANGES_MAX];             /**< The changes, in the order noted. */
+    char                text[KODE_FRAME_TEXTS_MAX][KODE_SCREEN_TEXT_MAX]; /**< The texts the changes name. */
+};
+
+/** @brief A frame's changes; the request carries the pointer (KodeScreenReqEvt.frame). */
+typedef struct kode_frame kode_frame_t;
+
+_Static_assert(KODE_FRAME_TEXTS_MAX <= KODE_FRAME_CHANGES_MAX, "every text a frame holds is a change's");
+
 /**
  * @brief Add a decoded picture to the screen as an image widget.
  *
@@ -366,6 +505,19 @@ void kode_widget_text_done(uint32_t wait, bool drawn);
  */
 kode_widget_t kode_screen_image_add(const char *path, kode_png_t *png);
 
+/**
+ * @brief Set a decoded PNG as the background picture of the screen being built.
+ *
+ * The pixels are the screen's once it is posted, which frees them when the
+ * picture is replaced or its screen goes; the caller's side never reads them
+ * again. They are freed here when the post is refused.
+ *
+ * @param path Names the picture in an error.
+ * @param png  The picture; its pixels are taken on every outcome.
+ * @return true when posted; false with the error set.
+ */
+bool kode_screen_background_image_add(const char *path, kode_png_t *png);
+
 /* ---- The canvases kept for the screen ---- */
 
 /** @brief A canvas's pixels, kept until the screen has let go of them. */
@@ -373,7 +525,7 @@ typedef struct kode_canvasbuf kode_canvasbuf_t;
 
 /**
  * @brief Take a canvas's black pixels and keep them under @p handle.
- * @param handle The canvas's number: kode_widget_make() of its screen and place.
+ * @param handle The canvas's number: kode_node_make() of its screen and place.
  * @param w      Width, 1 to KODE_CANVAS_WIDTH_MAX.
  * @param h      Height, 1 to KODE_CANVAS_HEIGHT_MAX.
  * @return The canvas; NULL when PSRAM has no room.
@@ -402,18 +554,20 @@ kode_canvasbuf_t *kode_canvasbuf_adopt(kode_canvas_t handle, uint8_t *argb, uint
 void kode_canvasbuf_drop(kode_canvasbuf_t *b);
 
 /**
- * @brief Say which screen the canvases belong to now; any other fails its draws.
- * @param gen The new screen's generation.
+ * @brief Say which screen a slot holds now; a canvas of any other screen of the slot fails its draws.
+ * @param slot The kept screen's slot.
+ * @param gen  The screen's generation; 0 for a slot that holds none.
  */
-void kode_canvasbuf_screen_changed(uint32_t gen);
+void kode_canvasbuf_screen_changed(uint32_t slot, uint32_t gen);
 
 /**
- * @brief Find the canvas at @p place of screen @p gen (valid until that screen is retired).
+ * @brief Find the canvas at @p place of screen @p slot, @p gen (valid until that screen is retired).
+ * @param slot  The kept screen's slot.
  * @param gen   The screen's generation.
  * @param place The canvas's place on the screen, from 0.
  * @return The canvas; NULL when there is none.
  */
-kode_canvasbuf_t *kode_canvasbuf_get(uint32_t gen, uint32_t place);
+kode_canvasbuf_t *kode_canvasbuf_get(uint32_t slot, uint32_t gen, uint32_t place);
 
 /**
  * @brief The pixels of an image.
@@ -460,9 +614,33 @@ kode_raster_t kode_canvasbuf_view(const kode_canvasbuf_t *b);
 bool kode_canvasbuf_take_dirty(kode_canvasbuf_t *b);
 
 /**
- * @brief Free every canvas of screen @p gen, once the screen's objects for it are deleted.
- * @param gen The generation of the screen the screen has left.
+ * @brief Free every canvas of screen @p slot, @p gen, once the screen's objects for it are deleted.
+ * @param slot The kept screen's slot.
+ * @param gen  The generation of the screen that is gone from the slot.
  */
-void kode_canvasbuf_retire(uint32_t gen);
+void kode_canvasbuf_retire(uint32_t slot, uint32_t gen);
+
+/**
+ * @brief Free the canvas or image at @p place of screen @p slot, @p gen, once its object is deleted.
+ * @param slot  The kept screen's slot.
+ * @param gen   The screen's generation.
+ * @param place The widget's place on the screen, from 0.
+ */
+void kode_canvasbuf_retire_one(uint32_t slot, uint32_t gen, uint32_t place);
+
+/**
+ * @brief Change a property of a node of a kept screen: the one request every property rides on.
+ *
+ * Checks the handle, posts KODE_SCREEN_OP_NODE with @p prop and the values,
+ * and keeps what the app's side must know (a removed widget's handle goes
+ * stale).
+ *
+ * @param n    The node: a widget. A screen has none of these properties.
+ * @param prop KODE_NODE_PROP_*.
+ * @param a    The property's first value.
+ * @param b    Its second value.
+ * @return true when the screen has it on its way; false with kode_error() saying why.
+ */
+bool kode_node_post(kode_node_t n, uint32_t prop, int32_t a, int32_t b);
 
 #endif /* KODE_SCREEN_PRIV_H_ */

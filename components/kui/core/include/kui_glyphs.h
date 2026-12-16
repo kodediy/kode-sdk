@@ -9,6 +9,7 @@
 #define KUI_GLYPHS_H
 
 #include "lvgl.h"
+#include "kui_glyph_names.h"
 
 #ifdef __cplusplus
 extern "C" {

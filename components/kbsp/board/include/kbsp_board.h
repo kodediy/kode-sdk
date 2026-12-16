@@ -15,6 +15,7 @@
 #define KBSP_LCD_H_RES          410U  /**< Width in pixels.                  */
 #define KBSP_LCD_V_RES          502U  /**< Height in pixels.                 */
 #define KBSP_LCD_CORNER_R_PX    114U  /**< Corner radius; anchor nothing to a corner. */
+#define KBSP_LCD_FRAME_US       16835U /**< One refresh of the panel, us: it refreshes at 59.4 Hz. */
 
 /* The touch test's two targets (AO_Touch's guided test; the E5 screen draws
  * them): inside the clear band of the screen protector (y 125 to 380), well

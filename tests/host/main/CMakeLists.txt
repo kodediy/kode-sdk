@@ -244,6 +244,7 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kdrv/rfid/src/krfid_env.c"
     "${SDK_DIR}/components/kdrv/rfid/src/krfid_mod.c"
     "${SDK_DIR}/components/kdrv/rfid/src/krfid_wave.c"
+    "${SDK_DIR}/components/kui/core/src/kui_glyph_names.c"
     "${SDK_DIR}/components/kui/drag/src/kui_gesture.c"
     "${SDK_DIR}/components/kui/drag/src/kui_spring.c"
     "${SDK_DIR}/components/kui/drag/src/kui_drag.c"

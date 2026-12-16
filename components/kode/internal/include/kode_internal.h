@@ -141,4 +141,35 @@ char kode_ascii_lower(char c);
  */
 bool kode_name_is(const char *name, const char *word);
 
+/**
+ * @brief Queue a node's signal for the listeners, as kode_event_push() queues
+ *        an event: the event's listeners hear it, then the listener connected
+ *        to that signal of the node (kode_node_connection()).
+ *
+ * Callable from any task, the Active Object's included. Does nothing before
+ * the layer is up.
+ *
+ * @param name  The signal's event: KODE_EVENT_NODE_PRESSED...
+ * @param node  The node that sends it; not 0.
+ * @param value The signal's number; 0 for none.
+ * @return true when queued; false when the layer is not up or the queue is full.
+ */
+bool kode_event_push_node(const char *name, uint32_t node, int32_t value);
+
+/**
+ * @brief The listener connected to @p name of @p node, if the node still has one.
+ *
+ * Defined by kode_screen; called by the listener task for each node's event,
+ * after the event's listeners, without the events' lock. Looks at the time
+ * of the delivery, under a lock no screen request holds, so a node removed,
+ * or whose screen was removed, since the event was queued answers NULL. A
+ * node's event comes only from kode_screen, so the call never reaches a
+ * missing definition.
+ *
+ * @param node The node, as the event carries it.
+ * @param name The event's name, in lower case.
+ * @return The listener; NULL for none.
+ */
+kode_listener_t kode_node_connection(uint32_t node, const char *name);
+
 #endif /* KODE_INTERNAL_H_ */

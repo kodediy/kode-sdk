@@ -99,14 +99,14 @@ typedef struct {
     bool    steep;    /**< The longer axis is the rows.                        */
 } canvas_walk_t;
 
-/** @brief Guards s_head, s_gen and every draw; made by the first call that needs it. */
+/** @brief Guards s_head, s_live and every draw; made by the first call that needs it. */
 static khal_mutex_t s_canvas_lock;
 
 /** @brief The canvases kept, newest first; guarded by s_canvas_lock. */
 static kode_canvasbuf_t *s_head;
 
-/** @brief The screen the draws are checked against; guarded by s_canvas_lock. */
-static uint32_t s_gen;
+/** @brief Each slot's screen, the one its canvases' draws are checked against; 0 for none; guarded by s_canvas_lock. */
+static uint32_t s_live[KODE_SCREENS_MAX];
 
 /* ---- The rasterizer --------------------------------------------------------------- */
 
@@ -666,22 +666,22 @@ void kode_canvasbuf_drop(kode_canvasbuf_t *b)
     }
 }
 
-void kode_canvasbuf_screen_changed(uint32_t gen)
+void kode_canvasbuf_screen_changed(uint32_t slot, uint32_t gen)
 {
-    if ( reg_lock() )
+    if ( (KODE_SCREENS_MAX > slot) && reg_lock() )
     {
-        s_gen = gen & KODE_WIDGET_GEN_MASK;
+        s_live[slot] = gen & KODE_WIDGET_GEN_MASK;
         khal_mutex_unlock(s_canvas_lock);
     }
 }
 
-kode_canvasbuf_t *kode_canvasbuf_get(uint32_t gen, uint32_t place)
+kode_canvasbuf_t *kode_canvasbuf_get(uint32_t slot, uint32_t gen, uint32_t place)
 {
     kode_canvasbuf_t *b = NULL;
 
     if ( reg_lock() )
     {
-        b = reg_find(kode_widget_make(gen, place));
+        b = reg_find(kode_node_make(slot, gen, place + 1U));
         khal_mutex_unlock(s_canvas_lock);
     }
     return b;
@@ -728,7 +728,16 @@ bool kode_canvasbuf_take_dirty(kode_canvasbuf_t *b)
     return atomic_exchange(&b->dirty, false);
 }
 
-void kode_canvasbuf_retire(uint32_t gen)
+/** @brief Retire every canvas of the screen, not one of its places (retire_where()). */
+#define RETIRE_ALL KODE_WIDGET_PLACE_MASK
+
+/**
+ * @brief Take the canvases of screen @p slot, @p gen out of the list, and free them.
+ * @param slot  The kept screen's slot.
+ * @param gen   Its generation.
+ * @param place The canvas's place, from 1; RETIRE_ALL for every one of the screen.
+ */
+static void retire_where(uint32_t slot, uint32_t gen, uint32_t place)
 {
     kode_canvasbuf_t *dead = NULL;
 
@@ -738,9 +747,14 @@ void kode_canvasbuf_retire(uint32_t gen)
 
         while ( NULL != *link )
         {
-            kode_canvasbuf_t *const b = *link;
+            kode_canvasbuf_t *const b     = *link;
+            uint32_t                bslot = KODE_SLOT_NONE;
+            uint32_t                bgen  = 0U;
+            uint32_t                bat   = 0U;
 
-            if ( (b->handle >> KODE_WIDGET_PLACE_BITS) == (gen & KODE_WIDGET_GEN_MASK) )
+            (void)kode_node_split(b->handle, &bslot, &bgen, &bat);
+            if ( (bslot == slot) && (bgen == (gen & KODE_WIDGET_GEN_MASK))
+                 && ((RETIRE_ALL == place) || (bat == place)) )
             {
                 *link   = b->next;
                 b->next = dead;
@@ -763,27 +777,41 @@ void kode_canvasbuf_retire(uint32_t gen)
     }
 }
 
+void kode_canvasbuf_retire(uint32_t slot, uint32_t gen)
+{
+    retire_where(slot, gen, RETIRE_ALL);
+}
+
+void kode_canvasbuf_retire_one(uint32_t slot, uint32_t gen, uint32_t place)
+{
+    retire_where(slot, gen, place + 1U);
+}
+
 /* ---- The draw calls ------------------------------------------------------------------ */
 
 /** @brief Why a handle names no canvas of the screen. */
 typedef enum {
     CANVAS_OK = 0,   /**< It does.                                       */
     CANVAS_NONE,     /**< Nothing, or not a canvas, has that number.     */
-    CANVAS_OLD       /**< It was a canvas of an older screen.              */
+    CANVAS_OLD       /**< It was a canvas of a screen that is gone.        */
 } canvas_why_t;
 
 /**
- * @brief The canvas numbered @p c, if it is one of the current screen; the caller holds the mutex.
+ * @brief The canvas numbered @p c, if it is one of a kept screen; the caller holds the mutex.
  * @param c   The caller's canvas.
  * @param why Out: CANVAS_OK, or what is wrong.
  * @return The canvas; NULL with @p why set. An image is not a canvas.
  */
 static kode_canvasbuf_t *canvas_find(kode_canvas_t c, canvas_why_t *why)
 {
-    kode_canvasbuf_t *b = reg_find(c);
+    kode_canvasbuf_t *b     = reg_find(c);
+    uint32_t          cslot = 0U;
+    uint32_t          cgen  = 0U;
 
     *why = CANVAS_OK;
-    if ( (0U != c) && ((c >> KODE_WIDGET_PLACE_BITS) != s_gen) )
+
+    if ( kode_node_split(c, &cslot, &cgen, NULL)
+         && ((KODE_SCREENS_MAX <= cslot) || (cgen != s_live[cslot])) )
     {
         *why = CANVAS_OLD;
         b    = NULL;
@@ -795,7 +823,7 @@ static kode_canvasbuf_t *canvas_find(kode_canvas_t c, canvas_why_t *why)
     }
     else
     {
-        /* a canvas of this screen */
+        /* a canvas of a kept screen */
     }
     return b;
 }
@@ -852,7 +880,7 @@ static bool draw_run(kode_canvas_t c, shape_fn_t fn, const shape_t *s)
 }
 
 /**
- * @brief Whether @p c is a canvas of the current screen.
+ * @brief Whether @p c is a canvas of a kept screen.
  * @param c The caller's canvas.
  * @return true when it is; false with the task's error set.
  */

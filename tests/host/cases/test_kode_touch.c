@@ -303,7 +303,7 @@ TEST_CASE("no subscription to the finger exists before the first touch listener,
     char add_error[KODE_ERROR_MAX];
 
     (void)snprintf(add_error, sizeof(add_error), "%s", kode_error());
-    kode_event_t out = { NULL, NULL, -1, NULL, -1, -1 };
+    kode_event_t out = { NULL, NULL, -1, NULL, -1, -1, 0U };
     const bool waited = kode_event_wait(KODE_EVENT_TOUCH_MOVED, TEST_WAIT_MS, &out);
     char wait_error[KODE_ERROR_MAX];
 
@@ -506,7 +506,7 @@ static void release_while_waiting(void)
 
 TEST_CASE("waiting for a touch event returns it with its point", "[kode_touch]")
 {
-    kode_event_t out = { NULL, NULL, -1, NULL, -1, -1 };
+    kode_event_t out = { NULL, NULL, -1, NULL, -1, -1, 0U };
 
     events_up();
     publish_touch(PRESS_X, PRESS_Y, true);

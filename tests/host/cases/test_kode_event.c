@@ -63,6 +63,7 @@ typedef struct {
     int32_t value;             /**< Its value.                        */
     int16_t x;                 /**< Its point's x.                    */
     int16_t y;                 /**< Its point's y.                    */
+    uint32_t node;             /**< The node that sent it.            */
 } rec_t;
 
 static rec_t             s_rec[REC_MAX];  /**< What the listeners saw, in order.    */
@@ -85,6 +86,7 @@ static void record(int who, const kode_event_t *e)
         s_rec[i].value = e->value;
         s_rec[i].x     = e->x;
         s_rec[i].y     = e->y;
+        s_rec[i].node  = e->node;
     }
     s_rec_n = i + 1U;
     (void)xSemaphoreGive(s_given);
@@ -436,7 +438,7 @@ TEST_CASE("a mistyped event name fails and names what was typed", "[kode_event]"
     TEST_ASSERT_FALSE(kode_event_add_listener("button_", &listener_a));
     TEST_ASSERT_FALSE(kode_event_add_listener("wifi_gone", &listener_a));
 
-    kode_event_t out = { NULL, NULL, -1, NULL, -1, -1 };
+    kode_event_t out = { NULL, NULL, -1, NULL, -1, -1, 0U };
 
     TEST_ASSERT_FALSE(kode_event_wait("button_topp_pressed", 1U, &out));
     TEST_ASSERT_EQUAL_STRING("unknown event 'button_topp_pressed'", kode_error());
@@ -587,7 +589,7 @@ static void press_top_while_waiting(void)
 
 TEST_CASE("waiting for an event returns it", "[kode_event]")
 {
-    kode_event_t out = { NULL, NULL, -1, NULL, -1, -1 };
+    kode_event_t out = { NULL, NULL, -1, NULL, -1, -1, 0U };
 
     events_up();
     /* The press comes once the wait has registered and is asleep. */
@@ -614,7 +616,7 @@ TEST_CASE("waiting for an event returns it", "[kode_event]")
 
 TEST_CASE("waiting gives up when the time is out", "[kode_event]")
 {
-    kode_event_t out = { NULL, NULL, -1, NULL, -1, -1 };
+    kode_event_t out = { NULL, NULL, -1, NULL, -1, -1, 0U };
 
     events_up();
     TEST_ASSERT_FALSE(kode_event_wait("button_up_pressed", TEST_SHORT_WAIT_MS, &out));
@@ -825,7 +827,7 @@ static char              s_waiter_name[WAITER_TASKS][KODE_EVENT_NAME_MAX];   /**
 static void waiter_task(void *arg)
 {
     const uint32_t i = (uint32_t)(uintptr_t)arg;
-    kode_event_t   out = { NULL, NULL, -1, NULL, -1, -1 };
+    kode_event_t   out = { NULL, NULL, -1, NULL, -1, -1, 0U };
 
     s_waiter_got[i] = kode_event_wait("button_up_pressed", TEST_WAIT_MS, &out);
     if ( s_waiter_got[i] )
@@ -837,7 +839,7 @@ static void waiter_task(void *arg)
 
 TEST_CASE("many tasks can wait at once, each with a result of its own", "[kode_event]")
 {
-    kode_event_t mine = { NULL, NULL, -1, NULL, -1, -1 };
+    kode_event_t mine = { NULL, NULL, -1, NULL, -1, -1, 0U };
 
     events_up();
     /* This task's own result first; the others must leave it alone. */
@@ -970,7 +972,7 @@ static volatile int32_t  s_late_value = -1;     /**< The value of the event it w
 /** @brief The task of the stale-event case: wait for the up button and keep the value. */
 static void late_waiter_task(void *arg)
 {
-    kode_event_t out = { NULL, NULL, -1, NULL, -1, -1 };
+    kode_event_t out = { NULL, NULL, -1, NULL, -1, -1, 0U };
 
     (void)arg;
     s_late_got = kode_event_wait("button_up_pressed", TEST_WAIT_MS, &out);
@@ -1177,6 +1179,37 @@ TEST_CASE("every event that is not the finger carries the point 0, 0", "[kode_ev
     }
     TEST_ASSERT_TRUE(kode_event_remove_listener("button_top_pressed", &listener_a));
     TEST_ASSERT_TRUE(kode_event_remove_listener("button_top_held", &listener_a));
+    TEST_ASSERT_TRUE(kode_event_remove_listener("mqtt_message", &listener_a));
+    TEST_ASSERT_TRUE(kode_event_remove_listener("battery_low", &listener_a));
+}
+
+TEST_CASE("every event that is not a node's carries the node 0", "[kode_event]")
+{
+    kode_event_t out = { NULL, NULL, -1, NULL, -1, -1, 1U };
+
+    events_up();
+    TEST_ASSERT_TRUE(kode_event_add_listener("button_top_pressed", &listener_a));
+    TEST_ASSERT_TRUE(kode_event_add_listener("mqtt_message", &listener_a));
+    TEST_ASSERT_TRUE(kode_event_add_listener("battery_low", &listener_a));
+
+    publish_button(KDRV_BTN_TOP, true);
+    kode_event_push("mqtt_message", "a/topic", 7, "payload");
+    kode_event_push("battery_low", NULL, 9, NULL);
+    TEST_ASSERT_TRUE(rec_wait(3U));
+
+    TEST_ASSERT_EQUAL_UINT32(3U, s_rec_n);
+    for ( uint32_t i = 0U; i < s_rec_n; i++ )
+    {
+        TEST_ASSERT_EQUAL_UINT32(0U, s_rec[i].node);
+    }
+
+    fake_sem_wait_hook(&press_top_while_waiting);
+    TEST_ASSERT_TRUE(kode_event_wait("button_top_pressed", TEST_WAIT_MS, &out));
+    fake_sem_wait_hook(NULL);
+    TEST_ASSERT_EQUAL_UINT32(0U, out.node);
+    TEST_ASSERT_TRUE(rec_wait(1U));
+
+    TEST_ASSERT_TRUE(kode_event_remove_listener("button_top_pressed", &listener_a));
     TEST_ASSERT_TRUE(kode_event_remove_listener("mqtt_message", &listener_a));
     TEST_ASSERT_TRUE(kode_event_remove_listener("battery_low", &listener_a));
 }

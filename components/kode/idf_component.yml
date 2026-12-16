@@ -25,6 +25,7 @@ examples:
   - path: ../../examples/nfc_read
   - path: ../../examples/power
   - path: ../../examples/rfid_read
+  - path: ../../examples/screens
   - path: ../../examples/storage
 
 ## The standard layer's dependencies, and the entry point of the whole graph: an

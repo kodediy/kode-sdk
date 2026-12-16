@@ -545,7 +545,7 @@ static void present_tag_while_waiting(void)
 
 TEST_CASE("waiting for NFC_TAG returns the tag", "[kode_event_tags]")
 {
-    kode_event_t out = { NULL, NULL, -1, NULL, -1, -1 };
+    kode_event_t out = { NULL, NULL, -1, NULL, -1, -1, 0U };
 
     events_up();
     fake_sem_wait_hook(&present_tag_while_waiting);

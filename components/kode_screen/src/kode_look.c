@@ -266,6 +266,45 @@ kode_look_mode_t kode_look_mode(uint32_t count, bool pixels)
     return mode;
 }
 
+kode_look_mode_t kode_look_mode_of(const uint8_t *flags, uint32_t count)
+{
+    uint32_t seen   = 0U;
+    bool     pixels = false;
+
+    for ( uint32_t i = 0U; i < count; i++ )
+    {
+        if ( 0U == (flags[i] & (KODE_LOOK_WIDGET_HIDDEN | KODE_LOOK_WIDGET_GONE | KODE_LOOK_WIDGET_PLACED)) )
+        {
+            seen++;
+            pixels = pixels || (0U != (flags[i] & KODE_LOOK_WIDGET_PIXELS));
+        }
+    }
+    return kode_look_mode(seen, pixels);
+}
+
+uint32_t kode_look_order(const int32_t *layer, const uint8_t *flags, uint32_t count, uint8_t *order)
+{
+    uint32_t n = 0U;
+
+    for ( uint32_t i = 0U; i < count; i++ )
+    {
+        if ( 0U == (flags[i] & (KODE_LOOK_WIDGET_HIDDEN | KODE_LOOK_WIDGET_GONE)) )
+        {
+            /* Insertion: after every place whose layer is not above this one. */
+            uint32_t at = n;
+
+            while ( (0U < at) && (layer[order[at - 1U]] > layer[i]) )
+            {
+                order[at] = order[at - 1U];
+                at--;
+            }
+            order[at] = (uint8_t)i;
+            n++;
+        }
+    }
+    return n;
+}
+
 void kode_look_read(const char *text, kode_look_text_t *out)
 {
     out->shape      = KODE_LOOK_SENTENCE;
@@ -426,4 +465,337 @@ size_t kode_look_mark(const char *text, uint32_t rgb, char *out, size_t cap)
         out[n] = '\0';
     }
     return n;
+}
+
+uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, uint32_t period)
+{
+    uint32_t due = now;
+
+    if ( known && (0U != period) )
+    {
+        /* Unsigned: a gap of any length, wrapped or not, is a number of us. */
+        const uint32_t since = now - last_due;
+
+        if ( (KODE_LOOK_FRAME_BEHIND * period) >= since )
+        {
+            /* The first grid point after the last, at or after now. */
+            uint32_t steps = since / period;
+
+            if ( (0U == steps) || (0U != (since % period)) )
+            {
+                steps++;
+            }
+            due = last_due + (steps * period);
+        }
+    }
+    return due;
+}
+
+uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick)
+{
+    const uint32_t wait  = due - now;
+    uint32_t       ticks = 0U;
+
+    if ( (0U != wait) && (KODE_LOOK_TIME_HALF > wait) && (0U != us_per_tick) )
+    {
+        ticks = wait / us_per_tick;
+        if ( 0U != (wait % us_per_tick) )
+        {
+            ticks++;
+        }
+    }
+    return ticks;
+}
+
+void kode_look_switch(kode_look_mode_t mode, kode_look_switch_t *out)
+{
+    out->gap     = 0;
+    out->end     = 0;
+    out->stacked = false;
+    out->row     = false;
+    if ( KODE_LOOK_ONE == mode )
+    {
+        out->toggle_w = KODE_LOOK_SWITCH_ONE_W;
+        out->toggle_h = KODE_LOOK_SWITCH_ONE_H;
+        out->pad      = KODE_LOOK_SWITCH_ONE_PAD;
+        out->gap      = KODE_LOOK_SWITCH_ONE_GAP;
+        out->stacked  = true;
+        out->h        = KODE_LOOK_SWITCH_ONE_LABEL_H + KODE_LOOK_SWITCH_ONE_GAP + KODE_LOOK_SWITCH_ONE_H;
+    }
+    else if ( KODE_LOOK_FEW == mode )
+    {
+        out->toggle_w = KODE_LOOK_SWITCH_FEW_W;
+        out->toggle_h = KODE_LOOK_SWITCH_FEW_H;
+        out->pad      = KODE_LOOK_SWITCH_FEW_PAD;
+        out->h        = KODE_LOOK_SWITCH_FEW_H;
+    }
+    else
+    {
+        /* rows, a screen with a canvas or an image, and a placed switch */
+        out->toggle_w = KODE_LOOK_SWITCH_ROW_W;
+        out->toggle_h = KODE_LOOK_SWITCH_ROW_H;
+        out->pad      = KODE_LOOK_SWITCH_ROW_PAD;
+        out->end      = KODE_LOOK_SWITCH_ROW_END;
+        out->row      = true;
+        out->h        = KODE_LOOK_LINE_ROW_H;
+    }
+}
+
+void kode_look_slider(kode_look_mode_t mode, kode_look_slider_t *out)
+{
+    out->end      = 0;
+    out->number_h = 0;
+    out->track_w  = 0;
+    out->overhang = 0;
+    out->box_w    = 0;
+    out->level_w  = 0;
+    out->side     = 0;
+    out->name_h   = 0;
+    out->name_gap = 0;
+    out->stacked  = false;
+    out->row      = false;
+    out->track    = KODE_LOOK_LEVEL_TRACK;
+    out->knob_pad = KODE_LOOK_LEVEL_KNOB_PAD;
+    if ( KODE_LOOK_ONE == mode )
+    {
+        out->name_h   = KODE_LOOK_WIDGET_NAME_H;
+        out->name_gap = KODE_LOOK_WIDGET_NAME_GAP;
+        out->number_h = KODE_LOOK_SLIDER_ONE_NUMBER;
+        out->gap      = KODE_LOOK_SLIDER_ONE_GAP;
+        out->track    = KODE_LOOK_SLIDER_ONE_TRACK;
+        out->knob_pad = KODE_LOOK_SLIDER_ONE_KNOB_PAD;
+        out->stacked  = true;
+    }
+    else if ( KODE_LOOK_FEW == mode )
+    {
+        out->number_h = KODE_LOOK_SLIDER_FEW_NUMBER;
+        out->gap      = KODE_LOOK_SLIDER_FEW_GAP;
+        out->stacked  = true;
+    }
+    else
+    {
+        /* rows, a screen with a canvas or an image, and a placed slider */
+        out->gap     = KODE_LOOK_SLIDER_ROW_GAP;
+        out->end     = KODE_LOOK_SLIDER_ROW_END;
+        out->level_w = KODE_LOOK_SLIDER_ROW_LEVEL_W;
+        out->side    = KODE_LOOK_WIDGET_ROW_SIDE;
+        out->row     = true;
+    }
+    if ( out->stacked )
+    {
+        out->h        = out->name_h + out->name_gap + out->number_h + out->gap + out->track + (2 * out->knob_pad);
+        out->track_w  = KODE_LOOK_SLIDER_TRACK_W;
+        out->overhang = (out->track / 2) + out->knob_pad;
+        out->box_w    = out->track_w + (2 * out->overhang);
+    }
+    else
+    {
+        out->h = KODE_LOOK_LINE_ROW_H;
+    }
+}
+
+void kode_look_body(kode_look_mode_t mode, kode_look_body_t *out)
+{
+    kode_look_slider_t sl;
+
+    kode_look_slider(mode, &sl);
+    out->pad = sl.overhang;
+    out->x   = KODE_LOOK_BODY_X - sl.overhang;
+    out->w   = KODE_LOOK_BODY_W + (2 * sl.overhang);
+}
+
+int32_t kode_look_value_clamp(int32_t min, int32_t max, int32_t v)
+{
+    int32_t held = v;
+
+    if ( v < min )
+    {
+        held = min;
+    }
+    else if ( v > max )
+    {
+        held = max;
+    }
+    else
+    {
+        /* between its ends */
+    }
+    return held;
+}
+
+bool kode_look_value_take(int32_t *shown, int32_t now)
+{
+    const bool moved = (*shown != now);
+
+    if ( moved )
+    {
+        *shown = now;
+    }
+    return moved;
+}
+
+void kode_look_progress(kode_look_mode_t mode, kode_look_progress_t *out)
+{
+    out->top      = 0;
+    out->foot     = 0;
+    out->side     = 0;
+    out->name_h   = 0;
+    out->name_gap = 0;
+    out->row      = false;
+    if ( KODE_LOOK_ONE == mode )
+    {
+        out->name_h   = KODE_LOOK_WIDGET_NAME_H;
+        out->name_gap = KODE_LOOK_WIDGET_NAME_GAP;
+        out->number_h = KODE_LOOK_SLIDER_ONE_NUMBER;
+        out->gap      = KODE_LOOK_SLIDER_ONE_GAP;
+        out->bar      = KODE_LOOK_PROGRESS_ONE_BAR;
+    }
+    else if ( KODE_LOOK_FEW == mode )
+    {
+        out->number_h = KODE_LOOK_SLIDER_FEW_NUMBER;
+        out->gap      = KODE_LOOK_SLIDER_FEW_GAP;
+        out->bar      = KODE_LOOK_PROGRESS_FEW_BAR;
+    }
+    else
+    {
+        /* rows, a screen with a canvas or an image, and a placed progress bar */
+        out->number_h = KODE_LOOK_PROGRESS_ROW_LINE;
+        out->gap      = KODE_LOOK_PROGRESS_ROW_GAP;
+        out->bar      = KODE_LOOK_PROGRESS_ROW_BAR;
+        out->top      = KODE_LOOK_PROGRESS_ROW_TOP;
+        out->foot     = KODE_LOOK_PROGRESS_ROW_FOOT;
+        out->side     = KODE_LOOK_WIDGET_ROW_SIDE;
+        out->row      = true;
+    }
+    out->h = out->top + out->name_h + out->name_gap + out->number_h + out->gap + out->bar + out->foot;
+}
+
+uint32_t kode_look_percent(int32_t min, int32_t max, int32_t v)
+{
+    /* In 64 bits: the whole range of an int32_t, times a hundred, still fits. */
+    const int64_t along = (int64_t)v - (int64_t)min;
+    const int64_t range = (int64_t)max - (int64_t)min;
+
+    const int64_t pct   = (along * (int64_t)KODE_LOOK_PERCENT_FULL) / range;
+
+    return (uint32_t)pct;
+}
+
+void kode_look_list(kode_look_mode_t mode, int32_t room, kode_look_list_t *out)
+{
+    out->gap        = KODE_LOOK_LIST_GAP;
+    out->inset_l    = KODE_LOOK_LIST_INSET_L;
+    out->inset_r    = KODE_LOOK_LIST_INSET_R;
+    out->fade       = 0;
+    out->chevron_at = 0;
+    out->big        = false;
+    out->stepper    = false;
+    out->row_h      = KODE_LOOK_LINE_ROW_H;
+    if ( KODE_LOOK_ONE == mode )
+    {
+        out->row_h = KODE_LOOK_LIST_ONE_ROW;
+        out->fade  = KODE_LOOK_LIST_FADE;
+        out->big   = true;
+        out->h     = room;
+    }
+    else if ( KODE_LOOK_FEW == mode )
+    {
+        out->h = (KODE_LOOK_LIST_FEW_SHOWN * KODE_LOOK_LINE_ROW_H)
+                 + ((KODE_LOOK_LIST_FEW_SHOWN - 1) * KODE_LOOK_LIST_GAP);
+    }
+    else
+    {
+        /* rows, a screen with a canvas or an image, and a placed list */
+        out->inset_l    = 0;
+        out->inset_r    = 0;
+        out->chevron_at = KODE_LOOK_LIST_CHEVRON;
+        out->stepper    = true;
+        out->h          = KODE_LOOK_LINE_ROW_H;
+    }
+}
+
+int32_t kode_look_list_step(int32_t chosen, uint32_t rows, int32_t dir)
+{
+    int32_t next = -1;
+
+    if ( 0U == rows )
+    {
+        /* nothing to step to */
+    }
+    else if ( 0 > chosen )
+    {
+        next = 0;
+    }
+    else
+    {
+        next = kode_look_value_clamp(0, (int32_t)rows - 1, chosen + dir);
+    }
+    return next;
+}
+
+void kode_look_icon(kode_look_mode_t mode, kode_look_icon_t *out)
+{
+    if ( KODE_LOOK_ONE == mode )
+    {
+        out->at_most = KODE_LOOK_ICON_ONE;
+        out->h       = KODE_LOOK_ICON_ONE;
+    }
+    else if ( KODE_LOOK_FEW == mode )
+    {
+        out->at_most = KODE_LOOK_ICON_FEW;
+        out->h       = KODE_LOOK_ICON_FEW;
+    }
+    else
+    {
+        /* rows, a screen with a canvas or an image, and a placed icon */
+        out->at_most = KODE_LOOK_ICON_ROW;
+        out->h       = KODE_LOOK_LINE_ROW_H;
+    }
+}
+
+int32_t kode_look_icon_pick(uint8_t drawn, const uint16_t sizes[], uint32_t n, int32_t at_most)
+{
+    int32_t best     = -1;
+    int32_t smallest = -1;
+
+    for ( uint32_t z = 0U; z < n; z++ )
+    {
+        if ( 0U != (drawn & (uint8_t)(1U << z)) )
+        {
+            if ( 0 > smallest )
+            {
+                smallest = (int32_t)z;
+            }
+            if ( (int32_t)sizes[z] <= at_most )
+            {
+                best = (int32_t)z;
+            }
+        }
+    }
+    if ( 0 > best )
+    {
+        best = smallest;
+    }
+    return best;
+}
+
+int32_t kode_look_list_shown(int32_t chosen, uint32_t rows, bool *dim)
+{
+    int32_t shown = -1;
+
+    *dim = false;
+    if ( (0 <= chosen) && ((uint32_t)chosen < rows) )
+    {
+        shown = chosen;
+    }
+    else if ( 0U < rows )
+    {
+        shown = 0;
+        *dim  = true;
+    }
+    else
+    {
+        /* no rows: nothing to show */
+    }
+    return shown;
 }

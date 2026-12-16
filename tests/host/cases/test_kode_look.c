@@ -11,6 +11,7 @@
 #include "unity.h"
 
 #include "kode_look.h"
+#include "kui_glyph_names.h"
 
 /** @brief Bytes of the marked text a case asks for. */
 #define MARKED_BYTES 96U
@@ -355,4 +356,519 @@ TEST_CASE("a colour is written as six hex digits", "[kode_look]")
     TEST_ASSERT_EQUAL_STRING("#00028A 7#", out);
     (void)kode_look_mark("7", 0xDED7CDU, out, sizeof(out));
     TEST_ASSERT_EQUAL_STRING("#DED7CD 7#", out);
+}
+
+/* ---- When a frame is due ------------------------------------------------- */
+
+/** @brief One tick of the timer the cases arm, us: the QP tick of the board. */
+#define TICK_US 1000U
+
+/** @brief One refresh of the panel the cases schedule, us: KBSP_LCD_FRAME_US. */
+#define PERIOD_US 16835U
+
+/** @brief The panel's refresh, Hz, as the board's makers give it. */
+#define PANEL_HZ 59.4f
+
+/** @brief How far the rate the cases measure may be from the panel's, Hz. */
+#define PANEL_HZ_TOL 0.01f
+
+/** @brief Microseconds in a second. */
+#define US_PER_S 1000000.0f
+
+/** @brief Frames a steady loop is followed for. */
+#define FRAMES 600U
+
+/** @brief What a steady loop does between two waits, us. */
+#define WORK_US 5000U
+
+/** @brief What a loop that falls behind does between two waits, us: more than two refreshes. */
+#define LATE_US 40000U
+
+/** @brief What a loop a little late does between two waits, us: one refresh and a bit. */
+#define SLOW_US 20000U
+
+/** @brief One slow pass between two waits, us: more than a refresh, less than two. */
+#define SLOW_PASS_US 25000U
+
+/** @brief A pause of 40 minutes, us. */
+#define PAUSE_40_MIN_US 2400000000U
+
+/** @brief A pause of 71 minutes, us: under the 32-bit clock's wrap of about 71.6. */
+#define PAUSE_71_MIN_US 4260000000U
+
+/** @brief Where the cases' clock starts, us: not on a tick. */
+#define START_US 7123U
+
+/**
+ * @brief When a one-shot armed for @p due at @p now fires, ticks falling on
+ *        multiples of TICK_US, armed again while early.
+ * @param due When the frame is due.
+ * @param now When it is armed.
+ * @return When the frame is answered.
+ */
+static uint32_t timer_fire(uint32_t due, uint32_t now)
+{
+    uint32_t t     = now;
+    uint32_t ticks = kode_look_frame_ticks(due, t, TICK_US);
+
+    while ( 0U != ticks )
+    {
+        /* The first tick after arming may come at once: the earliest it fires. */
+        t     = ((t / TICK_US) + ticks) * TICK_US;
+        ticks = kode_look_frame_ticks(due, t, TICK_US);
+    }
+    return t;
+}
+
+/** @brief A loop of waits: the time each was due and answered at. */
+typedef struct {
+    uint32_t last_due;  /**< When the last frame was due.  */
+    bool     known;     /**< A frame has been answered.     */
+    uint32_t due;       /**< When this one was due.          */
+    uint32_t at;        /**< When this one was answered.     */
+} loop_t;
+
+/**
+ * @brief One wait of a loop, asked at @p now.
+ * @param l   The loop.
+ * @param now When the wait is asked.
+ */
+static void loop_wait(loop_t *l, uint32_t now)
+{
+    l->due      = kode_look_frame_due(l->last_due, now, l->known, PERIOD_US);
+    l->at       = timer_fire(l->due, now);
+    l->last_due = l->due;
+    l->known    = true;
+}
+
+TEST_CASE("a one-shot fires no earlier than a frame's due time", "[kode_look]")
+{
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(100U, 100U, TICK_US));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(100U, 200U, TICK_US));
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(101U, 100U, TICK_US));
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(100U + TICK_US, 100U, TICK_US));
+    TEST_ASSERT_EQUAL_UINT32(2U, kode_look_frame_ticks(101U + TICK_US, 100U, TICK_US));
+    /* Across the clock's wrap. */
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(10U, 0xFFFFFF00U, TICK_US));
+}
+
+TEST_CASE("a steady loop is answered at 59.4 Hz, each frame within a tick of its place", "[kode_look]")
+{
+    loop_t   l     = { 0U, false, 0U, 0U };
+    uint32_t first = 0U;
+
+    loop_wait(&l, START_US);
+    TEST_ASSERT_EQUAL_UINT32(START_US, l.due);
+    first = l.at;
+    for ( uint32_t k = 1U; FRAMES > k; k++ )
+    {
+        loop_wait(&l, l.at + WORK_US);
+        TEST_ASSERT_EQUAL_UINT32(START_US + (k * PERIOD_US), l.due);
+        TEST_ASSERT_TRUE(l.at >= l.due);
+        TEST_ASSERT_LESS_THAN_UINT32(TICK_US, l.at - l.due);
+    }
+
+    const float hz = ((float)(FRAMES - 1U) * US_PER_S) / (float)(l.at - first);
+
+    TEST_ASSERT_FLOAT_WITHIN(PANEL_HZ_TOL, PANEL_HZ, hz);
+}
+
+TEST_CASE("a loop that asks again at once, as one with nothing to draw, is answered a refresh apart", "[kode_look]")
+{
+    loop_t   l    = { 0U, false, 0U, 0U };
+    uint32_t last = 0U;
+
+    loop_wait(&l, START_US);
+    last = l.due;
+    for ( uint32_t k = 1U; FRAMES > k; k++ )
+    {
+        loop_wait(&l, l.at);
+        TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, l.due);
+        last = l.due;
+    }
+}
+
+TEST_CASE("a loop that falls more than a refresh behind starts the grid again at its wait", "[kode_look]")
+{
+    loop_t l = { 0U, false, 0U, 0U };
+
+    loop_wait(&l, START_US);
+    loop_wait(&l, l.at + WORK_US);
+
+    const uint32_t late = l.at + LATE_US;
+
+    loop_wait(&l, late);
+    TEST_ASSERT_EQUAL_UINT32(late, l.due);
+    TEST_ASSERT_EQUAL_UINT32(late, l.at);
+    loop_wait(&l, l.at + WORK_US);
+    TEST_ASSERT_EQUAL_UINT32(late + PERIOD_US, l.due);
+}
+
+TEST_CASE("a loop less than two refreshes late snaps to the next grid point", "[kode_look]")
+{
+    loop_t l = { 0U, false, 0U, 0U };
+
+    loop_wait(&l, START_US);
+
+    const uint32_t slow = l.at + SLOW_US;
+
+    loop_wait(&l, slow);
+    TEST_ASSERT_EQUAL_UINT32(START_US + (2U * PERIOD_US), l.due);
+    TEST_ASSERT_TRUE(l.at >= slow);
+    loop_wait(&l, l.at + WORK_US);
+    TEST_ASSERT_EQUAL_UINT32(START_US + (3U * PERIOD_US), l.due);
+}
+
+TEST_CASE("one slow frame then quick ones: frames stay a refresh apart and on the grid", "[kode_look]")
+{
+    loop_t   l        = { 0U, false, 0U, 0U };
+    uint32_t last_due = 0U;
+    uint32_t last_at  = 0U;
+
+    loop_wait(&l, START_US);
+    last_due = l.due;
+    last_at  = l.at;
+    loop_wait(&l, l.at + SLOW_PASS_US);
+    for ( uint32_t k = 0U; FRAMES > k; k++ )
+    {
+        TEST_ASSERT_TRUE((l.due - last_due) >= PERIOD_US);
+        TEST_ASSERT_EQUAL_UINT32(0U, (l.due - START_US) % PERIOD_US);
+        /* Answers fall on ticks: a refresh apart, give or take the tick. */
+        TEST_ASSERT_TRUE((l.at - last_at) > (PERIOD_US - TICK_US));
+        last_due = l.due;
+        last_at  = l.at;
+        loop_wait(&l, l.at + WORK_US);
+    }
+}
+
+/**
+ * @brief A wait after a pause of @p gap us is due within a period, and armed for no more.
+ * @param gap The pause after the last frame's due time.
+ */
+static void pause_case(uint32_t gap)
+{
+    const uint32_t last = START_US;
+    const uint32_t now  = last + gap;
+    const uint32_t due  = kode_look_frame_due(last, now, true, PERIOD_US);
+
+    TEST_ASSERT_TRUE((due - now) <= PERIOD_US);
+    TEST_ASSERT_TRUE(kode_look_frame_ticks(due, now, TICK_US) <= (((PERIOD_US + TICK_US) - 1U) / TICK_US));
+}
+
+TEST_CASE("a wait after a pause of any length is due within a refresh", "[kode_look]")
+{
+    pause_case(PAUSE_40_MIN_US);
+    pause_case(PAUSE_71_MIN_US);
+    pause_case(KODE_LOOK_TIME_HALF);
+    pause_case(KODE_LOOK_TIME_HALF - 1U);
+    pause_case(0xFFFFFFFFU);
+    pause_case(KODE_LOOK_FRAME_BEHIND * PERIOD_US);
+    pause_case((KODE_LOOK_FRAME_BEHIND * PERIOD_US) + 1U);
+}
+
+TEST_CASE("the grid runs on across the clock's wrap", "[kode_look]")
+{
+    const uint32_t last = 0xFFFFFFFFU - (PERIOD_US / 2U);
+
+    TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last + WORK_US, true, PERIOD_US));
+    TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last, true, PERIOD_US));
+}
+
+/* ---- The new widgets' room in each mode ---------------------------------------- */
+
+TEST_CASE("a switch is a label over a big toggle alone, a line among few and a row among many", "[kode_look]")
+{
+    kode_look_switch_t sw;
+
+    kode_look_switch(KODE_LOOK_ONE, &sw);
+    TEST_ASSERT_EQUAL_INT32(177, sw.h);
+    TEST_ASSERT_EQUAL_INT32(176, sw.toggle_w);
+    TEST_ASSERT_EQUAL_INT32(96, sw.toggle_h);
+    TEST_ASSERT_EQUAL_INT32(8, sw.pad);
+    TEST_ASSERT_EQUAL_INT32(32, sw.gap);
+    TEST_ASSERT_TRUE(sw.stacked);
+    TEST_ASSERT_FALSE(sw.row);
+
+    kode_look_switch(KODE_LOOK_FEW, &sw);
+    TEST_ASSERT_EQUAL_INT32(64, sw.h);
+    TEST_ASSERT_EQUAL_INT32(112, sw.toggle_w);
+    TEST_ASSERT_EQUAL_INT32(64, sw.toggle_h);
+    TEST_ASSERT_EQUAL_INT32(6, sw.pad);
+    TEST_ASSERT_FALSE(sw.stacked);
+    TEST_ASSERT_FALSE(sw.row);
+
+    kode_look_switch(KODE_LOOK_MANY, &sw);
+    TEST_ASSERT_EQUAL_INT32(56, sw.h);
+    TEST_ASSERT_EQUAL_INT32(76, sw.toggle_w);
+    TEST_ASSERT_EQUAL_INT32(44, sw.toggle_h);
+    TEST_ASSERT_EQUAL_INT32(4, sw.pad);
+    TEST_ASSERT_EQUAL_INT32(6, sw.end);
+    TEST_ASSERT_TRUE(sw.row);
+
+    /* A screen with a canvas draws it as a row, as a placed one is. */
+    kode_look_switch_t plain;
+
+    kode_look_switch(KODE_LOOK_PLAIN, &plain);
+    TEST_ASSERT_EQUAL_INT32(sw.h, plain.h);
+    TEST_ASSERT_EQUAL_INT32(sw.toggle_w, plain.toggle_w);
+    TEST_ASSERT_EQUAL_INT32(sw.pad, plain.pad);
+    TEST_ASSERT_TRUE(plain.row);
+}
+
+TEST_CASE("a slider is its name and number over a big level alone, a smaller one among few and a row among many", "[kode_look]")
+{
+    kode_look_slider_t sl;
+
+    kode_look_slider(KODE_LOOK_ONE, &sl);
+    TEST_ASSERT_EQUAL_INT32(231, sl.h);
+    TEST_ASSERT_EQUAL_INT32(34, sl.name_h);
+    TEST_ASSERT_EQUAL_INT32(4, sl.name_gap);
+    TEST_ASSERT_EQUAL_INT32(117, sl.number_h);
+    TEST_ASSERT_EQUAL_INT32(36, sl.gap);
+    TEST_ASSERT_EQUAL_INT32(16, sl.track);
+    TEST_ASSERT_EQUAL_INT32(12, sl.knob_pad);
+    TEST_ASSERT_EQUAL_INT32(346, sl.track_w);
+    TEST_ASSERT_EQUAL_INT32(20, sl.overhang);
+    TEST_ASSERT_EQUAL_INT32(386, sl.box_w);
+    TEST_ASSERT_TRUE(sl.stacked);
+    TEST_ASSERT_FALSE(sl.row);
+
+    kode_look_slider(KODE_LOOK_FEW, &sl);
+    TEST_ASSERT_EQUAL_INT32(83, sl.h);
+    TEST_ASSERT_EQUAL_INT32(0, sl.name_h);
+    TEST_ASSERT_EQUAL_INT32(41, sl.number_h);
+    TEST_ASSERT_EQUAL_INT32(14, sl.gap);
+    TEST_ASSERT_EQUAL_INT32(12, sl.track);
+    TEST_ASSERT_EQUAL_INT32(8, sl.knob_pad);
+    TEST_ASSERT_EQUAL_INT32(346, sl.track_w);
+    TEST_ASSERT_EQUAL_INT32(14, sl.overhang);
+    TEST_ASSERT_EQUAL_INT32(374, sl.box_w);
+    TEST_ASSERT_TRUE(sl.stacked);
+
+    kode_look_slider(KODE_LOOK_MANY, &sl);
+    TEST_ASSERT_EQUAL_INT32(56, sl.h);
+    TEST_ASSERT_EQUAL_INT32(12, sl.track);
+    TEST_ASSERT_EQUAL_INT32(8, sl.knob_pad);
+    TEST_ASSERT_EQUAL_INT32(14, sl.gap);
+    TEST_ASSERT_EQUAL_INT32(20, sl.end);
+    TEST_ASSERT_EQUAL_INT32(120, sl.level_w);
+    TEST_ASSERT_EQUAL_INT32(26, sl.side);
+    TEST_ASSERT_EQUAL_INT32(0, sl.track_w);
+    TEST_ASSERT_EQUAL_INT32(0, sl.overhang);
+    TEST_ASSERT_FALSE(sl.stacked);
+    TEST_ASSERT_TRUE(sl.row);
+
+    kode_look_slider_t plain;
+
+    kode_look_slider(KODE_LOOK_PLAIN, &plain);
+    TEST_ASSERT_EQUAL_INT32(sl.h, plain.h);
+    TEST_ASSERT_TRUE(plain.row);
+}
+
+TEST_CASE("the body is wider by a stacked slider's overhang on each side, its content where it was", "[kode_look]")
+{
+    kode_look_body_t b;
+
+    kode_look_body(KODE_LOOK_ONE, &b);
+    TEST_ASSERT_EQUAL_INT32(12, b.x);
+    TEST_ASSERT_EQUAL_INT32(386, b.w);
+    TEST_ASSERT_EQUAL_INT32(20, b.pad);
+
+    kode_look_body(KODE_LOOK_FEW, &b);
+    TEST_ASSERT_EQUAL_INT32(18, b.x);
+    TEST_ASSERT_EQUAL_INT32(374, b.w);
+    TEST_ASSERT_EQUAL_INT32(14, b.pad);
+
+    kode_look_body(KODE_LOOK_MANY, &b);
+    TEST_ASSERT_EQUAL_INT32(32, b.x);
+    TEST_ASSERT_EQUAL_INT32(346, b.w);
+    TEST_ASSERT_EQUAL_INT32(0, b.pad);
+
+    kode_look_body(KODE_LOOK_PLAIN, &b);
+    TEST_ASSERT_EQUAL_INT32(32, b.x);
+    TEST_ASSERT_EQUAL_INT32(346, b.w);
+    TEST_ASSERT_EQUAL_INT32(0, b.pad);
+}
+
+TEST_CASE("a value is held between its ends, and a drag counts only when its whole number moves", "[kode_look]")
+{
+    TEST_ASSERT_EQUAL_INT32(100, kode_look_value_clamp(0, 100, 150));
+    TEST_ASSERT_EQUAL_INT32(0, kode_look_value_clamp(0, 100, -5));
+    TEST_ASSERT_EQUAL_INT32(42, kode_look_value_clamp(0, 100, 42));
+    TEST_ASSERT_EQUAL_INT32(INT32_MIN, kode_look_value_clamp(INT32_MIN, INT32_MAX, INT32_MIN));
+    TEST_ASSERT_EQUAL_INT32(-3, kode_look_value_clamp(-10, -3, 7));
+
+    int32_t shown = 40;
+
+    TEST_ASSERT_FALSE(kode_look_value_take(&shown, 40));
+    TEST_ASSERT_EQUAL_INT32(40, shown);
+    TEST_ASSERT_TRUE(kode_look_value_take(&shown, 41));
+    TEST_ASSERT_EQUAL_INT32(41, shown);
+    TEST_ASSERT_FALSE(kode_look_value_take(&shown, 41));
+}
+
+TEST_CASE("a progress bar is its name and per cent over a bar alone or among few and a row of 64 among many", "[kode_look]")
+{
+    kode_look_progress_t pb;
+
+    kode_look_progress(KODE_LOOK_ONE, &pb);
+    TEST_ASSERT_EQUAL_INT32(207, pb.h);
+    TEST_ASSERT_EQUAL_INT32(34, pb.name_h);
+    TEST_ASSERT_EQUAL_INT32(4, pb.name_gap);
+    TEST_ASSERT_EQUAL_INT32(117, pb.number_h);
+    TEST_ASSERT_EQUAL_INT32(36, pb.gap);
+    TEST_ASSERT_EQUAL_INT32(16, pb.bar);
+    TEST_ASSERT_FALSE(pb.row);
+
+    kode_look_progress(KODE_LOOK_FEW, &pb);
+    TEST_ASSERT_EQUAL_INT32(67, pb.h);
+    TEST_ASSERT_EQUAL_INT32(0, pb.name_h);
+    TEST_ASSERT_EQUAL_INT32(41, pb.number_h);
+    TEST_ASSERT_EQUAL_INT32(14, pb.gap);
+    TEST_ASSERT_EQUAL_INT32(12, pb.bar);
+    TEST_ASSERT_FALSE(pb.row);
+
+    kode_look_progress(KODE_LOOK_MANY, &pb);
+    TEST_ASSERT_EQUAL_INT32(64, pb.h);
+    TEST_ASSERT_EQUAL_INT32(34, pb.number_h);
+    TEST_ASSERT_EQUAL_INT32(8, pb.bar);
+    TEST_ASSERT_EQUAL_INT32(9, pb.top);
+    TEST_ASSERT_EQUAL_INT32(10, pb.foot);
+    TEST_ASSERT_EQUAL_INT32(26, pb.side);
+    /* The bar fills the row inside its sides: 294 in a row of 346. */
+    TEST_ASSERT_EQUAL_INT32(294, KODE_LOOK_BODY_W - (2 * pb.side));
+    /* The bar stands at the row's y + 46. */
+    TEST_ASSERT_EQUAL_INT32(46, pb.top + pb.number_h + pb.gap);
+    TEST_ASSERT_TRUE(pb.row);
+
+    kode_look_progress_t plain;
+
+    kode_look_progress(KODE_LOOK_PLAIN, &plain);
+    TEST_ASSERT_EQUAL_INT32(pb.h, plain.h);
+    TEST_ASSERT_TRUE(plain.row);
+}
+
+TEST_CASE("a value's per cent of its range is whole, and right at both ends of an int32_t", "[kode_look]")
+{
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_percent(0, 100, 0));
+    TEST_ASSERT_EQUAL_UINT32(42U, kode_look_percent(0, 100, 42));
+    TEST_ASSERT_EQUAL_UINT32(100U, kode_look_percent(0, 100, 100));
+    TEST_ASSERT_EQUAL_UINT32(50U, kode_look_percent(-10, 10, 0));
+    TEST_ASSERT_EQUAL_UINT32(33U, kode_look_percent(0, 3, 1));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_percent(INT32_MIN, INT32_MAX, INT32_MIN));
+    TEST_ASSERT_EQUAL_UINT32(100U, kode_look_percent(INT32_MIN, INT32_MAX, INT32_MAX));
+    TEST_ASSERT_EQUAL_UINT32(49U, kode_look_percent(INT32_MIN, INT32_MAX, -1));
+}
+
+TEST_CASE("a list fills the body alone, shows three rows among few and is one stepping row among many", "[kode_look]")
+{
+    kode_look_list_t li;
+
+    kode_look_list(KODE_LOOK_ONE, 382, &li);
+    TEST_ASSERT_EQUAL_INT32(382, li.h);
+    TEST_ASSERT_EQUAL_INT32(64, li.row_h);
+    TEST_ASSERT_EQUAL_INT32(8, li.gap);
+    TEST_ASSERT_EQUAL_INT32(8, li.inset_l);
+    TEST_ASSERT_EQUAL_INT32(16, li.inset_r);
+    TEST_ASSERT_EQUAL_INT32(40, li.fade);
+    TEST_ASSERT_TRUE(li.big);
+    TEST_ASSERT_FALSE(li.stepper);
+    kode_look_list(KODE_LOOK_ONE, 422, &li);
+    TEST_ASSERT_EQUAL_INT32(422, li.h);
+
+    kode_look_list(KODE_LOOK_FEW, 382, &li);
+    TEST_ASSERT_EQUAL_INT32(184, li.h);
+    TEST_ASSERT_EQUAL_INT32(56, li.row_h);
+    TEST_ASSERT_EQUAL_INT32(8, li.gap);
+    TEST_ASSERT_FALSE(li.big);
+    TEST_ASSERT_FALSE(li.stepper);
+
+    kode_look_list(KODE_LOOK_MANY, 382, &li);
+    TEST_ASSERT_EQUAL_INT32(56, li.h);
+    TEST_ASSERT_EQUAL_INT32(56, li.row_h);
+    TEST_ASSERT_EQUAL_INT32(30, li.chevron_at);
+    TEST_ASSERT_TRUE(li.stepper);
+
+    kode_look_list_t plain;
+
+    kode_look_list(KODE_LOOK_PLAIN, 382, &plain);
+    TEST_ASSERT_EQUAL_INT32(li.h, plain.h);
+    TEST_ASSERT_TRUE(plain.stepper);
+}
+
+TEST_CASE("a list's chevrons step its chosen row and stop at either end", "[kode_look]")
+{
+    TEST_ASSERT_EQUAL_INT32(0, kode_look_list_step(-1, 4, 1));
+    TEST_ASSERT_EQUAL_INT32(0, kode_look_list_step(-1, 4, -1));
+    TEST_ASSERT_EQUAL_INT32(2, kode_look_list_step(1, 4, 1));
+    TEST_ASSERT_EQUAL_INT32(0, kode_look_list_step(1, 4, -1));
+    TEST_ASSERT_EQUAL_INT32(3, kode_look_list_step(3, 4, 1));
+    TEST_ASSERT_EQUAL_INT32(0, kode_look_list_step(0, 4, -1));
+    TEST_ASSERT_EQUAL_INT32(-1, kode_look_list_step(-1, 0, 1));
+}
+
+TEST_CASE("an icon's room is 96 alone, 72 among few and a slot of 56 among many, the glyph no bigger", "[kode_look]")
+{
+    kode_look_icon_t ic;
+
+    kode_look_icon(KODE_LOOK_ONE, &ic);
+    TEST_ASSERT_EQUAL_INT32(96, ic.at_most);
+    TEST_ASSERT_EQUAL_INT32(96, ic.h);
+    kode_look_icon(KODE_LOOK_FEW, &ic);
+    TEST_ASSERT_EQUAL_INT32(72, ic.at_most);
+    TEST_ASSERT_EQUAL_INT32(72, ic.h);
+    kode_look_icon(KODE_LOOK_MANY, &ic);
+    TEST_ASSERT_EQUAL_INT32(52, ic.at_most);
+    TEST_ASSERT_EQUAL_INT32(56, ic.h);
+
+    kode_look_icon_t plain;
+
+    kode_look_icon(KODE_LOOK_PLAIN, &plain);
+    TEST_ASSERT_EQUAL_INT32(ic.at_most, plain.at_most);
+    TEST_ASSERT_EQUAL_INT32(ic.h, plain.h);
+}
+
+TEST_CASE("an icon is drawn at the largest size its glyph has up to the room's, else its smallest", "[kode_look]")
+{
+    static const uint16_t sizes[] = { 16U, 30U, 40U, 64U, 96U };
+    const uint32_t        n       = (uint32_t)(sizeof(sizes) / sizeof(sizes[0]));
+
+    /* Drawn at 30, 40 and 96. */
+    TEST_ASSERT_EQUAL_INT32(4, kode_look_icon_pick(0x16U, sizes, n, 96));
+    TEST_ASSERT_EQUAL_INT32(2, kode_look_icon_pick(0x16U, sizes, n, 72));
+    TEST_ASSERT_EQUAL_INT32(2, kode_look_icon_pick(0x16U, sizes, n, 52));
+    TEST_ASSERT_EQUAL_INT32(1, kode_look_icon_pick(0x16U, sizes, n, 39));
+    /* Nothing small enough: its smallest. */
+    TEST_ASSERT_EQUAL_INT32(1, kode_look_icon_pick(0x16U, sizes, n, 20));
+    /* Drawn at no size. */
+    TEST_ASSERT_EQUAL_INT32(-1, kode_look_icon_pick(0U, sizes, n, 96));
+}
+
+TEST_CASE("every glyph of the kit has a size that fits an icon's row", "[kode_look]")
+{
+    for ( uint32_t g = 0U; g < KUI_GLYPH_COUNT; g++ )
+    {
+        const int32_t at = kode_look_icon_pick(kui_glyph_names[g].drawn, kui_glyph_sizes, KUI_GLYPH_SIZE_COUNT,
+                                               52);
+
+        TEST_ASSERT_TRUE(0 <= at);
+        TEST_ASSERT_TRUE(52U >= kui_glyph_sizes[at]);
+    }
+}
+
+TEST_CASE("a stepping list shows its chosen row, its first one dimmed before any, and nothing with no rows", "[kode_look]")
+{
+    bool dim = false;
+
+    TEST_ASSERT_EQUAL_INT32(2, kode_look_list_shown(2, 4, &dim));
+    TEST_ASSERT_FALSE(dim);
+    TEST_ASSERT_EQUAL_INT32(0, kode_look_list_shown(-1, 4, &dim));
+    TEST_ASSERT_TRUE(dim);
+    TEST_ASSERT_EQUAL_INT32(0, kode_look_list_shown(0, 4, &dim));
+    TEST_ASSERT_FALSE(dim);
+    TEST_ASSERT_EQUAL_INT32(-1, kode_look_list_shown(-1, 0, &dim));
+    TEST_ASSERT_FALSE(dim);
+    /* A chosen row past the last, as a row removed would leave it, shows the first dimmed. */
+    TEST_ASSERT_EQUAL_INT32(0, kode_look_list_shown(7, 4, &dim));
+    TEST_ASSERT_TRUE(dim);
 }
