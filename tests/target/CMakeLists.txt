@@ -37,6 +37,13 @@ if("$ENV{KODE_TARGET_VARIANT}" MATCHES "^minimal")
 else()
     set(ENV{KODE_TARGET_SCREEN} "y")
 endif()
+# KODE_TARGET_KSCREEN says the same of kscreen, which the Arduino libraries do
+# not carry: the variant `arduino` builds without it.
+if("$ENV{KODE_TARGET_VARIANT}" STREQUAL "arduino")
+    set(ENV{KODE_TARGET_KSCREEN} "n")
+else()
+    set(ENV{KODE_TARGET_KSCREEN} "y")
+endif()
 if(NOT "$ENV{KODE_TARGET_VARIANT}" STREQUAL "")
     list(APPEND SDKCONFIG_DEFAULTS
          "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.$ENV{KODE_TARGET_VARIANT}")

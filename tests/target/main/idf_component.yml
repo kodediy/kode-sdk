@@ -6,6 +6,8 @@
 ## except in the minimal variants: minimal.c draws nothing, and kode_screen
 ## in the build selects KODE_COMPOSE, which an app that never draws does not
 ## link. The project's CMakeLists.txt sets KODE_TARGET_SCREEN from the variant.
+## kscreen stays out of the variant `arduino`, as it does of the Arduino
+## libraries: KODE_TARGET_KSCREEN says so, set beside KODE_TARGET_SCREEN.
 ## kstage is named because no other component requires it: this compiles it for the chip.
 dependencies:
   kodediy/kode:
@@ -18,5 +20,7 @@ dependencies:
     override_path: "../../../components/kui"
   kodediy/kscreen:
     override_path: "../../../components/kscreen"
+    rules:
+      - if: "$KODE_TARGET_KSCREEN == y"
   kodediy/kstage:
     override_path: "../../../components/kstage"

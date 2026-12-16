@@ -28,7 +28,7 @@ elseif("$ENV{KODE_TARGET_VARIANT}" STREQUAL "arduino")
     idf_component_register(
         SRCS "main.c" "arduino_port.c"
         INCLUDE_DIRS "."
-        REQUIRES kode kode_screen kui kscreen
+        REQUIRES kode kode_screen kui
         WHOLE_ARCHIVE
     )
 else()
