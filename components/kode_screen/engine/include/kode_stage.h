@@ -21,9 +21,9 @@
  * picture. A block is drawn when its node first draws, and drawn again
  * only when what it holds changes: a radius, a circle's centre within its
  * pixel, a line's run, a texture or a sprite's frame of it, a size, an
- * angle, a mirror, or the part the stage's edge cuts. So a node the stage's edge cuts is drawn again in every
- * frame it moves, and a picture turned by an angle that is no quarter turn in
- * every frame its scale changes. A colour, an opacity or a move by whole
+ * angle, a mirror, or the part the stage's edge cuts. So a node the stage's
+ * edge cuts is drawn again in every frame it moves, and a picture turned by
+ * an angle that is no quarter turn in every frame its scale changes. A colour, an opacity or a move by whole
  * pixels that keeps the node whole on the stage never draws one. A block is
  * drawn again in its own allocation while that holds its bytes: a block
  * grows, and never shrinks while its node draws from it. A canvas's

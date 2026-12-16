@@ -2464,15 +2464,29 @@ static uint32_t strip(kode_stages_t *e, uint8_t **px)
     return id;
 }
 
-/** @brief Whether a cut pass reads the strip's frame @p f alone, its columns and rows inside it. */
-static void cut_inside(const kdrv_compose_pass_t *p, uint32_t f)
+/**
+ * @brief Whether a pass, cut to its clip, reads inside one frame alone.
+ * @param p The pass.
+ * @param x The frame's first column.
+ * @param y Its first row.
+ * @param w Its width.
+ * @param h Its height.
+ */
+static void cut_within(const kdrv_compose_pass_t *p, uint32_t x, uint32_t y, uint32_t w, uint32_t h)
 {
     kdrv_compose_cut_t cut;
 
     TEST_ASSERT_TRUE(kdrv_compose_cut(p, &cut));
-    TEST_ASSERT_TRUE(cut.from.x >= (f * STRIP_SIDE));
-    TEST_ASSERT_TRUE((cut.from.x + cut.from.w) <= ((f + 1U) * STRIP_SIDE));
-    TEST_ASSERT_TRUE((cut.from.y + cut.from.h) <= STRIP_SIDE);
+    TEST_ASSERT_TRUE(cut.from.x >= x);
+    TEST_ASSERT_TRUE(cut.from.y >= y);
+    TEST_ASSERT_TRUE((cut.from.x + cut.from.w) <= (x + w));
+    TEST_ASSERT_TRUE((cut.from.y + cut.from.h) <= (y + h));
+}
+
+/** @brief Whether a cut pass reads the strip's frame @p f alone, its columns and rows inside it. */
+static void cut_inside(const kdrv_compose_pass_t *p, uint32_t f)
+{
+    cut_within(p, f * STRIP_SIDE, 0U, STRIP_SIDE, STRIP_SIDE);
 }
 
 TEST_CASE("a sprite's frame is the part of its shared texture a pass reads: plain, cut, scaled, mirrored, turned",
@@ -2673,5 +2687,237 @@ TEST_CASE("a plain frame wider than the accelerator reads copies its own columns
     TEST_ASSERT_NOT_NULL(end);
     TEST_ASSERT_EQUAL_UINT32(200U, end[0]);
     TEST_ASSERT_EQUAL_UINT32(599U, end[399]);
+    done(e, s);
+}
+
+
+#define SHEET_W    24U /**< A sheet of 2 x 2 frames that are not square: its width. */
+#define SHEET_H    16U /**< Its height. */
+#define SHEET_FW   12U /**< A frame's width. */
+#define SHEET_FH   8U  /**< A frame's height. */
+#define SHEET_LAST 3U  /**< The frame shown: the second row's second, at (12, 8). */
+
+/**
+ * @brief A 2 x 2 sheet in BGRA8888, opaque: frames 0, 1 and 2 red, green and
+ *        blue, frame 3 black, so any colour in what frame 3 shows came from
+ *        another frame.
+ * @param e  The engine.
+ * @param px Receives its pixels.
+ * @return The texture, one reference held.
+ */
+static uint32_t sheet(kode_stages_t *e, uint8_t **px)
+{
+    uint32_t       id = KSTAGE_TEX_NONE;
+    uint8_t *const p  = (uint8_t *)khal_alloc_psram(TEX_ALIGN, (size_t)SHEET_W * SHEET_H * KSTAGE_BGRA_BYTES);
+
+    TEST_ASSERT_NOT_NULL(p);
+    (void)memset(p, 0, (size_t)SHEET_W * SHEET_H * KSTAGE_BGRA_BYTES);
+    for ( uint32_t y = 0U; y < SHEET_H; y++ )
+    {
+        for ( uint32_t x = 0U; x < SHEET_W; x++ )
+        {
+            uint8_t *const at = &p[((y * SHEET_W) + x) * KSTAGE_BGRA_BYTES];
+            uint32_t const f  = (x / SHEET_FW) + ((y / SHEET_FH) * 2U);
+
+            if ( 0U == f )
+            {
+                at[KSTAGE_BGRA_R] = KSTAGE_OPAQUE;
+            }
+            else if ( 1U == f )
+            {
+                at[KSTAGE_BGRA_G] = KSTAGE_OPAQUE;
+            }
+            else if ( 2U == f )
+            {
+                at[KSTAGE_BGRA_B] = KSTAGE_OPAQUE;
+            }
+            else
+            {
+                /* frame 3 stays black */
+            }
+            at[KSTAGE_BGRA_A] = KSTAGE_OPAQUE;
+        }
+    }
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(kode_stages_tex(e), "flash/sheet.png", p, SHEET_W, SHEET_H,
+                                              KSTAGE_FMT_BGRA8888, &id));
+    *px = p;
+    return id;
+}
+
+/** @brief Whether a pass reads frame 3 of the sheet alone. */
+static void sheet_cut(const kdrv_compose_pass_t *p)
+{
+    cut_within(p, SHEET_FW, SHEET_FH, SHEET_FW, SHEET_FH);
+}
+
+TEST_CASE("frame 3 of a 2 x 2 sheet of frames wider than tall is read alone: plain, cut at the bottom, turned and mirrored, scaled",
+          "[kode_stage]")
+{
+    kode_stages_t     *e  = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_dst_t const d = dst_glass();
+    uint8_t           *px = NULL;
+    uint32_t const     n  = sprite(s, sheet(e, &px), 100.0f, 100.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_frame(s, n, 2U, 2U, SHEET_LAST));
+
+    /* Plain: the texture itself, from (12, 8), 12 x 8. */
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_PTR(px, s_frame.pass[1].src.px);
+    TEST_ASSERT_EQUAL_UINT16(SHEET_FW, s_frame.pass[1].from.x);
+    TEST_ASSERT_EQUAL_UINT16(SHEET_FH, s_frame.pass[1].from.y);
+    TEST_ASSERT_EQUAL_UINT16(SHEET_FW, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT16(SHEET_FH, s_frame.pass[1].from.h);
+    sheet_cut(&s_frame.pass[1]);
+
+    /* Cut by the glass's bottom edge: the frame's top rows. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, 100.0f, (float)GLASS_H - 3.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(SHEET_FH, s_frame.pass[1].from.y);
+    TEST_ASSERT_EQUAL_UINT16(3U, s_frame.pass[1].from.h);
+    TEST_ASSERT_EQUAL_UINT16(SHEET_FW, s_frame.pass[1].from.w);
+    sheet_cut(&s_frame.pass[1]);
+
+    /* Cut by the top edge: its bottom rows, never the row of frames below. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, 100.0f, -5.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(SHEET_FH + 5U, s_frame.pass[1].from.y);
+    TEST_ASSERT_EQUAL_UINT16(3U, s_frame.pass[1].from.h);
+    sheet_cut(&s_frame.pass[1]);
+
+    /* A quarter turn, mirrored, twice the size: 16 x 24 landed, each side scaled by two. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, 100.0f, 100.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mirror(s, n, true, false));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, n, 90.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 2.0f, 2.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL_UINT8(3U, s_frame.pass[1].turns);
+    TEST_ASSERT_EQUAL_UINT16(TWICE, s_frame.pass[1].sx);
+    TEST_ASSERT_EQUAL_UINT16(TWICE, s_frame.pass[1].sy);
+    TEST_ASSERT_EQUAL_UINT16(SHEET_FW, s_frame.pass[1].from.x);
+    TEST_ASSERT_EQUAL_UINT16(SHEET_FH, s_frame.pass[1].from.y);
+    TEST_ASSERT_EQUAL_UINT16(SHEET_FW, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT16(SHEET_FH, s_frame.pass[1].from.h);
+    blend_covers(&s_frame.pass[2], 100 + 6 - 8, 100 + 4 - 12, 2 * (int32_t)SHEET_FH, 2 * (int32_t)SHEET_FW);
+    sheet_cut(&s_frame.pass[1]);
+
+    /* The same, its left edge past the glass's: still frame 3 alone. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, -9.0f, 100.0f));
+    frame_ok(s, &d);
+    sheet_cut(&s_frame.pass[1]);
+
+    /* Scaled by 1.5 with no turn, cut at the bottom in a scaled pixel. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, n, 0.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mirror(s, n, false, false));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.5f, 1.5f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, 100.0f, (float)GLASS_H - 7.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL_UINT16(24U, s_frame.pass[1].sx);
+    TEST_ASSERT_EQUAL_UINT16(24U, s_frame.pass[1].sy);
+    sheet_cut(&s_frame.pass[1]);
+    done(e, s);
+}
+
+TEST_CASE("frame 3 of a 2 x 2 sheet turned freely bakes black alone, scaled and mirrored too", "[kode_stage]")
+{
+    kode_stages_t     *e  = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_dst_t const d = dst_glass();
+    uint8_t           *px = NULL;
+    uint32_t const     n  = sprite(s, sheet(e, &px), 100.0f, 100.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_frame(s, n, 2U, 2U, SHEET_LAST));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, n, 30.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 2.5f, 1.5f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mirror(s, n, false, true));
+    frame_ok(s, &d);
+
+    const uint8_t *const block = (const uint8_t *)stage_support_block(s, n);
+    uint32_t const       w     = s_frame.pass[1].from.w;
+    uint32_t const       h     = s_frame.pass[1].from.h;
+    uint32_t             shown = 0U;
+
+    TEST_ASSERT_NOT_NULL(block);
+    TEST_ASSERT_EQUAL_PTR(block, s_frame.pass[1].src.px);
+    for ( uint32_t i = 0U; i < (w * h); i++ )
+    {
+        const uint8_t *const at = &block[i * KSTAGE_BGRA_BYTES];
+
+        if ( 0U != at[KSTAGE_BGRA_A] )
+        {
+            shown++;
+            TEST_ASSERT_EQUAL_UINT8(0U, at[KSTAGE_BGRA_R]);
+            TEST_ASSERT_EQUAL_UINT8(0U, at[KSTAGE_BGRA_G]);
+            TEST_ASSERT_EQUAL_UINT8(0U, at[KSTAGE_BGRA_B]);
+        }
+    }
+    /* 30 by 12 turned 30 degrees: 360 pixels in a box of about 32 x 26. */
+    TEST_ASSERT_TRUE(shown > ((w * h) / 4U));
+    done(e, s);
+}
+
+TEST_CASE("a plain frame of a second row past the accelerator's side reads its own rows, wide or tall",
+          "[kode_stage]")
+{
+    kode_stages_t     *e   = NULL;
+    kode_stage_t *const s  = fresh(&e);
+    kode_stage_dst_t const d = dst_glass();
+    uint32_t           wid = KSTAGE_TEX_NONE;
+    uint32_t           tid = KSTAGE_TEX_NONE;
+    uint32_t const   wide  = 1200U;
+    uint32_t const   rows  = 40U;
+    uint32_t *const    wpx = (uint32_t *)khal_alloc_psram(TEX_ALIGN, (size_t)wide * rows * KSTAGE_BGRA_BYTES);
+    uint32_t const   thin  = 100U;
+    uint32_t const   tall  = 1200U;
+    uint8_t *const     tpx = (uint8_t *)khal_alloc_psram(TEX_ALIGN, (size_t)thin * tall * KSTAGE_BGRA_BYTES);
+
+    /* Every pixel of the wide one says its row and its column. */
+    TEST_ASSERT_NOT_NULL(wpx);
+    TEST_ASSERT_NOT_NULL(tpx);
+    for ( uint32_t y = 0U; y < rows; y++ )
+    {
+        for ( uint32_t x = 0U; x < wide; x++ )
+        {
+            wpx[(y * wide) + x] = (y * 10000U) + x;
+        }
+    }
+    (void)memset(tpx, (int32_t)KSTAGE_OPAQUE, (size_t)thin * tall * KSTAGE_BGRA_BYTES);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(kode_stages_tex(e), NULL, wpx, wide, rows, KSTAGE_FMT_BGRA8888, &wid));
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_add(kode_stages_tex(e), NULL, tpx, thin, tall, KSTAGE_FMT_BGRA8888, &tid));
+
+    /* The wide one cut 2 x 2, frame 3: 600 x 20 from (600, 20), copied into its block from column 650. */
+    uint32_t const w = sprite(s, wid, -50.0f, 30.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_frame(s, w, 2U, 2U, 3U));
+    frame_ok(s, &d);
+
+    const uint32_t *const block = (const uint32_t *)stage_support_block(s, w);
+
+    TEST_ASSERT_NOT_NULL(block);
+    TEST_ASSERT_EQUAL_UINT32((20U * 10000U) + 650U, block[0]);
+    TEST_ASSERT_EQUAL_UINT32((39U * 10000U) + 650U, block[19U * GLASS_W]);
+    TEST_ASSERT_EQUAL_UINT16(20U, s_frame.pass[1].from.h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_visible(s, w, false));
+
+    /* The tall one cut 1 x 2, frame 1: 100 x 600 from row 600, read in place from row 650. */
+    uint32_t const t = sprite(s, tid, 20.0f, -50.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_frame(s, t, 1U, 2U, 1U));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_NULL(stage_support_block(s, t));
+    TEST_ASSERT_EQUAL_PTR(&tpx[(size_t)650U * thin * KSTAGE_BGRA_BYTES], s_frame.pass[1].src.px);
+    TEST_ASSERT_EQUAL_UINT16(0U, s_frame.pass[1].from.y);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_H, s_frame.pass[1].from.h);
+
+    /* Its end on the glass: the last row read is the frame's, never past the texture. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, t, 20.0f, -200.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_PTR(&tpx[(size_t)800U * thin * KSTAGE_BGRA_BYTES], s_frame.pass[1].src.px);
+    TEST_ASSERT_EQUAL_UINT16(400U, s_frame.pass[1].from.h);
     done(e, s);
 }

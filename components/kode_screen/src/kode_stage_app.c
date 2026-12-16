@@ -869,8 +869,6 @@ bool kode_stage_frames_set(const char *who, kode_node_t n, uint32_t cols, uint32
         uint32_t           slot  = KODE_SLOT_NONE;
         uint32_t           place = 0U;
         app_stage_t *const t     = sprite_find(n, &slot, &place);
-        uint32_t           tw    = 0U;
-        uint32_t           th    = 0U;
 
         ok = (NULL != t);
         if ( ok && ((0U == cols) || (0U == rows)) )
@@ -878,15 +876,12 @@ bool kode_stage_frames_set(const char *who, kode_node_t n, uint32_t cols, uint32
             kode_err_set("a sprite's columns and rows are 1 or more");
             ok = false;
         }
-        if ( ok && ((TEX_NONE == t->tex[place]) || (NULL == s_tex)) )
-        {
-            kode_err_set("this sprite shows no picture");
-            ok = false;
-        }
         if ( ok )
         {
-            tw = s_tex[t->tex[place]].w;
-            th = s_tex[t->tex[place]].h;
+            /* A live sprite always holds its texture: it is made with one, and another replaces it. */
+            uint32_t const tw = s_tex[t->tex[place]].w;
+            uint32_t const th = s_tex[t->tex[place]].h;
+
             if ( !cut_even(tw, th, cols, rows) )
             {
                 kode_err_set("a picture of %" PRIu32 " x %" PRIu32 " does not cut into %" PRIu32 " x %" PRIu32

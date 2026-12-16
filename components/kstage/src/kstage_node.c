@@ -840,9 +840,11 @@ bool kstage_node_frame_rect(const kstage_node_t *n, const kstage_tex_t *t, kstag
     {
         uint32_t const fw = t->w / n->cols;
         uint32_t const fh = t->h / n->rows;
+        uint32_t const fx = (n->frame % n->cols) * fw;
+        uint32_t const fy = (n->frame / n->cols) * fh;
 
-        r->x = (int32_t)((n->frame % n->cols) * fw);
-        r->y = (int32_t)((n->frame / n->cols) * fh);
+        r->x = (int32_t)fx;
+        r->y = (int32_t)fy;
         r->w = (int32_t)fw;
         r->h = (int32_t)fh;
     }
@@ -863,8 +865,10 @@ kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint
     }
     if ( ok )
     {
-        float const w = (float)(t->w / n->cols);
-        float const h = (float)(t->h / n->rows);
+        uint32_t const fw = t->w / n->cols;
+        uint32_t const fh = t->h / n->rows;
+        float const    w  = (float)fw;
+        float const    h  = (float)fh;
 
         if ( tex_hold(&n->tex, tex, id) || (n->w != w) || (n->h != h) || (n->ox != ox) || (n->oy != oy) )
         {
@@ -905,13 +909,16 @@ kode_status_t kstage_node_set_frame(kstage_t *s, const kstage_tex_table_t *tex, 
         }
         if ( ok )
         {
+            uint32_t const fw = t->w / cols;
+            uint32_t const fh = t->h / rows;
+
             if ( (n->cols != cols) || (n->rows != rows) || (n->frame != frame) )
             {
                 n->cols    = cols;
                 n->rows    = rows;
                 n->frame   = frame;
-                n->w       = (float)(t->w / cols);
-                n->h       = (float)(t->h / rows);
+                n->w       = (float)fw;
+                n->h       = (float)fh;
                 s->changed = true;
             }
             st = KODE_OK;

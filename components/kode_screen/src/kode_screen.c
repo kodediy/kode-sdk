@@ -1676,8 +1676,8 @@ static kode_status_t stage_node_add(kode_stage_screen_t *h, uint32_t slot, KodeS
 
 /**
  * @brief Apply a request for a kept screen's stage: a node added or set, a
- *        sprite's picture, the stage's size, or its background picture. A refused one is said once
- *        and answered with the next frame.
+ *        sprite's picture, the stage's size, or its background picture. A
+ *        refused one is said once and answered with the next frame.
  * @param g The glass.
  * @param r The request.
  */

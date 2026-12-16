@@ -3841,14 +3841,22 @@ kode_sprite_t kode_screen_add_sprite(const char *path);
  * a frame's of it. The picture changes as a node is added, not with the
  * frame. A refusal leaves the picture the sprite had.
  *
+ * A sheet cut otherwise takes three calls: kode_sprite_set_frames() with 1
+ * and 1, this one, then kode_sprite_set_frames() with its cut. A frame drawn
+ * between the last two shows the whole sheet, so hide the sprite across the
+ * three (kode_node_set_visible()), or give the sheets one sprite shows the
+ * same cut.
+ *
  * @param s    A sprite.
  * @param path "sd/..." or "flash/...".
  * @return true when the change is on its way, or the sprite shows @p path;
  *         false with kode_error() saying why, as kode_screen_add_sprite()
- *         does for the file, also "<path> is <w> x <h>: it does not cut into
- *         the sprite's <c> x <r> frames", "no such stage node", "this stage
- *         node is not a sprite", "a widget is no sprite" or "the screens hold
- *         64 textures at most".
+ *         does for the file ("path is NULL", "<path>: out of memory (<n>
+ *         bytes)", "<path> is <w> x <h>: a sprite is 1 to 502 pixels a
+ *         side"), also "<path> is <w> x <h>: it does not cut into the
+ *         sprite's <c> x <r> frames", "the screens hold 64 textures at most",
+ *         "no such stage node", "this stage node is not a sprite", "a screen
+ *         is no sprite", "a widget is no sprite" or "the screen is busy".
  */
 bool kode_sprite_set_image(kode_sprite_t s, const char *path);
 
@@ -3859,8 +3867,8 @@ bool kode_sprite_set_image(kode_sprite_t s, const char *path);
  * a strip of four across is frames 0 to 3. The sprite's own size is a
  * frame's: its position, scale, mirror, turn and a finger landing on it
  * follow the frame, and no pixel of another frame shows. 1 x 1 is the whole
- * picture, as kode_screen_add_sprite() shows it. Sprites of one file keep sharing its
- * pixels; each has its own frames.
+ * picture, as kode_screen_add_sprite() shows it. Sprites of one file keep
+ * sharing its pixels; each has its own frames.
  *
  * @param s       A sprite.
  * @param columns Frames across, 1 or more, dividing the picture's width.
@@ -3868,7 +3876,8 @@ bool kode_sprite_set_image(kode_sprite_t s, const char *path);
  * @return true when the change is on its way; false with kode_error() saying
  *         why ("a sprite's columns and rows are 1 or more", "a picture of
  *         <w> x <h> does not cut into <c> x <r> equal frames", "no such stage
- *         node", "this stage node is not a sprite" or "a widget is no sprite").
+ *         node", "this stage node is not a sprite", "a screen is no sprite",
+ *         "a widget is no sprite" or "the screen is busy").
  */
 bool kode_sprite_set_frames(kode_sprite_t s, uint32_t columns, uint32_t rows);
 
@@ -3883,7 +3892,8 @@ bool kode_sprite_set_frames(kode_sprite_t s, uint32_t columns, uint32_t rows);
  * @param frame From 0, left to right and then down, below columns times rows.
  * @return true when the change is on its way; false with kode_error() saying
  *         why ("frame <f> is past the sprite's last, <n>", "no such stage
- *         node", "this stage node is not a sprite" or "a widget is no sprite").
+ *         node", "this stage node is not a sprite", "a screen is no sprite",
+ *         "a widget is no sprite" or "the screen is busy").
  */
 bool kode_sprite_set_frame(kode_sprite_t s, uint32_t frame);
 
