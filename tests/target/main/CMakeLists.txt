@@ -1,14 +1,15 @@
 # kode, kode_screen, kui and kscreen are the only names: every other
 # component arrives behind them, exactly as it does in an app that draws, and
 # kode_sys.h reaches kaos and kqp through kode_sys's public requirements.
-# kscreen is compiled, not started: this project runs no Active Object of its
-# own, and the screen calls are linked, never made. kstage, the graphics
-# engine's stage, is named because no other component requires it: naming it
-# here compiles it for the chip, though no call reaches it.
+# kscreen, the LVGL renderer an app drives itself, is compiled, not started:
+# this project runs no Active Object of its own, and no component requires it,
+# so it is named here. kstage, the graphics engine's stage, is named for the
+# same reason: naming it compiles it for the chip, though no call reaches it.
 #
 # The variants `minimal`, `minimal_noradio` and `minimal_ble`
-# (KODE_TARGET_VARIANT) build minimal.c instead: the LED and the buttons on an
-# app's default configuration, the image that says what an app using two
+# (KODE_TARGET_VARIANT) build minimal.c instead, with no kode_screen: the LED
+# and the buttons on an app's default configuration (the first with the
+# console on), the image that says what an app using two
 # owners links (tools/check_starts.sh --absent); the second with the radio
 # compiled out, which builds the C5's reset line alone (kdrv_c5_hold.c); the
 # third with Bluetooth on and no BLE console, which builds the Bluetooth
@@ -27,7 +28,7 @@ elseif("$ENV{KODE_TARGET_VARIANT}" STREQUAL "arduino")
     idf_component_register(
         SRCS "main.c" "arduino_port.c"
         INCLUDE_DIRS "."
-        REQUIRES kode kode_screen kui kscreen
+        REQUIRES kode kode_screen kui
         WHOLE_ARCHIVE
     )
 else()

@@ -6,8 +6,8 @@
  *
  * A table belongs to its caller and holds no global state. It never opens a
  * file: the caller decodes the picture and hands the block over with the key,
- * the file's path as the app gave it. A texture with no key (a label's mask,
- * a canvas) is never found, so never shared.
+ * the file's path as the app gave it. A texture with no key is never found,
+ * so never shared.
  */
 #ifndef KSTAGE_TEX_H_
 #define KSTAGE_TEX_H_
@@ -41,7 +41,7 @@ typedef enum {
                                 premultiplied: the order the pixel accelerator reads with no swap,
                                 which no swap of its can make red, green, blue, alpha. A decoded
                                 picture is turned into it once, by kstage_tex_from_rgba(). */
-    KSTAGE_FMT_A8,         /**< One byte of coverage a pixel, 0 none to 255 whole: a label's mask. */
+    KSTAGE_FMT_A8,         /**< One byte of coverage a pixel, 0 none to 255 whole: a mask drawn in a colour. */
     KSTAGE_FMT_COUNT       /**< How many formats there are; not a format. */
 } kstage_fmt_t;
 
@@ -60,8 +60,8 @@ typedef struct {
  * @brief The table. Several kilobytes: its owner keeps it in a PSRAM block.
  *
  * A freed slot is taken again only after every slot freed before it, so a
- * slot that is freed and taken over and over (a label's mask whose text
- * changes) spreads its generations over the whole table.
+ * slot that is freed and taken over and over (a texture with no key, added
+ * and let go again and again) spreads its generations over the whole table.
  */
 typedef struct {
     kstage_tex_t slot[KSTAGE_TEX_MAX];   /**< The textures, free or held. */

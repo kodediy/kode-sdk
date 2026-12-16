@@ -48,9 +48,11 @@ jobs:
         # configuration Kconfig offers and no product builds, checked so the
         # #if paths it takes keep linking.
         # The full build is in the OS role, as kodeOS is. `minimal` is the
-        # LED and the buttons on an app's own defaults (main/minimal.c): the
-        # image that proves an app links only what it uses. `minimal_noradio`
-        # is the same with KODEOS_RADIO=n and KODEOS_CONSOLE=n: the build
+        # LED and the buttons on an app's own defaults with the console on
+        # (main/minimal.c): the image that proves an app links only what it
+        # uses, and the build of the console without kode_screen, which the
+        # three minimal builds leave out (main/idf_component.yml).
+        # `minimal_noradio` is the same with KODEOS_RADIO=n and KODEOS_CONSOLE=n: the build
         # that compiles kdrv_c5_hold.c, and the one with no command line.
         # `minimal_ble` is `minimal` with KODEOS_RADIO=y and KODEOS_BLE=y and
         # no console: Bluetooth without the BLE console, its pairing or the

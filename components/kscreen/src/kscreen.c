@@ -17,6 +17,7 @@
 #include "khal_time.h"
 #include "kode_log.h"
 #include "kui.h"
+#include "kui_notice.h"
 #if CONFIG_KODE_TEST_DOT
 #include "kui_test_dot.h"
 #endif
@@ -73,26 +74,8 @@ _Static_assert((KSCREEN_BUF_BYTES - KSCREEN_BUF_ROW_BYTES) < ((size_t)KBSP_LCD_H
 /** @brief Draw-buffer alignment, comfortably above LV_DRAW_BUF_ALIGN. */
 #define KSCREEN_BUF_ALIGN        KDRV_DISPLAY_CACHE_LINE
 
-/**
- * @brief How long LVGL may wait for the panel to finish one flush.
- *
- * Bounded on purpose: a completion that never comes would otherwise stop the
- * renderer for good, and the renderer sits near the bottom of the priority
- * map, so the whole interface would freeze with the board healthy underneath
- * and nothing logged.
- */
-#define KSCREEN_FLUSH_TIMEOUT_MS 500U
-
-_Static_assert(KSCREEN_STAGE_SETTLE_MS == KSCREEN_FLUSH_TIMEOUT_MS, "a stage's frame waits for a flip as a flush does");
-
-/* The critical battery notice, worded as kodeOS's own critical card. Every
- * line was measured against the kit's faces to fit its place on one line. */
-#define KSCREEN_CRIT_TITLE      "Battery"                 /**< The card's title.                  */
-#define KSCREEN_CRIT_SUB        "Critical"                /**< Under it, in the danger colour.    */
-#define KSCREEN_CRIT_LINE1      "Plug in the cable"       /**< What it asks for...                */
-#define KSCREEN_CRIT_LINE2      "before it switches off." /**< ...and why.                        */
-#define KSCREEN_CRIT_NOTE       "Tap to close."           /**< How it goes without a cable.       */
-#define KSCREEN_CRIT_SHIELD_PCT 100                       /**< The shield covers the whole notice. */
+/* The critical battery notice's words and glyph are kui_notice.h's. */
+#define KSCREEN_CRIT_SHIELD_PCT 100 /**< The shield covers the whole notice. */
 
 #if defined(CONFIG_KODE_COMPOSE)
 /** @brief The renderer kscreen_open() bound to a display: one per image. */
@@ -149,39 +132,6 @@ void kscreen_flush_settle(kscreen_t *s)
              * running again. */
             KLOG_E(TAG, "the panel never reported a flush done in %u ms; "
                         "dropping the frame", (unsigned)KSCREEN_FLUSH_TIMEOUT_MS);
-        }
-    }
-}
-
-/**
- * @brief LVGL marks an area to redraw, or asks for a refresh: while staging,
- *        the area is owed to the layer, and its refresh stays stopped.
- *
- * LVGL marks every area, also one inside an area it holds already, while it
- * asks for a refresh only for a new one: the mark is what makes the layer
- * owed. The refresh's answer runs after LVGL's own, which starts the refresh
- * again: added to the display after it.
- *
- * @param e The event; its target is the display.
- */
-static void refr_request_cb(lv_event_t *e)
-{
-    /* cppcheck-suppress misra-c2012-11.5 ; LVGL hands the target back as void *; a display's event's is the display */
-    lv_display_t * const disp = (lv_display_t *)lv_event_get_target(e);
-    /* cppcheck-suppress misra-c2012-11.5 ; LVGL hands the user data back as void * */
-    kscreen_t * const s = (kscreen_t *)lv_display_get_user_data(disp);
-
-    if ( (NULL != s) && s->staging )
-    {
-        lv_timer_t * const refr = lv_display_get_refr_timer(disp);
-
-        if ( LV_EVENT_INVALIDATE_AREA == lv_event_get_code(e) )
-        {
-            s->layer_owed = true;
-        }
-        if ( NULL != refr )
-        {
-            lv_timer_pause(refr);
         }
     }
 }
@@ -445,9 +395,6 @@ void kscreen_ctor(kscreen_t *s, QActive *owner, enum_t tick_sig)
     s->border       = 0U;
     s->present_w    = 0U;
     s->present_h    = 0U;
-    s->staging      = false;
-    s->layer_owed   = false;
-    s->stage_lost   = false;
 }
 
 void kscreen_start(kscreen_t *s)
@@ -530,8 +477,6 @@ kode_status_t kscreen_open(kscreen_t *s, DisplayStateEvt const *d)
         }
         lv_display_set_flush_cb(disp, &flush_cb);
         lv_display_set_flush_wait_cb(disp, &flush_wait_cb);
-        (void)lv_display_add_event_cb(disp, &refr_request_cb, LV_EVENT_REFR_REQUEST, NULL);
-        (void)lv_display_add_event_cb(disp, &refr_request_cb, LV_EVENT_INVALIDATE_AREA, NULL);
         indev = indev_open(s, disp);
         if ( NULL == indev )
         {
@@ -674,7 +619,6 @@ void kscreen_repaint(kscreen_t *s)
         /* A present paints its strips again: the link may have brought the
          * framebuffers back new, and black. */
         s->border_owed = KSCREEN_PRESENT_BUFFERS;
-        s->layer_owed  = true;
         if ( s->parked )
         {
             /* A tick that fell due before kscreen_park() may still be in the
@@ -715,7 +659,6 @@ void kscreen_present_end(kscreen_t *s)
          * which framebuffer is free. */
         kscreen_flush_settle(s);
         s->presenting = false;
-        s->staging    = false;
         if ( s->direct && !s->parked )
         {
             /* The presents flipped the panel behind LVGL's back. Asleep, the
@@ -749,7 +692,6 @@ static void critical_tap_cb(lv_event_t *e)
     {
         lv_obj_delete_async(s->critical);
         s->critical   = NULL;
-        s->layer_owed = true;
         KLOG_I(TAG, "critical battery: notice closed by a tap");
     }
 }
@@ -788,7 +730,7 @@ static void critical_show(kscreen_t *s)
     {
         lv_obj_t * const handle = lv_obj_find_by_name(card, "handle");
         lv_obj_t * const img    = lv_obj_find_by_name(card, "hdr_img");
-        lv_obj_t * const sub    = critical_line(card, "hdr_sub", KSCREEN_CRIT_SUB);
+        lv_obj_t * const sub    = critical_line(card, "hdr_sub", KUI_NOTICE_CRIT_SUB);
 
         /* Nothing on the card drags or answers: the shield over it does. */
         if ( NULL != handle )
@@ -797,7 +739,7 @@ static void critical_show(kscreen_t *s)
         }
         if ( NULL != img )
         {
-            lv_image_set_src(img, &kui_glyph_power_40);
+            lv_image_set_src(img, kui_notice_glyph());
             lv_obj_set_style_image_recolor(img, KUI_COLOR_DANGER, 0);
             lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
             lv_obj_set_hidden(img, false);
@@ -806,10 +748,10 @@ static void critical_show(kscreen_t *s)
         {
             lv_obj_set_style_text_color(sub, KUI_COLOR_DANGER, 0);
         }
-        (void)critical_line(card, "hdr_title", KSCREEN_CRIT_TITLE);
-        (void)critical_line(card, "line1", KSCREEN_CRIT_LINE1);
-        (void)critical_line(card, "line2", KSCREEN_CRIT_LINE2);
-        (void)critical_line(card, "note", KSCREEN_CRIT_NOTE);
+        (void)critical_line(card, "hdr_title", KUI_NOTICE_CRIT_TITLE);
+        (void)critical_line(card, "line1", KUI_NOTICE_CRIT_LINE1);
+        (void)critical_line(card, "line2", KUI_NOTICE_CRIT_LINE2);
+        (void)critical_line(card, "note", KUI_NOTICE_CRIT_NOTE);
     }
 
     /* Last, so it lies over the card and every press lands on it: a tap
@@ -833,13 +775,8 @@ void kscreen_critical(kscreen_t *s, PowerCriticalEvt const *e)
         }
         else if ( NULL == s->critical )
         {
-            /* LVGL draws the notice: a present gives the glass back first; a
-             * stage keeps it, and draws the notice in its layer. */
-            if ( !s->staging )
-            {
-                kscreen_present_end(s);
-            }
-            s->layer_owed = true;
+            /* LVGL draws the notice: a present gives the glass back first. */
+            kscreen_present_end(s);
             critical_show(s);
             KLOG_N(TAG, "critical battery: notice up");
         }
@@ -852,7 +789,6 @@ void kscreen_critical(kscreen_t *s, PowerCriticalEvt const *e)
     {
         lv_obj_delete(s->critical);
         s->critical   = NULL;
-        s->layer_owed = true;
         KLOG_N(TAG, "critical battery over: notice down");
     }
     else

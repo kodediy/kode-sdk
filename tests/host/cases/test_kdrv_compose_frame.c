@@ -586,14 +586,13 @@ TEST_CASE("a source that overlaps the picture written is the same picture", "[kd
     }
 }
 
-TEST_CASE("a frame holds a background, two passes for each of 256 nodes and a widget layer",
-          "[kdrv_compose]")
+TEST_CASE("a frame of 1088 passes is checked; 1089 is refused with WHY_COUNT", "[kdrv_compose]")
 {
     kdrv_compose_pic_t const dst = fr_dst();
     kdrv_compose_why_t       why = KDRV_COMPOSE_WHY_NONE;
     uint16_t                 bad = 0U;
 
-    TEST_ASSERT_EQUAL_UINT32(1U + (2U * 256U) + 1U, KDRV_COMPOSE_FRAME_MAX);
+    TEST_ASSERT_EQUAL_UINT32(1088U, KDRV_COMPOSE_FRAME_MAX);
     (void)memset(&s_frame, 0, sizeof(s_frame));
     s_frame.dst   = dst;
     s_frame.count = (uint16_t)KDRV_COMPOSE_FRAME_MAX;
@@ -602,4 +601,20 @@ TEST_CASE("a frame holds a background, two passes for each of 256 nodes and a wi
         s_frame.pass[i] = fr_pass(KDRV_COMPOSE_PASS_FILL, 0, 0);
     }
     TEST_ASSERT_EQUAL(KODE_OK, kdrv_compose_frame_check(&s_frame, &dst, NULL, &bad, &why));
+    TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_NONE, why);
+
+    s_frame.count = (uint16_t)(KDRV_COMPOSE_FRAME_MAX + 1U);
+    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_compose_frame_check(&s_frame, &dst, NULL, &bad, &why));
+    TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_COUNT, why);
+    TEST_ASSERT_EQUAL_UINT16(KDRV_COMPOSE_NO_PASS, bad);
+}
+
+TEST_CASE("the frame block on the host is sizeof(kdrv_compose_frame_t) and its pass count fits a uint16_t",
+          "[kdrv_compose]")
+{
+    TEST_ASSERT_TRUE(KDRV_COMPOSE_FRAME_MAX < KDRV_COMPOSE_NO_PASS);
+    TEST_ASSERT_EQUAL_size_t(offsetof(kdrv_compose_frame_t, pass) +
+                             (KDRV_COMPOSE_FRAME_MAX * sizeof(kdrv_compose_pass_t)),
+                             sizeof(kdrv_compose_frame_t));
+    TEST_ASSERT_EQUAL_size_t(KDRV_COMPOSE_FRAME_MAX, sizeof(s_frame.pass) / sizeof(s_frame.pass[0]));
 }

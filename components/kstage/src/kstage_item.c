@@ -5,7 +5,8 @@
  *
  * The cursor counts the background's two layers, then the draw order: step
  * WALK_BG_FILL is the colour, WALK_BG_TEX the texture, and step
- * WALK_NODES + i the i-th node from the back.
+ * WALK_NODES + i the i-th node from the back. A stage that paints no
+ * background gives no item at the first two steps.
  */
 #include "kstage_item.h"
 
@@ -83,6 +84,47 @@ static void whole(const kstage_box_t *b, kstage_px_rect_t *out)
 }
 
 /**
+ * @brief Cut a rectangle of whole pixels to another.
+ * @param r  The rectangle, of some area; cut in place when something of it is left.
+ * @param by What it is cut to.
+ * @return false when nothing of it lies inside @p by; @p r is then left as it was.
+ */
+static bool clip_rect_cut(kstage_px_rect_t *r, const kstage_px_rect_t *by)
+{
+    int64_t x0 = r->x;
+    int64_t y0 = r->y;
+    int64_t x1 = (int64_t)r->x + r->w;
+    int64_t y1 = (int64_t)r->y + r->h;
+    bool    ok = false;
+
+    if ( (int64_t)by->x > x0 )
+    {
+        x0 = by->x;
+    }
+    if ( (int64_t)by->y > y0 )
+    {
+        y0 = by->y;
+    }
+    if ( ((int64_t)by->x + by->w) < x1 )
+    {
+        x1 = (int64_t)by->x + by->w;
+    }
+    if ( ((int64_t)by->y + by->h) < y1 )
+    {
+        y1 = (int64_t)by->y + by->h;
+    }
+    ok = (x0 < x1) && (y0 < y1);
+    if ( ok )
+    {
+        r->x = (int32_t)x0;
+        r->y = (int32_t)y0;
+        r->w = (int32_t)(x1 - x0);
+        r->h = (int32_t)(y1 - y0);
+    }
+    return ok;
+}
+
+/**
  * @brief Cut an item's landing to the stage.
  * @param s    The stage.
  * @param item The item, its @c to set; its @c clip is set.
@@ -90,35 +132,101 @@ static void whole(const kstage_box_t *b, kstage_px_rect_t *out)
  */
 static bool clip_to_stage(const kstage_t *s, kstage_item_t *item)
 {
-    int64_t       x0 = item->to.x;
-    int64_t       y0 = item->to.y;
-    int64_t       x1 = (int64_t)item->to.x + item->to.w;
-    int64_t       y1 = (int64_t)item->to.y + item->to.h;
-    bool          ok = (0 < item->to.w) && (0 < item->to.h);
+    kstage_px_rect_t stage;
+    bool             ok = (0 < item->to.w) && (0 < item->to.h);
 
-    if ( 0 > x0 )
-    {
-        x0 = 0;
-    }
-    if ( 0 > y0 )
-    {
-        y0 = 0;
-    }
-    if ( (int64_t)s->w < x1 )
-    {
-        x1 = (int64_t)s->w;
-    }
-    if ( (int64_t)s->h < y1 )
-    {
-        y1 = (int64_t)s->h;
-    }
-    ok = ok && (x0 < x1) && (y0 < y1);
+    stage.x    = 0;
+    stage.y    = 0;
+    stage.w    = (int32_t)s->w;
+    stage.h    = (int32_t)s->h;
+    item->clip = item->to;
     if ( ok )
     {
-        item->clip.x = (int32_t)x0;
-        item->clip.y = (int32_t)y0;
-        item->clip.w = (int32_t)(x1 - x0);
-        item->clip.h = (int32_t)(y1 - y0);
+        ok = clip_rect_cut(&item->clip, &stage);
+    }
+    return ok;
+}
+
+/**
+ * @brief Cut an item's clip to one clipping group's box: its size from its
+ *        position on the stage, unscaled, in whole pixels as a rectangle's.
+ *
+ * Finding the group's position walks its ancestors, so the cost is the
+ * group's depth, bounded by KSTAGE_NODES_MAX; clip_to_groups() pays it once
+ * for each clipping group above the item.
+ * @param s    The stage.
+ * @param id   The group's handle.
+ * @param g    The group.
+ * @param item The item, clipped; its @c clip is cut.
+ * @return false when nothing of it lies inside the box, or the box's edges are no number.
+ */
+static bool clip_to_group(const kstage_t *s, uint32_t id, const kstage_node_t *g, kstage_item_t *item)
+{
+    kstage_box_t at;
+    bool         ok = (KODE_OK == kstage_node_box(s, id, &at));
+
+    /* A group's box covers nothing and sits at its position on the stage. */
+    if ( ok )
+    {
+        float const right  = at.x + g->w;
+        float const bottom = at.y + g->h;
+
+        ok = kstage_is_number(at.x) && kstage_is_number(at.y) && kstage_is_number(right) &&
+             kstage_is_number(bottom);
+        if ( ok )
+        {
+            kstage_box_t     b;
+            kstage_px_rect_t px;
+
+            b.x = fmaxf(at.x, -KSTAGE_DRAW_LIMIT);
+            b.y = fmaxf(at.y, -KSTAGE_DRAW_LIMIT);
+            b.w = fminf(right, KSTAGE_DRAW_LIMIT) - b.x;
+            b.h = fminf(bottom, KSTAGE_DRAW_LIMIT) - b.y;
+            ok  = (0.0f < b.w) && (0.0f < b.h);
+            if ( ok )
+            {
+                whole(&b, &px);
+                ok = (0 < px.w) && (0 < px.h);
+            }
+            if ( ok )
+            {
+                ok = clip_rect_cut(&item->clip, &px);
+            }
+        }
+    }
+    return ok;
+}
+
+/**
+ * @brief Cut an item's clip to the box of every clipping group above its node.
+ * @param s    The stage.
+ * @param n    The item's node.
+ * @param item The item, clipped to the stage; its @c clip is cut.
+ * @return false when a clip cuts it to nothing.
+ */
+static bool clip_to_groups(const kstage_t *s, const kstage_node_t *n, kstage_item_t *item)
+{
+    uint32_t p    = n->parent;
+    uint32_t step = 0U;
+    bool     ok   = true;
+
+    while ( ok && (KSTAGE_NODE_NONE != p) && (step < KSTAGE_NODES_MAX) )
+    {
+        const kstage_node_t *const g = kstage_node_get(s, p);
+
+        step++;
+        if ( NULL == g )
+        {
+            p = KSTAGE_NODE_NONE;
+        }
+        else
+        {
+            if ( g->clip )
+            {
+                ok = clip_to_group(s, p, g, item);
+            }
+            p = g->parent;
+        }
     }
     return ok;
 }
@@ -193,11 +301,42 @@ static bool land_free(kstage_item_t *item, const kstage_node_t *n)
 }
 
 /**
- * @brief A rectangle: its box cut to the drawing window.
+ * @brief A rectangle's corners where it lands: its radius times its smaller
+ *        scale, rounded, clamped to half the shorter side of its landing.
+ * @param item The item, its @c to set; its @c radius is set.
+ * @param n    The node.
+ */
+static void rect_radius(kstage_item_t *item, const kstage_node_t *n)
+{
+    int32_t     shorter = item->to.w;
+    float const scaled  = n->r * fminf(n->sx, n->sy);
+    int32_t     limit   = 0;
+    int32_t     r       = 0;
+
+    if ( item->to.h < shorter )
+    {
+        shorter = item->to.h;
+    }
+    limit = shorter / KSTAGE_CORNER_HALVES;
+    /* Compared before it is made whole: a radius far past the landing stays a number. */
+    if ( scaled >= (float)limit )
+    {
+        r = limit;
+    }
+    else
+    {
+        r = side_px(scaled);
+    }
+    item->radius = (uint32_t)r;
+}
+
+/**
+ * @brief A rectangle: its box cut to the drawing window, its corners' radius set.
  * @param item The item, its box set; the box is cut.
+ * @param n    The node.
  * @return false for a box with no area once cut, or edges that are no number.
  */
-static bool rect_item(kstage_item_t *item)
+static bool rect_item(kstage_item_t *item, const kstage_node_t *n)
 {
     kstage_box_t *const b      = &item->box;
     float const         right  = b->x + b->w;
@@ -218,29 +357,49 @@ static bool rect_item(kstage_item_t *item)
         b->h = y1 - y0;
         whole(b, &item->to);
         item->kind = KSTAGE_ITEM_FILL;
+        rect_radius(item, n);
     }
     return ok;
 }
 
 /**
- * @brief A sprite or a label: its texture into its box.
+ * @brief A sprite or a label: a sprite's texture, or a label's held mask, into its box.
  * @param item The item, its box set.
  * @param n    The node.
  * @param tex  The table.
- * @return false with no texture or a box outside the window.
+ * @return false with neither texture nor mask, or a box outside the window.
  */
 static bool tex_item(kstage_item_t *item, const kstage_node_t *n, const kstage_tex_table_t *tex)
 {
-    const kstage_tex_t *const t  = kstage_tex_get(tex, n->tex);
-    bool                      ok = (NULL != t) && box_drawable(&item->box);
+    const kstage_tex_t *const t    = kstage_tex_get(tex, n->tex);
+    bool const                held = (NULL != n->mask.a8);
+    bool                      ok   = held || (NULL != t);
 
     if ( ok )
     {
-        item->kind  = KSTAGE_ITEM_TEX;
-        item->tex   = n->tex;
-        item->src_w = t->w;
-        item->src_h = t->h;
-        item->free  = is_free(n->turn);
+        ok = box_drawable(&item->box);
+    }
+    if ( ok )
+    {
+        item->kind = KSTAGE_ITEM_TEX;
+        if ( held )
+        {
+            /* A label's held mask: no texture, its view and its generation instead. */
+            item->tex      = KSTAGE_TEX_NONE;
+            item->mask     = n->mask;
+            item->mask_gen = n->mask_gen;
+            item->fmt      = KSTAGE_FMT_A8;
+            item->src_w    = n->mask.w;
+            item->src_h    = n->mask.h;
+        }
+        else
+        {
+            item->tex   = n->tex;
+            item->fmt   = t->fmt;
+            item->src_w = t->w;
+            item->src_h = t->h;
+        }
+        item->free = is_free(n->turn);
         if ( item->free )
         {
             ok = land_free(item, n);
@@ -266,6 +425,7 @@ static bool canvas_item(kstage_item_t *item, const kstage_node_t *n)
     if ( ok )
     {
         item->kind  = KSTAGE_ITEM_CANVAS;
+        item->fmt   = n->canvas.fmt;
         item->src_w = n->canvas.w;
         item->src_h = n->canvas.h;
         whole(&item->box, &item->to);
@@ -374,7 +534,7 @@ static bool node_item(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t
         switch ( n->kind )
         {
             case KSTAGE_NODE_RECT:
-                ok = rect_item(item);
+                ok = rect_item(item, n);
                 break;
             case KSTAGE_NODE_SPRITE:
             case KSTAGE_NODE_LABEL:
@@ -394,6 +554,10 @@ static bool node_item(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t
     if ( ok )
     {
         ok = clip_to_stage(s, item);
+    }
+    if ( ok )
+    {
+        ok = clip_to_groups(s, n, item);
     }
     if ( ok && ((KSTAGE_ITEM_TEX == item->kind) || (KSTAGE_ITEM_CANVAS == item->kind)) )
     {
@@ -419,7 +583,10 @@ static void bg_fill(const kstage_t *s, kstage_item_t *item)
 }
 
 /**
- * @brief The background's texture at the stage's corner, at its own size.
+ * @brief The background's texture in the middle of the stage, at its own
+ *        size: a picture of the stage's size covers it, a smaller one shows
+ *        the colour around it, a larger one is cut by the stage's edges. A
+ *        side that differs by an odd count leaves the extra pixel after it.
  * @param s    The stage.
  * @param tex  The table.
  * @param item Receives the item.
@@ -434,10 +601,15 @@ static bool bg_tex(const kstage_t *s, const kstage_tex_table_t *tex, kstage_item
     {
         item->kind  = KSTAGE_ITEM_TEX;
         item->tex   = s->bg_tex;
+        item->fmt   = t->fmt;
         item->src_w = t->w;
         item->src_h = t->h;
+        item->box.x = floorf(((float)s->w - (float)t->w) * KSTAGE_HALF);
+        item->box.y = floorf(((float)s->h - (float)t->h) * KSTAGE_HALF);
         item->box.w = (float)t->w;
         item->box.h = (float)t->h;
+        item->to.x  = (int32_t)item->box.x;
+        item->to.y  = (int32_t)item->box.y;
         item->to.w  = (int32_t)t->w;
         item->to.h  = (int32_t)t->h;
         item->rgb   = s->bg_rgb;
@@ -471,12 +643,18 @@ bool kstage_item_next(const kstage_t *s, const kstage_tex_table_t *tex, uint32_t
             item->sy      = ITEM_SCALE_ONE;
             if ( WALK_BG_FILL == step )
             {
-                bg_fill(s, item);
-                found = true;
+                if ( s->bg_shown )
+                {
+                    bg_fill(s, item);
+                    found = true;
+                }
             }
             else if ( WALK_BG_TEX == step )
             {
-                found = bg_tex(s, tex, item);
+                if ( s->bg_shown )
+                {
+                    found = bg_tex(s, tex, item);
+                }
             }
             else if ( (step - WALK_NODES) < kstage_count(s) )
             {
@@ -520,17 +698,23 @@ uint32_t kstage_hit(const kstage_t *s, const kstage_tex_table_t *tex, float x, f
     {
         uint32_t const count = kstage_count(s);
 
-        /* Back to front, as the walk lands the nodes, a node at opacity 0
-         * included: the last that holds the point is the front-most. */
+        /* Back to front, as the walk lands the nodes and cuts them by their
+         * clips, a node at opacity 0 included: the last that takes a touch
+         * and holds the point is the front-most. */
         for ( uint32_t i = 0U; i < count; i++ )
         {
-            kstage_item_t item;
+            const kstage_node_t *const n = kstage_node_get(s, kstage_node_at(s, i));
 
-            (void)memset(&item, 0, sizeof(item));
-            if ( node_item(s, tex, i, true, &item) && (KSTAGE_ITEM_LINE != item.kind) &&
-                 rect_holds(&item.clip, x, y) )
+            if ( (NULL != n) && n->touch )
             {
-                found = item.node;
+                kstage_item_t item;
+
+                (void)memset(&item, 0, sizeof(item));
+                if ( node_item(s, tex, i, true, &item) && (KSTAGE_ITEM_LINE != item.kind) &&
+                     rect_holds(&item.clip, x, y) )
+                {
+                    found = item.node;
+                }
             }
         }
     }

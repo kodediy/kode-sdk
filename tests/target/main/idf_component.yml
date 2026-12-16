@@ -2,16 +2,25 @@
 ## checkout, never a tag, and every sibling arrives through kode's manifest
 ## the same way it does in an app that pins a release. kui and kscreen are
 ## named too, as in an app that draws: kode brings neither, and they bring
-## LVGL. kode_screen, the standard layer's screen, is named for the same reason.
+## LVGL. kode_screen, the standard layer's screen, is named for the same reason,
+## except in the minimal variants: minimal.c draws nothing, and kode_screen
+## in the build selects KODE_COMPOSE, which an app that never draws does not
+## link. The project's CMakeLists.txt sets KODE_TARGET_SCREEN from the variant.
+## kscreen stays out of the variant `arduino`, as it does of the Arduino
+## libraries: KODE_TARGET_KSCREEN says so, set beside KODE_TARGET_SCREEN.
 ## kstage is named because no other component requires it: this compiles it for the chip.
 dependencies:
   kodediy/kode:
     override_path: "../../../components/kode"
   kodediy/kode_screen:
     override_path: "../../../components/kode_screen"
+    rules:
+      - if: "$KODE_TARGET_SCREEN == y"
   kodediy/kui:
     override_path: "../../../components/kui"
   kodediy/kscreen:
     override_path: "../../../components/kscreen"
+    rules:
+      - if: "$KODE_TARGET_KSCREEN == y"
   kodediy/kstage:
     override_path: "../../../components/kstage"

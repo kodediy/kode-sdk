@@ -17,8 +17,8 @@
 # from inside it: every AO claims what it owns at startup and a double claim
 # is fatal (kbsp_owners.h).
 #
-# The LVGL rule confines lv_* to kui, kscreen and kode_screen.c, inside the
-# SDK. The root's tools/check_layers.sh carries the matching rule for kgui,
+# The LVGL rule confines lv_* to kui and kscreen, inside the SDK, and keeps
+# LVGL's header out of kode_screen and the stage. The root's tools/check_layers.sh carries the matching rule for kgui,
 # kodeOS's own consumer above the SDK, and runs this script for everything
 # below it.
 #
@@ -213,7 +213,7 @@ report "IDF's I2C, SPI and UART headers only in their seven drivers, each its ow
 # of the engine that its owner knows nothing about, arriving as an include
 # rather than as a claim. Both #include spellings are read.
 report "driver/ppa.h only in kdrv_compose.c" \
-  "The accelerator has one owner, AO_Display; a renderer composes through kscreen." \
+  "The accelerator has one owner, AO_Display; kscreen and kode_screen's glass compose through kdrv_compose." \
   "$(scan '#include *[<"]driver/ppa\.h[>"]' \
           '^components/kdrv/compose/src/kdrv_compose\.c:[0-9]+:#include "driver/ppa\.h"')"
 
@@ -224,13 +224,22 @@ report "driver/ppa.h only in kdrv_compose.c" \
 # the render pass - and kui is a set of builders that task calls, so both run
 # on that same thread. Any other SDK file calling lv_* is a second caller and
 # very probably a second thread. kodeOS's own screens live above the SDK, in
-# kgui, and the root's script checks those. kode_screen.c is the standard
-# layer's page and runs on the standard layer's Active Object, the one owner of
-# LVGL in an app that draws through kode.h; kode_widget.c beside it runs on the
-# app's tasks and stays out.
-report "lv_* only in kui, kscreen and kode_screen.c" \
+# kgui, and the root's script checks those. kode_screen calls no lv_* at all:
+# it draws through the stages and the pixel accelerator, and the faces' glyphs
+# reach it through kui's text writer, on the standard layer's Active Object,
+# the one task of an app that draws through kode.h to read them.
+#
+# A name with a digit in it (lv_color_hex3()) is a
+# call too. And kode_screen (its engine included) and kstage include neither
+# lvgl.h nor kui.h, which brings it: the kit's headers they read (kui_text.h,
+# kui_scroll.h, kui_tokens.h...) carry no LVGL type, so LVGL is not in their
+# build at all, not merely uncalled.
+report "lv_* only in kui and kscreen" \
   "Two threads in LVGL is the bug this rule prevents; there is no lock." \
-  "$(scan '\blv_[a-z_]*(' '(components/(kui|kscreen)/|components/kode_screen/src/kode_screen\.c)')"
+  "$(scan '\blv_[a-z0-9_]*(' 'components/(kui|kscreen)/')"
+report "no LVGL header in kode_screen or kstage" \
+  "kode_screen and the stage draw through the accelerator; LVGL's types are not theirs to hold." \
+  "$(scan '#include *[<"]\(lvgl\.h\|lvgl/\|kui\.h\)' | grep -E '^components/(kode_screen|kstage)/')"
 
 # ---- 10. The ROM's inflater stops at its two callers ----------------------
 # Rule 1 does not catch this one, for the reason it misses the network stack:

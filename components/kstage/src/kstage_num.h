@@ -10,6 +10,7 @@
 #include <stdbool.h>
 
 #define KSTAGE_HALF 0.5f /**< Half a pixel: a pixel's centre, half a side, and what rounds to nearest. */
+#define KSTAGE_CORNER_HALVES 2  /**< A rounded rectangle's radius reaches at most its shorter side over this. */
 
 /**
  * @brief Whether a float is a number that is not infinite.

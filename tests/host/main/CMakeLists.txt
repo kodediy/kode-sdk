@@ -124,15 +124,20 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kode/src/kode_touch.c"
     "${SDK_DIR}/components/kode/src/kode_wifi.c"
     "${SDK_DIR}/components/kode/src/kode_ble.c"
-    # kode_screen's side of the screen calls, which posts and draws and holds
-    # no LVGL; the LVGL side (kode_screen.c) is test_kode_screen.c's fake.
+    # kode_screen's side of the screen calls, which posts and draws; the
+    # Active Object's side (kode_screen.c) is test_kode_screen.c's fake.
     "${SDK_DIR}/components/kode_screen/src/kode_widget.c"
     "${SDK_DIR}/components/kode_screen/src/kode_look.c"
-    "${SDK_DIR}/components/kode_screen/src/kode_stage.c"
-    "${SDK_DIR}/components/kode_screen/src/kode_stage_frame.c"
+    "${SDK_DIR}/components/kode_screen/engine/src/kode_stage.c"
+    "${SDK_DIR}/components/kode_screen/engine/src/kode_stage_frame.c"
+    # The glass's decisions; its calls into AO_Display (kode_glass.c) are the target's.
+    "${SDK_DIR}/components/kode_screen/engine/src/kode_glass_rule.c"
+    "${SDK_DIR}/components/kode_screen/src/kode_wstage.c"
     "${SDK_DIR}/components/kode_screen/src/kode_stage_screen.c"
     "${SDK_DIR}/components/kode_screen/src/kode_stage_app.c"
     "${SDK_DIR}/components/kode_screen/src/kode_stage_nodes.c"
+    "${SDK_DIR}/components/kode_screen/src/kode_system_stage.c"
+    "${SDK_DIR}/components/kode_screen/src/kode_press.c"
     "${SDK_DIR}/components/kode_screen/src/kode_canvas.c"
     "${SDK_DIR}/components/kode_screen/src/kode_png.c"
     "${SDK_DIR}/components/kode_screen/src/kode_compass.c"
@@ -261,10 +266,12 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kui/drag/src/kui_gesture.c"
     "${SDK_DIR}/components/kui/drag/src/kui_spring.c"
     "${SDK_DIR}/components/kui/drag/src/kui_drag.c"
+    "${SDK_DIR}/components/kui/drag/src/kui_scroll.c"
     "${SDK_DIR}/components/kui/glass/src/kui_glass.c"
     "${SDK_DIR}/components/kui/kody/src/kui_kody_anchor.c"
     "${SDK_DIR}/components/kui/multitap/src/kui_multitap.c"
     "${SDK_DIR}/components/kui/pack/src/kui_pack.c"
+    "${SDK_DIR}/components/kui/text/src/kui_text_lay.c"
 )
 
 # No CONFIGURE_DEPENDS: ESP-IDF evaluates this file a second time in CMake's
@@ -358,6 +365,7 @@ idf_component_register(
                  "${SDK_DIR}/components/kui/multitap/include"
                  "${SDK_DIR}/components/kui/pack/include"
                  "${SDK_DIR}/components/kui/panel/include"
+                 "${SDK_DIR}/components/kui/text/include"
                  "${SDK_DIR}/components/kui/core/src"
                  "${SDK_DIR}/components/kaos/core/include"
                  "${SDK_DIR}/components/kode_sys/include"
@@ -368,6 +376,9 @@ idf_component_register(
                  "${SDK_DIR}/components/kode/internal/include"
                  # kode_screen_priv.h is private to the component
                  "${SDK_DIR}/components/kode_screen/src"
+                 "${SDK_DIR}/components/kode_screen/engine/include"
+                 # kode_stage_int.h is private to the engine's folder
+                 "${SDK_DIR}/components/kode_screen/engine/src"
                  # kode_banner.h and kode_sys_priv.h are private to the component
                  "${SDK_DIR}/components/kode_sys/src"
                  # console_fs.h is private to the component

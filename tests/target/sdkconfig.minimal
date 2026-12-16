@@ -1,7 +1,10 @@
 # The minimal app (main/minimal.c): an app's own defaults, so the lines of
 # sdkconfig.defaults that are not an app's go back - the role, the channel and
-# the scheduler. Everything else - the console, the radio, Wi-Fi, BLE - stays
-# as an app gets it.
+# the scheduler. The radio, Wi-Fi and BLE stay as an app gets them. The
+# console is on: with kode_screen out of the minimal builds, this is the build
+# that compiles the console without KODE_COMPOSE (console_ao.c), the only one
+# of the three whose purpose does not need it off.
 CONFIG_KODEOS_BOOT_ROLE_APP=y
 CONFIG_KODEOS_CHANNEL=n
 CONFIG_KODE_SCHEDULER=n
+CONFIG_KODEOS_CONSOLE=y

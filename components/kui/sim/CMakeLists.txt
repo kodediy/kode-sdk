@@ -15,6 +15,7 @@ pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
 set(KUI_SIM_DIR ${CMAKE_CURRENT_LIST_DIR})
 set(KUI_DIR ${CMAKE_CURRENT_LIST_DIR}/..)
 set(KBSP_INCLUDE ${KUI_DIR}/../kbsp/board/include)
+set(KDEFS_INCLUDE ${KUI_DIR}/../kdefs/include)
 
 # LVGL, the kit and the consumer's sources, into one executable; HEADLESS leaves SDL out.
 function(kui_sim_kit target)
@@ -34,7 +35,7 @@ function(kui_sim_kit target)
     target_include_directories(${target} PRIVATE ${KUI_SIM_DIR} ${lvgl_SOURCE_DIR}
         ${lvgl_SOURCE_DIR}/src/libs/lodepng ${KUI_DIR}/core/include ${KUI_DIR}/drag/include ${KUI_DIR}/glass/include ${KUI_DIR}/kody/include
         ${KUI_DIR}/multitap/include ${KUI_DIR}/pack/include ${KUI_DIR}/panel/include ${KUI_DIR}/test_dot/include
-        ${KUI_DIR}/core/src ${KBSP_INCLUDE} ${A_INCLUDES})
+        ${KUI_DIR}/text/include ${KUI_DIR}/core/src ${KBSP_INCLUDE} ${KDEFS_INCLUDE} ${A_INCLUDES})
     target_compile_definitions(${target} PRIVATE LV_CONF_INCLUDE_SIMPLE
         LV_CONF_PATH="${KUI_SIM_DIR}/lv_conf.h" LV_LVGL_H_INCLUDE_SIMPLE)
     set_source_files_properties(${LVGL_SRCS} PROPERTIES COMPILE_OPTIONS "-w")

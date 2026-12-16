@@ -26,8 +26,3 @@ CONFIG_KODEOS_MIRROR=n
 # (scheduler_none.c) and every `#if CONFIG_KODE_SCHEDULER` around their callers
 # are compiled here and nowhere else.
 CONFIG_KODE_SCHEDULER=n
-
-# Composing off, which kode_screen's Kconfig turns on by default and a project
-# may turn off: the call that refuses and an AO_Display that claims no
-# accelerator are compiled here. (kaos)
-CONFIG_KODE_COMPOSE=n

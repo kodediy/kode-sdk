@@ -15,6 +15,16 @@
 extern "C" {
 #endif
 
+/**
+ * @brief How long LVGL may wait for the panel to finish one flush, and a frame for AO_Display to take it.
+ *
+ * Bounded on purpose: a completion that never comes would otherwise stop the
+ * renderer for good, and the renderer sits near the bottom of the priority
+ * map, so the whole interface would freeze with the board healthy underneath
+ * and nothing logged.
+ */
+#define KSCREEN_FLUSH_TIMEOUT_MS 500U
+
 /** @brief The panel's framebuffers, each of which a present paints its strips into once. */
 #define KSCREEN_PRESENT_BUFFERS  2U
 

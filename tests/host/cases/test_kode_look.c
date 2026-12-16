@@ -10,8 +10,11 @@
 
 #include "unity.h"
 
+#include "kode_time_us.h"
 #include "kode_look.h"
+#include "kode_screen_priv.h"
 #include "kui_glyph_names.h"
+#include "kui_tokens.h"
 
 /** @brief Bytes of the marked text a case asks for. */
 #define MARKED_BYTES 96U
@@ -375,20 +378,35 @@ TEST_CASE("a colour is written as six hex digits", "[kode_look]")
 /** @brief Microseconds in a second. */
 #define US_PER_S 1000000.0f
 
-/** @brief Frames a steady loop is followed for. */
+/** @brief Frames a loop is followed for. */
 #define FRAMES 600U
 
-/** @brief What a steady loop does between two waits, us. */
+/** @brief What a quick loop does between two waits, us. */
 #define WORK_US 5000U
 
-/** @brief What a loop that falls behind does between two waits, us: more than two refreshes. */
-#define LATE_US 40000U
+/** @brief A frame that fits a refresh, as the board measured one of widgets over a moving stage, us. */
+#define FIT_FRAME_US 12000U
 
-/** @brief What a loop a little late does between two waits, us: one refresh and a bit. */
-#define SLOW_US 20000U
+/** @brief A frame a little longer than a refresh, us. */
+#define SLOW_FRAME_US 17000U
 
-/** @brief One slow pass between two waits, us: more than a refresh, less than two. */
-#define SLOW_PASS_US 25000U
+/** @brief How far the stamp of a refresh is off its true time at most, us. */
+#define JITTER_US 200U
+
+/** @brief The steps the jitter cases take across -JITTER_US..JITTER_US, us. */
+#define JITTER_STEP_US 25U
+
+/** @brief How far the panel's clock is off the frames' clock, parts per million. */
+#define DRIFT_PPM 100U
+
+/** @brief Parts in a million. */
+#define PPM 1000000U
+
+/** @brief Frames in an hour at the panel's rate. */
+#define FRAMES_HOUR 213840U
+
+/** @brief Refreshes a stale stamp is behind now. */
+#define STALE_REFRESHES 1000U
 
 /** @brief A pause of 40 minutes, us. */
 #define PAUSE_40_MIN_US 2400000000U
@@ -398,6 +416,28 @@ TEST_CASE("a colour is written as six hex digits", "[kode_look]")
 
 /** @brief Where the cases' clock starts, us: not on a tick. */
 #define START_US 7123U
+
+/** @brief Where the simulated panel's first refresh ends, us: the clock wraps 65 ms on. */
+#define WRAP_START_US 0xFFFF0000U
+
+/** @brief The pseudo-random jitter's multiplier and increment (Numerical Recipes' LCG). */
+#define LCG_MUL 1664525U
+#define LCG_ADD 1013904223U
+
+/**
+ * @brief The panel's refreshes with a stamp at @p at.
+ * @param at When it ended a refresh.
+ * @return The refreshes, PERIOD_US apart, seen.
+ */
+static kode_look_refresh_t refresh_at(uint32_t at)
+{
+    const kode_look_refresh_t r = { at, PERIOD_US, true };
+
+    return r;
+}
+
+/** @brief A panel that has ended no refresh. */
+static const kode_look_refresh_t NO_REFRESH = { 0U, PERIOD_US, false };
 
 /**
  * @brief When a one-shot armed for @p due at @p now fires, ticks falling on
@@ -409,18 +449,18 @@ TEST_CASE("a colour is written as six hex digits", "[kode_look]")
 static uint32_t timer_fire(uint32_t due, uint32_t now)
 {
     uint32_t t     = now;
-    uint32_t ticks = kode_look_frame_ticks(due, t, TICK_US);
+    uint32_t ticks = kode_look_frame_ticks(due, t, TICK_US, false);
 
     while ( 0U != ticks )
     {
         /* The first tick after arming may come at once: the earliest it fires. */
         t     = ((t / TICK_US) + ticks) * TICK_US;
-        ticks = kode_look_frame_ticks(due, t, TICK_US);
+        ticks = kode_look_frame_ticks(due, t, TICK_US, false);
     }
     return t;
 }
 
-/** @brief A loop of waits: the time each was due and answered at. */
+/** @brief A loop of waits with no refresh seen: the time each was due and answered at. */
 typedef struct {
     uint32_t last_due;  /**< When the last frame was due.  */
     bool     known;     /**< A frame has been answered.     */
@@ -429,13 +469,13 @@ typedef struct {
 } loop_t;
 
 /**
- * @brief One wait of a loop, asked at @p now.
+ * @brief One wait of a loop, asked at @p now, with no refresh seen.
  * @param l   The loop.
  * @param now When the wait is asked.
  */
 static void loop_wait(loop_t *l, uint32_t now)
 {
-    l->due      = kode_look_frame_due(l->last_due, now, l->known, PERIOD_US);
+    l->due      = kode_look_frame_due(l->last_due, now, l->known, &NO_REFRESH, 1U);
     l->at       = timer_fire(l->due, now);
     l->last_due = l->due;
     l->known    = true;
@@ -443,16 +483,194 @@ static void loop_wait(loop_t *l, uint32_t now)
 
 TEST_CASE("a one-shot fires no earlier than a frame's due time", "[kode_look]")
 {
-    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(100U, 100U, TICK_US));
-    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(100U, 200U, TICK_US));
-    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(101U, 100U, TICK_US));
-    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(100U + TICK_US, 100U, TICK_US));
-    TEST_ASSERT_EQUAL_UINT32(2U, kode_look_frame_ticks(101U + TICK_US, 100U, TICK_US));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(100U, 100U, TICK_US, false));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(100U, 200U, TICK_US, false));
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(101U, 100U, TICK_US, false));
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(100U + TICK_US, 100U, TICK_US, false));
+    TEST_ASSERT_EQUAL_UINT32(2U, kode_look_frame_ticks(101U + TICK_US, 100U, TICK_US, false));
     /* Across the clock's wrap. */
-    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(10U, 0xFFFFFF00U, TICK_US));
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(10U, 0xFFFFFF00U, TICK_US, false));
 }
 
-TEST_CASE("a steady loop is answered at 59.4 Hz, each frame within a tick of its place", "[kode_look]")
+TEST_CASE("with a flip on its way a one-shot fires up to a tick early: the flip's wait lands the frame", "[kode_look]")
+{
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(100U, 100U, TICK_US, true));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(100U, 200U, TICK_US, true));
+    /* Less than a tick away: now. */
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(101U, 100U, TICK_US, true));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks((100U + TICK_US) - 1U, 100U, TICK_US, true));
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(100U + TICK_US, 100U, TICK_US, true));
+    TEST_ASSERT_EQUAL_UINT32(1U, kode_look_frame_ticks(101U + TICK_US, 100U, TICK_US, true));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_look_frame_ticks(10U, 0xFFFFFF00U, TICK_US, true));
+}
+
+TEST_CASE("a frame fired up to a tick early leaves the next due a refresh after its own", "[kode_look]")
+{
+    const uint32_t            due = START_US + PERIOD_US;
+    const kode_look_refresh_t r   = refresh_at(START_US);
+
+    for ( uint32_t early = 1U; TICK_US >= early; early += TICK_US / 4U )
+    {
+        TEST_ASSERT_EQUAL_UINT32(due + PERIOD_US, kode_look_frame_due(due, due - early, true, &r, 1U));
+    }
+}
+
+TEST_CASE("a frame is due at the panel's first refresh at or after the wait", "[kode_look]")
+{
+    const kode_look_refresh_t r = refresh_at(START_US);
+
+    TEST_ASSERT_EQUAL_UINT32(START_US, kode_look_frame_due(0U, START_US, false, &r, 1U));
+    TEST_ASSERT_EQUAL_UINT32(START_US + PERIOD_US, kode_look_frame_due(0U, START_US + 1U, false, &r, 1U));
+    TEST_ASSERT_EQUAL_UINT32(START_US + PERIOD_US, kode_look_frame_due(0U, START_US + WORK_US, false, &r, 1U));
+    TEST_ASSERT_EQUAL_UINT32(START_US + PERIOD_US,
+                             kode_look_frame_due(0U, START_US + PERIOD_US, false, &r, 1U));
+    TEST_ASSERT_EQUAL_UINT32(START_US + (2U * PERIOD_US),
+                             kode_look_frame_due(0U, START_US + PERIOD_US + 1U, false, &r, 1U));
+    /* No refresh length: at once. */
+    const kode_look_refresh_t none = { START_US, 0U, true };
+
+    TEST_ASSERT_EQUAL_UINT32(START_US + WORK_US, kode_look_frame_due(START_US, START_US + WORK_US, true, &none, 1U));
+}
+
+TEST_CASE("a frame is due on the refresh while its stamp jitters by 200 us", "[kode_look]")
+{
+    const uint32_t refresh = START_US + (3U * PERIOD_US);
+
+    for ( uint32_t k = 0U; ((2U * JITTER_US) / JITTER_STEP_US) >= k; k++ )
+    {
+        const uint32_t            stamp = (refresh - JITTER_US) + (k * JITTER_STEP_US);
+        const kode_look_refresh_t r     = refresh_at(stamp);
+        /* The last frame was due at this refresh, as an older stamp put it. */
+        const uint32_t last = (refresh + JITTER_US) - (k * JITTER_STEP_US);
+        const uint32_t due  = kode_look_frame_due(last, refresh + FIT_FRAME_US, true, &r, 1U);
+        const uint32_t off  = due - (refresh + PERIOD_US);
+
+        TEST_ASSERT_TRUE((off <= JITTER_US) || (off >= (0U - JITTER_US)));
+    }
+    /* A stamp a moment after now, which the read order never gives: still within a refresh. */
+    {
+        const kode_look_refresh_t r   = refresh_at(refresh + 30U);
+        const uint32_t            due = kode_look_frame_due(0U, refresh, false, &r, 1U);
+
+        TEST_ASSERT_TRUE((due - refresh) < PERIOD_US);
+    }
+}
+
+/**
+ * @brief A loop that draws its frame and waits again, against a panel whose
+ *        refreshes run @p ppm_fast parts per million fast or slow, stamped
+ *        with jitter; every frame shows exactly @p step refreshes after the last.
+ * @param work   A frame's cost, from its start to its flip, us.
+ * @param fast   true when the panel's refresh is longer than PERIOD_US by DRIFT_PPM; false shorter.
+ * @param frames Frames the loop is followed for.
+ * @param step   Refreshes expected between two frames shown.
+ */
+static void panel_loop(uint32_t work, bool fast, uint32_t frames, uint32_t step)
+{
+    /* The panel's true refresh, in millionths of a microsecond. */
+    uint64_t true_len = (uint64_t)PERIOD_US * PPM;
+    uint64_t t        = (uint64_t)WRAP_START_US + START_US;
+    uint64_t shown_at = 0U;
+    uint64_t shown_k  = 0U;
+    uint32_t last_due = 0U;
+    bool     known    = false;
+    uint32_t seed     = START_US;
+    kode_look_pace_t p;
+
+    if ( fast )
+    {
+        true_len += (uint64_t)PERIOD_US * DRIFT_PPM;
+    }
+    else
+    {
+        true_len -= (uint64_t)PERIOD_US * DRIFT_PPM;
+    }
+    kode_look_pace_init(&p);
+    for ( uint32_t n = 0U; frames > n; n++ )
+    {
+        /* The last refresh the panel ended by t, stamped up to JITTER_US off. */
+        const uint64_t k_now  = ((t - WRAP_START_US) * PPM) / true_len;
+        const uint64_t r_now  = WRAP_START_US + ((k_now * true_len) / PPM);
+        seed                  = (seed * LCG_MUL) + LCG_ADD;
+        const uint32_t jitter = (seed >> 16U) % ((2U * JITTER_US) + 1U);
+        const kode_look_refresh_t r = refresh_at((uint32_t)(r_now + jitter) - JITTER_US);
+        const uint32_t due    = kode_look_frame_due(last_due, (uint32_t)t, known, &r, p.div);
+        uint64_t       start  = t + ((uint64_t)kode_look_frame_ticks(due, (uint32_t)t, TICK_US, false) * TICK_US);
+
+        /* The frame waits for the last flip to be shown, draws, and flips. */
+        if ( start < shown_at )
+        {
+            start = shown_at;
+        }
+        const uint64_t post = start + work;
+        const uint64_t k    = ((((post - WRAP_START_US) * PPM) + true_len) - 1U) / true_len;
+
+        /* The pace rises after KODE_LOOK_PACE_RISE frames that need more: from then on. */
+        if ( (0U != n) && ((1U == step) || (KODE_LOOK_PACE_RISE < n)) )
+        {
+            TEST_ASSERT_EQUAL_UINT64(shown_k + step, k);
+        }
+        shown_k  = k;
+        shown_at = WRAP_START_US + ((k * true_len) / PPM);
+        (void)kode_look_pace_note(&p, work, PERIOD_US);
+        last_due = due;
+        known    = true;
+        /* The answer, and the next wait at once. */
+        t = post;
+    }
+}
+
+TEST_CASE("a loop whose frame takes 12 ms is shown at every refresh", "[kode_look]")
+{
+    panel_loop(FIT_FRAME_US, true, FRAMES, 1U);
+}
+
+TEST_CASE("a loop whose frame takes 17 ms is shown at every second refresh", "[kode_look]")
+{
+    panel_loop(SLOW_FRAME_US, true, FRAMES, 2U);
+}
+
+TEST_CASE("a panel 100 ppm off for an hour drops no frame and shows none twice in a refresh", "[kode_look]")
+{
+    panel_loop(FIT_FRAME_US, true, FRAMES_HOUR, 1U);
+    panel_loop(FIT_FRAME_US, false, FRAMES_HOUR, 1U);
+}
+
+TEST_CASE("a pace of two or three refreshes puts the frame that many after the last", "[kode_look]")
+{
+    const kode_look_refresh_t r = refresh_at(START_US);
+    const uint32_t            now = START_US + WORK_US;
+
+    TEST_ASSERT_EQUAL_UINT32(START_US + PERIOD_US, kode_look_frame_due(START_US, now, true, &r, 1U));
+    TEST_ASSERT_EQUAL_UINT32(START_US + (2U * PERIOD_US), kode_look_frame_due(START_US, now, true, &r, 2U));
+    TEST_ASSERT_EQUAL_UINT32(START_US + (3U * PERIOD_US), kode_look_frame_due(START_US, now, true, &r, 3U));
+    /* The last frame due a little after its refresh, as a jittered stamp put it: the same. */
+    TEST_ASSERT_EQUAL_UINT32(START_US + (2U * PERIOD_US),
+                             kode_look_frame_due(START_US + JITTER_US, now, true, &r, 2U));
+    /* A pace of 0 is one refresh. */
+    TEST_ASSERT_EQUAL_UINT32(START_US + PERIOD_US, kode_look_frame_due(START_US, now, true, &r, 0U));
+    /* Already that long after the last: the next refresh. */
+    TEST_ASSERT_EQUAL_UINT32(START_US + (4U * PERIOD_US),
+                             kode_look_frame_due(START_US, START_US + (3U * PERIOD_US) + 1U, true, &r, 2U));
+}
+
+TEST_CASE("a stamp many refreshes old keeps the frames on its refreshes", "[kode_look]")
+{
+    const uint32_t now     = START_US + WORK_US;
+    const uint32_t stamp[] = { now - ((STALE_REFRESHES * PERIOD_US) + 123U), now - PAUSE_40_MIN_US,
+                               now - PAUSE_71_MIN_US, now - KODE_TIME_HALF + 1U };
+
+    for ( uint32_t i = 0U; (sizeof(stamp) / sizeof(stamp[0])) > i; i++ )
+    {
+        const kode_look_refresh_t r   = refresh_at(stamp[i]);
+        const uint32_t            due = kode_look_frame_due(0U, now, false, &r, 1U);
+
+        TEST_ASSERT_TRUE((due - now) < PERIOD_US);
+        TEST_ASSERT_EQUAL_UINT32(0U, (due - stamp[i]) % PERIOD_US);
+    }
+}
+
+TEST_CASE("with no refresh seen, a steady loop is answered at 59.4 Hz", "[kode_look]")
 {
     loop_t   l     = { 0U, false, 0U, 0U };
     uint32_t first = 0U;
@@ -473,7 +691,7 @@ TEST_CASE("a steady loop is answered at 59.4 Hz, each frame within a tick of its
     TEST_ASSERT_FLOAT_WITHIN(PANEL_HZ_TOL, PANEL_HZ, hz);
 }
 
-TEST_CASE("a loop that asks again at once, as one with nothing to draw, is answered a refresh apart", "[kode_look]")
+TEST_CASE("with no refresh seen, a loop that asks again at once is answered a refresh apart", "[kode_look]")
 {
     loop_t   l    = { 0U, false, 0U, 0U };
     uint32_t last = 0U;
@@ -488,90 +706,43 @@ TEST_CASE("a loop that asks again at once, as one with nothing to draw, is answe
     }
 }
 
-TEST_CASE("a loop that falls more than a refresh behind starts the grid again at its wait", "[kode_look]")
-{
-    loop_t l = { 0U, false, 0U, 0U };
-
-    loop_wait(&l, START_US);
-    loop_wait(&l, l.at + WORK_US);
-
-    const uint32_t late = l.at + LATE_US;
-
-    loop_wait(&l, late);
-    TEST_ASSERT_EQUAL_UINT32(late, l.due);
-    TEST_ASSERT_EQUAL_UINT32(late, l.at);
-    loop_wait(&l, l.at + WORK_US);
-    TEST_ASSERT_EQUAL_UINT32(late + PERIOD_US, l.due);
-}
-
-TEST_CASE("a loop less than two refreshes late snaps to the next grid point", "[kode_look]")
-{
-    loop_t l = { 0U, false, 0U, 0U };
-
-    loop_wait(&l, START_US);
-
-    const uint32_t slow = l.at + SLOW_US;
-
-    loop_wait(&l, slow);
-    TEST_ASSERT_EQUAL_UINT32(START_US + (2U * PERIOD_US), l.due);
-    TEST_ASSERT_TRUE(l.at >= slow);
-    loop_wait(&l, l.at + WORK_US);
-    TEST_ASSERT_EQUAL_UINT32(START_US + (3U * PERIOD_US), l.due);
-}
-
-TEST_CASE("one slow frame then quick ones: frames stay a refresh apart and on the grid", "[kode_look]")
-{
-    loop_t   l        = { 0U, false, 0U, 0U };
-    uint32_t last_due = 0U;
-    uint32_t last_at  = 0U;
-
-    loop_wait(&l, START_US);
-    last_due = l.due;
-    last_at  = l.at;
-    loop_wait(&l, l.at + SLOW_PASS_US);
-    for ( uint32_t k = 0U; FRAMES > k; k++ )
-    {
-        TEST_ASSERT_TRUE((l.due - last_due) >= PERIOD_US);
-        TEST_ASSERT_EQUAL_UINT32(0U, (l.due - START_US) % PERIOD_US);
-        /* Answers fall on ticks: a refresh apart, give or take the tick. */
-        TEST_ASSERT_TRUE((l.at - last_at) > (PERIOD_US - TICK_US));
-        last_due = l.due;
-        last_at  = l.at;
-        loop_wait(&l, l.at + WORK_US);
-    }
-}
-
 /**
- * @brief A wait after a pause of @p gap us is due within a period, and armed for no more.
+ * @brief A wait after a pause of @p gap us is due within two refreshes, and armed for no more.
  * @param gap The pause after the last frame's due time.
  */
 static void pause_case(uint32_t gap)
 {
-    const uint32_t last = START_US;
-    const uint32_t now  = last + gap;
-    const uint32_t due  = kode_look_frame_due(last, now, true, PERIOD_US);
+    const uint32_t            last = START_US;
+    const uint32_t            now  = last + gap;
+    const kode_look_refresh_t r    = refresh_at(now - WORK_US);
+    const uint32_t            due  = kode_look_frame_due(last, now, true, &NO_REFRESH, 1U);
+    const uint32_t            seen = kode_look_frame_due(last, now, true, &r, 1U);
 
-    TEST_ASSERT_TRUE((due - now) <= PERIOD_US);
-    TEST_ASSERT_TRUE(kode_look_frame_ticks(due, now, TICK_US) <= (((PERIOD_US + TICK_US) - 1U) / TICK_US));
+    TEST_ASSERT_TRUE((due - now) < (2U * PERIOD_US));
+    TEST_ASSERT_TRUE(kode_look_frame_ticks(due, now, TICK_US, false) <= (((2U * PERIOD_US) + TICK_US - 1U) / TICK_US));
+    TEST_ASSERT_TRUE((seen - now) < (2U * PERIOD_US));
 }
 
-TEST_CASE("a wait after a pause of any length is due within a refresh", "[kode_look]")
+TEST_CASE("a wait after a pause of any length is due within two refreshes", "[kode_look]")
 {
     pause_case(PAUSE_40_MIN_US);
     pause_case(PAUSE_71_MIN_US);
-    pause_case(KODE_LOOK_TIME_HALF);
-    pause_case(KODE_LOOK_TIME_HALF - 1U);
+    pause_case(KODE_TIME_HALF);
+    pause_case(KODE_TIME_HALF - 1U);
     pause_case(0xFFFFFFFFU);
-    pause_case(KODE_LOOK_FRAME_BEHIND * PERIOD_US);
-    pause_case((KODE_LOOK_FRAME_BEHIND * PERIOD_US) + 1U);
+    pause_case(2U * PERIOD_US);
+    pause_case((2U * PERIOD_US) + 1U);
 }
 
-TEST_CASE("the grid runs on across the clock's wrap", "[kode_look]")
+TEST_CASE("the frames run on across the clock's wrap", "[kode_look]")
 {
-    const uint32_t last = 0xFFFFFFFFU - (PERIOD_US / 2U);
+    const uint32_t            last = 0xFFFFFFFFU - (PERIOD_US / 2U);
+    const kode_look_refresh_t r    = refresh_at(last);
 
-    TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last + WORK_US, true, PERIOD_US));
-    TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last, true, PERIOD_US));
+    TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last + WORK_US, true, &NO_REFRESH, 1U));
+    TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last, true, &NO_REFRESH, 1U));
+    TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last + WORK_US, true, &r, 1U));
+    TEST_ASSERT_EQUAL_UINT32(last + (2U * PERIOD_US), kode_look_frame_due(last, last + WORK_US, true, &r, 2U));
 }
 
 /* ---- The new widgets' room in each mode ---------------------------------------- */
@@ -871,4 +1042,407 @@ TEST_CASE("a stepping list shows its chosen row, its first one dimmed before any
     /* A chosen row past the last, as a row removed would leave it, shows the first dimmed. */
     TEST_ASSERT_EQUAL_INT32(0, kode_look_list_shown(7, 4, &dim));
     TEST_ASSERT_TRUE(dim);
+}
+
+/** @brief The column cases' widget heights, px: a value, a button and a text. */
+#define COL_VALUE_H  48
+#define COL_BUTTON_H 76
+#define COL_TEXT_H   34
+
+/** @brief The tall column case: rows of a list, each this tall, and how many. */
+#define COL_ROW_H  64
+#define COL_ROWS   8U
+
+/** @brief The body under a title: its top and height. */
+#define COL_TOP    ((int32_t)KODE_LOOK_BODY_Y)
+#define COL_BODY_H ((int32_t)KODE_LOOK_BODY_H)
+
+/** @brief The body of a screen with no title: its top and height. */
+#define COL_BARE_TOP ((int32_t)KUI_SCREEN_TOP)
+#define COL_BARE_H   ((int32_t)KODE_CANVAS_BODY_H_BARE)
+
+TEST_CASE("three widgets that fit are centred in the body with the FEW gap", "[kode_look]")
+{
+    const int32_t      h[3]  = { COL_VALUE_H, COL_BUTTON_H, COL_TEXT_H };
+    const int32_t      gap   = (int32_t)KODE_SCREEN_GAP_H;
+    const int32_t      tall  = COL_VALUE_H + COL_BUTTON_H + COL_TEXT_H + (2 * gap);
+    const int32_t      top   = (int32_t)KODE_LOOK_BODY_Y + (((int32_t)KODE_LOOK_BODY_H - tall) / 2);
+    kode_look_column_t col;
+
+    kode_look_column(KODE_LOOK_FEW, COL_TOP, COL_BODY_H, h, 3U, &col);
+    TEST_ASSERT_EQUAL_INT32(tall, col.content_h);
+    TEST_ASSERT_FALSE(col.overflows);
+    TEST_ASSERT_EQUAL_INT32(top, col.y[0]);
+    TEST_ASSERT_EQUAL_INT32(top + COL_VALUE_H + gap, col.y[1]);
+    TEST_ASSERT_EQUAL_INT32(top + COL_VALUE_H + COL_BUTTON_H + (2 * gap), col.y[2]);
+    /* 382 less 182 is 200: 100 above. */
+    TEST_ASSERT_EQUAL_INT32(180, col.y[0]);
+
+    /* An odd pixel left over goes under. */
+    const int32_t odd[1] = { (int32_t)KODE_LOOK_BODY_H - 1 };
+
+    kode_look_column(KODE_LOOK_ONE, COL_TOP, COL_BODY_H, odd, 1U, &col);
+    TEST_ASSERT_EQUAL_INT32((int32_t)KODE_LOOK_BODY_Y, col.y[0]);
+    TEST_ASSERT_FALSE(col.overflows);
+
+    /* Nothing in it: nothing tall, nothing over. */
+    kode_look_column(KODE_LOOK_FEW, COL_TOP, COL_BODY_H, NULL, 0U, &col);
+    TEST_ASSERT_EQUAL_INT32(0, col.content_h);
+    TEST_ASSERT_FALSE(col.overflows);
+}
+
+TEST_CASE("a column taller than the body starts at the body's top and overflows by the difference", "[kode_look]")
+{
+    int32_t            h[COL_ROWS];
+    const int32_t      gap  = (int32_t)KODE_LOOK_ROW_GAP;
+    const int32_t      tall = ((int32_t)COL_ROWS * COL_ROW_H) + (((int32_t)COL_ROWS - 1) * gap);
+    kode_look_column_t col;
+
+    for ( uint32_t n = 0U; n < COL_ROWS; n++ )
+    {
+        h[n] = COL_ROW_H;
+    }
+    kode_look_column(KODE_LOOK_MANY, COL_TOP, COL_BODY_H, h, COL_ROWS, &col);
+    TEST_ASSERT_TRUE(col.overflows);
+    TEST_ASSERT_EQUAL_INT32(tall, col.content_h);
+    TEST_ASSERT_EQUAL_INT32(186, col.content_h - (int32_t)KODE_LOOK_BODY_H);
+    for ( uint32_t n = 0U; n < COL_ROWS; n++ )
+    {
+        TEST_ASSERT_EQUAL_INT32((int32_t)KODE_LOOK_BODY_Y + ((int32_t)n * (COL_ROW_H + gap)), col.y[n]);
+    }
+
+    /* Exactly the body: it fits, at the top. */
+    const int32_t whole[1] = { (int32_t)KODE_LOOK_BODY_H };
+
+    kode_look_column(KODE_LOOK_ONE, COL_TOP, COL_BODY_H, whole, 1U, &col);
+    TEST_ASSERT_FALSE(col.overflows);
+    TEST_ASSERT_EQUAL_INT32((int32_t)KODE_LOOK_BODY_Y, col.y[0]);
+}
+
+TEST_CASE("a screen with no title stacks its column in the bare body", "[kode_look]")
+{
+    const int32_t      h[3] = { COL_VALUE_H, COL_BUTTON_H, COL_TEXT_H };
+    const int32_t      gap  = (int32_t)KODE_SCREEN_GAP_H;
+    const int32_t      tall = COL_VALUE_H + COL_BUTTON_H + COL_TEXT_H + (2 * gap);
+    kode_look_column_t col;
+
+    kode_look_column(KODE_LOOK_FEW, COL_BARE_TOP, COL_BARE_H, h, 3U, &col);
+    TEST_ASSERT_FALSE(col.overflows);
+    /* 422 less 182 is 240: 120 above, from 40. */
+    TEST_ASSERT_EQUAL_INT32(160, col.y[0]);
+    TEST_ASSERT_EQUAL_INT32(COL_BARE_TOP + ((COL_BARE_H - tall) / 2), col.y[0]);
+
+    /* Taller than the bare body: from its top, over by the difference. */
+    int32_t rows[COL_ROWS];
+
+    for ( uint32_t n = 0U; n < COL_ROWS; n++ )
+    {
+        rows[n] = COL_ROW_H;
+    }
+    kode_look_column(KODE_LOOK_MANY, COL_BARE_TOP, COL_BARE_H, rows, COL_ROWS, &col);
+    TEST_ASSERT_TRUE(col.overflows);
+    TEST_ASSERT_EQUAL_INT32(COL_BARE_TOP, col.y[0]);
+    TEST_ASSERT_EQUAL_INT32(146, col.content_h - COL_BARE_H);
+}
+
+/** @brief The value cases' box: the body's width, px. */
+#define VAL_BOX_W 346
+
+/** @brief The beside case: the number in the 160 px face and a unit in a smaller one, px. */
+#define VAL_NUM_W     200
+#define VAL_NUM_H     117
+#define VAL_NUM_BASE  100
+#define VAL_UNIT_W    40
+#define VAL_UNIT_BASE 26
+
+/** @brief The under case: the number in the 64 px face and the unit under it, px. */
+#define VAL64_NUM_W    150
+#define VAL64_NUM_H    49
+#define VAL64_NUM_BASE 40
+#define VAL64_UNIT_W   61
+#define VAL64_UNIT_BASE 26
+
+TEST_CASE("the unit beside the number sits on its baseline", "[kode_look]")
+{
+    const kode_look_fit_t fit   = { KODE_LOOK_FACE_160, true };
+    const int32_t         gap   = (int32_t)KODE_LOOK_UNIT_GAP;
+    const int32_t         left  = (VAL_BOX_W - (VAL_NUM_W + gap + VAL_UNIT_W)) / 2;
+    kode_look_value_at_t  at;
+
+    kode_look_value_place(fit, VAL_BOX_W, VAL_NUM_W, VAL_NUM_H, VAL_NUM_BASE, VAL_UNIT_W, VAL_UNIT_BASE, &at);
+    TEST_ASSERT_EQUAL_INT32(left, at.num_x);
+    TEST_ASSERT_EQUAL_INT32(0, at.num_y);
+    TEST_ASSERT_EQUAL_INT32(left + VAL_NUM_W + gap, at.unit_x);
+    TEST_ASSERT_EQUAL_INT32(at.num_y + VAL_NUM_BASE, at.unit_y + VAL_UNIT_BASE);
+
+    /* No unit: the number is centred alone. */
+    kode_look_value_place(fit, VAL_BOX_W, VAL_NUM_W, VAL_NUM_H, VAL_NUM_BASE, 0, VAL_UNIT_BASE, &at);
+    TEST_ASSERT_EQUAL_INT32((VAL_BOX_W - VAL_NUM_W) / 2, at.num_x);
+    TEST_ASSERT_EQUAL_INT32(0, at.num_y);
+
+    /* A unit whose baseline is lower than the number's stands at the top, the number under it. */
+    kode_look_value_place(fit, VAL_BOX_W, VAL_NUM_W, VAL_NUM_H, VAL_UNIT_BASE, VAL_UNIT_W, VAL_NUM_BASE, &at);
+    TEST_ASSERT_EQUAL_INT32(0, at.unit_y);
+    TEST_ASSERT_EQUAL_INT32(VAL_NUM_BASE - VAL_UNIT_BASE, at.num_y);
+}
+
+TEST_CASE("the unit under, in the 64 px face, is centred under the number", "[kode_look]")
+{
+    const kode_look_fit_t fit = { KODE_LOOK_FACE_64, false };
+    kode_look_value_at_t  at;
+
+    kode_look_value_place(fit, VAL_BOX_W, VAL64_NUM_W, VAL64_NUM_H, VAL64_NUM_BASE, VAL64_UNIT_W, VAL64_UNIT_BASE,
+                          &at);
+    TEST_ASSERT_EQUAL_INT32((VAL_BOX_W - VAL64_NUM_W) / 2, at.num_x);
+    TEST_ASSERT_EQUAL_INT32(0, at.num_y);
+    TEST_ASSERT_EQUAL_INT32((VAL_BOX_W - VAL64_UNIT_W) / 2, at.unit_x);
+    TEST_ASSERT_EQUAL_INT32(VAL64_NUM_H, at.unit_y);
+    /* 346 less 61 is 285: the odd pixel goes right. */
+    TEST_ASSERT_EQUAL_INT32(142, at.unit_x);
+}
+
+/** @brief The stepper cases' row: the body's left edge and width, px. */
+#define STEP_ROW_X 32
+#define STEP_ROW_W 346
+
+TEST_CASE("a tap on the left half of a stepper steps back, on the right steps on, on the middle pixel steps on", "[kode_look]")
+{
+    const int32_t mid = STEP_ROW_X + (STEP_ROW_W / 2);
+
+    TEST_ASSERT_EQUAL_INT32(KODE_LOOK_LIST_STEP_BACK, kode_look_list_half(STEP_ROW_X, STEP_ROW_W, STEP_ROW_X));
+    TEST_ASSERT_EQUAL_INT32(KODE_LOOK_LIST_STEP_BACK, kode_look_list_half(STEP_ROW_X, STEP_ROW_W, mid - 1));
+    TEST_ASSERT_EQUAL_INT32(KODE_LOOK_LIST_STEP_ON, kode_look_list_half(STEP_ROW_X, STEP_ROW_W, mid));
+    TEST_ASSERT_EQUAL_INT32(KODE_LOOK_LIST_STEP_ON,
+                            kode_look_list_half(STEP_ROW_X, STEP_ROW_W, (STEP_ROW_X + STEP_ROW_W) - 1));
+    /* An odd width: the middle pixel is half of it rounded down. */
+    TEST_ASSERT_EQUAL_INT32(KODE_LOOK_LIST_STEP_ON,
+                            kode_look_list_half(STEP_ROW_X, STEP_ROW_W - 1, STEP_ROW_X + ((STEP_ROW_W - 1) / 2)));
+    TEST_ASSERT_EQUAL_INT32(KODE_LOOK_LIST_STEP_BACK,
+                            kode_look_list_half(STEP_ROW_X, STEP_ROW_W - 1, (STEP_ROW_X + ((STEP_ROW_W - 1) / 2)) - 1));
+}
+
+/** @brief Colours the luminance cases read: black, white, the kit's Bold Yellow and a dark blue. */
+#define LUM_BLACK     0x000000U
+#define LUM_WHITE     0xFFFFFFU
+#define LUM_YELLOW    0xFFAC00U
+#define LUM_DARK_BLUE 0x000080U
+
+/** @brief lv_color_luminance() of those, LVGL 9.6: (77 r + 151 g + 28 b) >> 8. */
+#define LUM_OF_BLACK  0U
+#define LUM_OF_WHITE  255U
+#define LUM_OF_YELLOW 178U
+
+TEST_CASE("luminance of black, white and the kit's yellow matches LVGL's", "[kode_look]")
+{
+    TEST_ASSERT_EQUAL_UINT8(LUM_OF_BLACK, kode_look_luminance(LUM_BLACK));
+    TEST_ASSERT_EQUAL_UINT8(LUM_OF_WHITE, kode_look_luminance(LUM_WHITE));
+    TEST_ASSERT_EQUAL_UINT8(LUM_OF_YELLOW, kode_look_luminance(LUM_YELLOW));
+    /* The top byte is not read. */
+    TEST_ASSERT_EQUAL_UINT8(LUM_OF_YELLOW, kode_look_luminance(0xFF000000U | LUM_YELLOW));
+}
+
+TEST_CASE("a yellow fill takes dark ink, a dark blue light ink", "[kode_look]")
+{
+    TEST_ASSERT_TRUE(kode_look_ink_dark(LUM_YELLOW));
+    TEST_ASSERT_TRUE(kode_look_ink_dark(LUM_WHITE));
+    TEST_ASSERT_FALSE(kode_look_ink_dark(LUM_DARK_BLUE));
+    TEST_ASSERT_FALSE(kode_look_ink_dark(LUM_BLACK));
+}
+
+#define BTN_W     90   /**< The button the glass showed "..." on: its width. */
+#define BTN_H     44   /**< Its height. */
+#define BTN_WIDE  300  /**< A button wide enough for any short name. */
+#define BTN_SLIM  10   /**< A button narrower than its own height. */
+#define BTN_SIDES 2    /**< A button's sides, each padded. */
+
+/* The name face's widths, px: Outfit Bold at 28 px, each glyph's advance and
+ * kerning rounded as LVGL 9.6 rounds them (kui_font_name.c). The host's text
+ * is a fake of 10 px a character, so the cases take the face's own numbers. */
+#define NAME_W_OK   43   /**< "OK": O 23, K 20. */
+#define NAME_W_UP   37   /**< "Up": U 20, p 17. */
+#define NAME_W_OFF  46   /**< "Off": O 23, f 11 kerned, f 12. */
+#define NAME_W_LONG 262  /**< "Start the countdown". */
+
+TEST_CASE("a short name too wide for a button's padding takes the run between its round ends", "[kode_look]")
+{
+    int32_t const padded = BTN_W - (BTN_SIDES * (int32_t)KODE_LOOK_BUTTON_PAD_H);
+
+    /* "OK" and "Off" are past the padding's 42 px, which cut them on the glass:
+     * between the ends they have 46 px, and are whole. */
+    TEST_ASSERT_TRUE(NAME_W_OK > padded);
+    TEST_ASSERT_TRUE(NAME_W_OFF > padded);
+    TEST_ASSERT_EQUAL_INT32(BTN_W - BTN_H, kode_look_button_room(BTN_W, BTN_H, NAME_W_OK));
+    TEST_ASSERT_EQUAL_INT32(BTN_W - BTN_H, kode_look_button_room(BTN_W, BTN_H, NAME_W_OFF));
+    TEST_ASSERT_TRUE(NAME_W_OK <= kode_look_button_room(BTN_W, BTN_H, NAME_W_OK));
+    TEST_ASSERT_TRUE(NAME_W_OFF <= kode_look_button_room(BTN_W, BTN_H, NAME_W_OFF));
+    /* "Up" fits its padding, which stays. */
+    TEST_ASSERT_EQUAL_INT32(padded, kode_look_button_room(BTN_W, BTN_H, NAME_W_UP));
+}
+
+TEST_CASE("a long name is still cut, and a wide or tall button keeps its padding", "[kode_look]")
+{
+    int32_t const padded = BTN_W - (BTN_SIDES * (int32_t)KODE_LOOK_BUTTON_PAD_H);
+
+    /* Too wide for both rooms: the wider of them, where it is cut with dots. */
+    TEST_ASSERT_EQUAL_INT32(BTN_W - BTN_H, kode_look_button_room(BTN_W, BTN_H, NAME_W_LONG));
+    TEST_ASSERT_TRUE(NAME_W_LONG > (BTN_W - BTN_H));
+    /* A wide button: the name fits its padding's room, which stays. */
+    TEST_ASSERT_EQUAL_INT32(BTN_WIDE - (BTN_SIDES * (int32_t)KODE_LOOK_BUTTON_PAD_H),
+                            kode_look_button_room(BTN_WIDE, BTN_H, NAME_W_OK));
+    /* A button taller than its two paddings: its ends leave less, the padding stays. */
+    TEST_ASSERT_EQUAL_INT32(padded, kode_look_button_room(BTN_W, (int32_t)KODE_LOOK_BUTTON_H, NAME_W_LONG));
+    /* Narrower than its height: the wider room, below 0 as it is; the
+     * width a text wraps to is held to 1 where it is laid. */
+    TEST_ASSERT_EQUAL_INT32(BTN_SLIM - BTN_H, kode_look_button_room(BTN_SLIM, BTN_H, NAME_W_LONG));
+}
+
+/* The faces' line heights and baselines from their tops, px (kui_font_*.c:
+ * line_height, and line_height less base_line). */
+#define FACE_64_H     48   /**< The 64 px number face, DM Sans Bold 64. */
+#define FACE_64_BASE  46   /**< Its baseline. */
+#define FACE_160_H    117  /**< The 160 px number face. */
+#define FACE_160_BASE 115  /**< Its baseline. */
+#define NAME_H        34   /**< The name face: the unit by a 64 px number. */
+#define NAME_BASE     28   /**< Its baseline. */
+#define D40_H         49   /**< The 40 px display face: the unit by a 160 px number. */
+#define D40_BASE      40   /**< Its baseline. */
+#define UNIT_W        50   /**< A unit's width; any above 0. */
+#define NUM_W         80   /**< A number's width. */
+#define ROW_BOX_W     358  /**< A row's box. */
+#define GLASS_TALL    502  /**< The glass's height: screen 5 is centred down it. */
+#define ROW_PADS      ((int32_t)(2U * KODE_LOOK_VALUE_PAD_V)) /**< A row's padding over and under its value. */
+#define D40_MOVE      7    /**< A 40 px unit's move onto a 160 px number's baseline: their base_lines 9 and 2. */
+#define CENTRED       2    /**< A height centred down the glass halves what is left. */
+
+/** @brief A value's height through kode_look_value_place() and kode_look_value_h(). */
+static int32_t value_h(kode_look_mode_t mode, bool row, kode_look_fit_t fit, int32_t nh, int32_t nbase, int32_t uw,
+                       int32_t uh, int32_t ubase)
+{
+    kode_look_value_at_t at;
+
+    kode_look_value_place(fit, ROW_BOX_W, NUM_W, nh, nbase, uw, ubase, &at);
+    return kode_look_value_h(mode, row, fit, nh, uw, uh, &at);
+}
+
+TEST_CASE("a row holding a value with a unit beside is 76 px: the unit's move counts, as LVGL counts it",
+          "[kode_look]")
+{
+    const kode_look_fit_t beside = { KODE_LOOK_FACE_64, true };
+    const kode_look_fit_t under  = { KODE_LOOK_FACE_64, false };
+
+    /* "42 rpm" (screens 9 and 15): the unit moves 4 px down onto the number's
+     * baseline, and the row is 48 + 4 + 12 + 12. */
+    TEST_ASSERT_EQUAL_INT32(76, value_h(KODE_LOOK_MANY, true, beside, FACE_64_H, FACE_64_BASE, UNIT_W, NAME_H,
+                                        NAME_BASE));
+    /* A value alone in its row (screen 2): 48 + 12 + 12. */
+    TEST_ASSERT_EQUAL_INT32(72, value_h(KODE_LOOK_MANY, true, beside, FACE_64_H, FACE_64_BASE, 0, NAME_H,
+                                        NAME_BASE));
+    /* The unit under the number (screen 10): both lines and the padding. */
+    TEST_ASSERT_EQUAL_INT32(FACE_64_H + NAME_H + ROW_PADS, value_h(KODE_LOOK_MANY, true, under, FACE_64_H,
+                                                             FACE_64_BASE, UNIT_W, NAME_H, NAME_BASE));
+    /* In the rows' mode, off a row: no padding, the move alone. */
+    TEST_ASSERT_EQUAL_INT32(52, value_h(KODE_LOOK_MANY, false, beside, FACE_64_H, FACE_64_BASE, UNIT_W, NAME_H,
+                                        NAME_BASE));
+}
+
+TEST_CASE("a progress bar alone stacks as LVGL stacked it: screen 5's edges", "[kode_look]")
+{
+    const kode_look_fit_t fit = { KODE_LOOK_FACE_160, true };
+    kode_look_progress_t  pr;
+
+    kode_look_progress(KODE_LOOK_ONE, &pr);
+
+    /* "65 %": the unit moves 7 px down, and the box is padded 7 px under it. */
+    const int32_t value = value_h(KODE_LOOK_ONE, false, fit, FACE_160_H, FACE_160_BASE, UNIT_W, D40_H, D40_BASE);
+    const int32_t stack = pr.name_h + pr.name_gap + value + pr.gap + pr.bar;
+    const int32_t top   = (GLASS_TALL - stack) / CENTRED;
+
+    TEST_ASSERT_EQUAL_INT32(FACE_160_H + D40_MOVE + D40_MOVE, value);
+    TEST_ASSERT_EQUAL_INT32(221, stack);
+    /* The name's line at 140 (its ink at 154), the number's at 178 (its ink
+     * at 189), the bar from 345 to 361: the old engine's edges. */
+    TEST_ASSERT_EQUAL_INT32(140, top);
+    TEST_ASSERT_EQUAL_INT32(178, top + pr.name_h + pr.name_gap);
+    TEST_ASSERT_EQUAL_INT32(345, top + stack - pr.bar);
+    TEST_ASSERT_EQUAL_INT32(361, top + stack);
+}
+
+#define PLACED_W 150 /**< A value placed with a size: its box's width. */
+#define PLACED_H 50  /**< Its box's height, under the value's own. */
+
+/** @brief Where a value placed in a box PLACED_H tall puts its labels' top. */
+static int32_t placed_top(kode_look_fit_t fit, int32_t nh, int32_t nbase, int32_t uh, int32_t ubase)
+{
+    kode_look_value_at_t at;
+
+    kode_look_value_place(fit, PLACED_W, NUM_W, nh, nbase, UNIT_W, ubase, &at);
+    return (PLACED_H - kode_look_value_centre_h(false, nh, UNIT_W, uh, &at)) / CENTRED;
+}
+
+TEST_CASE("a value in a box of the app's height centres its labels, the padding under them left out",
+          "[kode_look]")
+{
+    const kode_look_fit_t f64  = { KODE_LOOK_FACE_64, true };
+    const kode_look_fit_t f160 = { KODE_LOOK_FACE_160, true };
+    kode_look_value_at_t  at;
+
+    /* "12" "V" at 150x50, plain: the number's line and the unit's 4 px move
+     * are 52 px, centred in 50; the 4 px of padding under them is not. */
+    TEST_ASSERT_EQUAL_INT32(-1, placed_top(f64, FACE_64_H, FACE_64_BASE, NAME_H, NAME_BASE));
+    /* With the 160 px face: 117 and the 7 px move, centred in 50. */
+    TEST_ASSERT_EQUAL_INT32(-37, placed_top(f160, FACE_160_H, FACE_160_BASE, D40_H, D40_BASE));
+    /* In a row the row's padding stands over and under, centred with them. */
+    kode_look_value_place(f64, ROW_BOX_W, NUM_W, FACE_64_H, FACE_64_BASE, UNIT_W, NAME_BASE, &at);
+    TEST_ASSERT_EQUAL_INT32(76, kode_look_value_centre_h(true, FACE_64_H, UNIT_W, NAME_H, &at));
+    /* No unit: the number's line alone. */
+    TEST_ASSERT_EQUAL_INT32(FACE_64_H, kode_look_value_centre_h(false, FACE_64_H, 0, NAME_H, &at));
+}
+
+/** @brief How early a one-shot that rounds down answers a frame with nothing drawn, us: most of a tick. */
+#define EARLY_US 900U
+
+/** @brief The app's step between an answer and its next wait, us. */
+#define IDLE_STEP_US 50U
+
+TEST_CASE("frames answered 900 us early with nothing drawn fall one a refresh for an hour", "[kode_look]")
+{
+    uint32_t last_due = 0U;
+    bool     known    = false;
+    uint32_t now      = START_US;
+    uint32_t seed     = START_US;
+    uint32_t last_k   = 0U;
+
+    for ( uint32_t n = 0U; FRAMES_HOUR > n; n++ )
+    {
+        /* The last refresh the panel ended by now, its stamp up to JITTER_US off. */
+        const uint32_t k_now = (now - START_US) / PERIOD_US;
+        seed                 = (seed * LCG_MUL) + LCG_ADD;
+        const uint32_t jitter = (seed >> 16U) % ((2U * JITTER_US) + 1U);
+        const kode_look_refresh_t r = refresh_at(((START_US + (k_now * PERIOD_US)) + jitter) - JITTER_US);
+        const uint32_t due = kode_look_frame_due(last_due, now, known, &r, 1U);
+        /* The refresh the frame falls on, read from its due time to the nearest. */
+        const uint32_t k = ((due - START_US) + (PERIOD_US / 2U)) / PERIOD_US;
+
+        if ( 0U != n )
+        {
+            TEST_ASSERT_EQUAL_UINT32(last_k + 1U, k);
+        }
+        last_k   = k;
+        last_due = due;
+        known    = true;
+        /* Fired a moment early, answered, and the app waits again. */
+        now = (due - EARLY_US) + IDLE_STEP_US;
+    }
+}
+
+TEST_CASE("only a due time less than a refresh before the last reads as no gap", "[kode_look]")
+{
+    const kode_look_refresh_t r    = refresh_at(START_US);
+    const uint32_t            last = START_US + (10U * PERIOD_US);
+
+    /* A moment before the last: the next frame a refresh after it. */
+    TEST_ASSERT_EQUAL_UINT32(last + PERIOD_US, kode_look_frame_due(last, last - EARLY_US, true, &r, 1U));
+    /* Three refreshes before it is the clock come round a pause: the refresh after now. */
+    TEST_ASSERT_EQUAL_UINT32(START_US + (8U * PERIOD_US),
+                             kode_look_frame_due(last, START_US + (7U * PERIOD_US) + WORK_US, true, &r, 1U));
 }

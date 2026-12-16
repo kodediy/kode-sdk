@@ -2891,7 +2891,7 @@ bool kode_rfid_emulate_stop(void);
 /* ---- Display brightness ---- */
 
 /* The panel's level for as long as the app runs. It lives in the kode
- * component, so an app with no screen can set it and links no LVGL. */
+ * component, so an app with no screen can set it and links no screen code. */
 
 #define KODE_DISPLAY_BRIGHTNESS_MIN 5U    /**< The lowest lit brightness, per cent; 0 is dark. */
 #define KODE_DISPLAY_BRIGHTNESS_MAX 100U  /**< The highest brightness, per cent.               */
@@ -3014,7 +3014,7 @@ bool kode_touch_read(int16_t *x, int16_t *y);
  * screen is behind it waits up to KODE_SCREEN_BUSY_MS, after any screen calls
  * of other tasks ahead of it, so a wait can be longer. The calls live in the
  * kode_screen component: an app that draws adds it to its REQUIRES, and one
- * that does not links no LVGL. Not available in the kodeOS image.
+ * that does not links none of it. Not available in the kodeOS image.
  * When the cell is critical on battery, before the board switches itself off,
  * a notice covers the screen until a tap closes it or a cable comes. */
 
@@ -3052,9 +3052,12 @@ typedef uint32_t kode_widget_t;
  * @param title The header's title, at most KODE_WIDGET_TEXT_MAX - 1 bytes;
  *              NULL or "" for a screen with no header.
  * @return true when the screen is on its way; false with kode_error() saying
- *         why, also "no memory for the screen's stage" when PSRAM has no room
- *         for its stage's holder, which every screen takes, with or without
- *         stage nodes.
+ *         why, also "no memory for the screen's stage (<n> bytes)" when PSRAM
+ *         has no room for its stage's holder, which every screen takes, with
+ *         or without stage nodes, or had none for the glass, the screens'
+ *         engine or a slot's screen when the screen started, and "no memory
+ *         for the screen's widgets (<n> bytes)" when it has none for its
+ *         widgets' block.
  */
 bool kode_screen_new(const char *title);
 
@@ -3064,8 +3067,11 @@ bool kode_screen_new(const char *title);
  *              NULL or "" for a screen with no header.
  * @return The screen; 0 with kode_error() saying why, also when the app keeps
  *         KODE_SCREENS_MAX already or there is no memory for one: "no memory
- *         for the screen's stage" when PSRAM has no room for its stage's
- *         holder, which every screen takes, with or without stage nodes.
+ *         for the screen's stage (<n> bytes)" when PSRAM has no room for its
+ *         stage's holder, which every screen takes, with or without stage
+ *         nodes, or had none for the glass, the screens' engine or a slot's
+ *         screen when the screen started, and "no memory for the screen's
+ *         widgets (<n> bytes)" when it has none for its widgets' block.
  */
 kode_screen_t kode_screen_make(const char *title);
 
@@ -3121,20 +3127,24 @@ bool kode_screen_remove(kode_screen_t s);
  * KODE_FRAME_HOLD_MS of its wait and never waits again has stopped: that
  * change waits for the next request that goes at once.
  *
- * Frames fall one refresh apart, 59.4 a second, on a fixed grid, and two
- * answers are never less than a refresh apart: a loop that keeps up is
- * answered at that rate, one that misses a slot is answered at the next, and
- * one that waits again more than two refreshes after the last frame is
- * answered at once and starts the grid again. The answer comes after the
- * frame's render pass, also while the glass sleeps. A screen whose frame
- * takes longer than a refresh is answered every second, third or fourth
+ * Frames fall on the panel's refreshes, 59.4 a second, and two answers
+ * never fall in one refresh: a loop that keeps up is answered at every
+ * refresh, and one that misses a refresh, or waits again after a pause, at
+ * the next, also while the glass sleeps. The answer comes once the frame is
+ * built, while the display draws it: the loop's next step runs beside the
+ * drawing, and its changes reach the frame after. A screen whose frames
+ * take longer than a refresh is answered every second, third or fourth
  * refresh instead, the same length each time, and back at every refresh once
- * its frames fit again.
+ * its frames fit again; one frame that takes longer costs one refresh.
  *
  * A frame the screen could not show leaves the last one on the glass; the
  * wait still answers, and sets kode_error() to why, once for each such
  * refusal: the frames after it that the same refusal keeps off the glass say
- * nothing more. An app that never waits finds each refusal in the log, once.
+ * nothing more. A frame the screen could not build is told by the answer
+ * for that frame; one the display could not draw, by the next answer. A
+ * refused change is told before a refused frame, which waits for the next
+ * answer; of two of one kind, the newer is told. An
+ * app that never waits finds each refusal in the log, once.
  *
  * @return The seconds since the frame before the one this wait returns for,
  *         never 0 for a frame, also for one not shown; one refresh for the
@@ -3864,20 +3874,20 @@ kode_group_t kode_screen_add_group(void);
  * @brief Add a label to the stage: a text in the kit's body face, in the
  *        light grey the interface writes its words in, 0xDED7CD.
  *
- * A new-line starts a line under the last; nothing wraps. The label's
+ * A new-line starts a line under the last; nothing wraps. A text of more
+ * than 32 lines is cut after the 32nd, which ends in dots. The label's
  * position is where its first line starts, at the line's top; a glyph that
  * reaches left of it or above it still draws. An empty text draws nothing. A
  * label takes a colour (kode_node_set_color()), a scale, a turn by any angle,
  * a mirror and an opacity. Scaled, turned or mirrored, it keeps the centre
  * of the box its ink covers still, so a new text that changes that box moves
- * where its text starts. It counts one of the 64 textures the screens hold.
- * A text wider or taller than 502 pixels is refused at the frame, as
- * kode_label_set_text() says.
+ * where its text starts. A text wider or taller than 502 pixels is refused
+ * at the frame, as kode_label_set_text() says.
  *
  * @param text The text, at most 127 bytes; "" for none yet.
  * @return The label; 0 with kode_error() saying why ("text is NULL", "text
- *         is too long (127 bytes at most)", "the screens hold 64 textures at
- *         most", "out of memory (128 bytes)", or as kode_screen_add_rect()).
+ *         is too long (127 bytes at most)", "out of memory (128 bytes)", or
+ *         as kode_screen_add_rect()).
  */
 kode_label_t kode_screen_add_label(const char *text);
 
@@ -3892,10 +3902,7 @@ kode_label_t kode_screen_add_label(const char *text);
  * pixels", or "a label's text was not drawn: no memory was free for its mask
  * of <n> bytes"; another refusal heard with it is said at the next wait,
  * one at a time), and
- * the next text set on any label is posted even when it is the same. A text
- * the screens cannot take as a texture leaves the label showing nothing, and
- * the wait says "the screen refused a stage node: no memory for it, its
- * texture or its stage".
+ * the next text set on any label is posted even when it is the same.
  *
  * @param l   A label.
  * @param fmt A printf format.
@@ -3946,10 +3953,10 @@ bool kode_screen_set_stage_size(uint32_t w, uint32_t h);
  * parent is; it does not take its parent's scale, turn or opacity. Removing a
  * parent removes the nodes under it.
  *
- * A node set under a node the screen refused (the wait said "the screen
- * refused a stage node") is refused with it, with every node under it, and
- * stays refused wherever it is set afterwards; removing it, or the refused
- * parent, frees it.
+ * A node set under a refused part of the screen (the wait said "the screen
+ * refused part of what it shows: ...") is a refused part with it, with every
+ * node under it, and stays one wherever it is set afterwards; removing it,
+ * or the refused part it was set under, frees it.
  *
  * @param n      A stage node.
  * @param parent A stage node of the same screen, not @p n or one under it; 0 for the stage.
@@ -4042,14 +4049,14 @@ bool kode_screen_set_background(kode_color_t color);
  *
  * Reads and decodes the file in the caller's task, which waits for it. The
  * picture is the glass's size (KODE_CANVAS_WIDTH_MAX by KODE_CANVAS_HEIGHT_MAX)
- * or smaller, drawn in the middle over the screen's colour, which shows around
- * a smaller one; transparency shows the colour. While the screen's stage
- * draws the glass (from its first stage node on, also once every node is
- * removed) it is the stage's first layer instead, over the colour and under
- * every node, at the stage's top left corner at its own size; while the
- * glass cannot take the stage, the page draws the picture in the middle. It
- * is one texture, shared by its path with the sprites of the same file, and counts one of the
- * 64 textures the screens hold. A picture the screen had is let go, and
+ * or smaller. Every screen draws it one way: in the middle of the screen's
+ * stage at its own size, over the screen's colour and under every node and
+ * widget. The colour shows around a picture smaller than the stage and
+ * through its transparency; the stage's edges cut one larger than a stage
+ * made smaller (kode_screen_set_stage_size()). A picture of the glass's size
+ * on a stage of the glass's size covers it. It is one texture, shared by its
+ * path with the sprites of the same file, and counts one of the 64 textures
+ * the screens hold. A picture the screen had is let go, and
  * kode_screen_set_background() takes it away. The same PNGs as kode_draw_png().
  *
  * @param path "sd/..." or "flash/...".

@@ -70,15 +70,6 @@ typedef struct {
     uint16_t      present_w; /**< The presented picture's scaled width, the
                              *   last time. kscreen's own.                */
     uint16_t      present_h; /**< Its scaled height. kscreen's own.       */
-    bool          staging;  /**< kscreen_stage_take() has the glass: the
-                             *   owner's frames draw it, LVGL draws only
-                             *   into a layer. kscreen's own.             */
-    bool          layer_owed; /**< While staging, something LVGL draws
-                             *   changed since kscreen_layer_draw() last
-                             *   drew it. kscreen's own.                  */
-    bool          stage_lost; /**< A stage's frame never ended
-                             *   (KODE_IO_ERROR): no stage draws the glass
-                             *   again this boot. kscreen's own.          */
 } kscreen_t;
 
 /**
@@ -448,111 +439,6 @@ kode_status_t kscreen_present(kscreen_t *s, const kscreen_pic_t *pic, uint16_t s
  * @param s The renderer.
  */
 void kscreen_present_end(kscreen_t *s);
-
-/* ---- A stage -----------------------------------------------------------------
- * An owner that builds its frames as accelerator passes - a stage - draws the
- * glass with them, and LVGL draws its objects into a layer the frame blends
- * over the stage. The calls below are made from the owner's thread only,
- * outside kscreen_tick(). */
-
-/** @brief The layer LVGL draws into while staging: BGRA8888 of the glass's size, in PSRAM. */
-typedef struct {
-    lv_draw_buf_t buf;  /**< The pixels and their size; kscreen's to set. */
-} kscreen_layer_t;
-
-/** @brief A frame of passes, kdrv_compose_frame.h's. */
-struct kdrv_compose_frame;
-
-/**
- * @brief Whether the owner's frames may draw the glass now.
- *
- * As kscreen_present() asks, except that the critical battery notice is no
- * refusal: the layer carries it over the stage.
- *
- * @param s The renderer.
- * @return true when open, awake, unturned and drawing in the panel's
- *         framebuffers, in a build with CONFIG_KODE_COMPOSE, and no stage's
- *         frame has been lost this boot (@c stage_lost).
- */
-bool kscreen_stage_ready(const kscreen_t *s);
-
-/**
- * @brief Take the glass from LVGL for the owner's frames.
- *
- * LVGL's refresh stops, while its timers and its input go on; whatever it
- * would redraw is owed to the layer instead (@c layer_owed), from each area
- * it marks. kscreen_present_end()
- * gives the glass back, LVGL then redrawing all of it; so do a turn of the
- * glass and kscreen_present(). The critical battery notice does not: it shows
- * in the layer. Nothing when it is taken already.
- *
- * @param s The renderer, open.
- */
-void kscreen_stage_take(kscreen_t *s);
-
-/** @brief How long a stage's frame waits for the flip posted before it, ms: the flush's own bound. */
-#define KSCREEN_STAGE_SETTLE_MS  500U
-/** @brief How long it waits for AO_Display to take it, ms. */
-#define KSCREEN_STAGE_TAKE_MS    500U
-/** @brief How long AO_Display's passes may run once taken, ms (display_compose_run()'s own bound). */
-#define KSCREEN_STAGE_RUN_MS     2000U
-/** @brief The longest kscreen_stage_frame() blocks the owner, ms: the three bounds in a row. */
-#define KSCREEN_STAGE_WORST_MS   (KSCREEN_STAGE_SETTLE_MS + KSCREEN_STAGE_TAKE_MS + KSCREEN_STAGE_RUN_MS)
-
-/**
- * @brief Run one of the owner's frames into the panel's back framebuffer, flipped.
- *
- * Waits for the flip posted before it, hands the frame to the accelerator's
- * owner and returns with its answer: the renderer's own exception to "an
- * Active Object never blocks", as LVGL's flush and kscreen_present() are,
- * bounded by KSCREEN_STAGE_WORST_MS, 3 s; a frame runs in about 7 ms. No
- * pass of the frame reads or writes a picture after the call returns, except
- * on KODE_IO_ERROR: the frame's passes may then still read the frame block
- * and the pictures they name, and @c stage_lost latches, so this happens
- * once a boot. The owner then abandons the frame block and the layer it
- * reads, never freeing them, and gives the glass back with
- * kscreen_present_end(), which has LVGL redraw all of it; the stage's own
- * pictures and textures it frees when it would have. The glass stays the
- * owner's on every other answer.
- *
- * @param s The renderer, taken by kscreen_stage_take().
- * @param f The frame: KDRV_COMPOSE_TO_BACK, with its flip.
- * @return KODE_OK once the flip is posted; KODE_DENIED in a build without
- *         CONFIG_KODE_COMPOSE or with the glass not taken; otherwise
- *         display_compose_run()'s answer.
- */
-kode_status_t kscreen_stage_frame(kscreen_t *s, struct kdrv_compose_frame *f);
-
-/**
- * @brief Take a layer, cleared.
- * @return It, or NULL, logged at DEBUG, when PSRAM could not give it: the
- *         owner says the refusal.
- */
-kscreen_layer_t *kscreen_layer_create(void);
-
-/**
- * @brief Give a layer back. No frame may still read it.
- * @param l The layer; NULL does nothing.
- */
-void kscreen_layer_delete(kscreen_layer_t *l);
-
-/**
- * @brief Draw @p obj into the layer, when LVGL owes it a change or @p force says so.
- *
- * While the critical battery notice is up, the notice and the top layer are
- * drawn instead of @p obj. What is owed is cleared on every answer: a failed
- * draw stays owed by the force the owner gives the next one.
- *
- * @param s     The renderer, staging.
- * @param l     The layer; NULL for none, which clears what is owed and draws nothing.
- * @param obj   What is drawn: the owner's LVGL screen, with no background of its own.
- * @param force Draw it even when nothing changed.
- * @param drawn Receives true when the layer was drawn.
- * @return KODE_OK when the layer holds what LVGL shows (drawn, or nothing
- *         owed); KODE_ERROR when LVGL did not draw it: the layer holds a
- *         stale or half-drawn picture and no frame may show it.
- */
-kode_status_t kscreen_layer_draw(kscreen_t *s, kscreen_layer_t *l, lv_obj_t *obj, bool force, bool *drawn);
 
 #if CONFIG_KODE_TEST_DOT
 /**

@@ -26,7 +26,8 @@
 #include "kstage_num.h"
 #include "kstage_px.h"
 
-#define NODE_ID_SHIFT  9U                                 /**< Bits of a handle that hold the place plus one: 1 to KSTAGE_NODES_MAX. */
+/** @brief Bits of a handle that hold the place plus one: 1 to KSTAGE_NODES_MAX. */
+#define NODE_ID_SHIFT  9U
 #define NODE_ID_PLACE  0x1FFU                             /**< Mask of those bits. */
 #define NODE_GEN_MAX   (UINT32_MAX >> NODE_ID_SHIFT)       /**< The last generation; the next is 0. */
 #define NODE_SCALE_ONE 1.0f                               /**< A new node's scale: its own size. */
@@ -202,8 +203,9 @@ kstage_t *kstage_create(uint32_t w, uint32_t h)
             s->w       = w;
             s->h       = h;
             s->bg_rgb  = KSTAGE_RGB_BLACK;
-            s->bg_tex  = KSTAGE_TEX_NONE;
-            s->changed = true;
+            s->bg_tex   = KSTAGE_TEX_NONE;
+            s->bg_shown = true;
+            s->changed  = true;
             for ( uint32_t at = 0U; at < KSTAGE_NODES_MAX; at++ )
             {
                 s->free_q[at] = (uint16_t)at;
@@ -317,6 +319,22 @@ kode_status_t kstage_set_bg_tex(kstage_t *s, kstage_tex_table_t *tex, uint32_t i
     return st;
 }
 
+kode_status_t kstage_set_bg_shown(kstage_t *s, bool shown)
+{
+    kode_status_t st = KODE_DENIED;
+
+    if ( NULL != s )
+    {
+        if ( s->bg_shown != shown )
+        {
+            s->bg_shown = shown;
+            s->changed  = true;
+        }
+        st = KODE_OK;
+    }
+    return st;
+}
+
 bool kstage_changed(const kstage_t *s)
 {
     return (NULL != s) && s->changed;
@@ -363,6 +381,7 @@ kode_status_t kstage_node_add(kstage_t *s, kstage_kind_t kind, uint32_t parent, 
             n->kind    = kind;
             n->used    = true;
             n->visible = true;
+            n->touch   = true;
             n->opacity = (uint8_t)KSTAGE_OPAQUE;
             n->gen     = gen;
             n->made    = s->made;
@@ -674,7 +693,8 @@ kode_status_t kstage_node_set_size(kstage_t *s, uint32_t node, float w, float h)
     if ( ok )
     {
         ok = (KSTAGE_NODE_LINE == n->kind) ||
-             ((KSTAGE_NODE_RECT == n->kind) && (0.0f <= w) && (0.0f <= h));
+             (((KSTAGE_NODE_RECT == n->kind) || (KSTAGE_NODE_GROUP == n->kind)) && (0.0f <= w) &&
+              (0.0f <= h));
     }
     if ( ok )
     {
@@ -689,12 +709,47 @@ kode_status_t kstage_node_set_size(kstage_t *s, uint32_t node, float w, float h)
     return st;
 }
 
-kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r)
+kode_status_t kstage_node_set_clip(kstage_t *s, uint32_t node, bool clip)
 {
     kode_status_t        st = KODE_DENIED;
     kstage_node_t *const n  = live(s, node);
 
-    if ( (NULL != n) && (KSTAGE_NODE_CIRCLE == n->kind) && kstage_is_number(r) && (0.0f <= r) )
+    if ( (NULL != n) && (KSTAGE_NODE_GROUP == n->kind) )
+    {
+        if ( n->clip != clip )
+        {
+            n->clip    = clip;
+            s->changed = true;
+        }
+        st = KODE_OK;
+    }
+    return st;
+}
+
+kode_status_t kstage_node_set_touch(kstage_t *s, uint32_t node, bool takes)
+{
+    kode_status_t        st = KODE_DENIED;
+    kstage_node_t *const n  = live(s, node);
+
+    if ( NULL != n )
+    {
+        n->touch = takes;
+        st       = KODE_OK;
+    }
+    return st;
+}
+
+kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r)
+{
+    kode_status_t        st = KODE_DENIED;
+    kstage_node_t *const n  = live(s, node);
+    bool                 ok = (NULL != n) && kstage_is_number(r) && (0.0f <= r);
+
+    if ( ok )
+    {
+        ok = (KSTAGE_NODE_CIRCLE == n->kind) || (KSTAGE_NODE_RECT == n->kind);
+    }
+    if ( ok )
     {
         if ( n->r != r )
         {
@@ -702,6 +757,55 @@ kode_status_t kstage_node_set_radius(kstage_t *s, uint32_t node, float r)
             s->changed = true;
         }
         st = KODE_OK;
+    }
+    return st;
+}
+
+/**
+ * @brief Whether a mask is one a label may hold.
+ * @param m The mask.
+ * @return true for coverage, sides of 1 to KSTAGE_SIDE_MAX and a stride of its width to KSTAGE_SIDE_MAX.
+ */
+static bool mask_ok(const kstage_mask_t *m)
+{
+    return (NULL != m->a8) && side_ok(m->w) && side_ok(m->h) && (m->stride >= m->w) && (KSTAGE_SIDE_MAX >= m->stride);
+}
+
+kode_status_t kstage_node_set_mask(kstage_t *s, uint32_t node, const kstage_mask_t *m, int32_t ox, int32_t oy)
+{
+    kode_status_t        st = KODE_DENIED;
+    kstage_node_t *const n  = live(s, node);
+    bool                 ok = (NULL != n);
+
+    if ( ok )
+    {
+        ok = (KSTAGE_NODE_LABEL == n->kind);
+    }
+    if ( ok && (NULL != m) )
+    {
+        ok = mask_ok(m);
+    }
+    if ( ok )
+    {
+        if ( NULL != m )
+        {
+            n->mask = *m;
+            n->w    = (float)m->w;
+            n->h    = (float)m->h;
+            n->ox   = ox;
+            n->oy   = oy;
+        }
+        else
+        {
+            (void)memset(&n->mask, 0, sizeof(n->mask));
+            n->w  = 0.0f;
+            n->h  = 0.0f;
+            n->ox = 0;
+            n->oy = 0;
+        }
+        n->mask_gen++;
+        s->changed = true;
+        st         = KODE_OK;
     }
     return st;
 }
@@ -716,23 +820,9 @@ kode_status_t kstage_node_set_texture(kstage_t *s, kstage_tex_table_t *tex, uint
 
     if ( ok )
     {
-        ok = (KSTAGE_NODE_SPRITE == n->kind) ||
-             ((KSTAGE_NODE_LABEL == n->kind) && (KSTAGE_FMT_A8 == t->fmt));
+        ok = (KSTAGE_NODE_SPRITE == n->kind);
     }
-    if ( (NULL != n) && (NULL != tex) && (KSTAGE_TEX_NONE == id) && (KSTAGE_NODE_LABEL == n->kind) )
-    {
-        /* A label with no mask: an empty text. */
-        if ( tex_hold(&n->tex, tex, id) )
-        {
-            s->changed = true;
-        }
-        n->w  = 0.0f;
-        n->h  = 0.0f;
-        n->ox = 0;
-        n->oy = 0;
-        st    = KODE_OK;
-    }
-    else if ( ok )
+    if ( ok )
     {
         float const w = (float)t->w;
         float const h = (float)t->h;
@@ -762,6 +852,7 @@ kode_status_t kstage_node_set_canvas(kstage_t *s, uint32_t node, const kstage_ca
 
     ok = ok && (KSTAGE_NODE_CANVAS == n->kind) && (NULL != c->px);
     ok = ok && side_ok(c->w) && side_ok(c->h) && (c->stride >= c->w) && (KSTAGE_SIDE_MAX >= c->stride);
+    ok = ok && ((KSTAGE_FMT_RGB565 == c->fmt) || (KSTAGE_FMT_BGRA8888 == c->fmt));
     if ( ok )
     {
         n->canvas  = *c;

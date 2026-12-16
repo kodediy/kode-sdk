@@ -78,8 +78,8 @@ menu "kodeOS active objects"
                 AO_Display, and the `compose` self-test row. Off, a pass is
                 refused as not built.
 
-                On by default where kode_screen is in the build: its stages
-                draw with these passes. Off by default otherwise.
+                kode_screen selects it: every screen draws with these passes.
+                Off by default otherwise.
 
         config KODE_JPEG
             bool "The JPEG codec"

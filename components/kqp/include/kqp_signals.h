@@ -2085,8 +2085,6 @@ enum KodeSignals {
                                  *   to kode_standard_ao.c.                    */
     KODE_SCREEN_REQ_SIG,        /**< The standard layer's AO (direct post):
                                  *   change the screen (KodeScreenReqEvt).    */
-    KODE_SCREEN_TICK_SIG,       /**< The standard layer's AO private one-shot
-                                 *   QTimeEvt: the screen's render pass.     */
     KODE_SCREEN_FRAME_SIG,      /**< The standard layer's AO private one-shot
                                  *   QTimeEvt: a frame is due to the callers
                                  *   waiting for one.                        */
@@ -7777,7 +7775,7 @@ typedef struct {
                                    *   @c num[0] is the KODE_NODE_PROP_*, @c num[1] and
                                    *   @c num[2] its values.                            */
 #define KODE_SCREEN_OP_FRAME  15U /**< A frame: the changes in @c frame, applied in order,
-                                   *   then @c num[3] answered after the render pass with
+                                   *   then @c num[3] answered at the next due frame with
                                    *   the frame's time: a ticket over a slot, as
                                    *   KODE_SCREEN_OP_DRAW_TEXT's, or a slot past the
                                    *   callers' when nobody waits.                      */
@@ -7847,6 +7845,9 @@ struct kode_frame;
 /** @brief A kept screen's stage holder: a block of PSRAM the screen's two halves agree on (kode_stage_screen.h). */
 struct kode_stage_screen;
 
+/** @brief A kept screen's widget stage: a block of PSRAM the screen's two halves agree on (kode_wstage.h). */
+struct kode_wstage;
+
 /**
  * @brief One change to the standard layer's screen (KODE_SCREEN_REQ_SIG).
  *
@@ -7874,6 +7875,9 @@ typedef struct {
     struct kode_stage_screen *stage;            /**< KODE_SCREEN_OP_NEW's and _MAKE's stage holder, made by the
                                                  *   caller, which the screen takes, also when it drops the
                                                  *   request; NULL for every other op. */
+    struct kode_wstage *widgets;                /**< KODE_SCREEN_OP_NEW's and _MAKE's widget stage, made by the
+                                                 *   caller with the holder, which the screen takes, also when it
+                                                 *   drops the request; NULL for every other op. */
 } KodeScreenReqEvt;
 
 /** @brief One line of console input (CONSOLE_LINE_SIG): published by AO_Log

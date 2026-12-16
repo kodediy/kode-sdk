@@ -20,6 +20,7 @@
 #include "driver/gpio.h"       /* gpio_reset_pin() - see panel_present() below */
 #include "esp_attr.h"          /* IRAM_ATTR - see on_trans_done below */
 #include "esp_cpu.h"           /* esp_cpu_get_cycle_count() - see on_frame_done() */
+#include "esp_timer.h"         /* esp_timer_get_time() - see on_frame_done() */
 #include "esp_lcd_panel_commands.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
@@ -247,6 +248,10 @@ static int32_t  s_prev_y1,  s_prev_y2;    /* the band the last flip carried */
 /* A flip handed to the engine and not yet taken: set by the task once
  * draw_bitmap has returned, cleared by on_frame_done() when the scan moves. */
 static volatile bool s_flip_pending;
+/* When the panel ended the last refresh, esp_timer_get_time() cut to 32 bits,
+ * and whether it ever did: written by on_frame_done() alone. */
+static volatile uint32_t s_refresh_us;
+static volatile bool     s_refreshed;
 /* True only across the flip's own draw_bitmap call, whose synchronous
  * completion must not release the renderer. Task context only. */
 static volatile bool s_flipping;
@@ -431,6 +436,13 @@ static bool IRAM_ATTR on_trans_done(esp_lcd_panel_handle_t panel,
     return false;
 }
 
+/* on_frame_done() reads the clock with the flash cache off: esp_timer_get_time()
+ * is in IRAM only with this option, which IDF offers off only beside
+ * CONFIG_SPI_FLASH_AUTO_SUSPEND. */
+#if !defined(CONFIG_ESP_TIMER_IN_IRAM)
+#error "kdrv_display needs CONFIG_ESP_TIMER_IN_IRAM: on_frame_done() stamps the refresh with esp_timer_get_time()"
+#endif
+
 /**
  * @brief End of a scanned frame, in ISR context: where a flip completes.
  *
@@ -454,6 +466,8 @@ static bool IRAM_ATTR on_frame_done(esp_lcd_panel_handle_t panel,
                                     void *user_ctx)
 {
     (void)panel; (void)edata; (void)user_ctx;
+    s_refresh_us = (uint32_t)esp_timer_get_time();
+    s_refreshed  = true;
     if ( s_flip_pending )
     {
         s_flip_pending = false;
@@ -1216,6 +1230,17 @@ void *kdrv_display_back_buffer(void)
 bool kdrv_display_flip_pending(void)
 {
     return s_flip_pending;
+}
+
+bool kdrv_display_refresh_us(uint32_t *at_us)
+{
+    const bool seen = s_refreshed;
+
+    if ( seen )
+    {
+        *at_us = s_refresh_us;
+    }
+    return seen;
 }
 
 void *kdrv_display_front_buffer(void)

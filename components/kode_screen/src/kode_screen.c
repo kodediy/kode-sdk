@@ -1,45 +1,50 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_screen.c
- * @brief The kept screens on the standard layer's Active Object: kscreen, LVGL and the pages they lay.
+ * @brief The kept screens on the standard layer's Active Object, drawn through the glass.
+ *
+ * Every screen shown is a frame of the glass (kode_glass.h): the app's stage,
+ * the widget stage of its widgets over it and the system stage over both.
+ * With no screen shown, the system stage is drawn alone over a black stage.
+ * Every touch sample goes through one press (kode_press.h), whose acts are
+ * applied here.
+ * Nothing here draws a pixel; each request keeps what it asks in the screen's
+ * description and tells the widget stage, and a frame owed is drawn at the
+ * next frame's due time, in one blocking call of the Active Object's step.
+ * No call on the engine or a stage comes between a frame and its answer: the
+ * step that draws waits for it.
  */
 #include "kode_screen_priv.h"
 
 #include <inttypes.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <string.h>
 
 #include "kode.h"
 #include "kdrv_compose.h"
 #include "kdrv_compose_frame.h"
+#include "kode_glass.h"
 #include "kode_look.h"
+#include "kode_press.h"
+#include "kode_wdesc.h"
+#include "kode_wstage.h"
 #include "kode_log.h"
 #include "kode_stage.h"
 #include "kode_stage_screen.h"
-#include "kode_screen_stage.h"
+#include "kode_sys.h"
+#include "kode_system_stage.h"
 #include "khal_system.h"
 #include "khal_time.h"
 #include "kqp.h"
 #include "kbsp_board.h"
-#include "kscreen.h"
-#include "kui.h"
-#include "kui_gesture.h"
+#include "kui_glyph_names.h"
+#include "kui_scroll.h"
+#include "kui_text.h"
+#include "kui_tokens.h"
+#include "kstage_tex.h"
 
 #define TAG "kode.screen"
 
-#if !LV_USE_SNAPSHOT
-#error "kode_screen draws the widgets over a stage with lv_snapshot: set CONFIG_LV_USE_SNAPSHOT"
-#endif
-
-#if !LV_USE_CANVAS
-#error "kode_screen draws canvases with lv_canvas: set CONFIG_LV_USE_CANVAS"
-#endif
-
-_Static_assert((uint32_t)LV_DRAW_BUF_STRIDE_ALIGN <= KODE_CANVAS_PIXEL_BYTES,
-               "an lv_canvas stride must be the canvas's width in pixels times two");
-_Static_assert((KODE_CANVAS_ALIGN % (uint32_t)LV_DRAW_BUF_ALIGN) == 0U,
-               "a canvas's pixels are aligned as LVGL asks of a draw buffer");
 _Static_assert((KODE_CANVAS_WIDTH_MAX == KBSP_LCD_H_RES) && (KODE_CANVAS_HEIGHT_MAX == KBSP_LCD_V_RES),
                "the biggest canvas is the glass");
 _Static_assert((KODE_CANVAS_BODY_W + (2U * (uint32_t)KUI_SCREEN_SIDE)) == KBSP_LCD_H_RES,
@@ -57,1918 +62,160 @@ _Static_assert(KODE_LOOK_ROW_GAP == (uint32_t)KUI_SPACE_MD, "rows are KUI_SPACE_
 _Static_assert(KODE_LOOK_BODY_H == (KBSP_LCD_V_RES - KODE_LOOK_BODY_Y - (uint32_t)KUI_SCREEN_BOTTOM),
                "under a title the body runs down to KUI_SCREEN_BOTTOM");
 _Static_assert(KODE_LOOK_BODY_H >= KODE_CANVAS_BODY_H_TITLE, "a canvas fits the body of a screen with a title");
+_Static_assert(KODE_LOOK_LEVEL_TRACK == KUI_LEVEL_H, "a slider among few and in a row is the kit's level");
+_Static_assert(KODE_LOOK_LEVEL_KNOB_PAD == KUI_LEVEL_KNOB_PAD, "a slider among few and in a row is the kit's level");
 
 /** @brief Alignment of the glass's state and of each kept screen in PSRAM. */
 #define SCREEN_ALLOC_ALIGN 16U
 
-/** @brief The look's one colour: a title, a number in a text, a unit. */
-#define LOOK_ACCENT lv_color_hex(KUI_PALETTE_BOLD_YELLOW)
-
-/** @brief The parts the room left over a column is split in: above its widgets and below. */
-#define LOOK_HALVES ((int32_t)2)
-
-/** @brief Bytes of a text with its numbers marked: every other character a number of its own. */
-#define LOOK_MARKED_MAX (KODE_SCREEN_TEXT_MAX + ((KODE_SCREEN_TEXT_MAX / 2U) * KODE_LOOK_MARK_BYTES))
-
-/** @brief The top two bits of a UTF-8 continuation byte. */
-#define UTF8_CONT_MASK 0xC0U
-
-/** @brief Their value in a continuation byte. */
-#define UTF8_CONT_BITS 0x80U
-
-/** @brief What a widget is. */
-#define WIDGET_TEXT   0U  /**< A line of text. */
-#define WIDGET_VALUE  1U  /**< A value.        */
-#define WIDGET_BUTTON 2U  /**< A button.       */
-#define WIDGET_CANVAS 3U  /**< A canvas.       */
-#define WIDGET_IMAGE  4U  /**< An image.       */
-#define WIDGET_SWITCH 5U  /**< A switch.       */
-#define WIDGET_SLIDER 6U  /**< A slider.       */
-#define WIDGET_PROGRESS 7U  /**< A progress bar. */
-#define WIDGET_LIST   8U  /**< A list.         */
-#define WIDGET_ICON   9U  /**< An icon.        */
-
-
-/** @brief A step back or forward along a list's rows. */
-#define LIST_STEP_BACK (-1)
-#define LIST_STEP_ON   1
-
-/** @brief A progress bar's unit. */
-#define PROGRESS_UNIT "%"
-
-/** @brief Bytes of a progress bar's per cent in words: "100 %" and the NUL, with room. */
-#define PROGRESS_WORDS_BYTES 8U
-
-/** @brief Bytes of a slider's number in words: an int32_t's sign and digits, and the NUL. */
-#define SLIDER_NUMBER_BYTES 12U
-
-_Static_assert(KODE_LOOK_LEVEL_TRACK == KUI_LEVEL_H, "a slider among few and in a row is the kit's level");
-_Static_assert(KODE_LOOK_LEVEL_KNOB_PAD == KUI_LEVEL_KNOB_PAD, "a slider among few and in a row is the kit's level");
-
-/** @brief A widget's colour while it keeps the kit's: no 0xRRGGBB reaches it. */
-#define WIDGET_COLOR_KIT UINT32_MAX
-
-/** @brief A button's fill at least this light (lv_color_luminance(), 0 to 255) takes dark letters. */
-#define WIDGET_FILL_LIGHT 128U
-
-/** @brief UTF-8: the lead byte's marker bits and masks, per length, and a continuation's. */
-#define UTF8_LEAD2_MARK 0xC0U
-#define UTF8_LEAD2_MASK 0xE0U
-#define UTF8_LEAD2_DATA 0x1FU
-#define UTF8_LEAD3_MARK 0xE0U
-#define UTF8_LEAD3_MASK 0xF0U
-#define UTF8_LEAD3_DATA 0x0FU
-#define UTF8_LEAD4_MARK 0xF0U
-#define UTF8_LEAD4_MASK 0xF8U
-#define UTF8_LEAD4_DATA 0x07U
-#define UTF8_ASCII_MAX  0x80U
-#define UTF8_DATA_BITS  6U
-#define UTF8_DATA_MASK  0x3FU
-
-/** @brief What a byte that starts no character reads as: the replacement character. */
-#define UTF8_BAD 0xFFFDU
-
-/** @brief The highest code point searched for the body font's biggest glyph; the font holds nothing above. */
-#define GLYPH_SCAN_MAX 0xFFU
-
-/** @brief Alignment of the glyph coverage block. */
-#define COVER_ALIGN 16U
-
-/** @brief Bits in a byte. */
-#define COVER_BYTE_BITS 8U
-
-/** @brief The largest value of a coverage byte. */
-#define COVER_FULL 255U
-
-/** @brief The new-line that ends a line of text. */
-#define TEXT_NEWLINE '\n'
-
-/** @brief The space that parts two words. */
-#define TEXT_SPACE ' '
-
-#define COMPASS_TITLE "Compass"  /**< The title of the calibration's sheet. */
-#define COMPASS_UNIT  "%"        /**< The unit under its progress.          */
-
-/** @brief Bytes of the progress in words: a uint32_t's digits and the NUL. */
-#define COMPASS_PCT_BYTES 11U
+/** @brief A centred text stands half its width left of its column. */
+#define TEXT_HALVES ((int32_t)2)
 
 /** @brief One QP tick, us: a frame's wait in the timer's terms. */
 #define FRAME_US_PER_TICK (1000000U / KQP_TICKS_PER_SEC)
 
-/** @brief The most ticks the frame's one-shot is armed for: one refresh, rounded up. */
-#define FRAME_TICKS_MAX ((KBSP_LCD_FRAME_US + FRAME_US_PER_TICK - 1U) / FRAME_US_PER_TICK)
+/** @brief The most ticks the frame's one-shot is armed for: the back-off, rounded up, the longest wait it has. */
+#define FRAME_TICKS_MAX ((KODE_GLASS_RETRY_US + FRAME_US_PER_TICK - 1U) / FRAME_US_PER_TICK)
 
-/** @brief One button's press, from the landing to the release. */
+/** @brief One kept screen: what the requests describe, its stage holder, its widget stage and its scrollers. */
 typedef struct {
-    uint32_t      slot;     /**< The kept screen the button is on.          */
-    uint32_t      place;    /**< The button's place on the screen.            */
-    kui_gesture_t gesture;  /**< Whether the press was a tap.               */
-} press_t;
-
-/** @brief A list's rows, as the requests gave them; from khal_alloc_psram() when the list is kept. */
-typedef struct {
-    uint32_t count;                                       /**< Rows kept.                  */
-    char     text[KODE_LIST_ROWS_MAX][KODE_SCREEN_TEXT_MAX]; /**< Each row's text.          */
-} list_rows_t;
-
-/** @brief The calibration's page, over the app's screen. */
-typedef struct {
-    char      line[KODE_SCREEN_TEXT_MAX];  /**< What it says; "" for no page.  */
-    uint32_t  pct;                         /**< The progress, per cent.        */
-    lv_obj_t *root;                        /**< The page; NULL while down.     */
-    lv_obj_t *body;                        /**< Its column.                    */
-    lv_obj_t *ask;                         /**< The label of what it says.     */
-    lv_obj_t *num;                         /**< The label of the progress.     */
-    lv_obj_t *unit;                        /**< The label of its unit.         */
-} compass_t;
-
-/** @brief One kept screen, as the requests describe it and as LVGL holds it. */
-typedef struct {
-    uint32_t  slot;                                          /**< Where it is kept.             */
-    uint32_t  gen;                                           /**< The screen's generation.       */
-    char      title[KODE_SCREEN_TEXT_MAX];                   /**< "" for no header.            */
-    uint32_t  count;                                         /**< Widgets on the screen.          */
-    uint8_t   kind[KODE_WIDGETS_MAX];                         /**< WIDGET_* of each.             */
-    char      text[KODE_WIDGETS_MAX][KODE_SCREEN_TEXT_MAX];   /**< Each widget's text: a line, a number or a label. */
-    char      unit[KODE_WIDGETS_MAX][KODE_VALUE_UNIT_MAX];    /**< A value's unit.              */
-    uint32_t  color[KODE_WIDGETS_MAX];                        /**< Each widget's colour, 0xRRGGBB, or WIDGET_COLOR_KIT. */
-    uint8_t   flag[KODE_WIDGETS_MAX];                         /**< KODE_LOOK_WIDGET_* of each: hidden, removed, pixels. */
-    int32_t   layer[KODE_WIDGETS_MAX];                        /**< Each widget's layer; higher is in front. */
-    int32_t   place_x[KODE_WIDGETS_MAX];                      /**< A placed widget's left edge, glass pixels. */
-    int32_t   place_y[KODE_WIDGETS_MAX];                      /**< A placed widget's top edge, glass pixels.  */
-    int32_t   size_w[KODE_WIDGETS_MAX];                       /**< A placed widget's width; 0 for the room its content needs. */
-    int32_t   size_h[KODE_WIDGETS_MAX];                       /**< A placed widget's height; 0 likewise.      */
-    int32_t   value[KODE_WIDGETS_MAX];                        /**< A switch's 0 or 1, a slider's number, a list's chosen row or -1; 0 for a widget with no value. */
-    int32_t   lo[KODE_WIDGETS_MAX];                           /**< A slider's or a progress bar's lowest value.  */
-    int32_t   hi[KODE_WIDGETS_MAX];                           /**< A slider's or a progress bar's highest value. */
-    list_rows_t *rows[KODE_WIDGETS_MAX];                      /**< A list's rows; NULL for any other widget. */
-    const lv_image_dsc_t *const *icon[KODE_WIDGETS_MAX];      /**< An icon's glyph, one image per kui_glyph_sizes,
-                                                               *   the kit's rodata; NULL for any other widget. */
-    press_t   press[KODE_WIDGETS_MAX];                     /**< Each button's press.         */
-    kode_canvasbuf_t *buf[KODE_WIDGETS_MAX];                  /**< A canvas's or an image's pixels, from its request until its screen is left. */
-    uint32_t  bg_color;                                      /**< The background colour, 0xRRGGBB; meaningful when bg_color_set. */
-    bool      bg_color_set;                                  /**< A colour was set; else the kit's black shows.   */
-    lv_obj_t *bg_obj;                                        /**< The picture's lv_canvas, behind the page, over
-                                                               *   the stage's background texture; NULL for none. */
-    kode_look_mode_t  mode;                                  /**< How big the widgets on the glass are drawn. */
-    kode_look_shape_t shape;                                 /**< What the text alone on the glass was read as. */
-    lv_obj_t *scr;                                           /**< Its LVGL screen; NULL until it is first shown. */
-    lv_obj_t *root;                                          /**< The page; NULL until built.  */
-    lv_obj_t *body;                                          /**< The column of widgets.        */
-    lv_obj_t *name;                                          /**< The name over a text read as a number; NULL for none. */
-    lv_obj_t *widget[KODE_WIDGETS_MAX];                        /**< The label a change sets: a line, or a number; a button's pill; a canvas's lv_canvas. */
-    lv_obj_t *unit_obj[KODE_WIDGETS_MAX];                      /**< The unit beside a number; NULL for a widget with none. */
-    kode_stage_screen_t *stage;                              /**< Its stage holder, made by the app's side with the screen. */
+    uint32_t             slot;  /**< Where it is kept.                                                       */
+    uint32_t             gen;   /**< The screen's generation.                                                */
+    kode_wdesc_t         d;     /**< What the screen holds.                                                  */
+    kode_stage_screen_t *stage; /**< Its stage holder, made by the app's side with the screen.               */
+    kode_wstage_t       *ws;    /**< Its widget stage, held by the app's side with the screen; its stage made here. */
+    bool                 built; /**< Its widget stage is laid out.                                            */
+    bool                 glassed; /**< It was shown on an open glass: its widget stage is laid out, or tried again. */
+    bool                 refused; /**< Its widget stage's stage was refused, said once until it is laid out. */
+    bool                 stage_refused; /**< Its stage was refused on the glass, said once until it is made. */
+    bool                 fit_owed; /**< A widget was said: its scrollers are fitted when the step settles. */
+    kui_scroll_t         scroll[KODE_PRESS_SCROLLS]; /**< Its scrollers by widget place, the column's at
+                                                      *   KODE_WSTAGE_COLUMN. */
 } screen_t;
 
-/** @brief The glass: kscreen, the kept screens and what the screen on it shares with the sheet over it. */
+/** @brief The compass page, as its requests keep it. */
 typedef struct {
-    kscreen_t screen;                                        /**< LVGL on the glass.            */
-    bool      open;                                          /**< kscreen_open() worked.         */
-    screen_t *block[KODE_SCREENS_MAX];                       /**< Each slot's screen memory, from khal_alloc_psram() in prepare(); never freed. */
-    screen_t *kept[KODE_SCREENS_MAX];                        /**< The kept screens by slot, each its slot's block; NULL for none. */
-    uint32_t  shown;                                         /**< The slot on the glass, KODE_SLOT_NONE before the first. */
-    char      marked[LOOK_MARKED_MAX];                       /**< A text with its numbers marked, on its way to a label. */
-    char      part[KODE_SCREEN_TEXT_MAX];                    /**< A name or a number cut out of a text, likewise. */
-    compass_t compass;                                       /**< The calibration's page.       */
-    QTimeEvt  frame;                                         /**< One-shot: a frame is due to its waiters. */
-    bool      frame_armed;                                   /**< The one-shot is armed.        */
-    bool      frame_once;                                    /**< A frame has been answered: frame_last holds its due time. */
-    uint32_t  frame_last;                                    /**< When the last frame answered was due, khal_time_us() cut to 32 bits. */
-    uint32_t  frame_due;                                     /**< While armed: when the next frame is due, the same way. */
-    uint32_t  waiters;                                       /**< Callers waiting for the next frame. */
-    uint32_t  waiter[KODE_WAIT_SLOTS];                       /**< Their wait words, as their requests carried them; the last is the caller posted last. */
-    kode_glass_stage_t st;                                   /**< Its part in the shown screen's stage. */
-    screen_t *clear;                                         /**< The screen whose own background gives way to its
-                                                              *   stage: the shown one, while staging; NULL for none. */
+    char     line[KODE_SCREEN_TEXT_MAX]; /**< What it says; "" while the page is down. */
+    uint32_t pct;                        /**< The progress, per cent.                  */
+} compass_t;
+
+/** @brief The glass, the kept screens and what the system shows over them. */
+typedef struct {
+    kode_glass_t         glass;                  /**< The frames, into the panel.                            */
+    kode_look_pace_t     pace;                   /**< Refreshes a frame takes.                               */
+    kode_stage_refusal_t refusal;                /**< The refusals said, and the word the next answer carries. */
+    kode_stages_t       *e;                      /**< The stages' engine, made by prepare(). */
+    kode_stage_t        *black;                  /**< An empty black stage, under the system stage with no screen
+                                                  *   shown; NULL when none could be made. */
+    kode_press_t         press;                  /**< The one contact of the touch feed. */
+    kode_system_t       *sys;                    /**< The system stage; NULL while nothing of it is asked. */
+    bool                 notice_owed;            /**< The cell said critical and no tap closed the notice since;
+                                                  *   kode_glass_notice() says whether it is asked,
+                                                  *   kode_system_notice_up() whether it shows. */
+    compass_t            compass;                /**< The compass page as asked; kode_system_compass_up() says
+                                                  *   whether it shows. */
+    bool                 said_sys;               /**< A refusal of the system stage was said; said again once all
+                                                  *   that is asked showed. */
+    bool                 retry_armed;            /**< Something refused waits for retry_at to be asked again. */
+    uint32_t             retry_at;               /**< When, khal_time_us() cut to 32 bits. */
+    screen_t            *block[KODE_SCREENS_MAX]; /**< Each slot's screen memory, from khal_alloc_psram() in
+                                                   *   prepare(); never freed. */
+    screen_t            *kept[KODE_SCREENS_MAX];  /**< The kept screens by slot, each its slot's block; NULL for
+                                                   *   none. */
+    uint32_t             shown;                  /**< The slot on the glass, KODE_SLOT_NONE before the first. */
+    QTimeEvt             frame;                  /**< One-shot: a frame is due.                              */
+    bool                 frame_armed;            /**< The one-shot is armed.                                 */
+    bool                 frame_once;             /**< A frame has been answered: frame_last holds its due time. */
+    uint32_t             frame_last;             /**< When the last frame answered was due, khal_time_us() cut to 32
+                                                  *   bits. */
+    uint32_t             frame_due;              /**< While armed: when the next frame is due, the same way. */
+    bool                 frame_grid;             /**< frame_due is a refresh (kode_look_frame_due()), not a retry
+                                                  *   or a back-off's end. */
+    uint32_t             waiters;                /**< Callers waiting for the next frame.                    */
+    uint32_t             step_at;                /**< When the step's work outside a frame last began, khal_time_us()
+                                                  *   cut to 32 bits. */
+    uint32_t             waiter[KODE_WAIT_SLOTS]; /**< Their wait words, as their requests carried them; the last is
+                                                   *   the caller posted last. */
 } glass_t;
+
+static void glass_change(glass_t *g, kode_glass_change_t what, uint32_t slot);
 
 /** @brief The glass; taken by prepare(), then the Active Object's thread alone touches it. */
 static glass_t *s_glass;
 
-/** @brief The look's styles and the face it builds, made once on the Active Object's thread. */
-typedef struct {
-    bool       ready;        /**< They are made.                                            */
-    lv_font_t  number_64;    /**< kui_font_code, with the title face for what it lacks.     */
-    lv_style_t title;        /**< A screen's title.                                         */
-    lv_style_t sentence;     /**< A text alone on its screen.                               */
-    lv_style_t few;          /**< A text among two or three widgets.                        */
-    lv_style_t row;          /**< A text among four or more: a row.                         */
-    lv_style_t name;         /**< The name over a number.                                   */
-    lv_style_t number;       /**< A number, in whichever face it is given.                  */
-    lv_style_t unit;         /**< A unit beside its number.                                 */
-    lv_style_t value_row;    /**< A value among four or more: its row.                      */
-    lv_style_t button;       /**< A button at rest.                                         */
-    lv_style_t button_text;  /**< Its label.                                                */
-} look_t;
-
-static uint32_t utf8_next(const char *t, size_t end, size_t *i);
-static void value_say(lv_obj_t *num, lv_obj_t *unit, kode_look_mode_t mode, const char *number,
-                      const char *words);
-
-/**
- * @brief A style of text: its face, when it has one of its own, its colour and where it stands.
- * @param style The style, made here.
- * @param font  The face; NULL for one set on each label.
- * @param color The colour.
- * @param align Where the lines stand.
- */
-static void text_style(lv_style_t *style, const lv_font_t *font, lv_color_t color, lv_text_align_t align)
+kode_stages_t *kode_screen_engine(void)
 {
-    lv_style_init(style);
-    if ( NULL != font )
+    kode_stages_t *e = NULL;
+
+    if ( NULL != s_glass )
     {
-        lv_style_set_text_font(style, font);
+        e = s_glass->e;
     }
-    lv_style_set_text_color(style, color);
-    lv_style_set_text_align(style, align);
+    return e;
 }
 
-/**
- * @brief Give a style what makes a row: the kit's row colour and round corners.
- * @param style The style, already made.
- */
-static void row_style(lv_style_t *style)
-{
-    lv_style_set_bg_color(style, KUI_COLOR_SURFACE);
-    lv_style_set_bg_opa(style, LV_OPA_COVER);
-    lv_style_set_radius(style, (int32_t)KODE_LOOK_ROW_RADIUS);
-}
+/* ---- The refusals a frame's answer carries ---- */
 
 /**
- * @brief The look's styles, made on the first call; the Active Object's thread alone asks.
- * @return The look.
+ * @brief Say a refusal once in the log, and keep it for the next answer.
+ * @param g   The glass.
+ * @param why Its reason (kode_stage_why_text()).
  */
-static const look_t *look(void)
+static void glass_refuse(glass_t *g, uint32_t why)
 {
-    static look_t  made;
-    look_t *const  l = &made;
-
-    if ( !l->ready )
+    if ( kode_stage_refusal_note(&g->refusal, why) )
     {
-        /* The big face draws digits and a space only; LVGL asks a face's
-         * fallback for any other character, so a copy of it that names the
-         * title face draws a minus or a point there, smaller. */
-        l->number_64          = kui_font_code;
-        l->number_64.fallback = &kui_font_title;
-
-        text_style(&l->title, &kui_font_name, LOOK_ACCENT, LV_TEXT_ALIGN_CENTER);
-        text_style(&l->sentence, NULL, KUI_COLOR_TEXT_ON_BG, LV_TEXT_ALIGN_CENTER);
-        text_style(&l->few, &kui_font_title, KUI_COLOR_TEXT_ON_BG, LV_TEXT_ALIGN_CENTER);
-        text_style(&l->row, &kui_font_name, KUI_COLOR_TEXT_ON_BG, LV_TEXT_ALIGN_LEFT);
-        row_style(&l->row);
-        lv_style_set_pad_ver(&l->row, (int32_t)KODE_LOOK_ROW_PAD_V);
-        lv_style_set_pad_hor(&l->row, (int32_t)KODE_LOOK_ROW_PAD_H);
-        text_style(&l->name, &kui_font_name, KUI_COLOR_TEXT_MUTED, LV_TEXT_ALIGN_CENTER);
-        text_style(&l->number, NULL, KUI_COLOR_TEXT_ON_BG, LV_TEXT_ALIGN_CENTER);
-        text_style(&l->unit, NULL, LOOK_ACCENT, LV_TEXT_ALIGN_LEFT);
-        lv_style_init(&l->value_row);
-        row_style(&l->value_row);
-
-        lv_style_init(&l->button);
-        lv_style_set_bg_color(&l->button, KUI_COLOR_ACTION);
-        lv_style_set_bg_opa(&l->button, LV_OPA_COVER);
-        lv_style_set_radius(&l->button, LV_RADIUS_CIRCLE);
-        lv_style_set_pad_hor(&l->button, (int32_t)KODE_LOOK_BUTTON_PAD_H);
-        text_style(&l->button_text, &kui_font_name, KUI_COLOR_ON_ACCENT, LV_TEXT_ALIGN_CENTER);
-        l->ready = true;
-    }
-    return l;
-}
-
-/**
- * @brief The face a number is drawn in.
- * @param l    The look.
- * @param face Which of the three.
- * @return The face.
- */
-static const lv_font_t *face_font(const look_t *l, kode_look_face_t face)
-{
-    const lv_font_t *font = &l->number_64;
-
-    if ( KODE_LOOK_FACE_160 == face )
-    {
-        font = &kui_font_hero_160;
-    }
-    else if ( KODE_LOOK_FACE_80 == face )
-    {
-        font = &kui_font_code_80;
-    }
-    else
-    {
-        /* the 64 px face */
-    }
-    return font;
-}
-
-/**
- * @brief The face of the unit that stands beside a number.
- * @param face The number's face.
- * @return The unit's.
- */
-static const lv_font_t *unit_font(kode_look_face_t face)
-{
-    const lv_font_t *font = &kui_font_name;
-
-    if ( KODE_LOOK_FACE_160 == face )
-    {
-        font = &kui_font_display_40;
-    }
-    return font;
-}
-
-/**
- * @brief The width of one line of text in a face.
- * @param font The face.
- * @param text The line's first byte.
- * @param len  Its bytes.
- * @return Pixels, the glyphs' advances with their kerning.
- */
-static int32_t text_width(const lv_font_t *font, const char *text, size_t len)
-{
-    int32_t width = 0;
-    size_t  i     = 0U;
-
-    while ( i < len )
-    {
-        const uint32_t letter = utf8_next(text, len, &i);
-        size_t         peek   = i;
-        uint32_t       next   = 0U;
-
-        if ( peek < len )
+        if ( kode_stage_refusal_is_frame(why) )
         {
-            next = utf8_next(text, len, &peek);
-        }
-        width += (int32_t)lv_font_get_glyph_width(font, letter, next);
-    }
-    return width;
-}
-
-/**
- * @brief How a number and its unit are drawn in the body's width.
- * @param l      The look.
- * @param mode   The screen's mode: where the search for a face starts.
- * @param number The number.
- * @param unit   Its unit; "" for none.
- * @return The number's face, and whether the unit fits beside it.
- */
-static kode_look_fit_t number_fit(const look_t *l, kode_look_mode_t mode, const char *number,
-                                  const char *unit)
-{
-    static const kode_look_face_t FACES[KODE_LOOK_FACE_COUNT] = { KODE_LOOK_FACE_160, KODE_LOOK_FACE_80,
-                                                                  KODE_LOOK_FACE_64 };
-    const size_t len      = strlen(number);
-    const size_t unit_len = strlen(unit);
-    int32_t      need[KODE_LOOK_FACE_COUNT];
-
-    for ( uint32_t f = 0U; f < (uint32_t)KODE_LOOK_FACE_COUNT; f++ )
-    {
-        need[FACES[f]] = text_width(face_font(l, FACES[f]), number, len);
-        if ( 0U < unit_len )
-        {
-            need[FACES[f]] += (int32_t)KODE_LOOK_UNIT_GAP + text_width(unit_font(FACES[f]), unit, unit_len);
-        }
-    }
-    return kode_look_fit(mode, number, len, need, (int32_t)KODE_CANVAS_BODY_W);
-}
-
-/**
- * @brief Make switch @p i say its label and its state: on, a yellow toggle
- *        with its dark knob at the right; off, a grey one with its knob at the left.
- * @param s The screen; the switch is on the glass.
- * @param i The switch's place.
- */
-static void switch_say(const screen_t *s, uint32_t i)
-{
-    lv_obj_t *const name   = lv_obj_find_by_name(s->widget[i], "name");
-    lv_obj_t *const toggle = lv_obj_find_by_name(s->widget[i], "toggle");
-    lv_obj_t *const knob   = lv_obj_find_by_name(s->widget[i], "knob");
-
-    if ( NULL != name )
-    {
-        lv_label_set_text(name, s->text[i]);
-    }
-    if ( (NULL != toggle) && (NULL != knob) )
-    {
-        lv_color_t fill = KUI_COLOR_REST;
-        lv_color_t dot  = KUI_COLOR_TEXT_MUTED;
-        lv_align_t side = LV_ALIGN_LEFT_MID;
-
-        if ( 0 != s->value[i] )
-        {
-            fill = KUI_COLOR_LEVEL;
-            dot  = KUI_COLOR_ON_ACCENT;
-            side = LV_ALIGN_RIGHT_MID;
-        }
-        lv_obj_set_style_bg_color(toggle, fill, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(knob, dot, LV_PART_MAIN);
-        lv_obj_align(knob, side, 0, 0);
-    }
-}
-
-/**
- * @brief A tap on switch @p i: flip it, keep the new state for the app, then send its signal.
- * @param s The screen on the glass.
- * @param i The switch's place.
- */
-static void switch_flip(screen_t *s, uint32_t i)
-{
-    int32_t on = 1;
-
-    if ( 0 != s->value[i] )
-    {
-        on = 0;
-    }
-    s->value[i] = on;
-    kode_widget_value_changed(s->slot, s->gen, i, on);
-    switch_say(s, i);
-    (void)kode_event_push_node(KODE_EVENT_NODE_CHANGED, kode_node_make(s->slot, s->gen, i + 1U), on);
-}
-
-/**
- * @brief Make slider @p i say its number and stand its knob there.
- * @param s The screen; the slider is on the glass.
- * @param i The slider's place.
- */
-static void slider_say(screen_t *s, uint32_t i)
-{
-    lv_obj_t *const level = lv_obj_find_by_name(s->widget[i], "level");
-    lv_obj_t *const num   = lv_obj_find_by_name(s->widget[i], "number");
-    char            words[SLIDER_NUMBER_BYTES];
-
-    (void)snprintf(words, sizeof(words), "%" PRId32, s->value[i]);
-    if ( NULL != level )
-    {
-        lv_slider_set_value(level, s->value[i], LV_ANIM_OFF);
-    }
-    if ( (NULL != num) && (NULL != s->unit_obj[i]) )
-    {
-        value_say(num, s->unit_obj[i], s->mode, words, "");
-    }
-    else if ( NULL != num )
-    {
-        lv_label_set_text(num, words);
-    }
-    else
-    {
-        /* no number to say */
-    }
-}
-
-/**
- * @brief Make progress bar @p i say how far it is, in per cent, and fill its bar to there.
- * @param s The screen; the progress bar is on the glass.
- * @param i The progress bar's place.
- */
-static void progress_say(screen_t *s, uint32_t i)
-{
-    lv_obj_t *const bar = lv_obj_find_by_name(s->widget[i], "bar");
-    lv_obj_t *const num = lv_obj_find_by_name(s->widget[i], "number");
-    const uint32_t  pct = kode_look_percent(s->lo[i], s->hi[i], s->value[i]);
-    char            words[PROGRESS_WORDS_BYTES];
-
-    if ( NULL != bar )
-    {
-        lv_bar_set_value(bar, (int32_t)pct, LV_ANIM_OFF);
-    }
-    if ( (NULL != num) && (NULL != s->unit_obj[i]) )
-    {
-        (void)snprintf(words, sizeof(words), "%" PRIu32, pct);
-        value_say(num, s->unit_obj[i], s->mode, words, PROGRESS_UNIT);
-    }
-    else if ( NULL != num )
-    {
-        (void)snprintf(words, sizeof(words), "%" PRIu32 " %s", pct, PROGRESS_UNIT);
-        lv_label_set_text(num, words);
-    }
-    else
-    {
-        /* no number to say */
-    }
-}
-
-/**
- * @brief A finger moved a slider's knob: when its whole number changed, keep
- *        it for the app, say it and send the slider's signal.
- * @param e The event; its user data is the slider's press_t.
- */
-static void slider_cb(lv_event_t *e)
-{
-    /* cppcheck-suppress misra-c2012-11.5 ; the user data is the press_t slider_create() passed */
-    const press_t *const b     = (const press_t *)lv_event_get_user_data(e);
-    const lv_obj_t *const level = lv_event_get_target_obj(e);
-
-    /* A finger on a screen since replaced on the glass moves nothing. */
-    if ( (NULL != s_glass) && (s_glass->shown == b->slot) && (NULL != s_glass->kept[b->slot]) )
-    {
-        screen_t *const s = s_glass->kept[b->slot];
-        const uint32_t  i = b->place;
-
-        if ( kode_look_value_take(&s->value[i], lv_slider_get_value(level)) )
-        {
-            kode_widget_value_changed(s->slot, s->gen, i, s->value[i]);
-            slider_say(s, i);
-            (void)kode_event_push_node(KODE_EVENT_NODE_CHANGED, kode_node_make(s->slot, s->gen, i + 1U),
-                                       s->value[i]);
-        }
-    }
-}
-
-/**
- * @brief Paint a list's rows: the chosen one yellow with dark letters, the others dark with light ones.
- * @param s The screen; the list is on the glass and not a stepping row.
- * @param i The list's place.
- */
-static void list_paint(const screen_t *s, uint32_t i)
-{
-    const lv_obj_t *const box = lv_obj_find_by_name(s->widget[i], "rows");
-
-    if ( NULL != box )
-    {
-        const uint32_t n = lv_obj_get_child_count(box);
-
-        for ( uint32_t r = 0U; r < n; r++ )
-        {
-            lv_obj_t *const row  = lv_obj_get_child(box, (int32_t)r);
-            lv_obj_t *const text = lv_obj_get_child(row, 0);
-            lv_color_t      fill = KUI_COLOR_SURFACE;
-            lv_color_t      ink  = KUI_COLOR_TEXT_ON_BG;
-
-            if ( (int32_t)r == s->value[i] )
-            {
-                fill = KUI_COLOR_ACTION;
-                ink  = KUI_COLOR_ON_ACCENT;
-            }
-            lv_obj_set_style_bg_color(row, fill, LV_PART_MAIN);
-            if ( NULL != text )
-            {
-                lv_obj_set_style_text_color(text, ink, LV_PART_MAIN);
-            }
-        }
-    }
-}
-
-/**
- * @brief Make a list's stepping row say its row: the chosen one dark on yellow
- *        between dark chevrons; before any is chosen, its first row muted on
- *        the row's colour between muted chevrons; with no rows, nothing.
- * @param s The screen; the list is on the glass, a stepping row, its rows kept.
- * @param i The list's place.
- */
-static void list_step_say(const screen_t *s, uint32_t i)
-{
-    lv_obj_t *const box    = s->widget[i];
-    lv_obj_t *const word   = lv_obj_find_by_name(box, "word");
-    lv_obj_t *const before = lv_obj_find_by_name(box, "before");
-    lv_obj_t *const after  = lv_obj_find_by_name(box, "after");
-    bool            dim    = false;
-    const int32_t   shown  = kode_look_list_shown(s->value[i], s->rows[i]->count, &dim);
-    lv_color_t      fill   = KUI_COLOR_ACTION;
-    lv_color_t      ink    = KUI_COLOR_ON_ACCENT;
-    const char     *text   = "";
-
-    if ( dim || (0 > shown) )
-    {
-        fill = KUI_COLOR_SURFACE;
-        ink  = KUI_COLOR_TEXT_MUTED;
-    }
-    if ( 0 <= shown )
-    {
-        text = s->rows[i]->text[shown];
-    }
-    lv_obj_set_style_bg_color(box, fill, LV_PART_MAIN);
-    if ( NULL != word )
-    {
-        lv_obj_set_style_text_color(word, ink, LV_PART_MAIN);
-        lv_label_set_text(word, text);
-    }
-    if ( NULL != before )
-    {
-        lv_obj_set_style_image_recolor(before, ink, LV_PART_MAIN);
-    }
-    if ( NULL != after )
-    {
-        lv_obj_set_style_image_recolor(after, ink, LV_PART_MAIN);
-    }
-}
-
-/**
- * @brief A finger chose row @p row of list @p i: keep it for the app, paint it and send the list's signal.
- * @param s   The screen on the glass.
- * @param i   The list's place.
- * @param row The row, from 0.
- */
-static void list_choose(screen_t *s, uint32_t i, int32_t row)
-{
-    const lv_obj_t *const word = lv_obj_find_by_name(s->widget[i], "word");
-
-    s->value[i] = row;
-    kode_widget_value_changed(s->slot, s->gen, i, row);
-    if ( NULL != word )
-    {
-        list_step_say(s, i);
-    }
-    else
-    {
-        list_paint(s, i);
-    }
-    (void)kode_event_push_node(KODE_EVENT_NODE_SELECTED, kode_node_make(s->slot, s->gen, i + 1U), row);
-}
-
-/**
- * @brief A press on a list's row or on its stepping row: a tap that did not
- *        travel chooses the row, or steps to the next or the one before.
- *
- * A finger that travels farther scrolls the list, and LVGL sends no click.
- *
- * @param e The event; its user data is the list's press_t.
- */
-static void list_cb(lv_event_t *e)
-{
-    /* cppcheck-suppress misra-c2012-11.5 ; the user data is the press_t list_create() passed */
-    press_t *const    b      = (press_t *)lv_event_get_user_data(e);
-    const lv_obj_t *const target = lv_event_get_current_target_obj(e);
-    const lv_indev_t *indev  = lv_indev_active();
-    lv_point_t        at     = { 0, 0 };
-
-    if ( NULL != indev )
-    {
-        lv_indev_get_point(indev, &at);
-    }
-    if ( LV_EVENT_PRESSED == lv_event_get_code(e) )
-    {
-        kui_gesture_press(&b->gesture, at.x, at.y, 0U, false);
-    }
-    else if ( LV_EVENT_PRESSING == lv_event_get_code(e) )
-    {
-        (void)kui_gesture_move(&b->gesture, at.x, at.y);
-    }
-    else if ( (LV_EVENT_CLICKED == lv_event_get_code(e)) && (NULL != s_glass) && (s_glass->shown == b->slot)
-              && (NULL != s_glass->kept[b->slot])
-              && (kui_gesture_release(&b->gesture, at.x, at.y) == KUI_GESTURE_TAP) )
-    {
-        screen_t *const s = s_glass->kept[b->slot];
-        const uint32_t  i = b->place;
-
-        if ( NULL == s->rows[i] )
-        {
-            /* a list with no memory for its rows chooses nothing */
-        }
-        else if ( NULL != lv_obj_find_by_name(s->widget[i], "word") )
-        {
-            lv_area_t box;
-            int32_t   dir = LIST_STEP_ON;
-
-            lv_obj_get_coords(target, &box);
-            if ( at.x < (box.x1 + (lv_area_get_width(&box) / 2)) )
-            {
-                dir = LIST_STEP_BACK;
-            }
-            const int32_t row = kode_look_list_step(s->value[i], s->rows[i]->count, dir);
-
-            if ( (0 <= row) && (row != s->value[i]) )
-            {
-                list_choose(s, i, row);
-            }
+            KLOG_W(TAG, "stage: %s; the glass keeps the last frame", kode_stage_why_text(why));
         }
         else
         {
-            list_choose(s, i, (int32_t)lv_obj_get_index(target));
+            KLOG_W(TAG, "stage: %s", kode_stage_why_text(why));
         }
+    }
+}
+
+/**
+ * @brief Refuse a label's text: its mask, @p w by @p h, is larger than the
+ *        accelerator reads, or no PSRAM was free for it. Logged with the size
+ *        and kept as the bytes the next answer takes; no refusal word is noted.
+ * @param g         The glass.
+ * @param w         The mask's width, 1 or more.
+ * @param h         Its height, 1 or more.
+ * @param no_memory true when no PSRAM was free for it; false when it is too large.
+ */
+static void glass_refuse_text(glass_t *g, uint32_t w, uint32_t h, bool no_memory)
+{
+    const uint32_t bytes = kode_stage_refusal_text(&g->refusal, w, h, no_memory);
+
+    if ( no_memory )
+    {
+        KLOG_W(TAG, "stage: no memory for a label's mask of %" PRIu32 " x %" PRIu32 " pixels (%" PRIu32
+               " bytes); its text is refused", w, h, bytes);
     }
     else
     {
-        /* nothing else to do */
+        KLOG_W(TAG, "stage: a label's mask of %" PRIu32 " x %" PRIu32 " pixels (%" PRIu32
+               " bytes) is larger than the accelerator reads; its text is refused", w, h, bytes);
     }
 }
 
 /**
- * @brief Make list @p i show its rows: the rows not on the glass yet are added, then painted;
- *        a stepping row says the chosen row's text.
- * @param s The screen; the list is on the glass.
- * @param i The list's place.
+ * @brief The refusal word a frame's answer carries (kode_stage_refusal_answer()).
+ * @param g     The glass.
+ * @param bytes Out: the mask the last label text refused since the last answer
+ *              asked for, bytes, with KODE_STAGE_TEXT_NO_MEMORY for its cause;
+ *              0 for none. Taken: the next answer carries 0 until another.
+ * @return The word; 0 for none.
  */
-static void list_say(screen_t *s, uint32_t i)
+static uint32_t glass_answer(glass_t *g, uint32_t *bytes)
 {
-    const lv_obj_t *const word = lv_obj_find_by_name(s->widget[i], "word");
-    lv_obj_t *const       box  = lv_obj_find_by_name(s->widget[i], "rows");
-
-    if ( NULL == s->rows[i] )
-    {
-        /* no memory for its rows: it stays empty */
-    }
-    else if ( NULL != word )
-    {
-        list_step_say(s, i);
-    }
-    else if ( NULL != box )
-    {
-        kode_look_list_t w;
-        int32_t          room = (int32_t)KODE_CANVAS_BODY_H_BARE;
-
-        if ( '\0' != s->title[0] )
-        {
-            room = (int32_t)KODE_LOOK_BODY_H;
-        }
-        kode_look_list(s->mode, room, &w);
-        for ( uint32_t r = lv_obj_get_child_count(box); r < s->rows[i]->count; r++ )
-        {
-            lv_obj_t *const row  = lv_obj_create(box);
-            lv_obj_t *const text = lv_label_create(row);
-
-            lv_obj_remove_style_all(row);
-            lv_obj_set_size(row, lv_pct(100), w.row_h);
-            lv_obj_set_style_radius(row, w.row_h / 2, LV_PART_MAIN);
-            lv_obj_set_style_bg_opa(row, LV_OPA_COVER, LV_PART_MAIN);
-            lv_obj_set_scrollable(row, false);
-            lv_obj_set_scroll_on_focus(row, false);
-            lv_obj_set_clickable(row, true);
-            (void)lv_obj_add_event_cb(row, &list_cb, LV_EVENT_ALL, &s->press[i]);
-
-            if ( w.big )
-            {
-                lv_obj_set_style_text_font(text, &kui_font_title, LV_PART_MAIN);
-            }
-            else
-            {
-                lv_obj_set_style_text_font(text, &kui_font_name, LV_PART_MAIN);
-            }
-            lv_obj_set_width(text, lv_pct(100));
-            lv_obj_set_style_pad_hor(row, (int32_t)KODE_LOOK_ROW_PAD_H, LV_PART_MAIN);
-            lv_obj_set_align(text, LV_ALIGN_LEFT_MID);
-            lv_label_set_long_mode(text, LV_LABEL_LONG_MODE_DOTS);
-            lv_label_set_text(text, s->rows[i]->text[r]);
-            lv_obj_set_clickable(text, false);
-        }
-        list_paint(s, i);
-    }
-    else
-    {
-        /* not built */
-    }
+    *bytes = kode_stage_refusal_text_take(&g->refusal);
+    return kode_stage_refusal_answer(&g->refusal);
 }
 
-/**
- * @brief A click on a button or a switch: a tap that did not travel is a tap.
- * @param e The event; its user data is the widget's press_t.
- */
-static void button_cb(lv_event_t *e)
-{
-    /* cppcheck-suppress misra-c2012-11.5 ; the user data is the press_t widget_create() passed */
-    press_t *const    b     = (press_t *)lv_event_get_user_data(e);
-    const lv_indev_t *indev = lv_indev_active();
-    lv_point_t        at    = { 0, 0 };
-
-    if ( NULL != indev )
-    {
-        lv_indev_get_point(indev, &at);
-    }
-    switch ( lv_event_get_code(e) )
-    {
-        case LV_EVENT_PRESSED: {
-            kui_gesture_press(&b->gesture, at.x, at.y, 0U, false);
-            break;
-        }
-        case LV_EVENT_PRESSING: {
-            (void)kui_gesture_move(&b->gesture, at.x, at.y);
-            break;
-        }
-        case LV_EVENT_CLICKED: {
-            /* A finger that landed on a screen since replaced on the glass taps nothing. */
-            if ( (NULL != s_glass) && (s_glass->shown == b->slot) && (NULL != s_glass->kept[b->slot])
-                && (kui_gesture_release(&b->gesture, at.x, at.y) == KUI_GESTURE_TAP) )
-            {
-                screen_t *const s   = s_glass->kept[b->slot];
-                const uint32_t  gen = s->gen;
-
-                if ( (uint8_t)WIDGET_SWITCH == s->kind[b->place] )
-                {
-                    switch_flip(s, b->place);
-                }
-                else
-                {
-                    kode_widget_tapped(b->slot, gen, b->place);
-                    (void)kode_event_push_node(KODE_EVENT_NODE_PRESSED, kode_node_make(b->slot, gen, b->place + 1U),
-                                               0);
-                }
-            }
-            break;
-        }
-        default: {
-            break;
-        }
-    }
-}
-
-/**
- * @brief Make a label say a text, its numbers in the look's colour.
- * @param g       The glass: its room for the marked text is used.
- * @param label   The label.
- * @param text    The text.
- * @param painted true when the app gave the text a colour: it is then one colour, numbers too.
- */
-static void label_say(glass_t *g, lv_obj_t *label, const char *text, bool painted)
-{
-    size_t marked = 0U;
-
-    if ( !painted )
-    {
-        marked = kode_look_mark(text, KUI_PALETTE_BOLD_YELLOW, g->marked, sizeof(g->marked));
-    }
-    lv_label_set_recolor(label, 0U < marked);
-    if ( 0U < marked )
-    {
-        lv_label_set_text(label, g->marked);
-    }
-    else
-    {
-        lv_label_set_text(label, text);
-    }
-}
-
-/**
- * @brief Put a label for a text in a column, dressed for the screen's mode.
- * @param body The column.
- * @param mode The screen's mode.
- * @return The label, empty.
- */
-static lv_obj_t *line_create(lv_obj_t *body, kode_look_mode_t mode)
-{
-    const look_t *const l    = look();
-    lv_obj_t *const     line = lv_label_create(body);
-
-    if ( KODE_LOOK_MANY == mode )
-    {
-        lv_obj_add_style(line, &l->row, LV_PART_MAIN);
-    }
-    else if ( KODE_LOOK_FEW == mode )
-    {
-        lv_obj_add_style(line, &l->few, LV_PART_MAIN);
-    }
-    else if ( KODE_LOOK_ONE == mode )
-    {
-        lv_obj_add_style(line, &l->sentence, LV_PART_MAIN);
-    }
-    else
-    {
-        lv_obj_add_style(line, &kui_style_sheet_line_c, LV_PART_MAIN);
-    }
-    lv_obj_set_width(line, lv_pct(100));
-    lv_label_set_long_mode(line, LV_LABEL_LONG_MODE_WRAP);
-    return line;
-}
-
-/**
- * @brief The width of a text's widest word in a face.
- * @param font The face.
- * @param text The text, NUL terminated; its words are parted by spaces and new-lines.
- * @return Pixels; 0 for a text with no word.
- */
-static int32_t word_widest(const lv_font_t *font, const char *text)
-{
-    int32_t widest = 0;
-    size_t  at     = 0U;
-
-    while ( '\0' != text[at] )
-    {
-        size_t end = at;
-
-        while ( ('\0' != text[end]) && (TEXT_SPACE != text[end]) && (TEXT_NEWLINE != text[end]) )
-        {
-            end++;
-        }
-
-        const int32_t width = text_width(font, &text[at], end - at);
-
-        if ( width > widest )
-        {
-            widest = width;
-        }
-        at = end;
-        if ( '\0' != text[at] )
-        {
-            at++;
-        }
-    }
-    return widest;
-}
-
-/**
- * @brief Give a sentence alone on its screen the bigger of its two faces, when it fits.
- *
- * It does not when a word of it is wider than the body, which would cut the
- * word in two, or when its lines are taller than the body.
- *
- * @param body  The body.
- * @param label The sentence's label, its text set.
- * @param text  The sentence as the app wrote it.
- */
-static void sentence_fit(const lv_obj_t *body, lv_obj_t *label, const char *text)
-{
-    bool big = (word_widest(&kui_font_display_40, text) <= (int32_t)KODE_CANVAS_BODY_W);
-
-    if ( big )
-    {
-        lv_obj_set_style_text_font(label, &kui_font_display_40, LV_PART_MAIN);
-        lv_obj_update_layout(body);
-        big = (lv_obj_get_height(label) <= lv_obj_get_height(body));
-    }
-    if ( !big )
-    {
-        lv_obj_set_style_text_font(label, &kui_font_title, LV_PART_MAIN);
-    }
-}
-
-/**
- * @brief Put a number and the unit beside it in a column, both empty.
- * @param parent The column.
- * @param boxed  true to stand them in a row's box.
- * @param unit   Out: the unit's label.
- * @return The number's label.
- */
-static lv_obj_t *value_create(lv_obj_t *parent, bool boxed, lv_obj_t **unit)
-{
-    const look_t *const l   = look();
-    lv_obj_t *const     box = kui_flex_create(parent, LV_FLEX_FLOW_ROW, (int32_t)KODE_LOOK_UNIT_GAP, 0U,
-                                              LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END,
-                                              LV_FLEX_ALIGN_CENTER);
-    lv_obj_t *const     num = lv_label_create(box);
-    lv_obj_t *const     u   = lv_label_create(box);
-
-    lv_obj_set_width(box, lv_pct(100));
-    lv_obj_set_scrollable(box, false);
-    lv_obj_set_style_pad_row(box, 0, LV_PART_MAIN);
-    if ( boxed )
-    {
-        /* The room over and under is set on the box itself: the kit's box
-         * sets its own pads there, and a style's would lose to them. */
-        lv_obj_add_style(box, &l->value_row, LV_PART_MAIN);
-        lv_obj_set_style_pad_ver(box, (int32_t)KODE_LOOK_VALUE_PAD_V, LV_PART_MAIN);
-    }
-    lv_obj_add_style(num, &l->number, LV_PART_MAIN);
-    lv_obj_add_style(u, &l->unit, LV_PART_MAIN);
-    *unit = u;
-    return num;
-}
-
-/**
- * @brief Make a value say its number and unit, in the biggest face that fits.
- *
- * Beside the number the unit sits on its baseline: the two labels share their
- * bottom edge, so the unit moves by the difference of the faces' descents,
- * and the box grows under them by as much when that is downwards, or the unit
- * would be drawn past its edge and cut. That room is inside what a value with
- * a unit is counted for, KODE_SCREEN_NUMBER_H and KODE_SCREEN_LINE_H. A unit
- * that does not fit beside the number, even in the smallest face, goes under
- * it.
- *
- * @param num    The number's label.
- * @param unit   The unit's label, in the same box.
- * @param mode   The screen's mode.
- * @param number The number.
- * @param words  The unit; "" hides it.
- */
-static void value_say(lv_obj_t *num, lv_obj_t *unit, kode_look_mode_t mode, const char *number,
-                      const char *words)
-{
-    const look_t *const    l    = look();
-    const kode_look_fit_t  fit  = number_fit(l, mode, number, words);
-    const lv_font_t *const nf   = face_font(l, fit.face);
-    const lv_font_t *const uf   = unit_font(fit.face);
-    lv_obj_t *const        box  = lv_obj_get_parent(num);
-    const bool             bare = ('\0' == words[0]);
-    int32_t                down = 0;
-
-    lv_obj_set_style_text_font(num, nf, LV_PART_MAIN);
-    lv_label_set_text(num, number);
-    lv_obj_set_style_text_font(unit, uf, LV_PART_MAIN);
-    lv_label_set_text(unit, words);
-    lv_obj_set_hidden(unit, bare);
-    if ( fit.beside )
-    {
-        if ( !bare )
-        {
-            down = (int32_t)uf->base_line - (int32_t)nf->base_line;
-        }
-        lv_obj_set_flex_flow(box, LV_FLEX_FLOW_ROW);
-        lv_obj_set_style_flex_main_place(box, LV_FLEX_ALIGN_CENTER, LV_PART_MAIN);
-        lv_obj_set_style_flex_cross_place(box, LV_FLEX_ALIGN_END, LV_PART_MAIN);
-    }
-    else
-    {
-        lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
-        lv_obj_set_style_flex_main_place(box, LV_FLEX_ALIGN_START, LV_PART_MAIN);
-        lv_obj_set_style_flex_cross_place(box, LV_FLEX_ALIGN_CENTER, LV_PART_MAIN);
-    }
-    lv_obj_set_style_translate_y(unit, down, LV_PART_MAIN);
-    if ( KODE_LOOK_MANY != mode )
-    {
-        /* A row keeps KODE_LOOK_VALUE_PAD_V under its number, more than a unit moves. */
-        int32_t under = 0;
-
-        if ( 0 < down )
-        {
-            under = down;
-        }
-        lv_obj_set_style_pad_bottom(box, under, LV_PART_MAIN);
-    }
-}
-
-/**
- * @brief Put a button on the glass: a pill in the look's colour, its label centred.
- * @param s The screen; s->body exists.
- * @param i The widget's place.
- */
-static void button_create(screen_t *s, uint32_t i)
-{
-    const look_t *const l      = look();
-    lv_obj_t *const     button = lv_obj_create(s->body);
-    lv_obj_t *const     name   = lv_label_create(button);
-    int32_t             height = (int32_t)KODE_LOOK_BUTTON_H;
-
-    if ( KODE_LOOK_PLAIN == s->mode )
-    {
-        height = (int32_t)KODE_SCREEN_BUTTON_H;
-    }
-    lv_obj_remove_style_all(button);
-    lv_obj_add_style(button, &l->button, LV_PART_MAIN);
-    lv_obj_add_style(button, &kui_style_pill_pressed, LV_STATE_PRESSED);
-    lv_obj_set_size(button, lv_pct(100), height);
-    lv_obj_set_scrollable(button, false);
-    lv_obj_set_scroll_on_focus(button, false);
-
-    lv_obj_set_name(name, "name");
-    lv_obj_add_style(name, &l->button_text, LV_PART_MAIN);
-    lv_obj_set_size(name, lv_pct(100), lv_font_get_line_height(&kui_font_name));
-    lv_obj_set_align(name, LV_ALIGN_CENTER);
-    lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
-    lv_label_set_text(name, s->text[i]);
-
-    s->press[i].slot  = s->slot;
-    s->press[i].place = i;
-    (void)lv_obj_add_event_cb(button, &button_cb, LV_EVENT_ALL, &s->press[i]);
-    s->widget[i] = button;
-}
-
-/**
- * @brief Put a switch on the glass as its mode draws it: alone, its label over
- *        a big toggle; among few, a line with the toggle at its right; else a row.
- *        A tap anywhere on it flips it.
- * @param s The screen; s->body exists.
- * @param i The switch's place.
- */
-static void switch_create(screen_t *s, uint32_t i)
-{
-    const look_t *const l    = look();
-    kode_look_switch_t  w;
-    lv_obj_t           *box  = NULL;
-    lv_obj_t           *name = NULL;
-
-    kode_look_switch(s->mode, &w);
-    if ( w.stacked )
-    {
-        box  = kui_flex_create(s->body, LV_FLEX_FLOW_COLUMN, w.gap, 0U, LV_FLEX_ALIGN_START,
-                               LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        name = lv_label_create(box);
-        lv_obj_add_style(name, &l->sentence, LV_PART_MAIN);
-        lv_obj_set_style_text_font(name, &kui_font_display_40, LV_PART_MAIN);
-        lv_obj_set_width(name, lv_pct(100));
-    }
-    else
-    {
-        box = kui_flex_create(s->body, LV_FLEX_FLOW_ROW, (int32_t)KODE_LOOK_ROW_GAP, 0U,
-                              LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_height(box, w.h);
-        name = lv_label_create(box);
-        if ( w.row )
-        {
-            lv_obj_add_style(box, &l->row, LV_PART_MAIN);
-            lv_obj_set_style_pad_left(box, (int32_t)KODE_LOOK_ROW_PAD_H, LV_PART_MAIN);
-            lv_obj_set_style_pad_right(box, w.end, LV_PART_MAIN);
-        }
-        else
-        {
-            lv_obj_add_style(name, &l->few, LV_PART_MAIN);
-            lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
-        }
-        lv_obj_set_flex_grow(name, 1U);
-    }
-    lv_obj_set_width(box, lv_pct(100));
-    lv_obj_set_scrollable(box, false);
-    lv_obj_set_scroll_on_focus(box, false);
-    lv_obj_set_clickable(box, true);
-    lv_obj_set_name(name, "name");
-    lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
-
-    lv_obj_t *const toggle = lv_obj_create(box);
-    lv_obj_t *const knob   = lv_obj_create(toggle);
-
-    lv_obj_remove_style_all(toggle);
-    lv_obj_set_name(toggle, "toggle");
-    lv_obj_set_size(toggle, w.toggle_w, w.toggle_h);
-    lv_obj_set_style_radius(toggle, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(toggle, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(toggle, w.pad, LV_PART_MAIN);
-    lv_obj_set_clickable(toggle, false);
-    lv_obj_set_scrollable(toggle, false);
-
-    lv_obj_remove_style_all(knob);
-    lv_obj_set_name(knob, "knob");
-    lv_obj_set_size(knob, w.toggle_h - (2 * w.pad), w.toggle_h - (2 * w.pad));
-    lv_obj_set_style_radius(knob, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(knob, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_clickable(knob, false);
-
-    s->press[i].slot  = s->slot;
-    s->press[i].place = i;
-    (void)lv_obj_add_event_cb(box, &button_cb, LV_EVENT_ALL, &s->press[i]);
-    s->widget[i] = box;
-}
-
-/**
- * @brief Put a ranged widget's name and number in @p box as its mode draws
- *        them: alone, the name over the number in the biggest face; among few,
- *        or in a row of its own, a line with the name at the left and the
- *        number at the right; else both straight in @p box, the name taking
- *        the room the rest leaves. An empty name keeps its room.
- * @param s      The screen.
- * @param i      The widget's place.
- * @param box    Where they go.
- * @param name_h Alone: the name's line; 0 otherwise.
- * @param gap    Alone: between the name and the number.
- * @param line_h Among few or in a line: the line's height.
- * @param inline_row Both straight in @p box, a row.
- * @return The number.
- */
-static lv_obj_t *ranged_words(screen_t *s, uint32_t i, lv_obj_t *box, int32_t name_h, int32_t gap,
-                              int32_t line_h, bool inline_row)
-{
-    const look_t *const l    = look();
-    lv_obj_t           *num  = NULL;
-    lv_obj_t           *name = NULL;
-
-    if ( KODE_LOOK_ONE == s->mode )
-    {
-        lv_obj_t *const head = kui_flex_create(box, LV_FLEX_FLOW_COLUMN, gap, 0U, LV_FLEX_ALIGN_START,
-                                               LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-        lv_obj_set_width(head, lv_pct(100));
-        lv_obj_set_scrollable(head, false);
-        name = lv_label_create(head);
-        lv_obj_add_style(name, &l->name, LV_PART_MAIN);
-        lv_obj_set_size(name, lv_pct(100), name_h);
-        /* The number in the biggest face that fits, as a value alone. */
-        num = value_create(head, false, &s->unit_obj[i]);
-    }
-    else
-    {
-        lv_obj_t *line = box;
-
-        if ( !inline_row )
-        {
-            line = kui_flex_create(box, LV_FLEX_FLOW_ROW, (int32_t)KODE_LOOK_ROW_GAP, 0U, LV_FLEX_ALIGN_START,
-                                   LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-            lv_obj_set_size(line, lv_pct(100), line_h);
-            lv_obj_set_scrollable(line, false);
-        }
-        name = lv_label_create(line);
-        num  = lv_label_create(line);
-        if ( KODE_LOOK_FEW == s->mode )
-        {
-            lv_obj_add_style(name, &l->few, LV_PART_MAIN);
-            lv_obj_add_style(num, &l->few, LV_PART_MAIN);
-        }
-        else
-        {
-            lv_obj_set_style_text_font(name, &kui_font_name, LV_PART_MAIN);
-            lv_obj_set_style_text_font(num, &kui_font_name, LV_PART_MAIN);
-        }
-        lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
-        lv_obj_set_style_text_align(num, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
-        lv_obj_set_style_text_color(num, LOOK_ACCENT, LV_PART_MAIN);
-        lv_obj_set_flex_grow(name, 1U);
-    }
-    lv_obj_set_name(name, "name");
-    lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
-    lv_label_set_text(name, s->text[i]);
-    lv_obj_set_name(num, "number");
-    return num;
-}
-
-/**
- * @brief Put a progress bar on the glass as its mode draws it: alone, its
- *        name over a big per cent over a bar as wide as the body; among few, a
- *        line of the name and the per cent over that bar; else a row with that
- *        line over a bar along its foot. It takes no touch.
- * @param s The screen; s->body exists.
- * @param i The progress bar's place.
- */
-static void progress_create(screen_t *s, uint32_t i)
-{
-    const look_t *const  l = look();
-    kode_look_progress_t w;
-
-    kode_look_progress(s->mode, &w);
-
-    lv_obj_t *const box = kui_flex_create(s->body, LV_FLEX_FLOW_COLUMN, w.gap, 0U, LV_FLEX_ALIGN_START,
-                                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-    lv_obj_set_width(box, lv_pct(100));
-    lv_obj_set_scrollable(box, false);
-    if ( w.row )
-    {
-        lv_obj_add_style(box, &l->row, LV_PART_MAIN);
-        lv_obj_set_style_pad_top(box, w.top, LV_PART_MAIN);
-        lv_obj_set_style_pad_bottom(box, w.foot, LV_PART_MAIN);
-        lv_obj_set_style_pad_hor(box, w.side, LV_PART_MAIN);
-        lv_obj_set_height(box, w.h);
-    }
-    (void)ranged_words(s, i, box, w.name_h, w.name_gap, w.number_h, false);
-
-    lv_obj_t *const bar = lv_bar_create(box);
-
-    lv_obj_remove_style_all(bar);
-    lv_obj_set_name(bar, "bar");
-    lv_obj_set_size(bar, lv_pct(100), w.bar);
-    lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(bar, KUI_COLOR_REST, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(bar, KUI_COLOR_LEVEL, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
-    lv_bar_set_range(bar, 0, KODE_LOOK_PERCENT_FULL);
-    lv_obj_set_clickable(bar, false);
-    s->widget[i] = box;
-}
-
-/**
- * @brief A chevron of a list's stepping row, its middle @p at from the row's end; list_step_say() colours it.
- * @param row  The row.
- * @param src  The glyph.
- * @param side LV_ALIGN_LEFT_MID or LV_ALIGN_RIGHT_MID.
- * @param at   From that side to the glyph's middle; negative from the right.
- * @param name Its name, for list_step_say() to find it.
- */
-static void list_chevron(lv_obj_t *row, const lv_image_dsc_t *src, lv_align_t side, int32_t at, const char *name)
-{
-    lv_obj_t *const img  = lv_image_create(row);
-    const int32_t   half = (int32_t)src->header.w / 2;
-    int32_t         x    = at - half;
-
-    if ( 0 > at )
-    {
-        x = at + half;
-    }
-    lv_image_set_src(img, src);
-    lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_align(img, side, x, 0);
-    lv_obj_set_clickable(img, false);
-    lv_obj_set_name(img, name);
-}
-
-/**
- * @brief Put an icon on the glass: its glyph bare, light grey, centred in the
- *        room its mode gives it, at the largest size the kit draws it up to
- *        that room. It takes no touch.
- * @param s The screen; s->body exists.
- * @param i The icon's place; s->icon[i] is its glyph's row of images.
- */
-static void icon_create(screen_t *s, uint32_t i)
-{
-    const lv_image_dsc_t *const *const row = s->icon[i];
-    kode_look_icon_t                   w;
-    lv_obj_t *const                    box = lv_obj_create(s->body);
-    int32_t                            at  = -1;
-
-    kode_look_icon(s->mode, &w);
-    lv_obj_remove_style_all(box);
-    lv_obj_set_size(box, lv_pct(100), w.h);
-    lv_obj_set_scrollable(box, false);
-    lv_obj_set_clickable(box, false);
-    if ( NULL != row )
-    {
-        uint8_t drawn = 0U;
-
-        for ( uint32_t z = 0U; z < KUI_GLYPH_SIZE_COUNT; z++ )
-        {
-            if ( NULL != row[z] )
-            {
-                drawn |= (uint8_t)(1U << z);
-            }
-        }
-        at = kode_look_icon_pick(drawn, kui_glyph_sizes, KUI_GLYPH_SIZE_COUNT, w.at_most);
-        if ( 0 <= at )
-        {
-            lv_obj_t *const img = lv_image_create(box);
-
-            lv_obj_set_name(img, "glyph");
-            lv_image_set_src(img, row[at]);
-            lv_obj_set_style_image_recolor(img, KUI_COLOR_TEXT_ON_BG, LV_PART_MAIN);
-            lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, LV_PART_MAIN);
-            lv_obj_set_align(img, LV_ALIGN_CENTER);
-            lv_obj_set_clickable(img, false);
-        }
-    }
-    if ( 0 > at )
-    {
-        KLOG_W(TAG, "icon %" PRIu32 " names no glyph; it stays empty", i);
-    }
-    s->widget[i] = box;
-}
-
-/**
- * @brief Put a list on the glass as its mode draws it: alone, filling the
- *        body and scrolling, its foot fading to black; among few, three rows
- *        in view; else one yellow row with the chosen row's text between chevrons.
- * @param s The screen; s->body exists.
- * @param i The list's place.
- */
-static void list_create(screen_t *s, uint32_t i)
-{
-    kode_look_list_t w;
-    int32_t          room = (int32_t)KODE_CANVAS_BODY_H_BARE;
-    lv_obj_t *const  box  = lv_obj_create(s->body);
-
-    if ( '\0' != s->title[0] )
-    {
-        room = (int32_t)KODE_LOOK_BODY_H;
-    }
-    kode_look_list(s->mode, room, &w);
-    lv_obj_remove_style_all(box);
-    lv_obj_set_size(box, lv_pct(100), w.h);
-    lv_obj_set_scroll_on_focus(box, false);
-    s->press[i].slot  = s->slot;
-    s->press[i].place = i;
-    if ( w.stepper )
-    {
-        lv_obj_t *const word = lv_label_create(box);
-
-        /* Its colours are list_step_say()'s: chosen or not. */
-        lv_obj_set_style_radius(box, w.h / 2, LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(box, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_scrollable(box, false);
-        lv_obj_set_clickable(box, true);
-        (void)lv_obj_add_event_cb(box, &list_cb, LV_EVENT_ALL, &s->press[i]);
-        list_chevron(box, &kui_glyph_chev_l_30, LV_ALIGN_LEFT_MID, w.chevron_at, "before");
-        list_chevron(box, &kui_glyph_chev_r_30, LV_ALIGN_RIGHT_MID, -w.chevron_at, "after");
-
-        lv_obj_set_name(word, "word");
-        lv_obj_set_style_text_font(word, &kui_font_name, LV_PART_MAIN);
-        lv_obj_set_style_text_align(word, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-        lv_obj_set_width(word, lv_pct(100));
-        lv_obj_set_style_pad_hor(word, 2 * w.chevron_at, LV_PART_MAIN);
-        lv_obj_set_align(word, LV_ALIGN_CENTER);
-        lv_label_set_long_mode(word, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_clickable(word, false);
-    }
-    else
-    {
-        lv_obj_t *const rows = kui_flex_create(box, LV_FLEX_FLOW_COLUMN, w.gap, 0U, LV_FLEX_ALIGN_START,
-                                               LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-
-        lv_obj_set_name(rows, "rows");
-        lv_obj_set_width(rows, lv_pct(100));
-        lv_obj_set_scrollable(rows, false);
-        lv_obj_set_style_pad_left(box, w.inset_l, LV_PART_MAIN);
-        lv_obj_set_style_pad_right(box, w.inset_r, LV_PART_MAIN);
-        lv_obj_set_scroll_dir(box, LV_DIR_VER);
-        lv_obj_add_style(box, &kui_style_scrollbar, LV_PART_SCROLLBAR);
-        if ( 0 < w.fade )
-        {
-            /* The foot fades to black over the rows, still while they scroll. */
-            lv_obj_t *const fade = lv_obj_create(box);
-
-            lv_obj_remove_style_all(fade);
-            lv_obj_set_floating(fade, true);
-            lv_obj_set_clickable(fade, false);
-            lv_obj_set_size(fade, lv_pct(100), w.fade);
-            lv_obj_set_align(fade, LV_ALIGN_BOTTOM_MID);
-            lv_obj_set_style_bg_opa(fade, LV_OPA_COVER, LV_PART_MAIN);
-            lv_obj_set_style_bg_color(fade, lv_color_black(), LV_PART_MAIN);
-            lv_obj_set_style_bg_grad_color(fade, lv_color_black(), LV_PART_MAIN);
-            lv_obj_set_style_bg_main_opa(fade, LV_OPA_TRANSP, LV_PART_MAIN);
-            lv_obj_set_style_bg_grad_opa(fade, LV_OPA_COVER, LV_PART_MAIN);
-            lv_obj_set_style_bg_grad_dir(fade, LV_GRAD_DIR_VER, LV_PART_MAIN);
-        }
-    }
-    s->widget[i] = box;
-}
-
-/**
- * @brief Put a slider on the glass as its mode draws it: alone, its name over
- *        a big number over a level as wide as the body; among few, a line of
- *        the name and the number over that level; else a row of the name, the
- *        number and a short level at its end.
- * @param s The screen; s->body exists.
- * @param i The slider's place.
- */
-static void slider_create(screen_t *s, uint32_t i)
-{
-    const look_t *const l   = look();
-    kode_look_slider_t  w;
-    lv_obj_t           *box = NULL;
-
-    kode_look_slider(s->mode, &w);
-    if ( w.stacked )
-    {
-        box = kui_flex_create(s->body, LV_FLEX_FLOW_COLUMN, w.gap, 0U, LV_FLEX_ALIGN_START,
-                              LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        /* The track is the body's width; the box and the body are wider by the knob's overhang. */
-        lv_obj_set_width(box, w.box_w);
-        lv_obj_set_style_pad_hor(box, w.overhang, LV_PART_MAIN);
-    }
-    else
-    {
-        box = kui_flex_create(s->body, LV_FLEX_FLOW_ROW, w.gap, 0U, LV_FLEX_ALIGN_START,
-                              LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_add_style(box, &l->row, LV_PART_MAIN);
-        lv_obj_set_style_pad_left(box, w.side, LV_PART_MAIN);
-        lv_obj_set_style_pad_right(box, w.end, LV_PART_MAIN);
-        lv_obj_set_size(box, lv_pct(100), w.h);
-    }
-    lv_obj_set_scrollable(box, false);
-    (void)ranged_words(s, i, box, w.name_h, w.name_gap, w.number_h, w.row);
-
-    lv_obj_t *const level = kui_level_create(box, KUI_COLOR_LEVEL);
-
-    lv_obj_set_name(level, "level");
-    lv_slider_set_range(level, s->lo[i], s->hi[i]);
-    lv_obj_set_height(level, w.track);
-    lv_obj_set_style_pad_all(level, w.knob_pad, LV_PART_KNOB);
-    if ( w.stacked )
-    {
-        lv_obj_set_width(level, w.track_w);
-    }
-    else
-    {
-        lv_obj_set_width(level, w.level_w);
-    }
-    s->press[i].slot  = s->slot;
-    s->press[i].place = i;
-    (void)lv_obj_add_event_cb(level, &slider_cb, LV_EVENT_VALUE_CHANGED, &s->press[i]);
-    s->widget[i] = box;
-}
-
-/**
- * @brief Give widget @p i the colour kept for it, if it has one.
- *
- * Set on the default state, so the kit's held style still greys a button
- * under a finger. A text is one colour then, its numbers too; a number that
- * stands for its text takes the colour with its unit.
- *
- * @param s The screen; widget @p i is on the glass.
- * @param i The widget's place.
- */
-static void widget_paint(screen_t *s, uint32_t i)
-{
-    if ( (WIDGET_COLOR_KIT != s->color[i]) && (NULL != s->widget[i]) )
-    {
-        const lv_color_t c = lv_color_hex(s->color[i]);
-
-        if ( (uint8_t)WIDGET_BUTTON == s->kind[i] )
-        {
-            lv_obj_t *const name = lv_obj_find_by_name(s->widget[i], "name");
-            lv_color_t      ink  = KUI_COLOR_TEXT_ON_BG;
-
-            if ( lv_color_luminance(c) >= WIDGET_FILL_LIGHT )
-            {
-                ink = KUI_COLOR_TEXT;
-            }
-            lv_obj_set_style_bg_color(s->widget[i], c, LV_PART_MAIN);
-            if ( NULL != name )
-            {
-                lv_obj_set_style_text_color(name, ink, LV_PART_MAIN);
-            }
-        }
-        else
-        {
-            lv_obj_set_style_text_color(s->widget[i], c, LV_PART_MAIN);
-            if ( ((uint8_t)WIDGET_TEXT == s->kind[i]) && (NULL != s->unit_obj[i]) )
-            {
-                lv_obj_set_style_text_color(s->unit_obj[i], c, LV_PART_MAIN);
-            }
-        }
-    }
-}
-
-/**
- * @brief Put a canvas or an image on the glass: over its pixels, among the
- *        widgets or, at the glass's own size, over the whole page.
- * @param s The screen; s->body exists.
- * @param i The widget's place.
- */
-static void canvas_create(screen_t *s, uint32_t i)
-{
-    s->widget[i] = NULL;
-    if ( NULL != s->buf[i] )
-    {
-        uint32_t           w      = 0U;
-        uint32_t           h      = 0U;
-        void              *pixels = kode_canvasbuf_image_view(s->buf[i], &w, &h);
-        lv_color_format_t  cf     = LV_COLOR_FORMAT_ARGB8888;
-
-        if ( NULL == pixels )
-        {
-            const kode_raster_t grid = kode_canvasbuf_view(s->buf[i]);
-
-            pixels = grid.px;
-            w      = grid.w;
-            h      = grid.h;
-            cf     = LV_COLOR_FORMAT_RGB565;
-        }
-        const bool whole = (KODE_CANVAS_WIDTH_MAX == w) && (KODE_CANVAS_HEIGHT_MAX == h);
-        lv_obj_t  *parent = s->body;
-
-        if ( whole )
-        {
-            parent = s->root;
-        }
-        lv_obj_t *const cv = lv_canvas_create(parent);
-
-        lv_canvas_set_buffer(cv, pixels, (int32_t)w, (int32_t)h, cf);
-        lv_obj_set_scrollable(cv, false);
-        if ( whole )
-        {
-            lv_obj_set_pos(cv, 0, 0);
-        }
-        s->widget[i] = cv;
-    }
-}
-
-/**
- * @brief Read text @p i as the screen's mode draws it.
- *
- * A sentence, unless the text is alone on its screen and reads as a number
- * that fits the body's width in the smallest number face: a date with its
- * time is digits and their signs too, and wraps as a sentence.
- *
- * @param s The screen.
- * @param i The text's place.
- * @param t Out: what the text is drawn as.
- */
-static void text_look(const screen_t *s, uint32_t i, kode_look_text_t *t)
-{
-    kode_look_read(s->text[i], t);
-    if ( KODE_LOOK_ONE != s->mode )
-    {
-        t->shape = KODE_LOOK_SENTENCE;
-    }
-    else if ( (KODE_LOOK_SENTENCE != t->shape)
-             && (text_width(&look()->number_64, &s->text[i][t->number_at], t->number_len)
-                 > (int32_t)KODE_CANVAS_BODY_W) )
-    {
-        t->shape = KODE_LOOK_SENTENCE;
-    }
-    else
-    {
-        /* a number that fits, or a sentence */
-    }
-}
-
-/**
- * @brief Make text @p i say what is kept for it, in the labels it was given.
- * @param s The screen; the text's labels are those of its shape.
- * @param i The text's place.
- */
-static void text_say(screen_t *s, uint32_t i)
-{
-    kode_look_text_t t;
-
-    text_look(s, i, &t);
-    if ( KODE_LOOK_SENTENCE == t.shape )
-    {
-        label_say(s_glass, s->widget[i], s->text[i], WIDGET_COLOR_KIT != s->color[i]);
-        if ( KODE_LOOK_ONE == s->mode )
-        {
-            sentence_fit(s->body, s->widget[i], s->text[i]);
-        }
-    }
-    else
-    {
-        char *const part = s_glass->part;
-        char        unit[KODE_LOOK_UNIT_MAX + 1U];
-
-        (void)memcpy(unit, &s->text[i][t.unit_at], t.unit_len);
-        unit[t.unit_len] = '\0';
-        if ( NULL != s->name )
-        {
-            (void)memcpy(part, s->text[i], t.name_len);
-            part[t.name_len] = '\0';
-            lv_label_set_text(s->name, part);
-        }
-        (void)memcpy(part, &s->text[i][t.number_at], t.number_len);
-        part[t.number_len] = '\0';
-        value_say(s->widget[i], s->unit_obj[i], s->mode, part, unit);
-    }
-}
-
-/**
- * @brief Put text @p i on the glass: a line, or alone and read as a number,
- *        its name over the number and its unit.
- * @param s The screen; s->body exists.
- * @param i The text's place.
- */
-static void text_create(screen_t *s, uint32_t i)
-{
-    kode_look_text_t t;
-
-    text_look(s, i, &t);
-    if ( KODE_LOOK_ONE == s->mode )
-    {
-        s->shape = t.shape;
-    }
-    if ( KODE_LOOK_SENTENCE == t.shape )
-    {
-        s->widget[i] = line_create(s->body, s->mode);
-    }
-    else
-    {
-        const look_t *const l   = look();
-        lv_obj_t *const     box = kui_flex_create(s->body, LV_FLEX_FLOW_COLUMN, (int32_t)KODE_LOOK_NAME_GAP,
-                                                  0U, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
-                                                  LV_FLEX_ALIGN_CENTER);
-
-        lv_obj_set_width(box, lv_pct(100));
-        lv_obj_set_scrollable(box, false);
-        s->name = NULL;
-        if ( KODE_LOOK_NAMED == t.shape )
-        {
-            s->name = lv_label_create(box);
-            lv_obj_add_style(s->name, &l->name, LV_PART_MAIN);
-            lv_obj_set_width(s->name, lv_pct(100));
-            lv_label_set_long_mode(s->name, LV_LABEL_LONG_MODE_WRAP);
-        }
-        s->widget[i] = value_create(box, false, &s->unit_obj[i]);
-    }
-}
-
-/**
- * @brief Make widget @p i say what is kept for it, in the screen's mode.
- * @param s The screen; the widget is on the glass.
- * @param i The widget's place.
- */
-static void widget_say_in(screen_t *s, uint32_t i)
-{
-    if ( (uint8_t)WIDGET_TEXT == s->kind[i] )
-    {
-        text_say(s, i);
-    }
-    else if ( (uint8_t)WIDGET_VALUE == s->kind[i] )
-    {
-        value_say(s->widget[i], s->unit_obj[i], s->mode, s->text[i], s->unit[i]);
-    }
-    else if ( (uint8_t)WIDGET_SWITCH == s->kind[i] )
-    {
-        switch_say(s, i);
-    }
-    else if ( (uint8_t)WIDGET_SLIDER == s->kind[i] )
-    {
-        slider_say(s, i);
-    }
-    else if ( (uint8_t)WIDGET_PROGRESS == s->kind[i] )
-    {
-        progress_say(s, i);
-    }
-    else if ( (uint8_t)WIDGET_LIST == s->kind[i] )
-    {
-        list_say(s, i);
-    }
-    else
-    {
-        /* a button keeps its label, a canvas its pixels */
-    }
-}
-
-/**
- * @brief Whether widget @p i is placed by hand.
- * @param s The screen.
- * @param i The widget's place.
- * @return true when it is.
- */
-static bool widget_placed(const screen_t *s, uint32_t i)
-{
-    return 0U != (s->flag[i] & KODE_LOOK_WIDGET_PLACED);
-}
-
-/**
- * @brief Make widget @p i say what is kept for it: a placed one in the face a screen with a canvas gets.
- * @param s The screen; the widget is on the glass.
- * @param i The widget's place.
- */
-static void widget_say(screen_t *s, uint32_t i)
-{
-    const kode_look_mode_t mode = s->mode;
-
-    if ( widget_placed(s, i) )
-    {
-        s->mode = KODE_LOOK_PLAIN;
-    }
-    widget_say_in(s, i);
-    s->mode = mode;
-}
-
-/**
- * @brief Stand a placed widget where it was put: the last object its page's root got.
- * @param s The screen; its page exists.
- * @param i The widget's place.
- */
-static void widget_stand(const screen_t *s, uint32_t i)
-{
-    lv_obj_t *const top = lv_obj_get_child(s->root, -1);
-
-    if ( NULL != top )
-    {
-        lv_obj_set_pos(top, s->place_x[i], s->place_y[i]);
-        if ( (0 < s->size_w[i]) && (0 < s->size_h[i]) )
-        {
-            lv_obj_set_size(top, s->size_w[i], s->size_h[i]);
-        }
-        else if ( ((uint8_t)WIDGET_SWITCH == s->kind[i]) || ((uint8_t)WIDGET_SLIDER == s->kind[i])
-                  || ((uint8_t)WIDGET_PROGRESS == s->kind[i]) || ((uint8_t)WIDGET_LIST == s->kind[i]) )
-        {
-            /* a row holds its label or number at the left and its control at the right */
-            lv_obj_set_width(top, (int32_t)KODE_CANVAS_BODY_W);
-        }
-        else if ( ((uint8_t)WIDGET_CANVAS != s->kind[i]) && ((uint8_t)WIDGET_IMAGE != s->kind[i]) )
-        {
-            /* cppcheck-suppress [misra-c2012-10.1, misra-c2012-12.2] ; LVGL's macro, a shifted constant of its own */
-            lv_obj_set_width(top, LV_SIZE_CONTENT);
-        }
-        else
-        {
-            /* a picture keeps its own size */
-        }
-    }
-}
-
-/**
- * @brief Put widget @p i on the glass, under the ones before it.
- * @param s The screen; s->body exists.
- * @param i The widget's place.
- */
-static void widget_create(screen_t *s, uint32_t i)
-{
-    lv_obj_t *const        column = s->body;
-    const kode_look_mode_t mode   = s->mode;
-    const bool             placed = widget_placed(s, i);
-
-    if ( placed )
-    {
-        /* A placed widget hangs from the page, in the plain face. */
-        s->body = s->root;
-        s->mode = KODE_LOOK_PLAIN;
-    }
-    s->widget[i]   = NULL;
-    s->unit_obj[i] = NULL;
-    if ( (uint8_t)WIDGET_VALUE == s->kind[i] )
-    {
-        s->widget[i] = value_create(s->body, KODE_LOOK_MANY == s->mode, &s->unit_obj[i]);
-    }
-    else if ( (uint8_t)WIDGET_BUTTON == s->kind[i] )
-    {
-        button_create(s, i);
-    }
-    else if ( (uint8_t)WIDGET_SWITCH == s->kind[i] )
-    {
-        switch_create(s, i);
-    }
-    else if ( (uint8_t)WIDGET_SLIDER == s->kind[i] )
-    {
-        slider_create(s, i);
-    }
-    else if ( (uint8_t)WIDGET_PROGRESS == s->kind[i] )
-    {
-        progress_create(s, i);
-    }
-    else if ( (uint8_t)WIDGET_LIST == s->kind[i] )
-    {
-        list_create(s, i);
-    }
-    else if ( (uint8_t)WIDGET_ICON == s->kind[i] )
-    {
-        icon_create(s, i);
-    }
-    else if ( ((uint8_t)WIDGET_CANVAS == s->kind[i]) || ((uint8_t)WIDGET_IMAGE == s->kind[i]) )
-    {
-        canvas_create(s, i);
-    }
-    else
-    {
-        text_create(s, i);
-    }
-    widget_paint(s, i);
-    widget_say_in(s, i);
-    s->body = column;
-    s->mode = mode;
-    if ( placed )
-    {
-        widget_stand(s, i);
-    }
-}
-
-/**
- * @brief Stand a column's widgets in the middle of it, or at its top when they are taller.
- *
- * The column lays from its top, so one taller than it scrolls from its first
- * widget; the room left over is split by a pad above them. How tall the
- * widgets are does not depend on that pad, so it is measured as they stand
- * and the pad changes only when it must.
- *
- * @param body The column.
- */
-static void body_center(lv_obj_t *body)
-{
-    lv_obj_update_layout(body);
-
-    const uint32_t count  = lv_obj_get_child_count(body);
-    int32_t        top    = 0;
-    int32_t        bottom = 0;
-    int32_t        pad    = 0;
-    bool           any    = false;
-
-    for ( uint32_t n = 0U; n < count; n++ )
-    {
-        const lv_obj_t *const child = lv_obj_get_child(body, (int32_t)n);
-        const int32_t         y     = lv_obj_get_y(child);
-        const int32_t         end   = y + lv_obj_get_height(child);
-
-        if ( (!any) || (y < top) )
-        {
-            top = y;
-        }
-        if ( (!any) || (end > bottom) )
-        {
-            bottom = end;
-        }
-        any = true;
-    }
-
-    const int32_t spare = lv_obj_get_height(body) - (bottom - top);
-
-    if ( any && (0 < spare) )
-    {
-        pad = spare / LOOK_HALVES;
-    }
-    if ( lv_obj_get_style_pad_top(body, LV_PART_MAIN) != pad )
-    {
-        lv_obj_set_style_pad_top(body, pad, LV_PART_MAIN);
-    }
-}
-
-/**
- * @brief Put an empty page on an LVGL screen: its title, when it has one, and the column under it.
- * @param parent The LVGL screen.
- * @param title  The title; "" for none.
- * @param mode   How its widgets will be drawn: rows stand closer than lines.
- * @param body   Out: the column its widgets go in.
- * @return The page.
- */
-static lv_obj_t *page_create(lv_obj_t *parent, const char *title, kode_look_mode_t mode, lv_obj_t **body)
-{
-    const look_t *const l    = look();
-    /* The root and the column are the page frame page_frame() lets a touch through; a new full-glass
-     * clickable container joins that list. */
-    lv_obj_t *const     root = lv_obj_create(parent);
-    int32_t             top  = KUI_SCREEN_TOP;
-    int32_t             tall = (int32_t)KODE_CANVAS_BODY_H_BARE;
-    int32_t             gap  = (int32_t)KODE_SCREEN_GAP_H;
-
-    lv_obj_remove_style_all(root);
-    lv_obj_set_pos(root, 0, 0);
-    lv_obj_set_size(root, (int32_t)KBSP_LCD_H_RES, (int32_t)KBSP_LCD_V_RES);
-    lv_obj_set_scrollable(root, false);
-    if ( '\0' != title[0] )
-    {
-        lv_obj_t *const head = lv_label_create(root);
-
-        lv_obj_add_style(head, &l->title, LV_PART_MAIN);
-        lv_obj_set_align(head, LV_ALIGN_TOP_MID);
-        lv_obj_set_y(head, (int32_t)KODE_LOOK_TITLE_Y);
-        lv_obj_set_size(head, (int32_t)KODE_LOOK_TITLE_W, lv_font_get_line_height(&kui_font_name));
-        lv_label_set_long_mode(head, LV_LABEL_LONG_MODE_DOTS);
-        lv_label_set_text(head, title);
-        top  = (int32_t)KODE_LOOK_BODY_Y;
-        tall = (int32_t)KODE_LOOK_BODY_H;
-    }
-    if ( KODE_LOOK_MANY == mode )
-    {
-        gap = (int32_t)KODE_LOOK_ROW_GAP;
-    }
-
-    lv_obj_t *const column = kui_flex_create(root, LV_FLEX_FLOW_COLUMN, gap, 0U, LV_FLEX_ALIGN_START,
-                                             LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-    kode_look_body_t across;
-
-    kode_look_body(mode, &across);
-    lv_obj_set_pos(column, across.x, top);
-    lv_obj_set_size(column, across.w, tall);
-    lv_obj_set_style_pad_hor(column, across.pad, LV_PART_MAIN);
-    lv_obj_set_scroll_dir(column, LV_DIR_VER);
-    lv_obj_add_style(column, &kui_style_scrollbar_hidden, LV_PART_SCROLLBAR);
-    *body = column;
-    return root;
-}
+/* ---- The widgets ---- */
 
 /**
  * @brief How the screen kept is drawn.
@@ -1977,122 +224,100 @@ static lv_obj_t *page_create(lv_obj_t *parent, const char *title, kode_look_mode
  */
 static kode_look_mode_t screen_mode(const screen_t *s)
 {
-    return kode_look_mode_of(s->flag, s->count);
+    return kode_look_mode_of(s->d.flag, s->d.count);
 }
 
 /**
- * @brief Whether widget @p i is on the page: kept, not hidden, not removed.
+ * @brief Give a screen's scrollers how far its widget stage scrolls now, and
+ *        the widget stage each scroller's place: one pulled past an end that
+ *        is held within the new overflow takes its content with it.
+ * @param s The screen, laid out.
+ */
+static void scrollers_fit(screen_t *s)
+{
+    const uint32_t now = khal_time_ms();
+
+    for ( uint32_t i = 0U; i < KODE_PRESS_SCROLLS; i++ )
+    {
+        kui_scroll_set_max(&s->scroll[i], kode_wstage_scroll_max(s->ws, i), now);
+        kode_wstage_scroll_to(s->ws, i, kui_scroll_pos(&s->scroll[i]));
+    }
+}
+
+/**
+ * @brief Lay a screen's widgets out on its widget stage, in the mode what it
+ *        holds now gives it: a widget made, removed, hidden or shown. A
+ *        widget stage whose stage PSRAM refuses is refused as a node is, and
+ *        laid out again at the screen's next change or the glass's retry.
  * @param s The screen.
- * @param i The widget's place.
- * @return true when it is.
  */
-static bool widget_live(const screen_t *s, uint32_t i)
+static void screen_lay(screen_t *s)
 {
-    return (i < s->count) && (0U == (s->flag[i] & (KODE_LOOK_WIDGET_HIDDEN | KODE_LOOK_WIDGET_GONE)));
+    if ( NULL != s->ws )
+    {
+        s->d.mode = screen_mode(s);
+        s->built  = (KODE_OK == kode_wstage_build(s->ws, &s->d));
+        if ( (!s->built) && (!s->refused) )
+        {
+            /* Said once until it is laid out. */
+            KLOG_W(TAG, "no memory for the widgets' stage of screen %" PRIu32 " (%" PRIu32
+                   " bytes and its masks); laid out again at its next change and each second", s->slot,
+                   kode_stage_bytes());
+            glass_refuse(s_glass, KODE_STAGE_REFUSED_NODE);
+        }
+        s->refused = !s->built;
+    }
+    if ( s->built )
+    {
+        scrollers_fit(s);
+    }
 }
 
 /**
- * @brief Whether the widgets that are seen stand in some order other than the one they were made in.
+ * @brief Say what widget @p i holds on a screen laid out: its text, colour,
+ *        value or rows. A screen never shown says it when it is laid out; one
+ *        shown whose widget stage was refused is laid out again.
  * @param s The screen.
- * @return true when a seen widget has a layer other than 0.
- */
-static bool layers_apart(const screen_t *s)
-{
-    bool apart = false;
-
-    for ( uint32_t i = 0U; i < s->count; i++ )
-    {
-        apart = apart || (widget_live(s, i) && (0 != s->layer[i]));
-    }
-    return apart;
-}
-
-/**
- * @brief Build the whole page of a kept screen from what is kept, in place of its last one.
- *
- * Hidden while the calibration's page is up.
- *
- * @param s The screen; LVGL is open and s->scr exists.
- */
-static void screen_build(screen_t *s)
-{
-    if ( NULL != s->root )
-    {
-        lv_obj_delete(s->root);
-    }
-    s->mode  = screen_mode(s);
-    s->shape = KODE_LOOK_SENTENCE;
-    s->name  = NULL;
-    (void)memset(s->widget, 0, sizeof(s->widget));
-    (void)memset(s->unit_obj, 0, sizeof(s->unit_obj));
-    s->root = page_create(s->scr, s->title, s->mode, &s->body);
-    uint8_t        order[KODE_WIDGETS_MAX];
-    const uint32_t n = kode_look_order(s->layer, s->flag, s->count, order);
-
-    for ( uint32_t k = 0U; k < n; k++ )
-    {
-        widget_create(s, order[k]);
-    }
-    body_center(s->body);
-    lv_obj_set_hidden(s->root, NULL != s_glass->compass.root);
-}
-
-/**
- * @brief Put the widget just kept on the glass: under the others, or with all
- *        of them drawn again when it changes how big they are.
- * @param s The screen; LVGL is open.
- * @param i The widget's place, the last.
- */
-static void widget_added(screen_t *s, uint32_t i)
-{
-    if ( (screen_mode(s) != s->mode) || layers_apart(s) )
-    {
-        screen_build(s);
-    }
-    else
-    {
-        widget_create(s, i);
-        body_center(s->body);
-    }
-}
-
-/**
- * @brief Show what widget @p i now says: in its labels, or with the screen
- *        built again when a text alone stops or starts reading as a number.
- * @param s The screen; LVGL is open.
  * @param i The widget's place.
  */
 static void widget_changed(screen_t *s, uint32_t i)
 {
-    bool same = true;
-
-    if ( !widget_live(s, i) )
+    if ( s->built )
     {
-        /* off the page: it says what it now holds when it is back on it */
+        (void)kode_wstage_say(s->ws, &s->d, i);
+        s->fit_owed = true;
     }
-    else if ( ((uint8_t)WIDGET_TEXT == s->kind[i]) && (KODE_LOOK_ONE == s->mode) && (!widget_placed(s, i)) )
+    else if ( s->glassed )
     {
-        kode_look_text_t t;
-
-        text_look(s, i, &t);
-        same = (t.shape == s->shape);
+        screen_lay(s);
     }
     else
     {
-        /* any other widget keeps the screen as it is */
+        /* said when it is laid out */
     }
-    if ( !widget_live(s, i) )
+}
+
+/**
+ * @brief Settle what a step's widgets said on each kept screen: its column
+ *        laid out once when a widget grew or shrank, its scrollers fitted
+ *        once, so every place read after the step is the one laid out.
+ * @param g The glass.
+ */
+static void screens_settle(const glass_t *g)
+{
+    for ( uint32_t slot = 0U; slot < KODE_SCREENS_MAX; slot++ )
     {
-        /* nothing to show */
-    }
-    else if ( same )
-    {
-        widget_say(s, i);
-        body_center(s->body);
-    }
-    else
-    {
-        screen_build(s);
+        screen_t *const s = g->kept[slot];
+
+        if ( (NULL != s) && s->fit_owed )
+        {
+            s->fit_owed = false;
+            if ( s->built )
+            {
+                kode_wstage_settle(s->ws, &s->d);
+                scrollers_fit(s);
+            }
+        }
     }
 }
 
@@ -2114,59 +339,6 @@ static screen_t *screen_at(const glass_t *g, uint32_t slot)
 }
 
 /**
- * @brief Make the glass show what is kept of the calibration's page: up over
- *        the screen on the glass, or down with that screen back.
- * @param g The glass; LVGL is open and the screen on it, if any, is built.
- */
-static void compass_show(glass_t *g)
-{
-    compass_t *const      k    = &g->compass;
-    const screen_t *const s    = screen_at(g, g->shown);
-    lv_obj_t             *page = NULL;
-
-    if ( NULL != s )
-    {
-        page = s->root;
-    }
-    if ( '\0' == k->line[0] )
-    {
-        if ( NULL != k->root )
-        {
-            lv_obj_delete(k->root);
-            if ( NULL != page )
-            {
-                lv_obj_set_hidden(page, false);
-                body_center(s->body);
-            }
-        }
-        k->root = NULL;
-        k->body = NULL;
-        k->ask  = NULL;
-        k->num  = NULL;
-        k->unit = NULL;
-    }
-    else
-    {
-        char pct[COMPASS_PCT_BYTES];
-
-        (void)snprintf(pct, sizeof(pct), "%" PRIu32, k->pct);
-        if ( NULL == k->root )
-        {
-            k->root = page_create(lv_screen_active(), COMPASS_TITLE, KODE_LOOK_FEW, &k->body);
-            k->ask  = line_create(k->body, KODE_LOOK_FEW);
-            k->num  = value_create(k->body, false, &k->unit);
-            if ( NULL != page )
-            {
-                lv_obj_set_hidden(page, true);
-            }
-        }
-        label_say(g, k->ask, k->line, false);
-        value_say(k->num, k->unit, KODE_LOOK_FEW, pct, COMPASS_UNIT);
-        body_center(k->body);
-    }
-}
-
-/**
  * @brief Let go of the rows of every list a screen kept.
  * @param s The screen.
  */
@@ -2174,16 +346,16 @@ static void rows_free(screen_t *s)
 {
     for ( uint32_t i = 0U; KODE_WIDGETS_MAX > i; i++ )
     {
-        if ( NULL != s->rows[i] )
+        if ( NULL != s->d.rows[i] )
         {
-            khal_free(s->rows[i]);
-            s->rows[i] = NULL;
+            khal_free(s->d.rows[i]);
+            s->d.rows[i] = NULL;
         }
     }
 }
 
 /**
- * @brief Keep a new widget under the others and put it on its page once that is built.
+ * @brief Keep a new widget under the others, and lay its screen out again once that is laid out.
  * @param s    The screen.
  * @param r    The request; r->widget is the place it must take.
  * @param kind WIDGET_*.
@@ -2192,50 +364,49 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
 {
     const uint32_t i = r->widget;
 
-    if ( (i == s->count) && (KODE_WIDGETS_MAX > i) )
+    if ( (i == s->d.count) && (KODE_WIDGETS_MAX > i) )
     {
-        (void)memcpy(s->text[i], r->text, sizeof(s->text[i]));
-        s->text[i][KODE_SCREEN_TEXT_MAX - 1U] = '\0';
-        (void)memset(s->unit[i], 0, sizeof(s->unit[i]));
-        if ( (uint8_t)WIDGET_VALUE == kind )
+        (void)memcpy(s->d.text[i], r->text, sizeof(s->d.text[i]));
+        s->d.text[i][KODE_SCREEN_TEXT_MAX - 1U] = '\0';
+        (void)memset(s->d.unit[i], 0, sizeof(s->d.unit[i]));
+        if ( (uint8_t)KODE_WIDGET_KIND_VALUE == kind )
         {
             /* The unit follows the number's NUL, inside the request. */
-            const size_t from = strlen(s->text[i]) + 1U;
+            const size_t from = strlen(s->d.text[i]) + 1U;
 
-            for ( size_t n = 0U; ((from + n) < KODE_SCREEN_TEXT_MAX) && ((n + 1U) < sizeof(s->unit[i]))
+            for ( size_t n = 0U; ((from + n) < KODE_SCREEN_TEXT_MAX) && ((n + 1U) < sizeof(s->d.unit[i]))
                                 && ('\0' != r->text[from + n]); n++ )
             {
-                s->unit[i][n] = r->text[from + n];
+                s->d.unit[i][n] = r->text[from + n];
             }
         }
-        s->value[i] = 0;
-        s->lo[i]    = 0;
-        s->hi[i]    = 0;
-        s->icon[i]  = NULL;
-        if ( (uint8_t)WIDGET_SWITCH == kind )
+        s->d.value[i] = 0;
+        s->d.lo[i]    = 0;
+        s->d.hi[i]    = 0;
+        s->d.icon[i]  = NULL;
+        if ( (uint8_t)KODE_WIDGET_KIND_SWITCH == kind )
         {
             /* The app's side sent 0 or 1. */
-            s->value[i] = r->num[0];
+            s->d.value[i] = r->num[0];
         }
-        else if ( ((uint8_t)WIDGET_SLIDER == kind) || ((uint8_t)WIDGET_PROGRESS == kind) )
+        else if ( ((uint8_t)KODE_WIDGET_KIND_SLIDER == kind) || ((uint8_t)KODE_WIDGET_KIND_PROGRESS == kind) )
         {
             /* The app's side held the value between the ends. */
-            s->lo[i]    = r->num[0];
-            s->hi[i]    = r->num[1];
-            s->value[i] = r->num[2];
+            s->d.lo[i]    = r->num[0];
+            s->d.hi[i]    = r->num[1];
+            s->d.value[i] = r->num[2];
         }
-        else if ( (uint8_t)WIDGET_ICON == kind )
+        else if ( (uint8_t)KODE_WIDGET_KIND_ICON == kind )
         {
             /* The kit's const row of images, not the app's state: the app's side found it by name. */
-            /* cppcheck-suppress misra-c2012-11.5 ; the request carries kui_glyph_row(), an array of image pointers */
-            s->icon[i] = (const lv_image_dsc_t *const *)r->glyphs;
+            s->d.icon[i] = r->glyphs;
         }
-        else if ( (uint8_t)WIDGET_LIST == kind )
+        else if ( (uint8_t)KODE_WIDGET_KIND_LIST == kind )
         {
-            s->value[i] = -1;
+            s->d.value[i] = -1;
             /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a list's rows */
-            s->rows[i] = (list_rows_t *)khal_alloc_psram(SCREEN_ALLOC_ALIGN, sizeof(list_rows_t));
-            if ( NULL == s->rows[i] )
+            s->d.rows[i] = (kode_wrows_t *)khal_alloc_psram(SCREEN_ALLOC_ALIGN, sizeof(kode_wrows_t));
+            if ( NULL == s->d.rows[i] )
             {
                 KLOG_E(TAG, "no memory for the rows of list %" PRIu32 "; they are dropped", i);
             }
@@ -2244,16 +415,16 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
         {
             /* no value */
         }
-        s->kind[i]  = kind;
-        s->color[i] = WIDGET_COLOR_KIT;
-        s->flag[i]  = 0U;
-        s->layer[i] = 0;
-        s->size_w[i] = 0;
-        s->size_h[i] = 0;
-        s->count++;
-        if ( NULL != s->body )
+        s->d.kind[i]  = kind;
+        s->d.color[i] = KODE_WIDGET_COLOR_KIT;
+        s->d.flag[i]  = 0U;
+        s->d.layer[i] = 0;
+        s->d.size_w[i] = 0;
+        s->d.size_h[i] = 0;
+        s->d.count++;
+        if ( s->glassed )
         {
-            widget_added(s, i);
+            screen_lay(s);
         }
     }
     else
@@ -2263,33 +434,32 @@ static void widget_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
 }
 
 /**
- * @brief Keep a new canvas or image under the others and put it on its page once that is built.
+ * @brief Keep a new canvas or image under the others, and lay its screen out again once that is laid out.
  * @param s    The screen.
  * @param r    The request; r->widget is the place it must take, r->num[0] its screen.
- * @param kind WIDGET_CANVAS or WIDGET_IMAGE.
+ * @param kind KODE_WIDGET_KIND_CANVAS or KODE_WIDGET_KIND_IMAGE.
  */
 static void canvas_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
 {
     const uint32_t i = r->widget;
 
-    if ( (i == s->count) && (KODE_WIDGETS_MAX > i) )
+    if ( (i == s->d.count) && (KODE_WIDGETS_MAX > i) )
     {
-        s->buf[i] = kode_canvasbuf_get(s->slot, (uint32_t)r->num[0], i);
-        if ( NULL == s->buf[i] )
+        s->d.buf[i] = kode_canvasbuf_get(s->slot, (uint32_t)r->num[0], i);
+        if ( NULL == s->d.buf[i] )
         {
             KLOG_W(TAG, "widget %" PRIu32 " has no pixels; it stays empty", i);
         }
-        s->kind[i]  = kind;
-        s->color[i] = WIDGET_COLOR_KIT;
-        s->flag[i]  = KODE_LOOK_WIDGET_PIXELS;
-        s->layer[i] = 0;
-        s->size_w[i] = 0;
-        s->size_h[i] = 0;
-        s->widget[i] = NULL;
-        s->count++;
-        if ( NULL != s->body )
+        s->d.kind[i]  = kind;
+        s->d.color[i] = KODE_WIDGET_COLOR_KIT;
+        s->d.flag[i]  = KODE_LOOK_WIDGET_PIXELS;
+        s->d.layer[i] = 0;
+        s->d.size_w[i] = 0;
+        s->d.size_h[i] = 0;
+        s->d.count++;
+        if ( s->glassed )
         {
-            widget_added(s, i);
+            screen_lay(s);
         }
     }
     else
@@ -2299,440 +469,126 @@ static void canvas_keep(screen_t *s, KodeScreenReqEvt const *r, uint8_t kind)
 }
 
 /**
- * @brief Invalidate each canvas a draw marked since the last pass, once.
- * @param s The screen.
- */
-static void canvases_invalidate(const screen_t *s)
-{
-    for ( uint32_t i = 0U; i < s->count; i++ )
-    {
-        kode_canvasbuf_t *const b = s->buf[i];
-
-        if ( ((uint8_t)WIDGET_CANVAS == s->kind[i]) && (NULL != b) && (NULL != s->widget[i])
-            && kode_canvasbuf_take_dirty(b) )
-        {
-            (void)lv_obj_invalidate(s->widget[i]);
-        }
-    }
-}
-
-/**
- * @brief The next character of a text.
- * @param t   The text.
- * @param end Where it ends (the byte after the last).
- * @param i   In: where the character starts; out: where the next one does.
- * @return The code point; UTF8_BAD for bytes that are no character.
- */
-static uint32_t utf8_next(const char *t, size_t end, size_t *i)
-{
-    const uint32_t b0    = (uint8_t)t[*i];
-    uint32_t       cp    = b0;
-    uint32_t       extra = 0U;
-
-    if ( UTF8_ASCII_MAX > b0 )
-    {
-        extra = 0U;
-    }
-    else if ( (b0 & UTF8_LEAD2_MASK) == UTF8_LEAD2_MARK )
-    {
-        cp    = b0 & UTF8_LEAD2_DATA;
-        extra = 1U;
-    }
-    else if ( (b0 & UTF8_LEAD3_MASK) == UTF8_LEAD3_MARK )
-    {
-        cp    = b0 & UTF8_LEAD3_DATA;
-        extra = 2U;
-    }
-    else if ( (b0 & UTF8_LEAD4_MASK) == UTF8_LEAD4_MARK )
-    {
-        cp    = b0 & UTF8_LEAD4_DATA;
-        extra = 3U;
-    }
-    else
-    {
-        cp = UTF8_BAD;
-    }
-    *i += 1U;
-    for ( uint32_t n = 0U; n < extra; n++ )
-    {
-        if ( (*i >= end) || (((uint32_t)(uint8_t)t[*i] & UTF8_CONT_MASK) != UTF8_CONT_BITS) )
-        {
-            cp = UTF8_BAD;
-            break;
-        }
-        cp = (cp << UTF8_DATA_BITS) | ((uint32_t)(uint8_t)t[*i] & UTF8_DATA_MASK);
-        *i += 1U;
-    }
-    return cp;
-}
-
-/**
- * @brief The width of a line of text in the kit's body font.
- * @param line The line.
- * @param n    Its bytes, without the new-line.
- * @return Pixels, the glyphs' advances with their kerning.
- */
-static int32_t line_width(const char *line, size_t n)
-{
-    int32_t width = 0;
-    size_t  i     = 0U;
-
-    while ( i < n )
-    {
-        const uint32_t letter = utf8_next(line, n, &i);
-        size_t         peek   = i;
-        uint32_t       next   = 0U;
-        lv_font_glyph_dsc_t g;
-
-        if ( i < n )
-        {
-            next = utf8_next(line, n, &peek);
-        }
-        if ( lv_font_get_glyph_dsc(&kui_font_body, &g, letter, next) )
-        {
-            width += (int32_t)g.adv_w;
-        }
-    }
-    return width;
-}
-
-/** @brief The block one glyph's coverage is unpacked into, one for all glyphs. */
-typedef struct {
-    uint8_t *px;     /**< w * h bytes of PSRAM; NULL when there is none.       */
-    uint32_t w;      /**< Widest glyph box of the body font.                   */
-    uint32_t h;      /**< Tallest.                                             */
-} cover_t;
-
-/** @brief The coverage block; taken by prepare(), then the Active Object's thread alone uses it. */
-static cover_t s_cover;
-
-/**
- * @brief Whether the body font and its fallbacks are fonts of plain bitmaps this code unpacks.
- * @return true when every one of them is.
- */
-static bool fonts_plain(void)
-{
-    bool ok = true;
-
-    for ( const lv_font_t *f = &kui_font_body; (NULL != f) && ok; f = f->fallback )
-    {
-        /* cppcheck-suppress misra-c2012-11.5 ; a font whose bitmaps are lv_font_get_bitmap_fmt_txt()'s keeps an lv_font_fmt_txt_dsc_t */
-        const lv_font_fmt_txt_dsc_t *const d = (const lv_font_fmt_txt_dsc_t *)f->dsc;
-
-        ok = (0U != f->static_bitmap) && (f->get_glyph_bitmap == &lv_font_get_bitmap_fmt_txt)
-             && (NULL != d) && ((uint32_t)d->bitmap_format == (uint32_t)LV_FONT_FMT_TXT_PLAIN);
-    }
-    return ok;
-}
-
-/**
- * @brief Take the block for glyph coverage, in the caller's task.
- *
- * Sized for the biggest glyph box the body font and its fallbacks hold, found
- * in their tables with no LVGL state, so text written before the panel is up,
- * and before lv_init(), draws. Fonts this code cannot unpack, or with no glyph,
- * leave no block: the screen goes on and a text on a canvas fails "could not be drawn".
- *
- * @return false when PSRAM has no room for it.
- */
-static bool cover_prepare(void)
-{
-    bool ok = true;
-
-    if ( NULL == s_cover.px )
-    {
-        if ( fonts_plain() )
-        {
-            s_cover.w = 0U;
-            s_cover.h = 0U;
-            for ( uint32_t cp = 0U; GLYPH_SCAN_MAX >= cp; cp++ )
-            {
-                lv_font_glyph_dsc_t g;
-
-                if ( lv_font_get_glyph_dsc(&kui_font_body, &g, cp, 0U) )
-                {
-                    if ( g.box_w > s_cover.w )
-                    {
-                        s_cover.w = g.box_w;
-                    }
-                    if ( g.box_h > s_cover.h )
-                    {
-                        s_cover.h = g.box_h;
-                    }
-                }
-            }
-            if ( (s_cover.w * s_cover.h) == 0U )
-            {
-                KLOG_E(TAG, "the body font has no glyph; text on a canvas is dropped");
-            }
-            else
-            {
-                /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is bytes */
-                s_cover.px = (uint8_t *)khal_alloc_psram(COVER_ALIGN, (size_t)s_cover.w * s_cover.h);
-                ok         = (NULL != s_cover.px);
-            }
-        }
-        else
-        {
-            KLOG_E(TAG, "the body font is not plain bitmaps; text on a canvas is dropped");
-        }
-    }
-    return ok;
-}
-
-/**
- * @brief Unpack a glyph's packed bits to eight-bit coverage, rows tight.
- *
- * A glyph with no stride has its rows packed one after the other; with one,
- * each row starts on a byte.
- *
- * @param g   The glyph, found in the font.
- * @param raw Its bitmap, as the font stores it.
- * @param bpp Bits per pixel: 1, 2, 4 or 8.
- */
-static void cover_unpack(const lv_font_glyph_dsc_t *g, const uint8_t *raw, uint32_t bpp)
-{
-    const uint32_t top = (1U << bpp) - 1U;
-
-    for ( uint32_t row = 0U; row < g->box_h; row++ )
-    {
-        for ( uint32_t col = 0U; col < g->box_w; col++ )
-        {
-            uint32_t bit = ((row * g->box_w) + col) * bpp;
-
-            if ( 0U != g->stride )
-            {
-                bit = (row * g->stride * COVER_BYTE_BITS) + (col * bpp);
-            }
-            const uint32_t from = COVER_BYTE_BITS - bpp - (bit % COVER_BYTE_BITS);
-            const uint32_t v    = ((uint32_t)raw[bit / COVER_BYTE_BITS] >> from) & top;
-
-            s_cover.px[(row * g->box_w) + col] = (uint8_t)((v * COVER_FULL) / top);
-        }
-    }
-}
-
-/** @brief What a text is written into: a canvas in a colour, a label's mask, or nothing, to measure its ink. */
-typedef struct {
-    kode_canvasbuf_t *b;     /**< The canvas; NULL for a mask or a measure.       */
-    kode_color_t      color; /**< The canvas's colour.                            */
-    uint8_t          *mask;  /**< The mask, w * h bytes; NULL for a canvas or a measure. */
-    uint32_t          w;     /**< The mask's width.                               */
-    uint32_t          h;     /**< Its height.                                     */
-    int32_t           x0;    /**< A measure: the box's left edge; 0 or less.      */
-    int32_t           y0;    /**< Its top edge; 0 or less.                        */
-    int32_t           x1;    /**< Its right edge, past the last column.           */
-    int32_t           y1;    /**< Its bottom edge, past the last row.             */
-} ink_t;
-
-/**
- * @brief Find the next line of a text.
+ * @brief The bytes of a text a request carries.
  * @param text The text, NUL-terminated within KODE_SCREEN_TEXT_MAX bytes.
- * @param from Where the line starts.
- * @param to   Out: where it ends, at its new-line, its NUL or the limit.
- * @return true when another line follows it, at @p to + 1.
+ * @return Its bytes before the NUL, KODE_SCREEN_TEXT_MAX at most.
  */
-static bool line_next(const char *text, size_t from, size_t *to)
+static size_t request_text_len(const char *text)
 {
-    size_t end = from;
+    size_t n = 0U;
 
-    while ( (KODE_SCREEN_TEXT_MAX > end) && ('\0' != text[end]) && (TEXT_NEWLINE != text[end]) )
+    while ( (KODE_SCREEN_TEXT_MAX > n) && ('\0' != text[n]) )
     {
-        end++;
+        n++;
     }
-    *to = end;
-    return (KODE_SCREEN_TEXT_MAX > end) && (TEXT_NEWLINE == text[end]);
+    return n;
 }
 
 /**
- * @brief Lay the coverage block's glyph into a mask, the stronger coverage
- *        kept where glyphs meet, cut at the mask's edges.
- * @param k  The mask.
- * @param gx Column of the glyph's box.
- * @param gy Row of the glyph's box.
- * @param w  The box's width.
- * @param h  Its height.
- */
-static void cover_mask(const ink_t *k, int32_t gx, int32_t gy, uint32_t w, uint32_t h)
-{
-    for ( uint32_t row = 0U; row < h; row++ )
-    {
-        const int32_t y = gy + (int32_t)row;
-
-        if ( (0 <= y) && (y < (int32_t)k->h) )
-        {
-            for ( uint32_t col = 0U; col < w; col++ )
-            {
-                const int32_t x = gx + (int32_t)col;
-
-                if ( (0 <= x) && (x < (int32_t)k->w) )
-                {
-                    uint8_t *const at = &k->mask[((uint32_t)y * k->w) + (uint32_t)x];
-                    const uint8_t  v  = s_cover.px[(row * w) + col];
-
-                    if ( v > *at )
-                    {
-                        *at = v;
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * @brief Widen a measure's box to take a span.
- * @param k  The measure.
- * @param x0 The span's left edge.
- * @param y0 Its top edge.
- * @param x1 Its right edge, past the last column.
- * @param y1 Its bottom edge, past the last row.
- */
-static void ink_take(ink_t *k, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
-{
-    if ( x0 < k->x0 )
-    {
-        k->x0 = x0;
-    }
-    if ( y0 < k->y0 )
-    {
-        k->y0 = y0;
-    }
-    if ( x1 > k->x1 )
-    {
-        k->x1 = x1;
-    }
-    if ( y1 > k->y1 )
-    {
-        k->y1 = y1;
-    }
-}
-
-/**
- * @brief Write one glyph's coverage, or take its box into a measure.
- * @param k     Where.
- * @param g     The glyph, found in the font.
- * @param pen_x Column where the glyph's advance starts.
- * @param top   Row of the line's top.
- */
-static void glyph_blend(ink_t *k, lv_font_glyph_dsc_t *g, int32_t pen_x, int32_t top)
-{
-    const uint32_t bpp = (uint32_t)g->format;
-    const bool     fits = (0U < g->box_w) && (0U < g->box_h) && (g->box_w <= s_cover.w)
-                          && (g->box_h <= s_cover.h);
-    const bool     packed = (1U == bpp) || (2U == bpp) || (4U == bpp) || (8U == bpp);
-    const int32_t  gx     = pen_x + g->ofs_x;
-    const int32_t  gy     = top + (kui_font_body.line_height - kui_font_body.base_line) - (int32_t)g->box_h
-                            - g->ofs_y;
-
-    if ( (NULL == k->b) && (NULL == k->mask) )
-    {
-        /* A measure: the ink as the font places it, past the advance or above the line too. */
-        if ( fits && packed )
-        {
-            ink_take(k, gx, gy, gx + (int32_t)g->box_w, gy + (int32_t)g->box_h);
-        }
-    }
-    else if ( fits && packed )
-    {
-        /* The bits as the font keeps them: no draw buffer, no LVGL state. */
-        /* cppcheck-suppress misra-c2012-11.5 ; a plain font's bitmap is bytes, returned as void * */
-        const uint8_t *const raw = lv_font_get_glyph_static_bitmap(g);
-
-        if ( NULL != raw )
-        {
-            cover_unpack(g, raw, bpp);
-            if ( NULL != k->b )
-            {
-                (void)kode_canvasbuf_blend_mask(k->b, gx, gy, s_cover.px, g->box_w, g->box_w, g->box_h,
-                                                k->color);
-            }
-            else
-            {
-                cover_mask(k, gx, gy, g->box_w, g->box_h);
-            }
-        }
-    }
-    else
-    {
-        /* a glyph this code does not unpack */
-    }
-}
-
-/**
- * @brief Write one line of text, or measure it.
- * @param k     Where.
- * @param line  The line.
- * @param n     Its bytes, without the new-line.
- * @param x     Column the alignment is measured from.
- * @param top   Row of the line's top.
- * @param align Where x sits on the line.
- */
-static void line_draw(ink_t *k, const char *line, size_t n, int32_t x, int32_t top, kode_align_t align)
-{
-    const int32_t width = line_width(line, n);
-    int32_t       pen   = x;
-    size_t        i     = 0U;
-
-    if ( KODE_ALIGN_CENTER == align )
-    {
-        pen = x - (width / 2);
-    }
-    else if ( KODE_ALIGN_RIGHT == align )
-    {
-        pen = x - width;
-    }
-    else
-    {
-        /* left: the pen starts at x */
-    }
-    if ( (NULL == k->b) && (NULL == k->mask) )
-    {
-        /* The advances count with the ink: a space is part of the label. */
-        ink_take(k, pen, top, pen + width, top + lv_font_get_line_height(&kui_font_body));
-    }
-    while ( i < n )
-    {
-        const uint32_t letter = utf8_next(line, n, &i);
-        size_t         peek   = i;
-        uint32_t       next   = 0U;
-        lv_font_glyph_dsc_t g;
-
-        if ( i < n )
-        {
-            next = utf8_next(line, n, &peek);
-        }
-        if ( lv_font_get_glyph_dsc(&kui_font_body, &g, letter, next) )
-        {
-            glyph_blend(k, &g, pen, top);
-            pen += (int32_t)g.adv_w;
-        }
-    }
-}
-
-/**
- * @brief Write a text a line at a time, or measure it.
- * @param k     Where.
+ * @brief Write a text on a canvas in the kit's body face, a line at a time:
+ *        the part of its ink the canvas shows, through one mask.
+ * @param b     The canvas.
  * @param text  The text, NUL-terminated within KODE_SCREEN_TEXT_MAX bytes.
  * @param x     Column the alignment is measured from.
  * @param y     Row of the first line's top.
- * @param align Where x sits on each line.
+ * @param align Where x sits on the text.
+ * @param color The colour, 0xRRGGBB.
+ * @return true when written, also when none of it falls on the canvas;
+ *         false when the face writes nothing or PSRAM has no room for the mask.
  */
-static void text_write(ink_t *k, const char *text, int32_t x, int32_t y, kode_align_t align)
+static bool canvas_text(kode_canvasbuf_t *b, const char *text, int32_t x, int32_t y, kode_align_t align,
+                        kode_color_t color)
 {
-    int32_t top  = y;
-    size_t  from = 0U;
-    bool    more = true;
+    const size_t        len   = request_text_len(text);
+    const kode_raster_t view  = kode_canvasbuf_view(b);
+    kui_text_style_t    style = { KUI_TEXT_FACE_BODY, 0, 0U, KUI_TEXT_LEFT, 0U, 0U };
+    kui_text_box_t      box   = { 0, 0, 0, 0, 0, 0, 0 };
+    bool                ok    = false;
 
-    while ( more )
+    if ( KODE_ALIGN_CENTER == align )
     {
-        size_t to = from;
-
-        more = line_next(text, from, &to);
-        line_draw(k, &text[from], to - from, x, top, align);
-        from = to + 1U;
-        top += lv_font_get_line_height(&kui_font_body);
+        style.align = KUI_TEXT_CENTRE;
     }
+    else if ( KODE_ALIGN_RIGHT == align )
+    {
+        style.align = KUI_TEXT_RIGHT;
+    }
+    else
+    {
+        /* left: the text starts at x */
+    }
+    if ( KODE_OK == kui_text_measure(text, len, &style, &box) )
+    {
+        int32_t left = x;
+
+        if ( KUI_TEXT_CENTRE == style.align )
+        {
+            left = x - (box.w / TEXT_HALVES);
+        }
+        else if ( KUI_TEXT_RIGHT == style.align )
+        {
+            left = x - box.w;
+        }
+        else
+        {
+            /* left: x is the text's left */
+        }
+
+        /* The ink box on the canvas, cut to the canvas. */
+        int32_t x0 = left + box.ink_x;
+        int32_t y0 = y + box.ink_y;
+        int32_t x1 = x0 + box.ink_w;
+        int32_t y1 = y0 + box.ink_h;
+
+        if ( 0 > x0 )
+        {
+            x0 = 0;
+        }
+        if ( 0 > y0 )
+        {
+            y0 = 0;
+        }
+        if ( x1 > (int32_t)view.w )
+        {
+            x1 = (int32_t)view.w;
+        }
+        if ( y1 > (int32_t)view.h )
+        {
+            y1 = (int32_t)view.h;
+        }
+        if ( (x1 <= x0) || (y1 <= y0) )
+        {
+            ok = true;
+        }
+        else
+        {
+            const int32_t  wide = x1 - x0;
+            const int32_t  high = y1 - y0;
+            const uint32_t w    = (uint32_t)wide;
+            const uint32_t tall = (uint32_t)high;
+            /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the mask is bytes */
+            uint8_t *const mask = (uint8_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, (size_t)w * tall);
+
+            if ( NULL == mask )
+            {
+                KLOG_W(TAG, "no PSRAM for the %" PRIu32 " x %" PRIu32 " mask of a text on a canvas", w, tall);
+            }
+            else
+            {
+                /* Blank from the allocator. The box moves to the part the canvas shows. */
+                box.ink_x = x0 - left;
+                box.ink_y = y0 - y;
+                box.ink_w = (int32_t)w;
+                box.ink_h = (int32_t)tall;
+                if ( KODE_OK == kui_text_write(text, len, &style, &box, mask, NULL, w) )
+                {
+                    ok = kode_canvasbuf_blend_mask(b, x0, y0, mask, w, w, tall, color);
+                }
+                khal_free(mask);
+            }
+        }
+    }
+    return ok;
 }
 
 /**
@@ -2753,27 +609,25 @@ static void text_request(screen_t *s, KodeScreenReqEvt const *r)
         b = kode_canvasbuf_find(r->widget);
     }
     else if ( kode_node_split(r->widget, NULL, &gen, &place) && (NULL != s) && (gen == s->gen) && (1U <= place)
-              && (place <= s->count) && ((uint8_t)WIDGET_CANVAS == s->kind[place - 1U]) )
+              && (place <= s->d.count) && ((uint8_t)KODE_WIDGET_KIND_CANVAS == s->d.kind[place - 1U]) )
     {
-        b = s->buf[place - 1U];
+        b = s->d.buf[place - 1U];
     }
     else
     {
         /* no canvas */
     }
-    if ( (NULL != b) && (NULL != s_cover.px) )
+    if ( NULL != b )
     {
         const uint32_t     shade = (uint32_t)r->num[2];
         const uint32_t     side  = shade >> KODE_TEXT_ALIGN_SHIFT;
         const kode_align_t align = (kode_align_t)side;
-        ink_t              k     = { b, shade & KODE_TEXT_RGB_MASK, NULL, 0U, 0U, 0, 0, 0, 0 };
 
-        text_write(&k, r->text, r->num[0], r->num[1], align);
-        drawn = true;
+        drawn = canvas_text(b, r->text, r->num[0], r->num[1], align, shade & KODE_TEXT_RGB_MASK);
     }
-    else
+    if ( !drawn )
     {
-        KLOG_W(TAG, "no canvas %" PRIu32 " or no text block to write on; dropped", r->widget);
+        KLOG_W(TAG, "no canvas %" PRIu32 ", or its text could not be written; dropped", r->widget);
     }
     /* Drawn or dropped, the caller is waiting, and is told which. */
     kode_widget_text_done((uint32_t)r->num[3], drawn);
@@ -2782,12 +636,11 @@ static void text_request(screen_t *s, KodeScreenReqEvt const *r)
 /**
  * @brief Give a stage label the mask of its new text.
  *
- * The glyphs come from the body font's own bitmaps, unpacked as a text on a
- * canvas is: no LVGL object and no draw pass, so no screen of LVGL's moves.
- * The mask is the box of the lines' advances and of every glyph's ink, ink
- * left of or above the text's origin included; its corner's offset from the
- * origin goes with it, so the text stays where the app put it. A text with
- * no glyph and no advance takes the mask off. One whose mask is larger than
+ * The glyphs come from the body face's own bitmaps through kui_text. The mask is
+ * the box of the lines' advances and of every glyph's ink, ink left of or
+ * above the text's origin included; its corner's offset from the origin
+ * goes with it, so the text stays where the app put it. A text with no
+ * glyph and no advance takes the mask off. One whose mask is larger than
  * the accelerator reads, or has no PSRAM, is refused with the mask's size.
  *
  * @param g    The glass.
@@ -2797,24 +650,23 @@ static void text_request(screen_t *s, KodeScreenReqEvt const *r)
  */
 static void label_text(glass_t *g, kode_stage_screen_t *h, uint32_t node, const char *text)
 {
-    ink_t box = { NULL, 0U, NULL, 0U, 0U, 0, 0, 0, 0 };
+    const size_t           len   = request_text_len(text);
+    const kui_text_style_t style = { KUI_TEXT_FACE_BODY, 0, 0U, KUI_TEXT_LEFT, 0U, 0U };
+    kui_text_box_t         box   = { 0, 0, 0, 0, 0, 0, 0 };
 
     if ( !kode_stage_screen_is_label(h, node) )
     {
         /* A label removed since, or of a stage gone: dropped as any change to it is. */
         KLOG_D(TAG, "the text of label %08" PRIx32 " finds no label; dropped", node);
     }
-    else if ( NULL == s_cover.px )
+    else if ( KODE_OK != kui_text_measure(text, len, &style, &box) )
     {
-        kode_glass_stage_refuse(&g->st, KODE_STAGE_REFUSED_NODE);
+        glass_refuse(g, KODE_STAGE_REFUSED_NODE);
     }
     else
     {
-        text_write(&box, text, 0, 0, KODE_ALIGN_LEFT);
-        const int32_t  wide = box.x1 - box.x0;
-        const int32_t  high = box.y1 - box.y0;
-        const uint32_t w    = (uint32_t)wide;
-        const uint32_t tall = (uint32_t)high;
+        const uint32_t w    = (uint32_t)box.ink_w;
+        const uint32_t tall = (uint32_t)box.ink_h;
         kode_status_t  st   = KODE_OK;
 
         if ( (0U == w) || (0U == tall) )
@@ -2823,7 +675,7 @@ static void label_text(glass_t *g, kode_stage_screen_t *h, uint32_t node, const 
         }
         else if ( !kode_stage_tex_ok(w, tall) )
         {
-            kode_glass_stage_refuse_text(&g->st, w, tall, false);
+            glass_refuse_text(g, w, tall, false);
         }
         else
         {
@@ -2832,111 +684,30 @@ static void label_text(glass_t *g, kode_stage_screen_t *h, uint32_t node, const 
 
             if ( NULL == mask )
             {
-                kode_glass_stage_refuse_text(&g->st, w, tall, true);
+                glass_refuse_text(g, w, tall, true);
+            }
+            else if ( KODE_OK != kui_text_write(text, len, &style, &box, mask, NULL, w) )
+            {
+                /* The face writes nothing: the label keeps the text it shows. */
+                khal_free(mask);
+                glass_refuse(g, KODE_STAGE_REFUSED_NODE);
             }
             else
             {
-                ink_t k = { NULL, 0U, mask, w, tall, 0, 0, 0, 0 };
-
-                /* Blank from the allocator. The pen starts where the ink left of the origin fits. */
-                text_write(&k, text, -box.x0, -box.y0, KODE_ALIGN_LEFT);
-                st = kode_stage_screen_label(h, node, mask, w, tall, box.x0, box.y0);
+                /* Blank from the allocator; the text's origin sits at (-ink_x, -ink_y) in it. */
+                st = kode_stage_screen_label(h, node, mask, w, tall, box.ink_x, box.ink_y);
             }
         }
         if ( (KODE_OK != st) && (KODE_ERROR != st) )
         {
             KLOG_D(TAG, "the mask of label %08" PRIx32 " is refused (status %d)", node, (int)st);
-            kode_glass_stage_refuse(&g->st, KODE_STAGE_REFUSED_NODE);
+            glass_refuse(g, KODE_STAGE_REFUSED_NODE);
         }
-    }
-}
-
-/**
- * @brief Take the picture's object off a screen's LVGL screen, before the
- *        texture it draws can go.
- * @param s The screen.
- */
-static void background_hide(screen_t *s)
-{
-    if ( NULL != s->bg_obj )
-    {
-        lv_obj_delete(s->bg_obj);
-        s->bg_obj = NULL;
-    }
-}
-
-/**
- * @brief Draw a screen's background on its LVGL screen: the colour, and the
- *        picture in the middle over it, behind the page. A screen whose
- *        stage draws the glass has none: the stage is under its widgets.
- *
- * The picture is the stage's background texture (kode_stage_screen_bg_pic()),
- * read in place: the page and the stage show one block.
- *
- * @param s The screen; its LVGL screen exists.
- */
-static void background_show(screen_t *s)
-{
-    const bool                staged = (NULL != s_glass) && (s_glass->clear == s);
-    const kstage_tex_t *const pic    = kode_stage_screen_bg_pic(s->stage);
-
-    background_hide(s);
-    if ( staged )
-    {
-        lv_obj_set_style_bg_opa(s->scr, LV_OPA_TRANSP, LV_PART_MAIN);
-    }
-    else
-    {
-        (void)lv_obj_remove_local_style_prop(s->scr, LV_STYLE_BG_OPA, LV_PART_MAIN);
-    }
-    if ( s->bg_color_set )
-    {
-        lv_obj_set_style_bg_color(s->scr, lv_color_hex(s->bg_color), LV_PART_MAIN);
-    }
-    else
-    {
-        (void)lv_obj_remove_local_style_prop(s->scr, LV_STYLE_BG_COLOR, LV_PART_MAIN);
-    }
-    if ( (NULL != pic) && !staged )
-    {
-        lv_obj_t *const   cv  = lv_canvas_create(s->scr);
-        lv_color_format_t fmt = LV_COLOR_FORMAT_ARGB8888;
-
-        /* An opaque file a sprite read first is held as RGB565; BGRA8888 is LVGL's ARGB8888 in memory. */
-        if ( KSTAGE_FMT_RGB565 == pic->fmt )
-        {
-            fmt = LV_COLOR_FORMAT_RGB565;
-        }
-        lv_canvas_set_buffer(cv, pic->pixels, (int32_t)pic->w, (int32_t)pic->h, fmt);
-        lv_obj_set_scrollable(cv, false);
-        lv_obj_set_clickable(cv, false);
-        lv_obj_align(cv, LV_ALIGN_CENTER, 0, 0);
-        lv_obj_move_to_index(cv, 0);
-        s->bg_obj = cv;
-    }
-}
-
-/**
- * @brief Take a screen's background colour away; its picture went with its stage.
- * @param s The screen.
- */
-static void background_reset(screen_t *s)
-{
-    background_hide(s);
-    s->bg_color_set = false;
-    s->bg_color     = 0U;
-    if ( NULL != s->scr )
-    {
-        background_show(s);
     }
 }
 
 /**
  * @brief Apply a KODE_SCREEN_OP_BACKGROUND: a colour, which takes the picture away.
- *
- * The picture is the stage's background texture (KODE_SCREEN_OP_STAGE_BG):
- * the page's object goes first, then the texture it drew.
- *
  * @param s The kept screen; NULL when the slot keeps none.
  * @param r The request: its generation in num[0], the colour in num[1].
  */
@@ -2948,16 +719,9 @@ static void background_request(screen_t *s, KodeScreenReqEvt const *r)
     }
     else
     {
-        background_hide(s);
-        s->bg_color     = (uint32_t)r->num[1] & KODE_TEXT_RGB_MASK;
-        s->bg_color_set = true;
         /* The stage's first layer, and no picture over it. */
-        (void)kode_stage_screen_bg_rgb(s->stage, s->bg_color);
+        (void)kode_stage_screen_bg_rgb(s->stage, (uint32_t)r->num[1] & KODE_TEXT_RGB_MASK);
         (void)kode_stage_screen_bg_tex(s->stage, KSTAGE_TEX_NONE);
-        if ( NULL != s->scr )
-        {
-            background_show(s);
-        }
     }
 }
 
@@ -2983,67 +747,428 @@ static screen_t *screen_take(glass_t *g, uint32_t slot)
 }
 
 /**
- * @brief Free a screen's stage, the glass forgetting it drew it, and give its
- *        background back.
+ * @brief Free a screen's stage and its widget stage, the glass forgetting it framed them.
+ * @param g The glass.
  * @param s The kept screen.
  */
-static void screen_stage_free(screen_t *s)
+static void screen_stages_free(glass_t *g, screen_t *s)
 {
-    /* The picture's object draws the stage's background texture: it goes first. */
-    background_hide(s);
-    if ( NULL != s_glass )
+    kode_glass_forget(&g->glass, kode_stage_screen_stage(s->stage));
+    kode_glass_forget(&g->glass, kode_wstage_stage(s->ws));
+    kode_wstage_free(s->ws);
+    s->ws = NULL;
+    kode_stage_screen_free(s->stage);
+    s->stage   = NULL;
+    s->built         = false;
+    s->glassed       = false;
+    s->refused       = false;
+    s->stage_refused = false;
+}
+
+/* ---- What the system shows over the screens ---- */
+
+/**
+ * @brief Whether the critical battery notice is asked for: owed, on an open glass.
+ * @param g The glass.
+ * @return true while it is.
+ */
+static bool notice_asked(const glass_t *g)
+{
+    return kode_glass_notice(&g->glass, g->notice_owed);
+}
+
+/**
+ * @brief Whether the compass page is asked for.
+ * @param g The glass.
+ * @return true while its last request had a line.
+ */
+static bool compass_asked(const glass_t *g)
+{
+    return '\0' != g->compass.line[0];
+}
+
+/**
+ * @brief Whether something asked of the system stage does not show: the
+ *        notice or the page.
+ * @param g The glass.
+ * @return true when the glass's retry is to ask again.
+ */
+static bool system_short(const glass_t *g)
+{
+    const bool notice = notice_asked(g) && (!kode_system_notice_up(g->sys));
+    const bool page   = compass_asked(g) && (!kode_system_compass_up(g->sys));
+
+    return notice || page;
+}
+
+/**
+ * @brief The one place the system stage follows what is asked: made when
+ *        the notice or the compass page is asked and it is not made, the
+ *        notice raised or taken down, the page raised, said on or taken
+ *        down, and the stage freed once nothing is asked. What is refused is
+ *        said, and asked again at the glass's retry.
+ * @param g    The glass.
+ * @param page true when the page's line or progress changed: it is said again.
+ */
+static void system_apply(glass_t *g, bool page)
+{
+    const bool asked = notice_asked(g) || compass_asked(g);
+
+    if ( asked && (NULL == g->sys) )
     {
-        kode_glass_stage_forget(&s_glass->st, s->stage);
-        if ( s_glass->clear == s )
+        g->sys = kode_system_create(g->e);
+    }
+    if ( NULL != g->sys )
+    {
+        if ( notice_asked(g) != kode_system_notice_up(g->sys) )
         {
-            s_glass->clear = NULL;
+            (void)kode_system_critical(g->sys, notice_asked(g));
+        }
+        if ( compass_asked(g) && (page || (!kode_system_compass_up(g->sys))) )
+        {
+            (void)kode_system_compass(g->sys, g->compass.line, g->compass.pct, true);
+        }
+        else if ( (!compass_asked(g)) && kode_system_compass_up(g->sys) )
+        {
+            (void)kode_system_compass(g->sys, g->compass.line, 0U, false);
+        }
+        else
+        {
+            /* the page as asked */
         }
     }
-    kode_stage_screen_free(s->stage);
-    s->stage = NULL;
+    if ( (NULL != g->sys) && (!asked) )
+    {
+        kode_glass_forget(&g->glass, kode_system_stage(g->sys));
+        kode_system_free(g->sys);
+        g->sys = NULL;
+    }
+    if ( system_short(g) && (!g->said_sys) )
+    {
+        /* Said once until all that is asked shows. */
+        if ( NULL == g->sys )
+        {
+            KLOG_E(TAG, "no memory for the system stage (%" PRIu32 " bytes and its stage); tried again each second",
+                   kode_system_bytes());
+        }
+        else
+        {
+            KLOG_W(TAG, "the system stage refused part of the notice or the compass page; tried again each second");
+        }
+    }
+    g->said_sys = system_short(g);
 }
+
+/**
+ * @brief POWER_CRITICAL_SIG: ask for the critical battery notice over the
+ *        screen, or take it down once the cell is no longer critical.
+ * @param g  The glass.
+ * @param up true while the cell is critical.
+ */
+static void critical_take(glass_t *g, bool up)
+{
+    if ( up && (!g->notice_owed) && (!g->glass.open) )
+    {
+        KLOG_N(TAG, "critical battery said before the glass is open; the notice rises when it opens");
+    }
+    else if ( up && (!g->notice_owed) )
+    {
+        KLOG_N(TAG, "critical battery: notice up");
+    }
+    else if ( (!up) && g->notice_owed && g->glass.open )
+    {
+        KLOG_N(TAG, "critical battery over: notice down");
+    }
+    else if ( (!up) && g->notice_owed )
+    {
+        KLOG_N(TAG, "critical battery over before the glass opened: no notice rises");
+    }
+    else
+    {
+        /* as it was */
+    }
+    g->notice_owed = up;
+    glass_change(g, KODE_GLASS_CHANGE_GLASS, KODE_SLOT_NONE);
+    system_apply(g, false);
+}
+
+/**
+ * @brief The panel came up or went down: an owed critical battery notice
+ *        rises with it or goes down with it, and is said so.
+ * @param g   The glass.
+ * @param was Whether the panel was up before the event.
+ */
+static void panel_turned(glass_t *g, bool was)
+{
+    if ( g->notice_owed && (was != g->glass.open) )
+    {
+        if ( g->glass.open )
+        {
+            KLOG_N(TAG, "the glass opened: notice up");
+            glass_change(g, KODE_GLASS_CHANGE_GLASS, KODE_SLOT_NONE);
+        }
+        else
+        {
+            KLOG_N(TAG, "the glass closed: notice down");
+        }
+        system_apply(g, false);
+    }
+}
+
+/**
+ * @brief Apply a KODE_SCREEN_OP_COMPASS: the page up with what it asks and
+ *        its progress, or down for an empty line.
+ * @param g The glass.
+ * @param r The request: the line in text, the progress in num[0].
+ */
+static void compass_request(glass_t *g, KodeScreenReqEvt const *r)
+{
+    (void)memcpy(g->compass.line, r->text, sizeof(g->compass.line));
+    g->compass.line[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
+    g->compass.pct = (uint32_t)r->num[0];
+    system_apply(g, true);
+}
+
+/* ---- The touch ---- */
+
+/**
+ * @brief The kept screen an act of the press names, shown or not.
+ * @param g The glass.
+ * @param o The act.
+ * @return The screen, laid out; NULL when its slot keeps another or none, or it was never laid out.
+ */
+static screen_t *act_screen(const glass_t *g, const kode_press_out_t *o)
+{
+    screen_t *s = screen_at(g, o->slot);
+
+    if ( (NULL != s) && ((s->gen != o->gen) || (!s->built)) )
+    {
+        s = NULL;
+    }
+    return s;
+}
+
+/**
+ * @brief A switch or a slider takes a value a finger gave it, when it is
+ *        another than the one it holds: kept for the app, said, and
+ *        KODE_EVENT_NODE_CHANGED sent.
+ * @param s The screen.
+ * @param i The widget's place.
+ * @param v The value.
+ */
+static void act_value(screen_t *s, uint32_t i, int32_t v)
+{
+    if ( kode_look_value_take(&s->d.value[i], v) )
+    {
+        kode_widget_value_changed(s->slot, s->gen, i, v);
+        widget_changed(s, i);
+        (void)kode_event_push_node(KODE_EVENT_NODE_CHANGED, kode_node_make(s->slot, s->gen, i + 1U), v);
+    }
+}
+
+/**
+ * @brief A list's row a finger chose, the one chosen already included: kept
+ *        for the app, said, and KODE_EVENT_NODE_SELECTED sent.
+ * @param s   The screen.
+ * @param i   The list's place.
+ * @param row The row, from 0.
+ */
+static void act_row(screen_t *s, uint32_t i, int32_t row)
+{
+    s->d.value[i] = row;
+    kode_widget_value_changed(s->slot, s->gen, i, row);
+    widget_changed(s, i);
+    (void)kode_event_push_node(KODE_EVENT_NODE_SELECTED, kode_node_make(s->slot, s->gen, i + 1U), row);
+}
+
+/**
+ * @brief Do one act the press asked.
+ * @param g The glass.
+ * @param o The act.
+ * @param t The sample that asked it.
+ */
+static void press_act(glass_t *g, const kode_press_out_t *o, TouchEvt const *t)
+{
+    screen_t *const s = act_screen(g, o);
+    const bool      w = (NULL != s) && (KODE_WIDGETS_MAX > o->widget) && (o->widget < s->d.count);
+
+    switch ( o->act )
+    {
+        case KODE_PRESS_DO_TAP: {
+            if ( w )
+            {
+                kode_widget_tapped(s->slot, s->gen, o->widget);
+                (void)kode_event_push_node(KODE_EVENT_NODE_PRESSED, kode_node_make(s->slot, s->gen, o->widget + 1U), 0);
+            }
+            break;
+        }
+        case KODE_PRESS_DO_VALUE: {
+            if ( w )
+            {
+                act_value(s, o->widget, o->value);
+            }
+            break;
+        }
+        case KODE_PRESS_DO_ROW: {
+            if ( w )
+            {
+                act_row(s, o->widget, o->value);
+            }
+            break;
+        }
+        case KODE_PRESS_DO_LOOK: {
+            if ( w )
+            {
+                kode_wstage_press_look(s->ws, &s->d, o->widget, o->down);
+            }
+            break;
+        }
+        case KODE_PRESS_DO_SCROLL: {
+            if ( (NULL != s) && (KODE_PRESS_SCROLLS > o->widget) )
+            {
+                kode_wstage_scroll_to(s->ws, o->widget, kui_scroll_pos(&s->scroll[o->widget]));
+            }
+            break;
+        }
+        case KODE_PRESS_DO_CLOSE: {
+            if ( g->notice_owed )
+            {
+                KLOG_I(TAG, "critical battery: notice closed by a tap");
+                g->notice_owed = false;
+                system_apply(g, false);
+            }
+            break;
+        }
+        case KODE_PRESS_DO_TOUCHED: {
+            (void)kode_event_push_touched(o->node, t->x, t->y);
+            break;
+        }
+        default: {
+            /* KODE_PRESS_DO_WAKE: the glass's owner wakes it; the contact acts on nothing. */
+            break;
+        }
+    }
+}
+
+/**
+ * @brief One touch sample through the press, and every act it asks.
+ * @param g    The glass.
+ * @param t    The sample.
+ * @param t_ms Its time, khal_time_ms().
+ */
+static void press_feed(glass_t *g, TouchEvt const *t, uint32_t t_ms)
+{
+    screen_t *const    s = screen_at(g, g->shown);
+    kode_press_glass_t pg;
+    kode_press_out_t   out[KODE_PRESS_OUT_MAX];
+    uint32_t           n = 0U;
+
+    (void)memset(&pg, 0, sizeof(pg));
+    (void)memset(out, 0, sizeof(out));
+    pg.parked  = g->glass.parked;
+    pg.notice  = kode_system_notice_up(g->sys);
+    pg.compass = kode_system_compass_up(g->sys);
+    pg.slot    = KODE_SLOT_NONE;
+    pg.glass_w = KBSP_LCD_H_RES;
+    pg.glass_h = KBSP_LCD_V_RES;
+    if ( (NULL != s) && g->glass.open )
+    {
+        pg.app  = s->stage;
+        pg.slot = s->slot;
+        pg.gen  = s->gen;
+        if ( s->built )
+        {
+            pg.ws     = s->ws;
+            pg.d      = &s->d;
+            pg.scroll = s->scroll;
+        }
+    }
+    n = kode_press_sample(&g->press, &pg, t, t_ms, out, KODE_PRESS_OUT_MAX);
+    for ( uint32_t i = 0U; i < n; i++ )
+    {
+        press_act(g, &out[i], t);
+    }
+    if ( 0U < n )
+    {
+        /* A look, a scroll or the notice closed: drawn at the next frame. */
+        glass_change(g, KODE_GLASS_CHANGE_GLASS, KODE_SLOT_NONE);
+    }
+}
+
+/**
+ * @brief Before a kept screen is let go or started over: a contact on it
+ *        lifts as a stale one, so it taps nothing, gives a button its look
+ *        back and lets its scroller go.
+ * @param g The glass.
+ * @param s The screen.
+ */
+static void press_screen_lift(glass_t *g, const screen_t *s)
+{
+    const kode_press_t *const p = &g->press;
+
+    if ( p->live && (p->slot == s->slot) && (p->gen == s->gen) )
+    {
+        TouchEvt lift;
+
+        (void)memset(&lift, 0, sizeof(lift));
+        lift.pressed = false;
+        lift.stale   = true;
+        lift.t_ms    = khal_time_ms();
+        press_feed(g, &lift, lift.t_ms);
+    }
+}
+
+/* ---- The kept screens ---- */
 
 /**
  * @brief Start a kept screen over as the request describes it: its title and
- *        generation, no widget, and the stage holder it carries.
+ *        generation, no widget, and the stage holder and widget stage it carries.
+ * @param g The glass.
  * @param s The screen.
- * @param r The request: the title in text, the generation in num[0], the holder in stage.
+ * @param r The request: the title in text, the generation in num[0], the holder in stage, the widget stage in widgets.
  */
-static void screen_start(screen_t *s, KodeScreenReqEvt const *r)
+static void screen_start(glass_t *g, screen_t *s, KodeScreenReqEvt const *r)
 {
+    press_screen_lift(g, s);
     rows_free(s);
-    screen_stage_free(s);
+    screen_stages_free(g, s);
     s->stage = r->stage;
-    background_reset(s);
-    (void)memcpy(s->title, r->text, sizeof(s->title));
-    s->title[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
-    s->gen   = (uint32_t)r->num[0];
-    s->count = 0U;
+    s->ws    = r->widgets;
+    (void)memcpy(s->d.title, r->text, sizeof(s->d.title));
+    s->d.title[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
+    s->gen     = (uint32_t)r->num[0];
+    s->d.count = 0U;
+    for ( uint32_t i = 0U; i < KODE_PRESS_SCROLLS; i++ )
+    {
+        kui_scroll_init(&s->scroll[i], 0.0f);
+    }
 }
 
 /**
- * @brief Put a kept screen on the glass: its LVGL screen made and its page
- *        built the first time, the calibration's page over it while that is up.
- * @param g The glass; LVGL is open.
+ * @brief Put a kept screen on the glass: on an open glass its stage made
+ *        when no node made it yet, so a screen of widgets alone has one to
+ *        stand on, and its widgets laid out the first time.
+ * @param g The glass.
  * @param s The screen.
  */
 static void screen_glass(glass_t *g, screen_t *s)
 {
-    lv_obj_t *const sheet = g->compass.root;
+    if ( g->glass.open )
+    {
+        const bool made = (KODE_OK == kode_stage_screen_start(s->stage));
 
-    if ( NULL == s->scr )
-    {
-        s->scr = lv_obj_create(NULL);
-        lv_obj_add_style(s->scr, &kui_style_screen, LV_PART_MAIN);
-        background_show(s);
-        screen_build(s);
+        s->glassed = true;
+        if ( (!made) && (!s->stage_refused) )
+        {
+            /* Said once until it is made. */
+            glass_refuse(g, KODE_STAGE_REFUSED_NODE);
+        }
+        s->stage_refused = !made;
+        if ( !s->built )
+        {
+            screen_lay(s);
+        }
     }
-    lv_obj_set_hidden(s->root, NULL != sheet);
-    if ( NULL != sheet )
-    {
-        lv_obj_set_parent(sheet, s->scr);
-    }
-    lv_screen_load(s->scr);
 }
 
 /**
@@ -3085,6 +1210,28 @@ static uint32_t shown_gen(const glass_t *g)
 }
 
 /**
+ * @brief Put a kept screen on the glass, for kode_screen_new() and
+ *        kode_screen_show() alike: another screen than the one shown starts
+ *        at a pace of one and lifts a build refusal's back-off.
+ * @param g         The glass.
+ * @param s         The screen.
+ * @param left_slot The slot the glass showed, read before @p s started.
+ * @param left_gen  That screen's generation, read likewise.
+ */
+static void screen_onto_glass(glass_t *g, screen_t *s, uint32_t left_slot, uint32_t left_gen)
+{
+    if ( (left_slot != s->slot) || (left_gen != s->gen) )
+    {
+        /* Another screen's frames say nothing of this one's cost. */
+        kode_look_pace_init(&g->pace);
+        glass_change(g, KODE_GLASS_CHANGE_GLASS, KODE_SLOT_NONE);
+    }
+    g->shown = s->slot;
+    glass_turned(left_slot, left_gen, s->slot, s->gen);
+    screen_glass(g, s);
+}
+
+/**
  * @brief kode_screen_new(): the screen at the request's slot starts over as a
  *        new one and goes on the glass, and what the slot held is let go.
  * @param g The glass.
@@ -3097,20 +1244,12 @@ static void screen_new(glass_t *g, KodeScreenReqEvt const *r)
     const uint32_t  left_slot = g->shown;
     const uint32_t  left_gen  = shown_gen(g);
 
-    screen_start(s, r);
-    g->shown = r->slot;
-    glass_turned(left_slot, left_gen, r->slot, s->gen);
-    if ( g->open )
-    {
-        if ( NULL != s->scr )
-        {
-            screen_build(s);
-        }
-        screen_glass(g, s);
-    }
-    /* The old screen's lv_canvas objects are deleted: its pixels go. */
+    /* What the glass showed is read before the slot takes its new generation. */
+    screen_start(g, s, r);
+    screen_onto_glass(g, s, left_slot, left_gen);
+    /* The old widget stage is freed: no node shows its pixels, which go. */
     kode_canvasbuf_retire(r->slot, left);
-    (void)memset(s->buf, 0, sizeof(s->buf));
+    (void)memset(s->d.buf, 0, sizeof(s->d.buf));
 }
 
 /**
@@ -3123,11 +1262,12 @@ static void screen_make(glass_t *g, KodeScreenReqEvt const *r)
     if ( NULL != screen_at(g, r->slot) )
     {
         KLOG_W(TAG, "screen %" PRIu32 " is kept already; dropped", (uint32_t)r->slot);
+        kode_wstage_free(r->widgets);
         kode_stage_screen_free(r->stage);
     }
     else
     {
-        screen_start(screen_take(g, r->slot), r);
+        screen_start(g, screen_take(g, r->slot), r);
     }
 }
 
@@ -3146,20 +1286,12 @@ static void screen_show(glass_t *g, uint32_t slot)
     }
     else
     {
-        const uint32_t left_slot = g->shown;
-        const uint32_t left_gen  = shown_gen(g);
-
-        g->shown = slot;
-        glass_turned(left_slot, left_gen, slot, s->gen);
-        if ( g->open )
-        {
-            screen_glass(g, s);
-        }
+        screen_onto_glass(g, s, g->shown, shown_gen(g));
     }
 }
 
 /**
- * @brief Let the screen at @p slot go: its LVGL screen, its pixels and its memory.
+ * @brief Let the screen at @p slot go: its stages, its pixels and its memory.
  * @param g    The glass.
  * @param slot The slot; not the one on the glass.
  */
@@ -3173,15 +1305,11 @@ static void screen_remove(glass_t *g, uint32_t slot)
     }
     else
     {
-        if ( NULL != s->scr )
-        {
-            lv_obj_delete(s->scr);
-            s->bg_obj = NULL;
-        }
-        /* Its lv_canvas objects are deleted: its pixels go. */
+        /* A finger on it lifts first; its widget stage goes next: then no node shows its pixels. */
+        press_screen_lift(g, s);
+        screen_stages_free(g, s);
         kode_canvasbuf_retire(slot, s->gen);
         rows_free(s);
-        screen_stage_free(s);
         g->kept[slot] = NULL;
     }
 }
@@ -3189,7 +1317,7 @@ static void screen_remove(glass_t *g, uint32_t slot)
 /**
  * @brief Keep what a KODE_SCREEN_OP_NODE asks: a widget hidden or shown, its layer, its place or size, or its removal.
  *
- * Nothing is drawn: node_settle() lays the page out again.
+ * Nothing is drawn: node_settle() lays the screen out again.
  *
  * @param s The kept screen.
  * @param r The request: the widget's place in widget, KODE_NODE_PROP_* in num[0], the value in num[1].
@@ -3201,7 +1329,7 @@ static bool node_set(screen_t *s, KodeScreenReqEvt const *r)
     const uint32_t prop    = (uint32_t)r->num[0];
     bool           applied = true;
 
-    if ( (i >= s->count) || (0U != (s->flag[i] & KODE_LOOK_WIDGET_GONE)) )
+    if ( (i >= s->d.count) || (0U != (s->d.flag[i] & KODE_LOOK_WIDGET_GONE)) )
     {
         KLOG_W(TAG, "no widget %" PRIu32 " for property %" PRIu32 "; dropped", i, prop);
         applied = false;
@@ -3210,31 +1338,31 @@ static bool node_set(screen_t *s, KodeScreenReqEvt const *r)
     {
         if ( 0 != r->num[1] )
         {
-            s->flag[i] &= (uint8_t)~KODE_LOOK_WIDGET_HIDDEN;
+            s->d.flag[i] &= (uint8_t)~KODE_LOOK_WIDGET_HIDDEN;
         }
         else
         {
-            s->flag[i] |= KODE_LOOK_WIDGET_HIDDEN;
+            s->d.flag[i] |= KODE_LOOK_WIDGET_HIDDEN;
         }
     }
     else if ( KODE_NODE_PROP_LAYER == prop )
     {
-        s->layer[i] = r->num[1];
+        s->d.layer[i] = r->num[1];
     }
     else if ( KODE_NODE_PROP_REMOVE == prop )
     {
-        s->flag[i] |= KODE_LOOK_WIDGET_GONE;
+        s->d.flag[i] |= KODE_LOOK_WIDGET_GONE;
     }
     else if ( KODE_NODE_PROP_POSITION == prop )
     {
-        s->place_x[i] = r->num[1];
-        s->place_y[i] = r->num[2];
-        s->flag[i]   |= KODE_LOOK_WIDGET_PLACED;
+        s->d.place_x[i] = r->num[1];
+        s->d.place_y[i] = r->num[2];
+        s->d.flag[i]   |= KODE_LOOK_WIDGET_PLACED;
     }
     else if ( KODE_NODE_PROP_SIZE == prop )
     {
-        s->size_w[i] = r->num[1];
-        s->size_h[i] = r->num[2];
+        s->d.size_w[i] = r->num[1];
+        s->d.size_h[i] = r->num[2];
     }
     else
     {
@@ -3247,21 +1375,21 @@ static bool node_set(screen_t *s, KodeScreenReqEvt const *r)
 /**
  * @brief Lay a screen out again after node_set(), so what is seen counts for
  *        the look and the layers are in front of one another; a removed
- *        widget's object goes with the page, then its pixels.
+ *        widget's nodes go with it, then its pixels.
  * @param s The kept screen.
  */
 static void node_settle(screen_t *s)
 {
-    if ( NULL != s->body )
+    if ( s->glassed )
     {
-        screen_build(s);
+        screen_lay(s);
     }
-    for ( uint32_t i = 0U; i < s->count; i++ )
+    for ( uint32_t i = 0U; i < s->d.count; i++ )
     {
-        if ( (0U != (s->flag[i] & KODE_LOOK_WIDGET_GONE)) && (NULL != s->buf[i]) )
+        if ( (0U != (s->d.flag[i] & KODE_LOOK_WIDGET_GONE)) && (NULL != s->d.buf[i]) )
         {
-            /* Its object went with the page: the pixels can go. */
-            s->buf[i] = NULL;
+            /* No node shows them now: the pixels can go. */
+            s->d.buf[i] = NULL;
             kode_canvasbuf_retire_one(s->slot, s->gen, i);
         }
     }
@@ -3289,19 +1417,17 @@ static void row_request(screen_t *s, KodeScreenReqEvt const *r)
 {
     const uint32_t i = r->widget;
 
-    if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE)) && ((uint8_t)WIDGET_LIST == s->kind[i])
-         && (NULL != s->rows[i]) && (KODE_LIST_ROWS_MAX > s->rows[i]->count)
-         && ((uint32_t)r->num[0] == s->rows[i]->count) )
+    if ( (i < s->d.count) && (0U == (s->d.flag[i] & KODE_LOOK_WIDGET_GONE))
+         && ((uint8_t)KODE_WIDGET_KIND_LIST == s->d.kind[i]) && (NULL != s->d.rows[i])
+         && (KODE_LIST_ROWS_MAX > s->d.rows[i]->count)
+         && ((uint32_t)r->num[0] == s->d.rows[i]->count) )
     {
-        list_rows_t *const rows = s->rows[i];
+        kode_wrows_t *const rows = s->d.rows[i];
 
         (void)memcpy(rows->text[rows->count], r->text, sizeof(rows->text[rows->count]));
         rows->text[rows->count][KODE_SCREEN_TEXT_MAX - 1U] = '\0';
         rows->count++;
-        if ( NULL != s->body )
-        {
-            widget_changed(s, i);
-        }
+        widget_changed(s, i);
     }
     else
     {
@@ -3323,19 +1449,18 @@ static void value_request(screen_t *s, KodeScreenReqEvt const *r)
 {
     const uint32_t i = r->widget;
 
-    if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE))
-         && (((uint8_t)WIDGET_SWITCH == s->kind[i]) || ((uint8_t)WIDGET_SLIDER == s->kind[i])
-             || ((uint8_t)WIDGET_PROGRESS == s->kind[i]) || ((uint8_t)WIDGET_LIST == s->kind[i])) )
+    if ( (i < s->d.count) && (0U == (s->d.flag[i] & KODE_LOOK_WIDGET_GONE))
+         && (((uint8_t)KODE_WIDGET_KIND_SWITCH == s->d.kind[i])
+             || ((uint8_t)KODE_WIDGET_KIND_SLIDER == s->d.kind[i])
+             || ((uint8_t)KODE_WIDGET_KIND_PROGRESS == s->d.kind[i])
+             || ((uint8_t)KODE_WIDGET_KIND_LIST == s->d.kind[i])) )
     {
-        s->value[i] = r->num[0];
+        s->d.value[i] = r->num[0];
         /* The app's copy follows the value the glass shows, in the one order
          * the Active Object applies them: a finger's change that came between
          * the set and its arrival is overtaken here, on both sides. */
-        kode_widget_value_changed(s->slot, s->gen, i, s->value[i]);
-        if ( NULL != s->body )
-        {
-            widget_changed(s, i);
-        }
+        kode_widget_value_changed(s->slot, s->gen, i, s->d.value[i]);
+        widget_changed(s, i);
     }
     else
     {
@@ -3344,7 +1469,7 @@ static void value_request(screen_t *s, KodeScreenReqEvt const *r)
 }
 
 /**
- * @brief Apply one request about a widget to its kept screen, and to its page once that is built.
+ * @brief Apply one request about a widget to its kept screen, and to its widget stage once that is laid out.
  * @param s The kept screen at the request's slot; NULL for none.
  * @param r The request.
  */
@@ -3367,31 +1492,31 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
         switch ( r->op )
         {
             case KODE_SCREEN_OP_TEXT: {
-                widget_keep(s, r, (uint8_t)WIDGET_TEXT);
+                widget_keep(s, r, (uint8_t)KODE_WIDGET_KIND_TEXT);
                 break;
             }
             case KODE_SCREEN_OP_VALUE: {
-                widget_keep(s, r, (uint8_t)WIDGET_VALUE);
+                widget_keep(s, r, (uint8_t)KODE_WIDGET_KIND_VALUE);
                 break;
             }
             case KODE_SCREEN_OP_BUTTON: {
-                widget_keep(s, r, (uint8_t)WIDGET_BUTTON);
+                widget_keep(s, r, (uint8_t)KODE_WIDGET_KIND_BUTTON);
                 break;
             }
             case KODE_SCREEN_OP_SWITCH: {
-                widget_keep(s, r, (uint8_t)WIDGET_SWITCH);
+                widget_keep(s, r, (uint8_t)KODE_WIDGET_KIND_SWITCH);
                 break;
             }
             case KODE_SCREEN_OP_SLIDER: {
-                widget_keep(s, r, (uint8_t)WIDGET_SLIDER);
+                widget_keep(s, r, (uint8_t)KODE_WIDGET_KIND_SLIDER);
                 break;
             }
             case KODE_SCREEN_OP_PROGRESS: {
-                widget_keep(s, r, (uint8_t)WIDGET_PROGRESS);
+                widget_keep(s, r, (uint8_t)KODE_WIDGET_KIND_PROGRESS);
                 break;
             }
             case KODE_SCREEN_OP_LIST: {
-                widget_keep(s, r, (uint8_t)WIDGET_LIST);
+                widget_keep(s, r, (uint8_t)KODE_WIDGET_KIND_LIST);
                 break;
             }
             case KODE_SCREEN_OP_ROW: {
@@ -3399,7 +1524,7 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
                 break;
             }
             case KODE_SCREEN_OP_ICON: {
-                widget_keep(s, r, (uint8_t)WIDGET_ICON);
+                widget_keep(s, r, (uint8_t)KODE_WIDGET_KIND_ICON);
                 break;
             }
             case KODE_SCREEN_OP_VALUE_SET: {
@@ -3407,24 +1532,21 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
                 break;
             }
             case KODE_SCREEN_OP_CANVAS: {
-                canvas_keep(s, r, (uint8_t)WIDGET_CANVAS);
+                canvas_keep(s, r, (uint8_t)KODE_WIDGET_KIND_CANVAS);
                 break;
             }
             case KODE_SCREEN_OP_IMAGE: {
-                canvas_keep(s, r, (uint8_t)WIDGET_IMAGE);
+                canvas_keep(s, r, (uint8_t)KODE_WIDGET_KIND_IMAGE);
                 break;
             }
             case KODE_SCREEN_OP_SET: {
-                if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE))
-                    && (((uint8_t)WIDGET_TEXT == s->kind[i])
-                                       || ((uint8_t)WIDGET_VALUE == s->kind[i])) )
+                if ( (i < s->d.count) && (0U == (s->d.flag[i] & KODE_LOOK_WIDGET_GONE))
+                    && (((uint8_t)KODE_WIDGET_KIND_TEXT == s->d.kind[i])
+                                       || ((uint8_t)KODE_WIDGET_KIND_VALUE == s->d.kind[i])) )
                 {
-                    (void)memcpy(s->text[i], r->text, sizeof(s->text[i]));
-                    s->text[i][KODE_SCREEN_TEXT_MAX - 1U] = '\0';
-                    if ( NULL != s->body )
-                    {
-                        widget_changed(s, i);
-                    }
+                    (void)memcpy(s->d.text[i], r->text, sizeof(s->d.text[i]));
+                    s->d.text[i][KODE_SCREEN_TEXT_MAX - 1U] = '\0';
+                    widget_changed(s, i);
                 }
                 else
                 {
@@ -3433,18 +1555,17 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
                 break;
             }
             case KODE_SCREEN_OP_COLOR: {
-                if ( (i < s->count) && (0U == (s->flag[i] & KODE_LOOK_WIDGET_GONE))
-                    && ((uint8_t)WIDGET_CANVAS != s->kind[i]) && ((uint8_t)WIDGET_IMAGE != s->kind[i])
-                    && ((uint8_t)WIDGET_SWITCH != s->kind[i]) && ((uint8_t)WIDGET_SLIDER != s->kind[i])
-                    && ((uint8_t)WIDGET_PROGRESS != s->kind[i]) && ((uint8_t)WIDGET_LIST != s->kind[i])
-                    && ((uint8_t)WIDGET_ICON != s->kind[i]) )
+                if ( (i < s->d.count) && (0U == (s->d.flag[i] & KODE_LOOK_WIDGET_GONE))
+                    && ((uint8_t)KODE_WIDGET_KIND_CANVAS != s->d.kind[i])
+                    && ((uint8_t)KODE_WIDGET_KIND_IMAGE != s->d.kind[i])
+                    && ((uint8_t)KODE_WIDGET_KIND_SWITCH != s->d.kind[i])
+                    && ((uint8_t)KODE_WIDGET_KIND_SLIDER != s->d.kind[i])
+                    && ((uint8_t)KODE_WIDGET_KIND_PROGRESS != s->d.kind[i])
+                    && ((uint8_t)KODE_WIDGET_KIND_LIST != s->d.kind[i])
+                    && ((uint8_t)KODE_WIDGET_KIND_ICON != s->d.kind[i]) )
                 {
-                    s->color[i] = (uint32_t)r->num[0] & KODE_TEXT_RGB_MASK;
-                    if ( (NULL != s->body) && widget_live(s, i) )
-                    {
-                        widget_paint(s, i);
-                        widget_say(s, i);
-                    }
+                    s->d.color[i] = (uint32_t)r->num[0] & KODE_TEXT_RGB_MASK;
+                    widget_changed(s, i);
                 }
                 else
                 {
@@ -3467,35 +1588,147 @@ static void widget_request(screen_t *s, KodeScreenReqEvt const *r)
 /* ---- A screen's stage: its requests ---- */
 
 /**
- * @brief Apply a request for a kept screen's stage (kode_glass_stage_request()).
+ * @brief Set one property of a node of a screen's stage; a refusal is said at DEBUG.
+ * @param h    The holder; may be NULL.
+ * @param node The node's handle.
+ * @param prop Its property.
+ * @param a    The first value.
+ * @param b    The second value.
+ */
+static void stage_change(kode_stage_screen_t *h, uint32_t node, uint32_t prop, int32_t a, int32_t b)
+{
+    const kode_status_t st = kode_stage_screen_set(h, node, prop, a, b);
+
+    if ( KODE_OK != st )
+    {
+        KLOG_D(TAG, "stage node %08" PRIx32 " property %" PRIu32 " dropped (status %d)", node, prop, (int)st);
+    }
+}
+
+/**
+ * @brief A KODE_SCREEN_OP_STAGE_ADD: its texture into the engine's table, then the node.
+ * @param h    The holder; may be NULL.
+ * @param slot The kept screen's slot.
+ * @param r    The request.
+ * @return KODE_OK when the node was added.
+ */
+static kode_status_t stage_node_add(kode_stage_screen_t *h, uint32_t slot, KodeScreenReqEvt const *r)
+{
+    const uint32_t what   = (uint32_t)r->num[0];
+    const uint32_t kind   = what & KODE_STAGE_ADD_KIND_MASK;
+    const bool     hidden = (0U != (what & KODE_STAGE_ADD_HIDDEN));
+    const uint32_t node   = kode_stage_node_make(slot, (uint32_t)r->num[1], r->widget);
+    uint32_t       tex    = KSTAGE_TEX_NONE;
+    kode_status_t  st     = KODE_DENIED;
+
+    if ( NULL == h )
+    {
+        khal_free(r->pixels);
+    }
+    else if ( 0 != r->num[3] )
+    {
+        st = kode_stage_screen_tex(h->e, r->text, r->pixels, (uint32_t)r->num[3], &tex);
+    }
+    else
+    {
+        khal_free(r->pixels);
+        st = KODE_OK;
+    }
+    if ( (KODE_OK == st) && ((uint32_t)KSTAGE_NODE_KIND_COUNT <= kind) )
+    {
+        kstage_tex_unref(kode_stages_tex(h->e), tex);
+        st = KODE_DENIED;
+    }
+    else if ( KODE_OK == st )
+    {
+        st = kode_stage_screen_add(h, r->widget, (uint32_t)r->num[1], (kstage_kind_t)kind, (uint32_t)r->num[2], tex);
+    }
+    else
+    {
+        /* the texture was refused */
+    }
+    if ( (uint32_t)KSTAGE_NODE_CANVAS == kind )
+    {
+        /* The app opened the pixels under the node's handle; they are freed
+         * here when the node is not added, else with its place. */
+        kode_canvasbuf_t *const b = kode_canvasbuf_find(node);
+
+        if ( KODE_OK == st )
+        {
+            st = kode_stage_screen_canvas(h, r->widget, b);
+            if ( KODE_OK != st )
+            {
+                (void)kode_stage_screen_set(h, node, KODE_NODE_PROP_REMOVE, 0, 0);
+            }
+        }
+        else
+        {
+            kode_canvasbuf_drop(b);
+        }
+    }
+    if ( (KODE_OK == st) && hidden )
+    {
+        /* In the same step as the add: no frame shows it before the app's. */
+        st = kode_stage_screen_set(h, node, KODE_NODE_PROP_VISIBLE, 0, 0);
+    }
+    return st;
+}
+
+/**
+ * @brief Apply a request for a kept screen's stage: a node added or set, the
+ *        stage's size, or its background picture. A refused one is said once
+ *        and answered with the next frame.
  * @param g The glass.
  * @param r The request.
  */
 static void stage_request(glass_t *g, KodeScreenReqEvt const *r)
 {
-    screen_t *const      s = screen_at(g, r->slot);
-    kode_stage_screen_t *h = NULL;
+    const screen_t *const s    = screen_at(g, r->slot);
+    const uint32_t        slot = (uint32_t)r->slot;
+    kode_stage_screen_t  *h    = NULL;
+    uint32_t              tex  = KSTAGE_TEX_NONE;
+    kode_status_t         st   = KODE_NO_RESOURCES;
 
     if ( NULL != s )
     {
         h = s->stage;
-        if ( KODE_SCREEN_OP_STAGE_BG == r->op )
-        {
-            /* The page's picture draws the texture this replaces: it goes first. */
-            background_hide(s);
-        }
     }
     if ( (KODE_SCREEN_OP_STAGE_SET == r->op) && ((int32_t)KODE_NODE_PROP_TEXT == r->num[0]) )
     {
         label_text(g, h, (uint32_t)r->num[3], r->text);
     }
+    else if ( KODE_SCREEN_OP_STAGE_SET == r->op )
+    {
+        stage_change(h, (uint32_t)r->num[3], (uint32_t)r->num[0], r->num[1], r->num[2]);
+    }
     else
     {
-        kode_glass_stage_request(&g->st, h, (uint32_t)r->slot, r);
-    }
-    if ( (KODE_SCREEN_OP_STAGE_BG == r->op) && (NULL != s) && (NULL != s->scr) )
-    {
-        background_show(s);
+        if ( KODE_SCREEN_OP_STAGE_ADD == r->op )
+        {
+            st = stage_node_add(h, slot, r);
+        }
+        else if ( NULL == h )
+        {
+            khal_free(r->pixels);
+        }
+        else if ( KODE_SCREEN_OP_STAGE_SIZE == r->op )
+        {
+            st = kode_stage_screen_size(h, (uint32_t)r->num[0], (uint32_t)r->num[1]);
+        }
+        else
+        {
+            st = kode_stage_screen_tex(h->e, r->text, r->pixels, (uint32_t)r->num[3], &tex);
+            if ( KODE_OK == st )
+            {
+                st = kode_stage_screen_bg_tex(h, tex);
+            }
+        }
+        if ( KODE_OK != st )
+        {
+            KLOG_D(TAG, "stage request %" PRIu32 " (place %" PRIu32 ") of screen %" PRIu32 " refused (status %d)",
+                   (uint32_t)r->op, r->widget, slot, (int)st);
+            glass_refuse(g, KODE_STAGE_REFUSED_NODE);
+        }
     }
 }
 
@@ -3509,7 +1742,7 @@ static void stage_request(glass_t *g, KodeScreenReqEvt const *r)
  * @param g       The glass.
  * @param f       The frame.
  * @param c       The change.
- * @param settled Out: a bit per slot whose page node_settle() must lay out again.
+ * @param settled Out: a bit per slot whose screen node_settle() must lay out again.
  */
 static void change_apply(glass_t *g, const kode_frame_t *f, const kode_frame_change_t *c, uint32_t *settled)
 {
@@ -3538,7 +1771,7 @@ static void change_apply(glass_t *g, const kode_frame_t *f, const kode_frame_cha
         }
         else
         {
-            kode_glass_stage_change(h, c->node, c->prop, c->a, c->b);
+            stage_change(h, c->node, c->prop, c->a, c->b);
         }
     }
     else if ( (NULL == s) || (gen != s->gen) || (KODE_NODE_PLACE_ROOT == place) )
@@ -3587,20 +1820,175 @@ static void change_apply(glass_t *g, const kode_frame_t *f, const kode_frame_cha
     }
 }
 
+/* ---- The frames ---- */
+
+/**
+ * @brief The kept screen on the glass.
+ * @param g The glass.
+ * @return It; NULL before the first.
+ */
+static screen_t *screen_shown(const glass_t *g)
+{
+    return screen_at(g, g->shown);
+}
+
+/**
+ * @brief Make the black stage when it is not made.
+ * @param g The glass.
+ */
+static void black_make(glass_t *g)
+{
+    if ( NULL == g->black )
+    {
+        g->black = kode_stage_make(g->e, KBSP_LCD_H_RES, KBSP_LCD_V_RES);
+    }
+}
+
+/**
+ * @brief Whether something asked is refused and waits for the retry: the
+ *        system stage or a part of what it shows, the black stage while
+ *        the notice or the page is asked, or, on an open glass, the shown
+ *        screen's stage or its widgets' stage.
+ * @param g The glass.
+ * @return true when it is.
+ */
+static bool glass_short(const glass_t *g)
+{
+    const screen_t *const s       = screen_shown(g);
+    bool                  missing = system_short(g);
+
+    if ( (NULL == g->black) && (notice_asked(g) || compass_asked(g)) )
+    {
+        missing = true;
+    }
+    if ( (NULL != s) && g->glass.open )
+    {
+        if ( (NULL == kode_stage_screen_stage(s->stage)) || (!s->built) )
+        {
+            missing = true;
+        }
+    }
+    return missing;
+}
+
+/**
+ * @brief The retry, the one place what was refused is asked again: the
+ *        black stage, the system stage and what it shows, the shown
+ *        screen's stage and its widgets' layout. Whatever is refused again
+ *        waits for the next.
+ * @param g The glass.
+ */
+static void glass_retry(glass_t *g)
+{
+    screen_t *const s = screen_shown(g);
+
+    g->retry_armed = false;
+    black_make(g);
+    system_apply(g, false);
+    if ( NULL != s )
+    {
+        screen_glass(g, s);
+    }
+}
+
+/**
+ * @brief The three stages a frame of the glass draws: the shown screen's,
+ *        its widgets' (left out while the compass page is up, or while it
+ *        was never laid out) and the system's. The black stage stands for
+ *        the app's when the shown screen has no stage, and with no screen
+ *        shown once the system shows or the glass drew a frame, so the
+ *        page or notice taken down leaves the glass black.
+ * @param g       The glass.
+ * @param app     Receives the app's stage; NULL when nothing is to be drawn.
+ * @param widgets Receives the widgets' stage, or NULL.
+ * @param system  Receives the system's stage, or NULL.
+ */
+static void frame_parts(const glass_t *g, kode_stage_t **app, kode_stage_t **widgets, kode_stage_t **system)
+{
+    const screen_t *const s = screen_shown(g);
+
+    *app     = NULL;
+    *widgets = NULL;
+    *system  = NULL;
+    if ( NULL != s )
+    {
+        *app = kode_stage_screen_stage(s->stage);
+        if ( s->built && (!kode_system_compass_up(g->sys)) )
+        {
+            *widgets = kode_wstage_stage(s->ws);
+        }
+    }
+    if ( NULL != g->sys )
+    {
+        *system = kode_system_stage(g->sys);
+    }
+    if ( (NULL == *app) && ((NULL != s) || (NULL != *system) || (NULL != g->glass.framed)) )
+    {
+        *app = g->black;
+    }
+}
+
 static void frame_fired(glass_t *g);
 
 /**
- * @brief Arm the frame's one-shot for the next frame's due time on the
- *        frames' grid (kode_look_frame_due()), a stage's frame's length
- *        apart (kode_look_pace_period()); one already due is run now.
- * @param g The glass.
+ * @brief Arm the frame's one-shot for when the next step is due: a caller
+ *        waiting, or a frame to draw with no back-off holding it, at the
+ *        panel's first refresh at or after now that is the pace's refreshes
+ *        after the last frame (kode_look_frame_due()); a frame to draw
+ *        that a back-off holds, at the back-off's end; else the retry's time.
+ *        One armed later is armed again sooner; one already due is run now.
+ * @param g    The glass.
+ * @param draw true when a frame is owed or a scroller moves by itself.
  */
-static void frame_arm(glass_t *g)
+static void frame_arm(glass_t *g, bool draw)
 {
+    kode_look_refresh_t r = { 0U, KBSP_LCD_FRAME_US, false };
+    uint32_t            now = 0U;
+    uint32_t            due = 0U;
+    bool                grid = false;
+
+    /* The stamp before the clock: a refresh that ends between the two reads is still before now. */
+    r.seen = kode_glass_refresh(&r.at);
+    now    = (uint32_t)khal_time_us();
+    due    = kode_look_frame_due(g->frame_last, now, g->frame_once, &r, g->pace.div);
+    grid   = true;
+    if ( 0U == g->waiters )
+    {
+        if ( !draw )
+        {
+            due  = g->retry_at;
+            grid = false;
+        }
+        else if ( kode_glass_waits(&g->glass, now) )
+        {
+            /* Nobody waits for an answer: only the draw, which waits for the back-off's end. */
+            due  = g->glass.until;
+            grid = false;
+        }
+        else
+        {
+            /* on the grid */
+        }
+        if ( g->retry_armed && kode_time_before(g->retry_at, due) )
+        {
+            due  = g->retry_at;
+            grid = false;
+        }
+    }
+    if ( g->frame_armed && kode_time_before(due, g->frame_due) )
+    {
+        g->frame_due  = due;
+        g->frame_grid = grid;
+        if ( QTimeEvt_disarm(&g->frame) )
+        {
+            g->frame_armed = false;
+        }
+        /* Else it fired: its signal on the way finds the sooner due time. */
+    }
     if ( !g->frame_armed )
     {
-        g->frame_due   = kode_look_frame_due(g->frame_last, (uint32_t)khal_time_us(), g->frame_once,
-                                             kode_glass_stage_period(&g->st));
+        g->frame_due   = due;
+        g->frame_grid  = grid;
         g->frame_armed = true;
         frame_fired(g);
     }
@@ -3622,7 +2010,7 @@ static void glass_frame_answer(glass_t *g)
     if ( 0U != g->waiters )
     {
         /* Taken only for someone to hear it. */
-        told = kode_glass_stage_answer(&g->st, &bytes);
+        told = glass_answer(g, &bytes);
     }
     for ( uint32_t i = 0U; i < g->waiters; i++ )
     {
@@ -3639,7 +2027,7 @@ static void glass_frame_answer(glass_t *g)
 }
 
 /**
- * @brief Apply a KODE_SCREEN_OP_FRAME: its changes in order, each page laid
+ * @brief Apply a KODE_SCREEN_OP_FRAME: its changes in order, each screen laid
  *        out once, the block freed, and its waiter kept for the next frame.
  * @param g The glass.
  * @param r The request.
@@ -3687,217 +2075,197 @@ static void frame_request(glass_t *g, KodeScreenReqEvt const *r)
         }
         /* The last word is the caller posted last: the one the answer's refusal goes to. */
         g->waiter[g->waiters - 1U] = wait;
-        frame_arm(g);
+        frame_arm(g, true);
     }
 }
 
 /**
- * @brief The render pass: the canvases drawn on since the last marked, then kscreen's pass.
- *
- * kscreen_tick() draws nothing before the glass is open or while it is parked.
- *
+ * @brief Build the shown screen's frame, when the glass may and a frame is
+ *        owed, and keep what its build refused for the answer that follows.
  * @param g The glass.
+ * @return The app's stage of a frame built, for screen_frame_run(); NULL for none.
  */
-static void render_pass(glass_t *g)
+static kode_stage_t *screen_frame_build(glass_t *g)
 {
-    const screen_t *const shown = screen_at(g, g->shown);
+    kode_stage_t *app     = NULL;
+    kode_stage_t *widgets = NULL;
+    kode_stage_t *system  = NULL;
+    kode_stage_t *built   = NULL;
+    bool          go      = false;
 
-    if ( NULL != shown )
+    frame_parts(g, &app, &widgets, &system);
+    if ( NULL != app )
     {
-        canvases_invalidate(shown);
+        go = kode_glass_can_draw(&g->glass) && kode_glass_owed(&g->glass, app, widgets, system);
     }
-    kscreen_tick(&g->screen);
-}
-
-/* ---- A screen's stage on the glass ---- */
-
-/**
- * @brief The stage of the screen on the glass.
- * @param g The glass.
- * @return Its holder, once a node made its stage; NULL otherwise.
- */
-static kode_stage_screen_t *stage_shown(const glass_t *g)
-{
-    const screen_t *const s = screen_at(g, g->shown);
-    kode_stage_screen_t  *h = NULL;
-
-    if ( (NULL != s) && (NULL != kode_stage_screen_stage(s->stage)) )
+    if ( go )
     {
-        h = s->stage;
-    }
-    return h;
-}
+        kode_stage_why_t why = KODE_STAGE_WHY_NONE;
 
-/**
- * @brief Whether the screen over a stage shows anything LVGL draws: a title,
- *        a widget, the calibration's page or the critical notice.
- * @param g The glass.
- * @param s The screen on it.
- * @return true when the frame needs the widget layer.
- */
-static bool stage_layer_needed(const glass_t *g, const screen_t *s)
-{
-    bool need = ('\0' != s->title[0]) || (NULL != g->compass.root) || (NULL != g->screen.critical);
+        (void)kode_glass_frame_build(&g->glass, g->frame_last, app, widgets, system, &why);
 
-    for ( uint32_t i = 0U; (!need) && (i < s->count); i++ )
-    {
-        need = widget_live(s, i);
-    }
-    return need;
-}
-
-/**
- * @brief Give the shown screen's own background way to its stage while the
- *        stage draws the glass, and back to it once LVGL has the glass again.
- * @param g The glass.
- */
-static void stage_clear(glass_t *g)
-{
-    screen_t *want = NULL;
-
-    if ( g->screen.staging && (NULL != stage_shown(g)) )
-    {
-        want = screen_at(g, g->shown);
-    }
-    if ( want != g->clear )
-    {
-        screen_t *const left = g->clear;
-
-        g->clear = want;
-        if ( (NULL != left) && (NULL != left->scr) )
+        if ( KODE_STAGE_WHY_SAME == why )
         {
-            background_show(left);
+            /* Nothing changed: the glass shows it already. */
         }
-        if ( (NULL != want) && (NULL != want->scr) )
+        else if ( KODE_STAGE_WHY_NONE != why )
         {
-            background_show(want);
+            glass_refuse(g, (uint32_t)why);
+        }
+        else if ( g->glass.built )
+        {
+            built = app;
+        }
+        else
+        {
+            /* No frame was asked for: a back-off holds, and the refusal noted stays as it is. */
+        }
+    }
+    return built;
+}
+
+/**
+ * @brief Run the frame screen_frame_build() built, and keep how it went: the pace,
+ *        from its build and its run, and a refusal of the display, which the
+ *        next answer carries.
+ * @param g   The glass.
+ * @param app The app's stage of the frame built; NULL runs nothing.
+ */
+static void screen_frame_run(glass_t *g, const kode_stage_t *app)
+{
+    if ( NULL != app )
+    {
+        const kode_status_t rc = kode_glass_frame_run(&g->glass, app);
+
+        if ( KODE_OK == rc )
+        {
+            kode_stage_refusal_clear(&g->refusal);
+            (void)kode_look_pace_note(&g->pace,
+                                      kode_stage_step_cost(KODE_STAGE_WHY_NONE, g->glass.build_us,
+                                                           g->glass.run_us),
+                                      KBSP_LCD_FRAME_US);
+        }
+        else
+        {
+            /* AO_Display refused it, or it never ended: the glass keeps the last frame. */
+            glass_refuse(g, KODE_STAGE_REFUSED_GLASS);
         }
     }
 }
 
 /**
- * @brief Draw and show the shown screen's stage (kode_glass_stage_present()).
+ * @brief Whether a scroller of the shown screen moves by itself: thrown, or
+ *        springing back to an end.
+ * @param g The glass.
+ * @return true while one does.
+ */
+static bool scrollers_moving(const glass_t *g)
+{
+    const screen_t *const s      = screen_shown(g);
+    bool                  moving = false;
+
+    for ( uint32_t i = 0U; (NULL != s) && s->built && (i < KODE_PRESS_SCROLLS); i++ )
+    {
+        if ( (KUI_SCROLL_THROW == s->scroll[i].phase) || (KUI_SCROLL_SETTLE == s->scroll[i].phase) )
+        {
+            moving = true;
+        }
+    }
+    return moving;
+}
+
+/**
+ * @brief Move every scroller of the shown screen that moves by itself to
+ *        where it is now, its content with it.
  * @param g The glass.
  */
-static void stage_present(glass_t *g)
+static void scrollers_step(glass_t *g)
 {
-    kode_stage_screen_t *const h = stage_shown(g);
+    screen_t *const s   = screen_shown(g);
+    const uint32_t  now = khal_time_ms();
 
-    if ( NULL != h )
+    for ( uint32_t i = 0U; (NULL != s) && s->built && (i < KODE_PRESS_SCROLLS); i++ )
     {
-        screen_t *const s = screen_at(g, g->shown);
-
-        kode_glass_stage_present(&g->st, &g->screen, h, stage_layer_needed(g, s), s->scr);
-        stage_clear(g);
+        if ( kui_scroll_step(&s->scroll[i], now) )
+        {
+            kode_wstage_scroll_to(s->ws, i, kui_scroll_pos(&s->scroll[i]));
+            glass_change(g, KODE_GLASS_CHANGE_GLASS, KODE_SLOT_NONE);
+        }
     }
 }
 
 /**
- * @brief Whether an object is the page of @p s rather than one of its
- *        widgets: the LVGL screen, the page or the column of widgets.
- * @param s The screen.
- * @param o The object.
- * @return true for the page.
- */
-static bool page_frame(const screen_t *s, const lv_obj_t *o)
-{
-    return (s->scr == o) || (s->root == o) || (s->body == o);
-}
-
-/**
- * @brief The widget layer of the shown screen at a finger's landing
- *        (kode_stage_widget_at_t). The search is LVGL 9.6's own pointer
- *        search (lv_indev_search_obj()), in the order its indev resolves a
- *        press: the system layer, the top layer, then the active screen,
- *        the one a press lands on; the bottom layer lies under the screen
- *        and is never reached. Anything found on a layer takes the landing,
- *        and on the screen anything but the page itself. LVGL finds only
- *        clickable objects, so a label, an image or a canvas alone on the
- *        page is passed through. The compass's page takes every landing.
- * @param ctx The glass.
- * @param x   The point's column on the glass.
- * @param y   Its row.
- * @return true when the widget layer takes it.
- */
-static bool stage_widget_at(const void *ctx, int32_t x, int32_t y)
-{
-    /* cppcheck-suppress misra-c2012-11.5 ; the context is the glass stage_touch() passed */
-    const glass_t *const  g     = (const glass_t *)ctx;
-    const screen_t *const s     = screen_at(g, g->shown);
-    lv_point_t            p     = { x, y };
-    bool                  taken = (NULL != g->compass.root) || (NULL == s) || (NULL == s->scr);
-
-    if ( !taken )
-    {
-        taken = (NULL != lv_indev_search_obj(lv_layer_sys(), &p));
-    }
-    if ( !taken )
-    {
-        taken = (NULL != lv_indev_search_obj(lv_layer_top(), &p));
-    }
-    if ( !taken )
-    {
-        const lv_obj_t *const o = lv_indev_search_obj(lv_screen_active(), &p);
-
-        taken = (NULL != o) && !page_frame(s, o);
-    }
-    return taken;
-}
-
-/**
- * @brief A finger on the glass and the shown stage: a landing on one of its
- *        nodes, with no widget taking it, sends the node's
- *        KODE_EVENT_NODE_TOUCHED. Called before LVGL reads the sample, while
- *        the renderer still holds the sample before it.
- * @param g The glass.
- * @param t The sample.
- */
-static void stage_touch(glass_t *g, TouchEvt const *t)
-{
-    const kode_stage_glass_t at = {
-        .open        = g->open,
-        .parked      = g->screen.parked,
-        .staging     = g->screen.staging,
-        .was_pressed = g->screen.pressed,
-        .widget_at   = &stage_widget_at,
-        .ctx         = g,
-        .glass_w     = (uint32_t)KBSP_LCD_H_RES,
-        .glass_h     = (uint32_t)KBSP_LCD_V_RES,
-    };
-
-    (void)kode_stage_screen_touch(stage_shown(g), t, &at);
-}
-
-/**
- * @brief After every step: the glass taken for a shown stage or given back,
- *        the screen's background with it, and a stage's frame owed armed.
+ * @brief After every step: a frame owed armed, or the glass that cannot draw
+ *        the shown screen's stage refused once. A back-off arms the frame
+ *        for its end; a scroller moving by itself arms the next; something
+ *        refused arms the retry, KODE_GLASS_RETRY_US on.
  * @param g The glass.
  */
-static void stage_owe(glass_t *g)
+static void glass_owe(glass_t *g)
 {
-    const bool arm = kode_glass_stage_owe(&g->st, &g->screen, stage_shown(g), g->open);
+    kode_stage_t        *app     = NULL;
+    kode_stage_t        *widgets = NULL;
+    kode_stage_t        *system  = NULL;
+    screen_t *const      s       = screen_shown(g);
+    bool                 draw    = false;
 
-    stage_clear(g);
-    if ( arm )
+    if ( NULL != s )
     {
-        frame_arm(g);
+        kode_stage_screen_canvases(s->stage);
+        if ( s->built )
+        {
+            kode_wstage_canvases(s->ws, &s->d);
+        }
+    }
+    frame_parts(g, &app, &widgets, &system);
+    if ( (NULL == app) || (!g->glass.open) || g->glass.parked )
+    {
+        /* nothing to draw, nor a glass to refuse */
+    }
+    else if ( !kode_glass_can_draw(&g->glass) )
+    {
+        /* No two framebuffers, or a frame lost this boot. */
+        glass_refuse(g, KODE_STAGE_REFUSED_GLASS);
+    }
+    else if ( kode_glass_owed(&g->glass, app, widgets, system) || scrollers_moving(g) )
+    {
+        draw = true;
+    }
+    else
+    {
+        /* the glass shows it already */
+    }
+    if ( glass_short(g) && (!g->retry_armed) )
+    {
+        g->retry_armed = true;
+        g->retry_at    = (uint32_t)khal_time_us() + KODE_GLASS_RETRY_US;
+    }
+    if ( draw || g->retry_armed )
+    {
+        frame_arm(g, draw);
     }
 }
 
 /**
  * @brief The frame's one-shot, or a frame due when it was asked for: before
- *        its due time, armed again for it; at or past it, a render pass and
- *        the stage's frame, then the waiters answered once they return, also
- *        while the glass draws nothing.
+ *        its due time, armed again for it; at or past it, the kept screens
+ *        settled (screens_settle()), what was refused tried again once its
+ *        retry is due, the scrollers stepped, the frame
+ *        built unless a back-off holds it, the waiters answered, also while
+ *        the glass draws nothing, then the frame built run.
  * @param g The glass.
  */
 static void frame_fired(glass_t *g)
 {
-    uint32_t ticks = kode_look_frame_ticks(g->frame_due, (uint32_t)khal_time_us(), FRAME_US_PER_TICK);
+    const uint32_t now   = (uint32_t)khal_time_us();
+    /* A refresh due with a flip on its way: the build's wait for the flip
+       lands the frame on it, fired up to a tick early. */
+    const bool     flip  = g->frame_grid && kode_glass_flip_on_way(&g->glass);
+    uint32_t       ticks = kode_look_frame_ticks(g->frame_due, now, FRAME_US_PER_TICK, flip);
 
     if ( FRAME_TICKS_MAX < ticks )
     {
-        /* A due time is never more than a refresh ahead; a later one is armed for a refresh and checked again. */
+        /* A due time is never more than a back-off ahead; a later one is armed for that and checked again. */
         ticks = FRAME_TICKS_MAX;
     }
     if ( 0U != ticks )
@@ -3906,22 +2274,96 @@ static void frame_fired(glass_t *g)
     }
     else
     {
+        /* A frame is built from settled columns: a request that asked for it
+         * in its own step has not reached screen_event()'s settle yet. */
+        screens_settle(g);
+        /* The step's work so far is between two frames: the cost line's asks. */
+        g->glass.asks_us += (uint32_t)khal_time_us() - g->step_at;
         g->frame_armed = false;
         g->frame_last  = g->frame_due;
         g->frame_once  = true;
-        render_pass(g);
-        stage_present(g);
+        if ( g->retry_armed && (!kode_time_before(now, g->retry_at)) )
+        {
+            glass_retry(g);
+        }
+        scrollers_step(g);
+        /* A back-off holds the draw alone (nothing is built then); the waiters
+         * are answered once the frame is built, before it runs, so the app's
+         * step runs beside the drawing and its changes reach the next frame. */
+        const kode_stage_t *const built = screen_frame_build(g);
+
+        if ( NULL == built )
+        {
+            /* Nothing drawn, for whatever reason: the step fits one refresh. */
+            (void)kode_look_pace_note(&g->pace, kode_stage_step_cost(KODE_STAGE_WHY_SAME, 0U, 0U),
+                                      KBSP_LCD_FRAME_US);
+        }
         glass_frame_answer(g);
+        screen_frame_run(g, built);
+        g->step_at = (uint32_t)khal_time_us();
+    }
+}
+
+/**
+ * @brief Lift a build refusal's back-off when kode_glass_lifts() says the
+ *        change is drawn.
+ * @param g    The glass.
+ * @param what What changed.
+ * @param slot The screen's slot, for KODE_GLASS_CHANGE_SCREEN.
+ */
+static void glass_change(glass_t *g, kode_glass_change_t what, uint32_t slot)
+{
+    if ( kode_glass_lifts(what, slot, g->shown) )
+    {
+        kode_glass_changed(&g->glass);
+    }
+}
+
+/**
+ * @brief Weigh a frame's changes: each to its screen's slot, a widget's or a
+ *        stage node's.
+ * @param g The glass.
+ * @param f The frame; NULL for a wait with no change.
+ */
+static void frame_lifts(glass_t *g, const kode_frame_t *f)
+{
+    for ( uint32_t i = 0U; (NULL != f) && (i < f->count) && (KODE_FRAME_CHANGES_MAX > i); i++ )
+    {
+        uint32_t slot = KODE_SLOT_NONE;
+
+        if ( !kode_stage_node_split(f->change[i].node, &slot, NULL, NULL) )
+        {
+            (void)kode_node_split(f->change[i].node, &slot, NULL, NULL);
+        }
+        glass_change(g, KODE_GLASS_CHANGE_SCREEN, slot);
     }
 }
 
 /**
  * @brief Apply one request: to the glass, or to the kept screen at its slot.
+ *        One that changes what is drawn lifts a build refusal's back-off
+ *        (kode_glass_lifts()).
  * @param g The glass.
  * @param r The request.
  */
 static void request_apply(glass_t *g, KodeScreenReqEvt const *r)
 {
+    if ( ((uint8_t)KODE_SCREEN_OP_SHOW == r->op) || ((uint8_t)KODE_SCREEN_OP_NEW == r->op) )
+    {
+        /* screen_onto_glass() decides: only another screen on the glass changes it. */
+    }
+    else if ( (uint8_t)KODE_SCREEN_OP_COMPASS == r->op )
+    {
+        glass_change(g, KODE_GLASS_CHANGE_GLASS, KODE_SLOT_NONE);
+    }
+    else if ( (uint8_t)KODE_SCREEN_OP_FRAME == r->op )
+    {
+        frame_lifts(g, r->frame);
+    }
+    else
+    {
+        glass_change(g, KODE_GLASS_CHANGE_SCREEN, (uint32_t)r->slot);
+    }
     switch ( r->op )
     {
         case KODE_SCREEN_OP_NEW: {
@@ -3956,13 +2398,7 @@ static void request_apply(glass_t *g, KodeScreenReqEvt const *r)
             break;
         }
         case KODE_SCREEN_OP_COMPASS: {
-            (void)memcpy(g->compass.line, r->text, sizeof(g->compass.line));
-            g->compass.line[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
-            g->compass.pct = (uint32_t)r->num[0];
-            if ( g->open )
-            {
-                compass_show(g);
-            }
+            compass_request(g, r);
             break;
         }
         default: {
@@ -3973,35 +2409,59 @@ static void request_apply(glass_t *g, KodeScreenReqEvt const *r)
 }
 
 /**
- * @brief The table's prepare(): take the glass's memory and every slot's
- *        screen, in the caller's task, so the Active Object never allocates one.
- * @return true when the glass and every screen have their memory (also when
- *         they already had).
+ * @brief DISPLAY_PARK_SIG: no frame is drawn until the repaint, and the
+ *        park is answered, as AO_Display waits for it.
+ * @param g   The glass.
+ * @param seq The park's number.
+ */
+static void glass_park(glass_t *g, uint32_t seq)
+{
+    kode_glass_park(&g->glass);
+    if ( KODE_OK != kode_sys_screen_parked(seq) )
+    {
+        KLOG_E(TAG, "the park %" PRIu32 " could not be answered", seq);
+    }
+}
+
+/**
+ * @brief The table's prepare(): take the glass's memory, the stages' engine
+ *        and every slot's screen, in the caller's task, so the Active Object
+ *        never allocates one.
+ * @return true when the glass, the engine and every screen have their
+ *         memory (also when they already had); false with the error set,
+ *         naming the bytes asked for.
  */
 static bool screen_prepare(void)
 {
     bool ok = false;
 
-    if ( (lv_font_get_line_height(&kui_font_body) != (int32_t)KODE_SCREEN_LINE_H)
-        || (lv_font_get_line_height(&kui_font_code) != (int32_t)KODE_SCREEN_NUMBER_H) )
-    {
-        KLOG_E(TAG, "the kit's faces are not %" PRIu32 " and %" PRIu32 " px tall; a canvas under text may scroll",
-               (uint32_t)KODE_SCREEN_LINE_H, (uint32_t)KODE_SCREEN_NUMBER_H);
-    }
     if ( NULL == s_glass )
     {
         /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a glass_t */
         s_glass = (glass_t *)khal_alloc_psram(SCREEN_ALLOC_ALIGN, sizeof(glass_t));
         if ( NULL != s_glass )
         {
+            (void)memset(s_glass, 0, sizeof(*s_glass));
             s_glass->shown = KODE_SLOT_NONE;
-            kode_glass_stage_init(&s_glass->st);
+            kode_look_pace_init(&s_glass->pace);
+        }
+        else
+        {
+            kode_err_set("no memory for the screen's stage (%" PRIu32 " bytes)", (uint32_t)sizeof(glass_t));
         }
     }
-    if ( NULL != s_glass )
+    if ( (NULL != s_glass) && (NULL == s_glass->e) )
+    {
+        s_glass->e = kode_stages_create();
+        if ( NULL == s_glass->e )
+        {
+            kode_err_set("no memory for the screen's stage (%" PRIu32 " bytes)", kode_stages_bytes());
+        }
+    }
+    if ( (NULL != s_glass) && (NULL != s_glass->e) )
     {
         ok = true;
-        for ( uint32_t i = 0U; i < (uint32_t)KODE_SCREENS_MAX; i++ )
+        for ( uint32_t i = 0U; ok && (i < (uint32_t)KODE_SCREENS_MAX); i++ )
         {
             if ( NULL == s_glass->block[i] )
             {
@@ -4010,30 +2470,37 @@ static bool screen_prepare(void)
             }
             if ( NULL == s_glass->block[i] )
             {
+                kode_err_set("no memory for the screen's stage (%" PRIu32 " bytes)", (uint32_t)sizeof(screen_t));
                 ok = false;
             }
         }
     }
-    if ( ok )
-    {
-        ok = cover_prepare();
-    }
+    /* A face that fails is said in the log and writes nothing; the screen goes on. */
+    (void)kui_text_prepare();
     return ok;
 }
 
 /**
- * @brief The table's attach(): start kscreen on the memory prepare() took.
+ * @brief The table's attach(): the frame's one-shot, the black stage the
+ *        system is drawn over with no screen shown, and the glass subscribed
+ *        to the panel, the battery and the touch feed.
  * @param ao The standard layer's Active Object.
  */
 static void screen_attach(QActive *ao)
 {
-    kscreen_ctor(&s_glass->screen, ao, (enum_t)KODE_SCREEN_TICK_SIG);
     QTimeEvt_ctorX(&s_glass->frame, ao, (enum_t)KODE_SCREEN_FRAME_SIG, 0U);
-    kscreen_start(&s_glass->screen);
+    black_make(s_glass);
+    if ( NULL == s_glass->black )
+    {
+        KLOG_E(TAG, "no memory for the black stage (%" PRIu32 " bytes); with no screen shown, no notice and no"
+               " compass page until it is made, tried each second while one is asked", kode_stage_bytes());
+    }
+    kode_glass_start(ao);
 }
 
 /**
- * @brief The table's event(): kscreen's signals and the screen's requests.
+ * @brief The table's event(): the panel's, the battery's and the touch
+ *        feed's signals, the frame's one-shot and the screen's requests.
  * @param e The event.
  * @return true when handled.
  */
@@ -4043,45 +2510,33 @@ static bool screen_event(QEvt const *e)
     glass_t *const g       = s_glass;
     bool           handled = true;
 
+    g->step_at = (uint32_t)khal_time_us();
     switch ( e->sig )
     {
         case DISPLAY_STATE_SIG: {
-            if ( (!g->open)
-                && (kscreen_open(&g->screen, Q_EVT_CAST(DisplayStateEvt)) == KODE_OK) )
+            const bool was = g->glass.open;
+
+            if ( kode_glass_open(&g->glass, Q_EVT_CAST(DisplayStateEvt)) && (NULL != screen_shown(g)) )
             {
-                g->open = true;
-                /* LVGL's own screen is on the glass until the first kept
-                 * screen is shown, and carries the compass sheet then. */
-                lv_obj_add_style(lv_screen_active(), &kui_style_screen, LV_PART_MAIN);
-                if ( NULL != screen_at(g, g->shown) )
-                {
-                    screen_glass(g, g->kept[g->shown]);
-                }
-                compass_show(g);
+                screen_glass(g, screen_shown(g));
             }
+            panel_turned(g, was);
             break;
         }
         case TOUCH_EVT_SIG: {
-            stage_touch(g, Q_EVT_CAST(TouchEvt));
-            kscreen_touch(&g->screen, Q_EVT_CAST(TouchEvt));
+            press_feed(g, Q_EVT_CAST(TouchEvt), Q_EVT_CAST(TouchEvt)->t_ms);
             break;
         }
         case DISPLAY_REPAINT_SIG: {
-            kscreen_repaint(&g->screen);
-            /* The panel's memory was lost: the stage is drawn whole again. */
-            g->st.framed = NULL;
+            kode_glass_repaint(&g->glass);
             break;
         }
         case DISPLAY_PARK_SIG: {
-            kscreen_park(&g->screen, Q_EVT_CAST(DisplayParkEvt)->seq);
+            glass_park(g, Q_EVT_CAST(DisplayParkEvt)->seq);
             break;
         }
         case POWER_CRITICAL_SIG: {
-            kscreen_critical(&g->screen, Q_EVT_CAST(PowerCriticalEvt));
-            break;
-        }
-        case KODE_SCREEN_TICK_SIG: {
-            render_pass(g);
+            critical_take(g, Q_EVT_CAST(PowerCriticalEvt)->critical);
             break;
         }
         case KODE_SCREEN_FRAME_SIG: {
@@ -4099,7 +2554,9 @@ static bool screen_event(QEvt const *e)
     }
     if ( handled )
     {
-        stage_owe(g);
+        screens_settle(g);
+        glass_owe(g);
+        g->glass.asks_us += (uint32_t)khal_time_us() - g->step_at;
     }
     return handled;
 }

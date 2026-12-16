@@ -16,16 +16,17 @@
 extern "C" {
 #endif
 
-/** Passes a frame gives each of a stage's nodes: a copy into a scratch picture, then a blend of it. */
-#define KDRV_COMPOSE_NODE_PASSES   2U
 /** The nodes of a stage a frame draws, kstage's most. */
 #define KDRV_COMPOSE_NODES         256U
 /**
- * The most passes a frame holds: a background, two passes for each of a
- * stage's 256 nodes and a widget layer, 1 + 512 + 1. A present's strips and
- * scale are far fewer.
+ * The passes a frame holds for each node: up to two for an app stage's, one
+ * each for the widget stage's and the system stage's.
  */
-#define KDRV_COMPOSE_FRAME_MAX     (1U + (KDRV_COMPOSE_NODE_PASSES * KDRV_COMPOSE_NODES) + 1U)
+#define KDRV_COMPOSE_PASSES_PER_NODE 4U
+/** The passes a frame holds besides its nodes': the backgrounds, a smaller stage's present and one more pass. */
+#define KDRV_COMPOSE_SPARE_PASSES    64U
+/** The most passes a frame holds, 1088. */
+#define KDRV_COMPOSE_FRAME_MAX ((KDRV_COMPOSE_PASSES_PER_NODE * KDRV_COMPOSE_NODES) + KDRV_COMPOSE_SPARE_PASSES)
 /** The most scratch pictures a frame names. */
 #define KDRV_COMPOSE_SCRATCH_MAX   8U
 
@@ -62,9 +63,9 @@ typedef enum {
 /**
  * @brief A frame: passes run in order into its destination and its scratch pictures, then perhaps a flip.
  *
- * A PSRAM block of its asker's. It goes to the accelerator's owner with the
- * request and comes back with the answer, which the owner writes into
- * @c done, @c failed, @c why and @c owed. Its scratch pictures are the
+ * A PSRAM block of its asker's, 56,736 bytes on the P4. It goes to the
+ * accelerator's owner with the request and comes back with the answer, which
+ * the owner writes into @c done, @c failed, @c why and @c owed. Its scratch pictures are the
  * asker's too, lent with the frame as its sources are: the owner writes them
  * and never frees them, and they hold whatever the last pass left.
  */

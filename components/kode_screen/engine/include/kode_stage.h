@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_stage.h
- * @brief A screen's stage and its frame as accelerator passes, with no LVGL. Private; never installed.
+ * @brief A screen's stage and its frame as accelerator passes. Private; never installed.
  *
  * The engine (kode_stages_t) belongs to the Active Object: one texture table
- * for every screen, and the pictures a frame borrows - the stage's picture
- * for a stage smaller than the glass, the scratch picture a node passes
- * through to be scaled, turned or mirrored, and a mask that covers
- * everything, for a rectangle that is not opaque. Each screen with a stage
+ * for every screen, the pictures a frame borrows - the stage's picture for a
+ * stage smaller than the glass, the scratch picture a node passes through to
+ * be scaled, turned or mirrored - and one table of shared masks, what many
+ * nodes draw the same. Each screen with a stage
  * holds one kode_stage_t: its kstage_t and, per node, the block the
  * accelerator draws it from when its texture cannot be drawn as it is - a
  * circle's or a line's mask, a label's mask scaled, mirrored or turned, a
@@ -32,9 +32,28 @@
  * first frame its node draws without one; the background's with a new
  * background texture.
  *
- * A frame lends the engine's pictures and the stage's blocks to the
- * accelerator's owner: no call on the engine or any of its stages may come
- * between a frame and its answer.
+ * The shared mask table holds a rounded rectangle's coverage once for each
+ * width, height and radius a frame names, the whole mask a rectangle that is
+ * not opaque blends, and the PSRAM copy of each glyph image the kit draws
+ * (kode_stage_glyph()). A rounded rectangle's mask is written when a frame
+ * first names its size and radius, into a free entry or over the rounded
+ * rectangle's entry a frame named longest ago, in its own allocation while
+ * that holds its bytes; an entry a pass of the frame being built names is
+ * never written over. The table has an entry for every node of every part of
+ * a frame, so no frame of stages within their node counts lacks one. The
+ * rounded masks kept between frames are bounded by
+ * KODE_STAGE_MASK_BYTES_MAX: past it, and when an allocation is refused, the
+ * masks the frame being built does not name are freed, longest ago first. A
+ * frame whose own masks pass it is still drawn; one refused an allocation
+ * with nothing left to free is refused with KODE_STAGE_WHY_MEMORY, the bytes
+ * in the log. A rounded rectangle wider than the accelerator reads, or taller
+ * than KSTAGE_SIDE_MAX, is drawn from the part of its mask on the stage, a
+ * block of its node's. A glyph's copy is kept for the engine's life, in an
+ * allocation of its own size.
+ *
+ * A frame lends the engine's pictures, its shared masks and the stage's
+ * blocks to the accelerator's owner: no call on the engine or any of its
+ * stages may come between a frame and its answer.
  */
 #ifndef KODE_STAGE_H_
 #define KODE_STAGE_H_
@@ -43,7 +62,6 @@
 #include <stdint.h>
 
 #include "kdrv_compose_frame.h"
-#include "kode.h"
 #include "kode_defs.h"
 #include "kstage_node.h"
 #include "kstage_tex.h"
@@ -66,29 +84,43 @@ extern "C" {
 /** A smaller stage's present at most: the room on four sides, then the scaled copy. */
 #define KODE_STAGE_PRESENT_PASSES 5U
 /**
- * The most passes one frame of a stage can ask for, 2055: the background's
+ * The most passes one stage can ask of a frame, 2055: the background's
  * colour and texture, eight for each of 256 nodes, and a smaller stage's
- * present. A frame holds KDRV_COMPOSE_FRAME_MAX, 514, less the spare passes
- * its caller keeps; past that it is refused with KODE_STAGE_WHY_PASSES. Two
- * passes a node fit: on the glass, 2 + 2 x 256 = 514. A node through the
- * scratch picture takes two, one in two parts four (on the glass, a node
- * scaled taller than it and cut at both ends), and on a smaller stage one in
- * four parts eight; a smaller stage adds up to five for its present.
+ * present. Each stage of a frame takes passes up to its part's budget, all
+ * of them together up to KDRV_COMPOSE_FRAME_MAX less the spare passes the
+ * caller keeps; past either the frame is refused with KODE_STAGE_WHY_PASSES.
+ * Two passes a node fit the app's budget: on the glass, 2 + 2 x 256 =
+ * KODE_STAGE_APP_PASSES. A node through the scratch picture takes two, one in
+ * two parts four (on the glass, a node scaled taller than it and cut at both
+ * ends), and on a smaller stage one in four parts eight; a smaller stage adds
+ * up to five for its present.
  */
 #define KODE_STAGE_PASSES_MOST \
-    (KODE_STAGE_BG_PASSES + (KODE_STAGE_NODE_PASSES * KODE_STAGE_NODES_MAX) + KODE_STAGE_PRESENT_PASSES)
+    (KODE_STAGE_BG_PASSES + (KODE_STAGE_NODE_PASSES * KSTAGE_NODES_MAX) + KODE_STAGE_PRESENT_PASSES)
+
+#define KODE_STAGE_APP_PASSES 514U /**< The app's stage's passes in one frame: its background and two for each of its 256 nodes. */
+#define KODE_STAGE_FRAME_PARTS 3U  /**< Stages one frame draws: the app's, the widgets', the system's. */
+
+#define KODE_STAGE_GLYPHS_MAX 224U /**< Glyph images the engine copies at most: the kit's 36 glyphs at 6 sizes and its two chevrons. */
+#define KODE_STAGE_RRECTS_MAX (KODE_STAGE_FRAME_PARTS * KSTAGE_NODES_MAX) /**< Rounded masks one frame names at most: one for each node of each part. */
+#define KODE_STAGE_SHAPES_MAX (KODE_STAGE_RRECTS_MAX + KODE_STAGE_GLYPHS_MAX) /**< Shared masks: every rounded rectangle one frame names, and the glyphs. */
+#define KODE_STAGE_MASK_BYTES_MAX (1024U * 1024U) /**< Bytes of rounded masks kept between frames: PSRAM is shared with Wi-Fi, mbedTLS and BLE. */
 
 /** @brief Why no frame was made. */
 typedef enum {
     KODE_STAGE_WHY_NONE = 0, /**< A frame was made. */
     KODE_STAGE_WHY_SAME,     /**< Nothing changed since the last frame: none is needed. */
-    KODE_STAGE_WHY_ARGS,     /**< A NULL argument, or a destination of no size or of no kind. */
+    KODE_STAGE_WHY_ARGS,     /**< A NULL argument, no part or too many, parts of two engines, or a
+                                  destination of no size or of no kind. */
     KODE_STAGE_WHY_SIDE,     /**< The stage, or a canvas, is wider or taller than the accelerator
-                                  reads (KDRV_COMPOSE_SIDE_MAX). */
+                                  reads (KDRV_COMPOSE_SIDE_MAX); a part after the first is not of
+                                  the glass's size. */
     KODE_STAGE_WHY_FIT,      /**< A stage the glass cannot show at one sixteenth. */
     KODE_STAGE_WHY_SCALE,    /**< A node scaled past what one pass scales (KDRV_COMPOSE_SCALE_MAX). */
-    KODE_STAGE_WHY_PASSES,   /**< More passes than the frame holds, its spare ones left. */
-    KODE_STAGE_WHY_MEMORY    /**< No PSRAM for a node's block, the stage's picture or the scratch one. */
+    KODE_STAGE_WHY_PASSES,   /**< More passes than a part's budget, or than the frame holds, its
+                                  spare ones left. */
+    KODE_STAGE_WHY_MEMORY    /**< No PSRAM for a node's block, a shared mask (with no rounded mask
+                                  left to free), the stage's picture or the scratch one. */
 } kode_stage_why_t;
 
 /** @brief Where a frame draws. */
@@ -144,7 +176,13 @@ bool kode_stage_tex_ok(uint32_t w, uint32_t h);
 kode_stages_t *kode_stages_create(void);
 
 /**
- * @brief Free an engine and its pictures.
+ * @brief The bytes kode_stages_create() asks of PSRAM.
+ * @return Bytes.
+ */
+uint32_t kode_stages_bytes(void);
+
+/**
+ * @brief Free an engine, its pictures and its shared masks, the glyphs' copies included.
  *
  * The host cases' seam: the firmware keeps its one engine for the boot.
  *
@@ -154,6 +192,20 @@ kode_stages_t *kode_stages_create(void);
  *         first, so no texture is lost with the table.
  */
 kode_status_t kode_stages_delete(kode_stages_t *e);
+
+/**
+ * @brief A frame that never ended (KODE_IO_ERROR): drop, without freeing,
+ *        every picture a pass writes - the scratch picture and the stage's
+ *        picture of a smaller stage - so no later free hands that memory to
+ *        anyone else while the pass under way may still write it.
+ *
+ * The next frame that needs either takes a new one. Masks, blocks, textures
+ * and canvases, which passes only read, are freed as ever: a read of memory
+ * reused after that spoils only pixels of a glass that draws nothing more.
+ *
+ * @param e The engine; NULL does nothing.
+ */
+void kode_stage_abandon(kode_stages_t *e);
 
 /**
  * @brief The engine's texture table, where a picture is found by its file or added.
@@ -172,6 +224,13 @@ kstage_tex_table_t *kode_stages_tex(kode_stages_t *e);
 kode_stage_t *kode_stage_make(kode_stages_t *e, uint32_t w, uint32_t h);
 
 /**
+ * @brief The bytes kode_stage_make() asks of PSRAM for a stage of any size:
+ *        its block and its nodes' table; its pictures and masks ask more.
+ * @return Bytes.
+ */
+uint32_t kode_stage_bytes(void);
+
+/**
  * @brief Free a stage: its nodes' blocks, its texture references, the stage.
  *
  * A texture another stage shows stays in the table.
@@ -181,6 +240,13 @@ kode_stage_t *kode_stage_make(kode_stages_t *e, uint32_t w, uint32_t h);
 void kode_stage_free(kode_stage_t *s);
 
 /**
+ * @brief The engine a stage was made by.
+ * @param s The stage.
+ * @return Its engine; NULL for a NULL stage.
+ */
+kode_stages_t *kode_stage_engine(const kode_stage_t *s);
+
+/**
  * @brief The stage, to read it: its nodes, boxes, hit test.
  * @param s The stage.
  * @return It; NULL for a NULL stage.
@@ -188,11 +254,29 @@ void kode_stage_free(kode_stage_t *s);
 const kstage_t *kode_stage_read(const kode_stage_t *s);
 
 /**
+ * @brief The node drawn at a point of the stage, as kstage_hit() finds it
+ *        with the engine's texture table.
+ * @param s The stage.
+ * @param x Column on the stage.
+ * @param y Row on the stage.
+ * @return The node's handle; KSTAGE_NODE_NONE for none, or for a NULL stage.
+ */
+uint32_t kode_stage_hit(const kode_stage_t *s, float x, float y);
+
+/**
  * @brief Have the next frame made even when nothing changed: the stage's
  *        screen comes back to the glass.
  * @param s The stage; NULL does nothing.
  */
 void kode_stage_redraw_all(kode_stage_t *s);
+
+/**
+ * @brief Whether the next frame has something to make: the stage changed
+ *        since the last frame, or kode_stage_redraw_all() asked for one.
+ * @param s The stage.
+ * @return true when a frame is owed; false for a NULL stage.
+ */
+bool kode_stage_owed(const kode_stage_t *s);
 
 /** @brief As kstage_set_size(). @param s The stage. @param w Width. @param h Height. @return As kstage_set_size(). */
 kode_status_t kode_stage_set_size(kode_stage_t *s, uint32_t w, uint32_t h);
@@ -271,19 +355,56 @@ kode_status_t kode_stage_set_rgb(kode_stage_t *s, uint32_t node, uint32_t rgb);
 /** @brief As kstage_node_set_size(). @param s The stage. @param node A rectangle or a line. @param w Width or run across. @param h Height or run down. @return As it. */
 kode_status_t kode_stage_set_shape(kode_stage_t *s, uint32_t node, float w, float h);
 
-/** @brief As kstage_node_set_radius(). @param s The stage. @param node A circle. @param r The radius. @return As it. */
+/**
+ * @brief As kstage_node_set_radius(): a circle's radius, or a rectangle's
+ *        corners - 0 a plain fill, more one blend of a shared mask.
+ * @param s    The stage.
+ * @param node A circle or a rectangle.
+ * @param r    The radius.
+ * @return As it.
+ */
 kode_status_t kode_stage_set_radius(kode_stage_t *s, uint32_t node, float r);
 
 /**
  * @brief As kstage_node_set_texture(), in the engine's table.
  * @param s    The stage.
- * @param node A sprite or a label.
+ * @param node A sprite.
  * @param id   A texture of the engine's table; its reference is taken over.
  * @param ox   Columns from the position to the texture's left edge.
  * @param oy   Rows from the position to the texture's top edge.
  * @return As kstage_node_set_texture(); KODE_DENIED for a NULL stage.
  */
 kode_status_t kode_stage_set_texture(kode_stage_t *s, uint32_t node, uint32_t id, int32_t ox, int32_t oy);
+
+/**
+ * @brief As kstage_node_set_mask(): a label's mask, which its owner keeps
+ *        alive while the label shows it and while a frame names it.
+ * @param s    The stage.
+ * @param node A label.
+ * @param m    The coverage, by reference; NULL for none.
+ * @param ox   Columns from the position to the mask's left edge.
+ * @param oy   Rows from the position to the mask's top edge.
+ * @return As kstage_node_set_mask(); KODE_DENIED for a NULL stage.
+ */
+kode_status_t kode_stage_set_mask(kode_stage_t *s, uint32_t node, const kstage_mask_t *m, int32_t ox, int32_t oy);
+
+/**
+ * @brief As kstage_node_set_clip().
+ * @param s    The stage.
+ * @param node A group.
+ * @param clip true to cut its children to its box.
+ * @return As kstage_node_set_clip(); KODE_DENIED for a NULL stage.
+ */
+kode_status_t kode_stage_set_clip(kode_stage_t *s, uint32_t node, bool clip);
+
+/**
+ * @brief As kstage_node_set_touch().
+ * @param s     The stage.
+ * @param node  The node.
+ * @param takes false to let a touch through to what lies under it.
+ * @return As kstage_node_set_touch(); KODE_DENIED for a NULL stage.
+ */
+kode_status_t kode_stage_set_touch(kode_stage_t *s, uint32_t node, bool takes);
 
 /** @brief As kstage_node_set_canvas(). @param s The stage. @param node A canvas. @param c Its owner's pixels. @return As it. */
 kode_status_t kode_stage_set_canvas(kode_stage_t *s, uint32_t node, const kstage_canvas_t *c);
@@ -292,10 +413,35 @@ kode_status_t kode_stage_set_canvas(kode_stage_t *s, uint32_t node, const kstage
 kode_status_t kode_stage_redraw(kode_stage_t *s, uint32_t node);
 
 /**
- * @brief The stage's frame: its passes, or why there is none.
+ * @brief The engine's PSRAM copy of a glyph image in flash, made the first
+ *        time it is asked for and kept for the engine's life.
+ * @param e      The engine.
+ * @param key    The image's address: the key a second ask finds it by.
+ * @param a8     Its coverage in flash.
+ * @param w      Width, 1 to KSTAGE_SIDE_MAX.
+ * @param h      Height, 1 to KSTAGE_SIDE_MAX.
+ * @param stride Bytes from a row to the next, @p w or more.
+ * @param out    Receives the copy as a mask for kstage_node_set_mask().
+ * @return KODE_OK; KODE_NO_RESOURCES with no PSRAM or the glyph part full
+ *         (logged once with the bytes asked); KODE_DENIED for a bad argument.
+ */
+kode_status_t kode_stage_glyph(kode_stages_t *e, const void *key, const uint8_t *a8, uint32_t w,
+                               uint32_t h, uint32_t stride, kstage_mask_t *out);
+
+/** @brief One stage of a frame and the passes it may take. */
+typedef struct {
+    kode_stage_t *stage;  /**< The stage; the first part is the app's and may be of any size. */
+    uint16_t      budget; /**< Its passes at most; past them the frame is refused with KODE_STAGE_WHY_PASSES. */
+} kode_stage_part_t;
+
+/**
+ * @brief A frame of up to KODE_STAGE_FRAME_PARTS stages: their passes, or why there is none.
  *
- * The background is filled, then every draw item lands as one pass or a few:
- * a fill; a blend of a texture, a node's block or a canvas's copy; or a copy
+ * Each part's stage is drawn in turn: the first part's background is
+ * filled, then every draw item lands as one pass or a few:
+ * a fill; a blend of a shared mask for a rectangle that is rounded or not
+ * opaque; a blend of a texture, a label's held mask, a node's block or a
+ * canvas's copy, RGB565 or BGRA8888 with its own alpha; or a copy
  * into the scratch picture - scaled, quarter-turned, mirrored - and a blend of
  * what it wrote, in two parts along a side whose part on the stage, widened
  * to what the copy cuts, is longer than KDRV_COMPOSE_SIDE_MAX. A copy scales
@@ -304,22 +450,32 @@ kode_status_t kode_stage_redraw(kode_stage_t *s, uint32_t node);
  * is no whole number, on a side longer than KDRV_COMPOSE_SIDE_MAX that the
  * stage's edge cuts at its near end, the part shown may stop a pixel short
  * of its far end and the scaled pixels inside it may shift by a pixel as the
- * node moves. A stage of the glass's size is drawn
- * into the destination; any other into the stage's picture, which a last copy
+ * node moves.
+ *
+ * The first part, the app's, of the glass's size is drawn into the
+ * destination; of any other size into the stage's picture, which a last copy
  * scales onto the glass by kstage_fit(), the room round it filled with the
- * background's colour.
+ * background's colour. Every later part is of the glass's size, paints no
+ * background (kstage_set_bg_shown() is lowered on it) and is drawn into the
+ * destination after the first part's present. One scratch picture serves
+ * every part. When any part changed, or kode_stage_redraw_all() asked, every
+ * part is drawn whole.
  *
- * A refused frame holds no pass. A frame made lowers the stage's changed flag.
+ * A refused frame holds no pass. A frame made lowers every part's changed flag.
  *
- * @param s   The stage.
- * @param dst Where the frame draws.
- * @param out The frame, filled in: its destination, flip, scratch pictures and passes.
- * @param why Receives what happened.
+ * @param parts The parts, the app's first; all of one engine.
+ * @param n     How many, 1 to KODE_STAGE_FRAME_PARTS.
+ * @param dst   Where the frame draws.
+ * @param out   The frame, filled in: its destination, flip, scratch pictures and passes.
+ * @param why   Receives what happened: KODE_STAGE_WHY_SAME when no part
+ *              changed; KODE_STAGE_WHY_SIDE also for a later part not of the
+ *              glass's size; KODE_STAGE_WHY_PASSES for a part past its budget
+ *              or a frame past KDRV_COMPOSE_FRAME_MAX less the spare passes.
  * @return KODE_OK with a frame, or with KODE_STAGE_WHY_SAME and none;
  *         KODE_NO_RESOURCES with KODE_STAGE_WHY_MEMORY; KODE_DENIED for the
  *         other reasons.
  */
-kode_status_t kode_stage_frame(kode_stage_t *s, const kode_stage_dst_t *dst,
+kode_status_t kode_stage_frame(const kode_stage_part_t parts[], uint32_t n, const kode_stage_dst_t *dst,
                                kdrv_compose_frame_t *out, kode_stage_why_t *why);
 
 #ifdef __cplusplus

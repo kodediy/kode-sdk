@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file stage_support.h
- * @brief A stage's node blocks, read for the cases that check them.
+ * @brief A stage's node blocks and its engine's shared masks, read for the
+ *        cases that check them.
  */
 #ifndef STAGE_SUPPORT_H_
 #define STAGE_SUPPORT_H_
@@ -32,6 +33,26 @@ static inline const void *stage_support_block(const kode_stage_t *s, uint32_t no
         }
     }
     return px;
+}
+
+/**
+ * @brief The entries of an engine's shared mask table of a kind.
+ * @param e    The engine.
+ * @param kind The kind.
+ * @return How many hold it.
+ */
+static inline uint32_t stage_support_shapes(const kode_stages_t *e, kode_stage_shape_kind_t kind)
+{
+    uint32_t n = 0U;
+
+    for ( uint32_t i = 0U; i < KODE_STAGE_SHAPES_MAX; i++ )
+    {
+        if ( kind == e->shape[i].kind )
+        {
+            n++;
+        }
+    }
+    return n;
 }
 
 #endif /* STAGE_SUPPORT_H_ */

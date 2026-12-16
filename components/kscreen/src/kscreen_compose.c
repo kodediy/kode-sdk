@@ -32,12 +32,6 @@
 
 #define TAG "kscreen"
 
-/** @brief How long a frame may wait for AO_Display to take it: the flush's own bound. */
-#define KSCREEN_COMPOSE_TIMEOUT_MS 500U
-
-/** @brief Bytes of a layer pixel: BGRA8888, LVGL's ARGB8888 as it lies in memory. */
-#define KSCREEN_LAYER_PX_BYTES    4U
-
 /** @brief Black, as a fill takes it (0xAARRGGBB): what a dimmed picture fades to. */
 #define KSCREEN_BLACK_FILL        0xFF000000U
 
@@ -134,7 +128,7 @@ static kode_status_t frame_run(kdrv_compose_frame_t *f)
 {
     /* The renderer's place in AO_Display's answers. */
     static display_ask_t ask;
-    kode_status_t const rc = display_compose_run(&ask, f, KSCREEN_COMPOSE_TIMEOUT_MS);
+    kode_status_t const rc = display_compose_run(&ask, f, KSCREEN_FLUSH_TIMEOUT_MS);
 
     if ( KODE_IO_ERROR == rc )
     {
@@ -639,180 +633,6 @@ kode_status_t kscreen_present(kscreen_t *s, const kscreen_pic_t *pic, uint16_t s
     (void)border;
     KLOG_W(TAG, "present: this build has no CONFIG_KODE_COMPOSE");
 #endif
-    return rc;
-}
-
-/* ---- A stage -----------------------------------------------------------------
- * The owner's frames draw the glass and LVGL draws into a layer the frame
- * blends over them. */
-
-_Static_assert(KSCREEN_STAGE_TAKE_MS == KSCREEN_COMPOSE_TIMEOUT_MS, "a stage's frame is taken as any frame is");
-_Static_assert(KSCREEN_STAGE_RUN_MS == DISPLAY_COMPOSE_RUN_MAX_MS, "a stage's frame runs within AO_Display's own bound");
-
-#ifdef CONFIG_ESP_TASK_WDT_TIMEOUT_S
-/** @brief Milliseconds in a second. */
-#define KSCREEN_MS_PER_S 1000U
-_Static_assert(KSCREEN_STAGE_WORST_MS < ((uint32_t)CONFIG_ESP_TASK_WDT_TIMEOUT_S * KSCREEN_MS_PER_S),
-               "a stage's frame blocks its owner for less than the task watchdog's period");
-#endif
-
-/** @brief Bytes of the layer: the glass in BGRA8888, whole cache lines. */
-#define KSCREEN_LAYER_BYTES \
-    (((((uint32_t)KBSP_LCD_H_RES * (uint32_t)KBSP_LCD_V_RES) * KSCREEN_LAYER_PX_BYTES) + (KDRV_COMPOSE_ALIGN - 1U)) \
-     & ~(KDRV_COMPOSE_ALIGN - 1U))
-
-bool kscreen_stage_ready(const kscreen_t *s)
-{
-    bool ready = false;
-
-#if defined(CONFIG_KODE_COMPOSE)
-    ready = (NULL != s) && (NULL != s->disp) && !s->parked && (LV_DISPLAY_ROTATION_0 == s->rot) && s->direct
-            && !s->stage_lost;
-#else
-    (void)s;
-#endif
-    return ready;
-}
-
-void kscreen_stage_take(kscreen_t *s)
-{
-    if ( (NULL != s->disp) && !s->staging )
-    {
-        lv_timer_t * const refr = lv_display_get_refr_timer(s->disp);
-
-        if ( NULL != refr )
-        {
-            lv_timer_pause(refr);
-        }
-        s->presenting = true;
-        s->staging    = true;
-        s->layer_owed = true;
-        KLOG_I(TAG, "stage: the app's frames draw the glass; LVGL draws its layer");
-    }
-}
-
-/* cppcheck-suppress misra-c2012-8.7 ; the standard layer's call; no stage is in this build */
-kode_status_t kscreen_stage_frame(kscreen_t *s, struct kdrv_compose_frame *f)
-{
-    kode_status_t rc = KODE_DENIED;
-
-#if defined(CONFIG_KODE_COMPOSE)
-    /* The stage's place in AO_Display's answers: its own, beside frame_run()'s. */
-    static display_ask_t ask;
-
-    if ( (NULL != s) && (NULL != f) && s->staging )
-    {
-        /* Until the flip posted last is done, the panel may still show the
-         * buffer this frame is about to write. */
-        kscreen_flush_settle(s);
-        rc = display_compose_run(&ask, f, KSCREEN_STAGE_TAKE_MS);
-        if ( KODE_IO_ERROR == rc )
-        {
-            /* The accelerator still holds the frame: no stage draws again
-             * this boot, so no second block is ever lent to it. */
-            s->stage_lost = true;
-            KLOG_E(TAG, "stage: a frame never ended; the stage stops for this boot");
-        }
-        else if ( f->owed )
-        {
-            /* The flip's completion is kdrv_display's to give, as any flush's. */
-            s->posted = true;
-        }
-        else
-        {
-            /* no flip posted */
-        }
-    }
-#else
-    (void)s;
-    (void)f;
-#endif
-    return rc;
-}
-
-/* cppcheck-suppress misra-c2012-8.7 ; the standard layer's call; no stage is in this build */
-kscreen_layer_t *kscreen_layer_create(void)
-{
-    uint32_t const   row = (uint32_t)KBSP_LCD_H_RES * KSCREEN_LAYER_PX_BYTES;
-    kscreen_layer_t *l   = NULL;
-
-    if ( lv_draw_buf_width_to_stride((uint32_t)KBSP_LCD_H_RES, LV_COLOR_FORMAT_ARGB8888) != row )
-    {
-        /* The accelerator reads rows with nothing between them. */
-        KLOG_E(TAG, "LVGL pads ARGB8888 rows in this build; no layer");
-    }
-    else
-    {
-        void * const px   = khal_alloc_psram(KDRV_COMPOSE_ALIGN, (size_t)KSCREEN_LAYER_BYTES);
-        bool         made = false;
-
-        /* cppcheck-suppress misra-c2012-11.5 ; khal hands memory back as void * */
-        l = (kscreen_layer_t *)khal_alloc_psram(sizeof(void *), sizeof(*l));
-        if ( (NULL != l) && (NULL != px) )
-        {
-            made = (lv_draw_buf_init(&l->buf, (uint32_t)KBSP_LCD_H_RES, (uint32_t)KBSP_LCD_V_RES,
-                                     LV_COLOR_FORMAT_ARGB8888, row, px, KSCREEN_LAYER_BYTES) == LV_RESULT_OK);
-        }
-        if ( made )
-        {
-            lv_draw_buf_clear(&l->buf, NULL);
-        }
-        else
-        {
-            KLOG_D(TAG, "no PSRAM for the stage's layer (%u bytes)", (unsigned)KSCREEN_LAYER_BYTES);
-            khal_free(px);    /* takes NULL */
-            khal_free(l);
-            l = NULL;
-        }
-    }
-    return l;
-}
-
-/* cppcheck-suppress misra-c2012-8.7 ; the standard layer's call; no stage is in this build */
-void kscreen_layer_delete(kscreen_layer_t *l)
-{
-    if ( NULL != l )
-    {
-        khal_free(l->buf.data);
-        khal_free(l);
-    }
-}
-
-/* cppcheck-suppress misra-c2012-8.7 ; the standard layer's call; no stage is in this build */
-kode_status_t kscreen_layer_draw(kscreen_t *s, kscreen_layer_t *l, lv_obj_t *obj, bool force, bool *drawn)
-{
-    kode_status_t rc = KODE_OK;
-
-    *drawn = false;
-    if ( (NULL != s->disp) && (NULL != l) && (NULL != obj) && (force || s->layer_owed) )
-    {
-        lv_obj_t *what = obj;
-
-        if ( NULL != s->critical )
-        {
-            what = lv_layer_top();
-        }
-        s->layer_owed = false;
-        if ( (lv_snapshot_take_to_draw_buf(what, LV_COLOR_FORMAT_ARGB8888, &l->buf) == LV_RESULT_OK)
-             && kscreen_geom_packed((uint16_t)l->buf.header.w, KSCREEN_LAYER_PX_BYTES, (uint32_t)l->buf.header.stride) )
-        {
-            *drawn = true;
-        }
-        else
-        {
-            KLOG_D(TAG, "stage: LVGL did not draw the layer");
-            rc = KODE_ERROR;
-        }
-    }
-    else if ( NULL == l )
-    {
-        /* No widget shows over the stage: nothing LVGL marks is owed. */
-        s->layer_owed = false;
-    }
-    else
-    {
-        /* nothing owed */
-    }
     return rc;
 }
 

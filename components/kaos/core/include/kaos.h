@@ -1515,7 +1515,10 @@ kode_status_t ir_last_ask(QActive *who);
  * resets the panel inside esp_restart(), in the restarting task. The first
  * covers a compose frame too (display_compose_run()): the renderer hands the
  * frame over by event and waits for its answer on a semaphore, inside its own
- * render work, bounded, and AO_Display never waits for the renderer.
+ * render work, bounded, and AO_Display never waits for the renderer. Two
+ * renderers hold it: kscreen, and kode_screen's glass (kode_glass.h), whose
+ * one frame a step waits for its flip and its answer, at most
+ * KODE_GLASS_WORST_MS.
  */
 extern QActive * const AO_Display;  /**< The panel owner AO. */
 void Display_ctor(void);            /**< Construct it; kaos_display_start() calls it. */
@@ -1782,11 +1785,12 @@ struct kdrv_compose_frame;  /* kdrv_compose_frame.h's frame: taken by pointer be
  * runs them in order into the frame's destination, a picture of the caller's
  * or the panel's back framebuffer, in steps of about one pass over the glass,
  * and with @c flip hands the back framebuffer to the panel once every pass
- * ran. A blocking request, asked by the renderer's AO inside its own pass
- * (kscreen), by AO_Autotest's bench row or by a worker task; the call holds
- * that AO's step for up to @p timeout_ms plus two seconds.
- * Built with CONFIG_KODE_COMPOSE, on by default where kode_screen is in the
- * build; without it every frame is refused, logged.
+ * ran. A blocking request, asked by the screen's AO (kode_screen's glass),
+ * by kscreen's renderer inside its own pass, by AO_Autotest's bench row or
+ * by a worker task; the call holds that AO's step for up to @p timeout_ms
+ * plus two seconds.
+ * Built with CONFIG_KODE_COMPOSE, which kode_screen selects; without it
+ * every frame is refused, logged.
  *
  * The frame is a PSRAM block of the caller's, lent with the request: it and
  * the pictures it names, its scratch pictures included, must outlive the

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_look.h
- * @brief How a screen is drawn from what it holds: the decisions, with no LVGL. Private; never installed.
+ * @brief How a screen is drawn from what it holds: the decisions. Private; never installed.
  *
  * The less a screen holds, the bigger it is drawn. kode_screen.c asks here
  * what a screen and a text are, and draws the answer.
@@ -12,6 +12,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#include "kode.h"
 
 /** @brief The most widgets a screen holds and still draws each as a big line. */
 #define KODE_LOOK_FEW_MAX 3U
@@ -24,6 +26,9 @@
 
 /** @brief What marking one number adds to a text: '#', six hex digits, a space, and the '#' that closes it. */
 #define KODE_LOOK_MARK_BYTES 9U
+
+/** @brief Bytes of a text with its numbers marked: every other character a number of its own. */
+#define KODE_LOOK_MARKED_MAX (KODE_SCREEN_TEXT_MAX + ((KODE_SCREEN_TEXT_MAX / 2U) * KODE_LOOK_MARK_BYTES))
 
 /** @brief How big a screen's widgets are drawn. */
 typedef enum {
@@ -97,7 +102,7 @@ kode_look_mode_t kode_look_mode(uint32_t count, bool pixels);
 kode_look_mode_t kode_look_mode_of(const uint8_t *flags, uint32_t count);
 
 /**
- * @brief The places of the widgets that are seen, in the order the page lays them.
+ * @brief The places of the widgets that are seen, in the order they are laid out.
  *
  * Lower layers first, so a higher layer is in front; equal layers keep the
  * order the widgets were made in. A hidden or removed widget is left out.
@@ -216,6 +221,42 @@ typedef struct {
  * @param out  Its room and its parts.
  */
 void kode_look_switch(kode_look_mode_t mode, kode_look_switch_t *out);
+
+/* ---- What each widget takes in the screen's body, px ---- */
+
+#define KODE_SCREEN_GAP_H     12U  /**< Between two widgets: the kit's KUI_SPACE_LG.              */
+#define KODE_SCREEN_BUTTON_H  80U  /**< A button, on a screen that holds a canvas or an image. */
+
+/* ---- The look of a screen: where things stand and how big they are, px ---- */
+
+#define KODE_LOOK_TITLE_Y      30U   /**< The title's top.                                               */
+#define KODE_LOOK_TITLE_W      300U  /**< The title's width: clear of the glass's corners at that height. */
+#define KODE_LOOK_BODY_Y       80U   /**< Where the body starts under a title.                           */
+#define KODE_LOOK_BODY_H       382U  /**< The body's height under a title.                               */
+#define KODE_LOOK_ROW_GAP      8U    /**< Between two rows.                                              */
+#define KODE_LOOK_ROW_RADIUS   28U   /**< A row's corners: half a row of one line.                       */
+#define KODE_LOOK_ROW_PAD_V    11U   /**< Over and under a row's text: a row of one line is 56 px.       */
+#define KODE_LOOK_ROW_PAD_H    26U   /**< At a row's sides.                                              */
+#define KODE_LOOK_VALUE_PAD_V  12U   /**< Over and under a value in its row.                             */
+#define KODE_LOOK_NAME_GAP     4U    /**< Between a name and the number under it.                        */
+#define KODE_LOOK_UNIT_GAP     8U    /**< Between a number and the unit beside it.                       */
+#define KODE_LOOK_BUTTON_H     76U   /**< A button, on a screen with no canvas and no image.             */
+#define KODE_LOOK_BUTTON_PAD_H 24U   /**< At a button's sides, around a name that fits inside them.      */
+
+/**
+ * @brief The room a button's name is laid in, px, centred across the button.
+ *
+ * The name has the button's width less KODE_LOOK_BUTTON_PAD_H at each side
+ * when it fits there. When it does not, it has the wider of that and the
+ * button's width less its height: the straight run between the halves of
+ * its two round ends. A name wider than that room too is cut with dots in it.
+ *
+ * @param bw   The button's width.
+ * @param bh   Its height.
+ * @param need The name's width on one line.
+ * @return The room; 0 or less when neither leaves a pixel.
+ */
+int32_t kode_look_button_room(int32_t bw, int32_t bh, int32_t need);
 
 /* ---- A slider, px ---- */
 
@@ -394,7 +435,8 @@ void kode_look_list(kode_look_mode_t mode, int32_t room, kode_look_list_t *out);
  * @brief The row a list's chevron steps to.
  * @param chosen The chosen row, -1 for none.
  * @param rows   The list's rows.
- * @param dir    1 for the next row, -1 for the one before.
+ * @param dir    KODE_LOOK_LIST_STEP_ON for the next row, KODE_LOOK_LIST_STEP_BACK
+ *               for the one before.
  * @return The row stepped to, held among the rows; the first when none was
  *         chosen; -1 for a list with no rows.
  */
@@ -444,41 +486,59 @@ void kode_look_icon(kode_look_mode_t mode, kode_look_icon_t *out);
  */
 int32_t kode_look_icon_pick(uint8_t drawn, const uint16_t sizes[], uint32_t n, int32_t at_most);
 
-/** @brief Half the range of a time in microseconds cut to 32 bits: a difference past it is a time before, not after. */
-#define KODE_LOOK_TIME_HALF 0x80000000U
+/** @brief Of a refresh, the part a frame may come early on its pace: half, as the frames' clock and the panel's drift and the stamp jitters. */
+#define KODE_LOOK_REFRESH_TOL_DIV 2U
 
-/** @brief Periods after the last frame's due time past which a wait starts the frames' grid again. */
-#define KODE_LOOK_FRAME_BEHIND 2U
+/** @brief The panel's refreshes, as the frames' grid reads them. */
+typedef struct {
+    uint32_t at;   /**< When the panel ended a refresh, khal_time_us() cut to 32 bits; read only with @c seen. */
+    uint32_t len;  /**< One refresh, us; 0 has every frame due at once. */
+    bool     seen; /**< The panel has ended a refresh: @c at holds one. */
+} kode_look_refresh_t;
 
 /**
  * @brief When the next frame is due to its waiters, us.
  *
- * Frames fall on a fixed grid, one @p period apart from the last one's due
- * time. The next is the first grid point after the last and at or after
- * @p now, so two frames are never due less than a period apart and a loop
- * that misses a slot stays on the grid. When @p now is more than
- * KODE_LOOK_FRAME_BEHIND periods past the last, however long the gap and
- * whatever the clock's wrap, the grid starts again at @p now. The grid is
- * the same whether a pass draws or the glass is parked.
+ * Frames fall on the panel's refreshes, @p r's @c len apart from its @c at.
+ * The next is due at the first refresh at or after @p now that is at least
+ * @p pace refreshes after the last frame's due time, less a refresh over
+ * KODE_LOOK_REFRESH_TOL_DIV: two frames never fall in one refresh, and a
+ * stamp that jitters or a clock that drifts drops none. With no refresh seen
+ * the grid is the last frame's due time, a refresh apart, or @p now for the
+ * first. Every gap is unsigned, so a pause of any length and the clock's
+ * wrap leave the due time less than @p pace refreshes and one more after
+ * @p now. The stamp is read before @p now, so it is never after it. A
+ * @p now less than a refresh before @p last_due, a frame answered a moment
+ * early, still puts the next frame @p pace refreshes after the last.
  *
  * @param last_due When the last frame was due, khal_time_us() cut to 32 bits.
  * @param now      Now, the same way.
  * @param known    A frame has been answered: @p last_due holds one.
- * @param period   One refresh of the panel, us.
- * @return When the next frame is due, never more than a period after
- *         @p now: @p now for the first, or after a gap.
+ * @param r        The panel's refreshes.
+ * @param pace     Refreshes a frame takes (kode_look_pace_note()); 0 is taken as
+ *                 1, past KODE_LOOK_PACE_DIV_MAX as KODE_LOOK_PACE_DIV_MAX.
+ * @return When the next frame is due: @p now with no refresh length.
  */
-uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, uint32_t period);
+uint32_t kode_look_frame_due(uint32_t last_due, uint32_t now, bool known, const kode_look_refresh_t *r,
+                             uint32_t pace);
 
 /**
- * @brief The ticks a one-shot is armed for so that it fires no earlier than a frame's due time.
+ * @brief The ticks a one-shot is armed for a frame's due time.
+ *
+ * With a flip on its way, the frame's build waits for it first, and the
+ * flip ends on the refresh the frame is due on: the ticks round down, so the
+ * one-shot fires up to a tick early and the wait brings the frame to the
+ * refresh. With none, they round up, and the one-shot fires no earlier than
+ * the due time.
+ *
  * @param due         When the frame is due, us.
  * @param now         Now, us.
  * @param us_per_tick One tick of the timer, us.
- * @return 0 when the frame is due now or already was; else the ticks to its
- *         due time, rounded up.
+ * @param flip        A flip is on its way: the build waits for it.
+ * @return 0 when the frame is due now or already was, and with @p flip when
+ *         it is less than a tick away; else the ticks to its due time.
  */
-uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick);
+uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick, bool flip);
 
 /** @brief The longest a frame is paced to: one every fourth refresh. */
 #define KODE_LOOK_PACE_DIV_MAX 4U
@@ -486,17 +546,24 @@ uint32_t kode_look_frame_ticks(uint32_t due, uint32_t now, uint32_t us_per_tick)
 /** @brief Frames in a row that fit fewer refreshes before the pace steps back to them. */
 #define KODE_LOOK_PACE_SETTLE 30U
 
+/** @brief Frames in a row that need more refreshes before the pace steps up to them. */
+#define KODE_LOOK_PACE_RISE 3U
+
 /**
- * @brief How many refreshes a frame takes: the frames' grid is that many periods apart.
+ * @brief How many refreshes a frame takes: the frames fall that many refreshes apart.
  *
- * A frame that fits one refresh keeps the panel's rate; one that takes
- * longer moves the grid at once to the exact division of the refresh it
- * needs, so every frame stays the same length. The grid steps back only
- * after KODE_LOOK_PACE_SETTLE frames in a row fit a shorter one.
+ * A frame that fits one refresh keeps the panel's rate. After
+ * KODE_LOOK_PACE_RISE frames in a row that take longer, the grid moves to
+ * the exact division of the refresh the cheapest of them needs, so every
+ * frame stays the same length; one dear frame alone costs one refresh. The
+ * grid steps back only after KODE_LOOK_PACE_SETTLE frames in a row fit a
+ * shorter one.
  */
 typedef struct {
-    uint32_t div;  /**< Refreshes a frame takes, 1 to KODE_LOOK_PACE_DIV_MAX. */
-    uint32_t fits; /**< Frames in a row that fit fewer refreshes than @c div. */
+    uint32_t div;   /**< Refreshes a frame takes, 1 to KODE_LOOK_PACE_DIV_MAX. */
+    uint32_t fits;  /**< Frames in a row that fit fewer refreshes than @c div. */
+    uint32_t rises; /**< Frames in a row that need more refreshes than @c div. */
+    uint32_t low;   /**< The fewest refreshes one of those needs. */
 } kode_look_pace_t;
 
 /**
@@ -514,12 +581,142 @@ void kode_look_pace_init(kode_look_pace_t *p);
  */
 uint32_t kode_look_pace_note(kode_look_pace_t *p, uint32_t cost_us, uint32_t period);
 
+/* ---- What a layout engine decided: the column, a value, a stepper's halves, a fill's ink ---- */
+
+/** @brief Where a column's widgets stand, from the glass's top, and how tall they are together. */
+typedef struct {
+    int32_t y[KODE_WIDGETS_MAX];  /**< Each widget's top, glass pixels, in the column's order.            */
+    int32_t content_h;            /**< The widgets and the gaps between them, px.                         */
+    bool    overflows;            /**< true when content_h is more than the body: it scrolls from its top. */
+} kode_look_column_t;
+
 /**
- * @brief The frames' period at this pace.
- * @param p      The pace.
- * @param period One refresh of the panel, us.
- * @return @p period times the refreshes a frame takes.
+ * @brief Stack a column's widgets in the body.
+ *
+ * The widgets stand from @p top one under another, the mode's gap between
+ * two (KODE_LOOK_ROW_GAP among many, KODE_SCREEN_GAP_H otherwise). A column
+ * that fits @p body_h is centred in it, the room left over split above and
+ * under, an odd pixel under; one taller starts at the body's top and
+ * overflows by content_h less @p body_h. Under a title the body is
+ * KODE_LOOK_BODY_Y and KODE_LOOK_BODY_H; with none, KUI_SCREEN_TOP and
+ * KODE_CANVAS_BODY_H_BARE.
+ *
+ * @param mode   The screen's mode.
+ * @param top    The body's top, glass pixels.
+ * @param body_h The body's height, px.
+ * @param h      Each widget's height, px, in the column's order; NULL only
+ *               with @p count 0.
+ * @param count  The widgets; past KODE_WIDGETS_MAX only the first
+ *               KODE_WIDGETS_MAX are stacked.
+ * @param out    The places; y past @p count is left alone.
  */
-uint32_t kode_look_pace_period(const kode_look_pace_t *p, uint32_t period);
+void kode_look_column(kode_look_mode_t mode, int32_t top, int32_t body_h, const int32_t *h, uint32_t count,
+                      kode_look_column_t *out);
+
+/** @brief Where a value's number and unit stand in its box, from the box's top left, px. */
+typedef struct {
+    int32_t num_x;   /**< The number's left.  */
+    int32_t num_y;   /**< The number's top.   */
+    int32_t unit_x;  /**< The unit's left.    */
+    int32_t unit_y;  /**< The unit's top.     */
+} kode_look_value_at_t;
+
+/**
+ * @brief Place a value's number and its unit in their box.
+ *
+ * Beside (@p fit .beside): the number and the unit, KODE_LOOK_UNIT_GAP
+ * apart, are centred across the box together, and the unit sits on the
+ * number's baseline; the one whose baseline is lower stands at the top.
+ * A unit 0 px wide is none: the number is centred alone. Under: the number
+ * stands at the top, centred across, and the unit right under it, centred
+ * too. A box narrower than what it holds puts a left edge below 0, as a
+ * centred flex row does.
+ *
+ * @param fit       How the value is drawn, from kode_look_fit().
+ * @param box_w     The box's width.
+ * @param num_w     The number's width.
+ * @param num_h     The number's line height.
+ * @param num_base  The number's baseline from its top.
+ * @param unit_w    The unit's width; 0 for none.
+ * @param unit_base The unit's baseline from its top.
+ * @param out       The places.
+ */
+void kode_look_value_place(kode_look_fit_t fit, int32_t box_w, int32_t num_w, int32_t num_h,
+                           int32_t num_base, int32_t unit_w, int32_t unit_base, kode_look_value_at_t *out);
+
+/**
+ * @brief A value's box height, px.
+ *
+ * The box reaches down to its lowest label where it is drawn, so a unit
+ * beside the number, moved down onto the number's baseline, makes the box
+ * taller by its move. In a row KODE_LOOK_VALUE_PAD_V stands over and under
+ * that. Off a row, out of the rows' mode, the box is padded under by the
+ * unit's move once more, so the unit is never cut; in the rows' mode a value
+ * off a row has no padding.
+ *
+ * @param mode   The screen's mode.
+ * @param row    true for a value in a row's box.
+ * @param fit    How the value is drawn, from kode_look_fit().
+ * @param num_h  The number's line height.
+ * @param unit_w The unit's width; 0 for none.
+ * @param unit_h The unit's line height.
+ * @param at     The places kode_look_value_place() gave.
+ * @return The height, the row's padding included.
+ */
+int32_t kode_look_value_h(kode_look_mode_t mode, bool row, kode_look_fit_t fit, int32_t num_h, int32_t unit_w,
+                          int32_t unit_h, const kode_look_value_at_t *at);
+
+/**
+ * @brief The height a value centres in a box of the app's height, px.
+ *
+ * Its labels down to the lowest where it is drawn, the unit's move included,
+ * and in a row KODE_LOOK_VALUE_PAD_V over and under them. The padding a value
+ * off a row has under it is left out: the value's line is centred in the box
+ * less that padding, which is the move itself.
+ *
+ * @param row    true for a value in a row's box.
+ * @param num_h  The number's line height.
+ * @param unit_w The unit's width; 0 for none.
+ * @param unit_h The unit's line height.
+ * @param at     The places kode_look_value_place() gave.
+ * @return The height, kode_look_value_h()'s less the padding under a value
+ *         off a row.
+ */
+int32_t kode_look_value_centre_h(bool row, int32_t num_h, int32_t unit_w, int32_t unit_h,
+                                 const kode_look_value_at_t *at);
+
+/** @brief A step back along a list's rows, for kode_look_list_step(). */
+#define KODE_LOOK_LIST_STEP_BACK (-1)
+
+/** @brief A step on along a list's rows, for kode_look_list_step(). */
+#define KODE_LOOK_LIST_STEP_ON 1
+
+/**
+ * @brief Which way a tap on a stepping list's row steps.
+ * @param row_x The row's left edge.
+ * @param row_w The row's width.
+ * @param x     The tap's x, in the same pixels.
+ * @return KODE_LOOK_LIST_STEP_BACK left of the row's middle pixel
+ *         (@p row_x plus half of @p row_w, rounded down),
+ *         KODE_LOOK_LIST_STEP_ON on it and right of it.
+ */
+int32_t kode_look_list_half(int32_t row_x, int32_t row_w, int32_t x);
+
+/** @brief A fill at least this light, by kode_look_luminance(), takes dark ink. */
+#define KODE_LOOK_FILL_LIGHT 128U
+
+/**
+ * @brief How light a colour is: its channels weighted 77, 151 and 28 in 256.
+ * @param rgb The colour, 0xRRGGBB; the top byte is not read.
+ * @return (77 red + 151 green + 28 blue) / 256, 0 to 255.
+ */
+uint8_t kode_look_luminance(uint32_t rgb);
+
+/**
+ * @brief Whether a fill takes dark ink.
+ * @param fill_rgb The fill, 0xRRGGBB.
+ * @return true when its luminance is KODE_LOOK_FILL_LIGHT or more.
+ */
+bool kode_look_ink_dark(uint32_t fill_rgb);
 
 #endif /* KODE_LOOK_H_ */

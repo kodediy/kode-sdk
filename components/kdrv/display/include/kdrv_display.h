@@ -220,6 +220,20 @@ void *kdrv_display_front_buffer(void);
 bool kdrv_display_flip_pending(void);
 
 /**
+ * @brief When the panel ended the last refresh it scanned.
+ *
+ * A flip is shown at the end of a refresh, and the buffer it leaves is free
+ * from then on: a renderer that starts its frames there has a whole refresh
+ * for each. The stamp is taken in the end-of-frame interrupt; it stays at the
+ * last refresh while the video is stopped.
+ *
+ * @param at_us Out: khal_time_us() at that moment, cut to 32 bits; left alone
+ *              when the panel has ended no refresh since the boot.
+ * @return true once the panel has ended a refresh.
+ */
+bool kdrv_display_refresh_us(uint32_t *at_us);
+
+/**
  * @brief Set panel brightness, 0..100. On this AMOLED 0 is black even when on.
  *
  * One DCS command through the DSI host's command FIFO, which drains a

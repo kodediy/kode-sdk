@@ -8,7 +8,7 @@
  * The texture table mirrors the Active Object's: one reference for each node
  * and background that shows a texture, the slot freed with the last, so a
  * call knows at once that a texture is held, or that no slot is left. A
- * label counts one slot from its add, for the mask of its text.
+ * label counts none: the mask of its text is its own.
  */
 #include "kode_screen_priv.h"
 
@@ -180,12 +180,10 @@ static uint32_t tex_slot_free(void)
  * the post carries none.
  *
  * @param tex  The texture; its pixels are freed here on a refusal.
- * @param kind What the caller needs it as: KSTAGE_NODE_SPRITE, which takes
- *             any; or KSTAGE_NODE_KIND_COUNT for a background, whose is no mask.
  * @param word Out: its size and layout, a texture word.
  * @return Its index; TEX_NONE with the error set.
  */
-static uint32_t tex_take(kode_stage_tex_in_t *tex, kstage_kind_t kind, uint32_t *word)
+static uint32_t tex_take(kode_stage_tex_in_t *tex, uint32_t *word)
 {
     const char *key = "";
     uint32_t    i;
@@ -240,46 +238,14 @@ static uint32_t tex_take(kode_stage_tex_in_t *tex, kstage_kind_t kind, uint32_t 
     }
     if ( ok )
     {
-        const bool is_mask = (KSTAGE_FMT_A8 == s_tex[i].fmt);
-
-        if ( (KSTAGE_NODE_KIND_COUNT == kind) && is_mask )
-        {
-            kode_err_set("a background's texture is no mask");
-            ok = false;
-        }
-        else
-        {
-            *word = kode_stage_tex_word(s_tex[i].w, s_tex[i].h, s_tex[i].fmt);
-            s_tex[i].refs++;
-        }
+        *word = kode_stage_tex_word(s_tex[i].w, s_tex[i].h, s_tex[i].fmt);
+        s_tex[i].refs++;
     }
     if ( !ok )
     {
         khal_free(tex->pixels);
         tex->pixels = NULL;
         i           = TEX_NONE;
-    }
-    return i;
-}
-
-/**
- * @brief Count a slot of the table for a label's mask, which the Active
- *        Object makes from its text.
- * @return Its index; TEX_NONE with the error set when the table is full.
- */
-static uint32_t mask_take(void)
-{
-    uint32_t i = TEX_NONE;
-
-    if ( NULL != tex_table() )
-    {
-        i = tex_slot_free();
-        if ( TEX_NONE != i )
-        {
-            (void)memset(&s_tex[i], 0, sizeof(s_tex[i]));
-            s_tex[i].fmt  = KSTAGE_FMT_A8;
-            s_tex[i].refs = 1U;
-        }
     }
     return i;
 }
@@ -487,9 +453,8 @@ static kode_node_t shown_with_frame(app_stage_t *t, uint32_t slot, uint32_t plac
 /**
  * @brief Add a node of a kind already checked; the caller holds the screen lock.
  *
- * A label takes its text block and a slot of the table for its mask; a
- * canvas opens its pixels under the node's handle, where the Active Object
- * finds them.
+ * A label takes its text block; a canvas opens its pixels under the node's
+ * handle, where the Active Object finds them.
  *
  * @param kind   The kind.
  * @param parent The parent's handle; 0 for the stage.
@@ -542,7 +507,7 @@ static kode_node_t app_node_add(kstage_kind_t kind, kode_node_t parent, kode_sta
     }
     if ( ok && (NULL != tex) )
     {
-        t_index = tex_take(tex, kind, &word);
+        t_index = tex_take(tex, &word);
         ok      = (TEX_NONE != t_index);
     }
     else if ( NULL != tex )
@@ -566,8 +531,6 @@ static kode_node_t app_node_add(kstage_kind_t kind, kode_node_t parent, kode_sta
         else
         {
             text[0] = '\0';
-            t_index = mask_take();
-            ok      = (TEX_NONE != t_index);
         }
     }
     if ( ok )
@@ -1182,7 +1145,7 @@ bool kode_stage_bg_tex_set(const char *who, kode_stage_tex_in_t *tex)
         }
         if ( ok )
         {
-            i  = tex_take(tex, KSTAGE_NODE_KIND_COUNT, &word);
+            i  = tex_take(tex, &word);
             ok = (TEX_NONE != i);
         }
         else
