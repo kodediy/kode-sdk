@@ -3306,3 +3306,325 @@ TEST_CASE("scenes at random: every pixel of every frame is decided by the frame 
         done(e, s);
     }
 }
+
+/* ---- Opaque pictures as one copy (CONFIG_KODE_SCREEN_OPAQUE_COPY) ---- */
+
+#define OPQ_FULL  255U  /**< Full opacity. */
+#define OPQ_LESS  254U  /**< One step under it. */
+#define OPQ_W       16U   /**< A wide texture's width. */
+#define OPQ_H       8U    /**< Its height. */
+#define OPQ_ONE_HALF     24U   /**< One and a half, in sixteenths. */
+#define OPQ_THRICE       48U   /**< Three times the size, in sixteenths. */
+
+/** @brief An engine with opaque copies on, and a glass-sized stage. */
+static kode_stage_t *fresh_opaque(kode_stages_t **e)
+{
+    kode_stage_t *const s = fresh(e);
+
+    (*e)->opaque_copy = true;
+    return s;
+}
+
+/**
+ * @brief A sprite of an SIDE x SIDE texture scaled by @p k about its centre,
+ *        placed so its landing's corner is at (@p lx, @p ly).
+ */
+static uint32_t sprite_landed(kode_stage_t *s, uint32_t id, float k, int32_t lx, int32_t ly)
+{
+    float const    half = ((float)SIDE * (k - 1.0f)) / 2.0f;
+    uint32_t const n    = sprite(s, id, (float)lx + half, (float)ly + half);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, k, k));
+    return n;
+}
+
+/** @brief Put a sprite of the same texture, landed elsewhere, in place of @p old: the texture kept. */
+static uint32_t sprite_swap(kode_stages_t *e, kode_stage_t *s, uint32_t old, uint32_t id, float k, int32_t lx,
+                            int32_t ly)
+{
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_tex_ref(kode_stages_tex(e), id));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_remove(s, old));
+    return sprite_landed(s, id, k, lx, ly);
+}
+
+/** @brief The pass at @p i is one copy into the stage, landed at (x, y), writing the block given. */
+static void copy_straight_is(uint32_t i, int32_t x, int32_t y, int32_t cx, int32_t cy, int32_t cw, int32_t ch)
+{
+    const kdrv_compose_pass_t *const p = &s_frame.pass[i];
+
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, p->kind);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_INTO_DST, p->into);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_RGB565, p->src.fmt);
+    TEST_ASSERT_EQUAL_INT16(x, p->x);
+    TEST_ASSERT_EQUAL_INT16(y, p->y);
+    TEST_ASSERT_EQUAL_UINT16(cx, p->clip.x);
+    TEST_ASSERT_EQUAL_UINT16(cy, p->clip.y);
+    TEST_ASSERT_EQUAL_UINT16(cw, p->clip.w);
+    TEST_ASSERT_EQUAL_UINT16(ch, p->clip.h);
+}
+
+/** @brief The frame is the background, a copy into the scratch picture and a blend of it: the two passes. */
+static void through_scratch_is(void)
+{
+    TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL_UINT8(1U, s_frame.pass[1].into);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[2].kind);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_INTO_DST, s_frame.pass[2].into);
+}
+
+TEST_CASE("opaque copies off: an opaque picture is a blend, or a copy and a blend, as ever", "[kode_stage]")
+{
+    kode_stages_t         *e = NULL;
+    kode_stage_t *const    s = fresh(&e);
+    uint32_t const         n = sprite(s, texture_of(e, SIDE, KSTAGE_FMT_RGB565), 100.0f, 100.0f);
+    kode_stage_dst_t const d = dst_glass();
+
+    TEST_ASSERT_FALSE(e->opaque_copy);
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 2.0f, 2.0f));
+    frame_ok(s, &d);
+    through_scratch_is();
+    done(e, s);
+}
+
+TEST_CASE("an opaque picture at its own size is one copy of the walk's boxes, not a blend", "[kode_stage]")
+{
+    kode_stages_t         *e = NULL;
+    kode_stage_t *const    s = fresh_opaque(&e);
+    uint32_t const         n = sprite(s, texture_of(e, SIDE, KSTAGE_FMT_RGB565), 100.0f, 90.0f);
+    kode_stage_dst_t const d = dst_glass();
+
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    copy_straight_is(1U, 100, 90, 100, 90, (int32_t)SIDE, (int32_t)SIDE);
+    TEST_ASSERT_EQUAL_UINT16(KDRV_COMPOSE_SCALE_ONE, s_frame.pass[1].sx);
+    TEST_ASSERT_EQUAL_UINT16(KDRV_COMPOSE_SCALE_ONE, s_frame.pass[1].sy);
+    TEST_ASSERT_EQUAL_UINT16(0U, s_frame.pass[1].from.x);
+    TEST_ASSERT_EQUAL_UINT16(SIDE, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT8(0U, s_frame.scratches);
+
+    /* Cut by the stage's left edge: the walk's boxes, cut with their source. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, n, -5.0f, 90.0f));
+    frame_ok(s, &d);
+    copy_straight_is(1U, 0, 90, 0, 90, (int32_t)SIDE - 5, (int32_t)SIDE);
+    TEST_ASSERT_EQUAL_UINT16(5U, s_frame.pass[1].from.x);
+    TEST_ASSERT_EQUAL_UINT16(SIDE - 5U, s_frame.pass[1].from.w);
+    done(e, s);
+}
+
+TEST_CASE("an opaque picture under full opacity, or one with alpha, keeps the blend", "[kode_stage]")
+{
+    kode_stages_t         *e = NULL;
+    kode_stage_t *const    s = fresh_opaque(&e);
+    uint32_t const         n = sprite(s, texture_of(e, SIDE, KSTAGE_FMT_RGB565), 100.0f, 100.0f);
+    uint32_t const         a = sprite(s, texture_of(e, SIDE, KSTAGE_FMT_BGRA8888), 200.0f, 100.0f);
+    kode_stage_dst_t const d = dst_glass();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_opacity(s, n, (uint8_t)OPQ_LESS));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL_UINT8(OPQ_LESS, s_frame.pass[1].opa);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[2].kind);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_BGRA8888, s_frame.pass[2].src.fmt);
+
+    /* Scaled: each through the scratch picture. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 2.0f, 2.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, a, 2.0f, 2.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(5U, s_frame.count);
+    for ( uint32_t i = 1U; i < 5U; i += 2U )
+    {
+        TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[i].kind);
+        TEST_ASSERT_EQUAL_UINT8(1U, s_frame.pass[i].into);
+        TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[i + 1U].kind);
+    }
+
+    /* Back at full opacity, the RGB565 one alone becomes one copy. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_opacity(s, n, (uint8_t)OPQ_FULL));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(4U, s_frame.count);
+    copy_straight_is(1U, 92, 92, 92, 92, (int32_t)(2U * SIDE), (int32_t)(2U * SIDE));
+    TEST_ASSERT_EQUAL_UINT8(1U, s_frame.pass[2].into);
+    done(e, s);
+}
+
+TEST_CASE("an opaque picture scaled, wholly shown, is one copy at its scale at any scale", "[kode_stage]")
+{
+    kode_stages_t         *e  = NULL;
+    kode_stage_t *const    s  = fresh_opaque(&e);
+    uint32_t const         id = texture_of(e, SIDE, KSTAGE_FMT_RGB565);
+    uint32_t const         n  = sprite_landed(s, id, 2.0f, 50, 60);
+    kode_stage_dst_t const d  = dst_glass();
+
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    copy_straight_is(1U, 50, 60, 50, 60, (int32_t)(2U * SIDE), (int32_t)(2U * SIDE));
+    TEST_ASSERT_EQUAL_UINT16(TWICE, s_frame.pass[1].sx);
+    TEST_ASSERT_EQUAL_UINT16(TWICE, s_frame.pass[1].sy);
+    TEST_ASSERT_EQUAL_UINT16(SIDE, s_frame.pass[1].from.w);
+    TEST_ASSERT_EQUAL_UINT8(0U, s_frame.pass[1].turns);
+    TEST_ASSERT_EQUAL_UINT8(0U, s_frame.pass[1].flags);
+    TEST_ASSERT_EQUAL_UINT8(0U, s_frame.scratches);
+
+    /* Three times. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 3.0f, 3.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT16(OPQ_THRICE, s_frame.pass[1].sx);
+    TEST_ASSERT_EQUAL_UINT16(3U * SIDE, s_frame.pass[1].clip.w);
+
+    /* One and a half, a scale of no whole step: wholly shown, still one copy. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 1.5f, 1.5f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT16(OPQ_ONE_HALF, s_frame.pass[1].sx);
+    TEST_ASSERT_EQUAL_UINT16(OPQ_ONE_HALF, s_frame.pass[1].clip.w);
+    TEST_ASSERT_EQUAL_UINT16(OPQ_ONE_HALF, s_frame.pass[1].clip.h);
+    done(e, s);
+}
+
+TEST_CASE("an opaque picture turned or mirrored is one copy that turns or mirrors it", "[kode_stage]")
+{
+    kode_stages_t         *e = NULL;
+    kode_stage_t *const    s = fresh_opaque(&e);
+    uint32_t const         n = sprite(s, texture_wh(e, OPQ_W, OPQ_H, KSTAGE_FMT_RGB565), 100.0f, 100.0f);
+    kode_stage_dst_t const d = dst_glass();
+
+    /* Mirrored left for right at its own size. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mirror(s, n, true, false));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_INTO_DST, s_frame.pass[1].into);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_MIRROR_X, s_frame.pass[1].flags);
+    TEST_ASSERT_EQUAL_UINT16(OPQ_W, s_frame.pass[1].clip.w);
+    TEST_ASSERT_EQUAL_UINT16(OPQ_H, s_frame.pass[1].clip.h);
+
+    /* And a quarter clockwise: three counter-clockwise, the mirror top for
+     * bottom after the turn, landed as tall as it was wide. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, n, 90.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_INTO_DST, s_frame.pass[1].into);
+    TEST_ASSERT_EQUAL_UINT8(3U, s_frame.pass[1].turns);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_MIRROR_Y, s_frame.pass[1].flags);
+    TEST_ASSERT_EQUAL_UINT16(OPQ_H, s_frame.pass[1].clip.w);
+    TEST_ASSERT_EQUAL_UINT16(OPQ_W, s_frame.pass[1].clip.h);
+    TEST_ASSERT_EQUAL_UINT16(OPQ_W, s_frame.pass[1].from.w);
+
+    /* Turned and twice the size: each scale on its source axis. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, n, 2.0f, 2.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT16(TWICE, s_frame.pass[1].sx);
+    TEST_ASSERT_EQUAL_UINT16(2U * OPQ_H, s_frame.pass[1].clip.w);
+    TEST_ASSERT_EQUAL_UINT16(2U * OPQ_W, s_frame.pass[1].clip.h);
+    done(e, s);
+}
+
+TEST_CASE("an opaque picture cut on a side at a whole scale is one copy when the cut is on a scaled pixel's edge",
+          "[kode_stage]")
+{
+    kode_stages_t         *e  = NULL;
+    kode_stage_t *const    s  = fresh_opaque(&e);
+    uint32_t const         id = texture_of(e, SIDE, KSTAGE_FMT_RGB565);
+    uint32_t const         n  = sprite_landed(s, id, 2.0f, -4, 100);
+    int32_t const          lw = 2 * (int32_t)SIDE;
+    kode_stage_dst_t const d  = dst_glass();
+
+    /* Left: 4 landed columns off, two source columns. */
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    copy_straight_is(1U, -4, 100, 0, 100, lw - 4, lw);
+    /* 3 off: half a scaled pixel would show; the two passes. */
+    uint32_t m = sprite_swap(e, s, n, id, 2.0f, -3, 100);
+
+    frame_ok(s, &d);
+    through_scratch_is();
+
+    /* Right. */
+    m = sprite_swap(e, s, m, id, 2.0f, (int32_t)GLASS_W - lw + 4, 100);
+    frame_ok(s, &d);
+    copy_straight_is(1U, (int32_t)GLASS_W - lw + 4, 100, (int32_t)GLASS_W - lw + 4, 100, lw - 4, lw);
+    m = sprite_swap(e, s, m, id, 2.0f, (int32_t)GLASS_W - lw + 3, 100);
+    frame_ok(s, &d);
+    through_scratch_is();
+
+    /* Top. */
+    m = sprite_swap(e, s, m, id, 2.0f, 100, -6);
+    frame_ok(s, &d);
+    copy_straight_is(1U, 100, -6, 100, 0, lw, lw - 6);
+    m = sprite_swap(e, s, m, id, 2.0f, 100, -5);
+    frame_ok(s, &d);
+    through_scratch_is();
+
+    /* Bottom. */
+    m = sprite_swap(e, s, m, id, 2.0f, 100, (int32_t)GLASS_H - lw + 2);
+    frame_ok(s, &d);
+    copy_straight_is(1U, 100, (int32_t)GLASS_H - lw + 2, 100, (int32_t)GLASS_H - lw + 2, lw, lw - 2);
+    m = sprite_swap(e, s, m, id, 2.0f, 100, (int32_t)GLASS_H - lw + 1);
+    frame_ok(s, &d);
+    through_scratch_is();
+
+    /* Three times, 6 off the left: on an edge. 4 off: not. */
+    m = sprite_swap(e, s, m, id, 3.0f, -6, 100);
+    frame_ok(s, &d);
+    copy_straight_is(1U, -6, 100, 0, 100, (3 * (int32_t)SIDE) - 6, 3 * (int32_t)SIDE);
+    m = sprite_swap(e, s, m, id, 3.0f, -4, 100);
+    frame_ok(s, &d);
+    through_scratch_is();
+
+    /* One and a half, cut anywhere: the two passes. */
+    m = sprite_swap(e, s, m, id, 1.5f, -6, 100);
+    frame_ok(s, &d);
+    through_scratch_is();
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_remove(s, m));
+    done(e, s);
+}
+
+TEST_CASE("an opaque picture mirrored at its own size and cut is one copy cut from its other end", "[kode_stage]")
+{
+    kode_stages_t         *e = NULL;
+    kode_stage_t *const    s = fresh_opaque(&e);
+    uint32_t const         n = sprite(s, texture_of(e, SIDE, KSTAGE_FMT_RGB565), -3.0f, 100.0f);
+    kode_stage_dst_t const d = dst_glass();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mirror(s, n, true, false));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    copy_straight_is(1U, -3, 100, 0, 100, (int32_t)SIDE - 3, (int32_t)SIDE);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_MIRROR_X, s_frame.pass[1].flags);
+    done(e, s);
+}
+
+TEST_CASE("an opaque canvas scaled is one copy of its copy", "[kode_stage]")
+{
+    static uint16_t        pixels[4U * 3U];
+    kode_stages_t         *e   = NULL;
+    kode_stage_t *const    s   = fresh_opaque(&e);
+    uint32_t const         can = node(s, KSTAGE_NODE_CANVAS, 60.0f, 70.0f);
+    kstage_canvas_t        c   = { pixels, 4U, 3U, 4U, KSTAGE_FMT_RGB565, canvas_lock, NULL, NULL };
+    kode_stage_dst_t const d   = dst_glass();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_canvas(s, can, &c));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    copy_straight_is(1U, 60, 70, 60, 70, 4, 3);
+    TEST_ASSERT_EQUAL_PTR(stage_support_block(s, can), s_frame.pass[1].src.px);
+
+    /* Twice the size: one copy, 8 x 6. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, can, 2.0f, 2.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_COPY, s_frame.pass[1].kind);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_INTO_DST, s_frame.pass[1].into);
+    TEST_ASSERT_EQUAL_UINT16(TWICE, s_frame.pass[1].sx);
+    TEST_ASSERT_EQUAL_UINT16(8U, s_frame.pass[1].clip.w);
+    TEST_ASSERT_EQUAL_UINT16(6U, s_frame.pass[1].clip.h);
+    TEST_ASSERT_EQUAL_PTR(stage_support_block(s, can), s_frame.pass[1].src.px);
+    done(e, s);
+}

@@ -553,6 +553,99 @@ static uint32_t side_parts(int32_t at, int32_t len, int32_t whole, uint32_t s,
 }
 
 /**
+ * @brief Whether an item's picture lands as a copy with no blend: an RGB565
+ *        picture at full opacity, with the engine's opaque copies on.
+ * @param b    The frame being built.
+ * @param src  The picture.
+ * @param item The item.
+ * @return true when nothing under it shows through.
+ */
+static bool opaque_of(const build_t *b, const kdrv_compose_pic_t *src, const kstage_item_t *item)
+{
+    return b->s->e->opaque_copy && ((uint8_t)KDRV_COMPOSE_FMT_RGB565 == src->fmt) &&
+           ((uint8_t)KSTAGE_OPAQUE == item->opacity);
+}
+
+/**
+ * @brief Whether a copy cut to the part of a landed side shown writes what
+ *        the scratch picture's copy and blend write there.
+ *
+ * The whole side, at any scale. A part of it only at a whole scale, both of
+ * its ends on the edge of a scaled pixel: kdrv_compose_cut() cuts in whole
+ * source pixels, so anywhere else the copy would land short of the part's
+ * ends, or scale its kept pixels anew from a cut one.
+ *
+ * @param at    The part's first place along the side, 0 or more.
+ * @param len   Its length.
+ * @param whole The landed side's length.
+ * @param s     The scale along it, in sixteenths, 1 or more.
+ * @return true when exact.
+ */
+static bool cut_exact(int32_t at, int32_t len, int32_t whole, uint32_t s)
+{
+    bool exact = (0 == at) && (len == whole);
+
+    if ( (!exact) && (0U == (s % KDRV_COMPOSE_SCALE_ONE)) )
+    {
+        uint32_t const whole_step = s / KDRV_COMPOSE_SCALE_ONE;
+        int32_t const  step       = (int32_t)whole_step;
+
+        exact = (0 == (at % step)) && (0 == ((whole - (at + len)) % step));
+    }
+    return exact;
+}
+
+/**
+ * @brief Land the part of a node shown as one copy straight into the stage:
+ *        scaled, turned and mirrored as the scratch picture's copy is, cut to
+ *        the part (cut_exact()).
+ * @param b     The frame being built.
+ * @param copy  The copy, all but where it lands, its picture and its clip.
+ * @param item  The item.
+ * @param shown The part shown, in the landing's places.
+ */
+static void copy_straight(build_t *b, const kdrv_compose_pass_t *copy, const kstage_item_t *item,
+                          const kstage_px_rect_t *shown)
+{
+    kdrv_compose_pass_t    p  = *copy;
+    kstage_px_rect_t const at = px_rect(item->to.x + shown->x, item->to.y + shown->y, shown->w, shown->h);
+
+    p.into = b->into;
+    p.x    = (int16_t)item->to.x;
+    p.y    = (int16_t)item->to.y;
+    p.clip = rect_of(&at);
+    (void)pass_push(b, &p);
+}
+
+/**
+ * @brief Land the part of a node shown through the scratch picture, in one
+ *        part a side, or two where its widened view is too long.
+ * @param b     The frame being built.
+ * @param c     The copy into the scratch picture.
+ * @param item  The item.
+ * @param shown The part shown, in the landing's places.
+ */
+static void through_parts(build_t *b, const scratch_copy_t *c, const kstage_item_t *item,
+                          const kstage_px_rect_t *shown)
+{
+    side_part_t    px[SCRATCH_SPLIT];
+    side_part_t    py[SCRATCH_SPLIT];
+    uint32_t const nx = side_parts(shown->x, shown->w, c->lw, c->lsx, px);
+    uint32_t const ny = side_parts(shown->y, shown->h, c->lh, c->lsy, py);
+
+    for ( uint32_t j = 0U; j < ny; j++ )
+    {
+        for ( uint32_t i = 0U; i < nx; i++ )
+        {
+            kstage_px_rect_t const part = px_rect(px[i].at, py[j].at, px[i].len, py[j].len);
+            kstage_px_rect_t const view = px_rect(px[i].vat, py[j].vat, px[i].vlen, py[j].vlen);
+
+            scratch_part(b, c, item, &part, &view);
+        }
+    }
+}
+
+/**
  * @brief Land a texture or a canvas scaled, quarter-turned and mirrored
  *        through the scratch picture: a copy into it, then a blend of it.
  *
@@ -566,6 +659,8 @@ static uint32_t side_parts(int32_t at, int32_t len, int32_t whole, uint32_t s,
  * kdrv_compose_cut() says the copy wrote: where the stage's edge cuts the
  * node, all of it shows. A side whose widened view is longer than
  * KDRV_COMPOSE_SIDE_MAX is drawn in two halves, a copy and a blend each.
+ * An opaque picture (opaque_of()) whose part shown a copy cuts exactly
+ * (cut_exact()) is instead one copy straight into the stage.
  *
  * @param b    The frame being built.
  * @param src  The picture, RGB565 or BGRA8888; the walk's @c from is the part drawn, a sprite's frame.
@@ -619,11 +714,6 @@ static void through_scratch(build_t *b, const kdrv_compose_pic_t *src, const kst
 
         if ( rect_cut(&shown, 0, 0, c.lw, c.lh) )
         {
-            side_part_t    px[SCRATCH_SPLIT];
-            side_part_t    py[SCRATCH_SPLIT];
-            uint32_t const nx = side_parts(shown.x, shown.w, c.lw, c.lsx, px);
-            uint32_t const ny = side_parts(shown.y, shown.h, c.lh, c.lsy, py);
-
             c.copy.src   = *src;
             c.copy.from  = rect_of(&item->from);
             c.copy.turns = q;
@@ -635,15 +725,14 @@ static void through_scratch(build_t *b, const kdrv_compose_pic_t *src, const kst
             {
                 c.copy.flags |= (uint8_t)KDRV_COMPOSE_MIRROR_Y;
             }
-            for ( uint32_t j = 0U; j < ny; j++ )
+            if ( opaque_of(b, src, item) && cut_exact(shown.x, shown.w, c.lw, c.lsx) &&
+                 cut_exact(shown.y, shown.h, c.lh, c.lsy) )
             {
-                for ( uint32_t i = 0U; i < nx; i++ )
-                {
-                    kstage_px_rect_t const part = px_rect(px[i].at, py[j].at, px[i].len, py[j].len);
-                    kstage_px_rect_t const view = px_rect(px[i].vat, py[j].vat, px[i].vlen, py[j].vlen);
-
-                    scratch_part(b, &c, item, &part, &view);
-                }
+                copy_straight(b, &c.copy, item, &shown);
+            }
+            else
+            {
+                through_parts(b, &c, item, &shown);
             }
         }
     }
@@ -654,14 +743,27 @@ static void through_scratch(build_t *b, const kdrv_compose_pic_t *src, const kst
 }
 
 /**
- * @brief Land a texture or a canvas: plain, a blend of the walk's boxes; else through the scratch picture.
+ * @brief Land a texture or a canvas: plain, a blend of the walk's boxes, or
+ *        for an opaque picture (opaque_of()) a copy of them; else through the
+ *        scratch picture.
  * @param b    The frame being built.
  * @param src  The picture.
  * @param item The item.
  */
 static void land(build_t *b, const kdrv_compose_pic_t *src, const kstage_item_t *item)
 {
-    if ( item->plain )
+    if ( item->plain && opaque_of(b, src, item) )
+    {
+        kdrv_compose_pass_t p = pass_new((uint8_t)KDRV_COMPOSE_PASS_COPY, b->into);
+
+        p.src  = *src;
+        p.from = rect_of(&item->from);
+        p.x    = (int16_t)item->clip.x;
+        p.y    = (int16_t)item->clip.y;
+        p.clip = rect_of(&item->clip);
+        (void)pass_push(b, &p);
+    }
+    else if ( item->plain )
     {
         blend(b, src, &item->from, &item->clip, item);
     }

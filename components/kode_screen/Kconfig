@@ -17,3 +17,15 @@ config KODE_SCREEN_COST_LOG
         kode.glass: the app's step, the wait for the glass, the build, the
         accelerator's run, and the passes and pixels by kind. Off, the same
         line is said at DEBUG.
+
+config KODE_SCREEN_OPAQUE_COPY
+    bool "Land opaque pictures with one copy"
+    default n
+    help
+        An RGB565 sprite or canvas at full opacity lands as one accelerator
+        copy straight into the frame, scaled, turned or mirrored on the way,
+        where it would be a copy into the scratch picture and a blend of it,
+        or a blend alone at its own size. A node cut by the stage's edge or
+        a clip keeps the two passes unless its scale is whole and the cut
+        falls on the edge of a scaled pixel. For comparing the two on the
+        board; it goes once one is chosen.

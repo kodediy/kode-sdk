@@ -16,8 +16,15 @@
 #include "khal_system.h"
 #include "kode_log.h"
 #include "kode_stage_int.h"
+#include "sdkconfig.h"
 
 #define TAG "kode.stage"
+
+#ifdef CONFIG_KODE_SCREEN_OPAQUE_COPY
+#define STAGE_OPAQUE_COPY true  /**< Opaque pictures land as one copy. */
+#else
+#define STAGE_OPAQUE_COPY false /**< Opaque pictures land as a blend, or a copy and a blend. */
+#endif
 
 #define STAGE_ALIGN 8U /**< Alignment asked for the engine's and a stage's own block. */
 #define BLOCK_ALIGN 4U /**< Alignment asked for a node's block: a BGRA8888 pixel. The accelerator
@@ -432,6 +439,7 @@ kode_stages_t *kode_stages_create(void)
     {
         (void)memset(e, 0, sizeof(*e));
         kstage_tex_init(&e->tex);
+        e->opaque_copy = STAGE_OPAQUE_COPY;
     }
     return e;
 }

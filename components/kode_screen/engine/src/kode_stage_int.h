@@ -115,6 +115,8 @@ struct kode_stages {
     uint32_t           mask_bytes;                   /**< Bytes the rounded masks' allocations hold. */
     bool               glyph_told;                   /**< A glyph refused was said in the log: one
                                                           line for the engine's life. */
+    bool               opaque_copy;                  /**< An opaque RGB565 picture lands as one copy
+                                                          (CONFIG_KODE_SCREEN_OPAQUE_COPY at creation). */
 };
 
 struct kode_stage {

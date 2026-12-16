@@ -25,7 +25,7 @@ Widgets. Text, value, button, switch, slider, progress bar, list (rows added wit
 
 What it costs. Every byte below is PSRAM, sized on the ESP32-P4 build; masks, pictures and canvases ask more, by their size. When the screen starts it takes the engine (39,528 bytes, the texture table every screen shares), one block per slot, KODE_SCREENS_MAX of them (14,284 bytes each), and a black stage (53,372) drawn while no screen is shown. A screen made takes its stage's holder (6,172) and its widgets' block (31,868) in the caller's task; shown on the glass it adds its stage and its widgets' stage, 53,372 bytes each, kept while the screen is kept. The first frame takes the frame block (56,736). A stage canvas takes its pixels twice from the call that adds it, and a bit a row twice: 157,488 bytes for 205 by 192, 823,406 for the whole glass. The system stage (6,384 and a stage) exists only while the critical battery notice or the compass page is up. The glass draws only on a panel with both framebuffers: with one, nothing is drawn and the log says why once.
 
-The frame builder. engine/ holds what turns a stage into the accelerator's passes (engine/include/kode_stage.h, engine/src/): it includes no header of src/ and not kode.h.
+The frame builder. engine/ holds what turns a stage into the accelerator's passes (engine/include/kode_stage.h, engine/src/): it includes no header of src/ and not kode.h. A sprite or canvas lands as a blend at its own size, and scaled, turned or mirrored as a copy into a scratch picture and a blend of it. With CONFIG_KODE_SCREEN_OPAQUE_COPY=y an RGB565 one at full opacity lands as one copy instead, unless the stage's edge or a clip cuts it inside a scaled pixel or at a scale of no whole step.
 
 Depends on: kode
 
