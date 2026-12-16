@@ -452,7 +452,11 @@ typedef struct {
  * @brief A frame of up to KODE_STAGE_FRAME_PARTS stages: their passes, or why there is none.
  *
  * Each part's stage is drawn in turn: the first part's background is
- * filled, then every draw item lands as one pass or a few:
+ * filled in the rows its later passes do not cover whole (a fill, or a
+ * picture with no alpha landed at full opacity, writes its block whatever is
+ * under it; such blocks that meet across the stage's width cover their rows
+ * together; the rows left are filled in up to four runs, the last reaching
+ * down to the last row left), then every draw item lands as one pass or a few:
  * a fill; a blend of a shared mask for a rectangle that is rounded or not
  * opaque; a blend of a texture, a label's held mask, a node's block or a
  * canvas's copy, RGB565 or BGRA8888 with its own alpha; or a copy

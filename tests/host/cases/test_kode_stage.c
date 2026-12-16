@@ -2921,3 +2921,388 @@ TEST_CASE("a plain frame of a second row past the accelerator's side reads its o
     TEST_ASSERT_EQUAL_UINT16(400U, s_frame.pass[1].from.h);
     done(e, s);
 }
+
+/* ---- The background's fill, cut to what nothing covers ------------------------------------------ */
+
+#define DEC_PICS     (KDRV_COMPOSE_SCRATCH_MAX + 1U) /**< The destination and every scratch picture. */
+#define DEC_PX       (1024U * 512U) /**< Pixels of the largest picture the sketch keeps. */
+#define WIDE_565     KSTAGE_FMT_RGB565 /**< A picture with no alpha. */
+#define OPA_254      254U         /**< Opacity one short of whole. */
+#define SCENES       120U         /**< Scenes drawn at random. */
+#define SCENE_NODES  9U           /**< Nodes a random scene holds at most. */
+#define LCG_MUL      1103515245U  /**< The random walk's multiplier. */
+#define LCG_ADD      12345U       /**< Its increment. */
+#define LCG_SHIFT    16U          /**< The bits of a step taken. */
+
+/**
+ * @brief A sketch of a frame on the accelerator that keeps, for every pixel
+ *        of every picture, whether its value is decided by the frame alone
+ *        (not by what the destination held before) and whether it is opaque.
+ */
+typedef struct {
+    uint8_t  dec[DEC_PICS][DEC_PX]; /**< Decided, one byte a pixel. */
+    uint8_t  opq[DEC_PICS][DEC_PX]; /**< Opaque. */
+    uint32_t w[DEC_PICS];                            /**< Each picture's width. */
+} dec_t;
+
+static dec_t s_dec; /**< The sketch, off the stack. */
+
+/** @brief The picture a frame names by @c into, or by the pixels a blend reads; DEC_PICS for a texture. */
+static uint32_t dec_pic_of(const void *px)
+{
+    uint32_t at = DEC_PICS;
+
+    for ( uint32_t i = 0U; i < (uint32_t)s_frame.scratches; i++ )
+    {
+        if ( s_frame.scratch[i].px == px )
+        {
+            at = i + 1U;
+        }
+    }
+    return at;
+}
+
+/** @brief Run the frame's passes in the sketch, from a destination of nothing decided. */
+static void dec_run(void)
+{
+    (void)memset(&s_dec, 0, sizeof(s_dec));
+    s_dec.w[0] = s_frame.dst.w;
+    TEST_ASSERT_TRUE((uint32_t)s_frame.dst.w * s_frame.dst.h <= DEC_PX);
+    for ( uint32_t i = 0U; i < (uint32_t)s_frame.scratches; i++ )
+    {
+        s_dec.w[i + 1U] = s_frame.scratch[i].w;
+        TEST_ASSERT_TRUE((uint32_t)s_frame.scratch[i].w * s_frame.scratch[i].h <= DEC_PX);
+    }
+    for ( uint32_t i = 0U; i < (uint32_t)s_frame.count; i++ )
+    {
+        const kdrv_compose_pass_t *const p   = &s_frame.pass[i];
+        uint32_t const                   to  = p->into;
+        kdrv_compose_cut_t               cut;
+
+        TEST_ASSERT_TRUE(kdrv_compose_cut(p, &cut));
+        uint32_t const from = dec_pic_of(p->src.px);
+        bool           all  = true;
+        bool           allo = true;
+
+        if ( (KDRV_COMPOSE_PASS_COPY == p->kind) && (DEC_PICS != from) )
+        {
+            /* A copy of a scratch picture: decided where all it reads is. */
+            for ( uint32_t y = 0U; y < cut.from.h; y++ )
+            {
+                for ( uint32_t x = 0U; x < cut.from.w; x++ )
+                {
+                    uint32_t const at = ((cut.from.y + y) * s_dec.w[from]) + cut.from.x + x;
+
+                    all  = all && (0U != s_dec.dec[from][at]);
+                    allo = allo && (0U != s_dec.opq[from][at]);
+                }
+            }
+        }
+        for ( uint32_t y = 0U; y < cut.h; y++ )
+        {
+            for ( uint32_t x = 0U; x < cut.w; x++ )
+            {
+                uint32_t const at = ((cut.y + y) * s_dec.w[to]) + cut.x + x;
+
+                if ( KDRV_COMPOSE_PASS_FILL == p->kind )
+                {
+                    s_dec.dec[to][at] = 1U;
+                    s_dec.opq[to][at] = 1U;
+                }
+                else if ( KDRV_COMPOSE_PASS_COPY == p->kind )
+                {
+                    bool const tex = (DEC_PICS == from);
+                    bool       opq = allo;
+
+                    if ( tex )
+                    {
+                        opq = (KDRV_COMPOSE_FMT_RGB565 == p->src.fmt);
+                    }
+                    s_dec.dec[to][at] = (uint8_t)(tex || all);
+                    s_dec.opq[to][at] = (uint8_t)opq;
+                }
+                else
+                {
+                    bool sdec = true;
+                    bool sopq = (KDRV_COMPOSE_FMT_RGB565 == p->src.fmt);
+
+                    if ( DEC_PICS != from )
+                    {
+                        uint32_t const sat = ((cut.from.y + y) * s_dec.w[from]) + cut.from.x + x;
+
+                        sdec = (0U != s_dec.dec[from][sat]);
+                        sopq = (0U != s_dec.opq[from][sat]);
+                    }
+                    bool const whole = sopq && (KSTAGE_OPAQUE == p->opa);
+
+                    s_dec.dec[to][at] = (uint8_t)(sdec && (whole || (0U != s_dec.dec[to][at])));
+                }
+            }
+        }
+    }
+}
+
+/** @brief Whether the frame decides every pixel of its destination. */
+static void all_decided(void)
+{
+    dec_run();
+    for ( uint32_t y = 0U; y < s_frame.dst.h; y++ )
+    {
+        for ( uint32_t x = 0U; x < s_frame.dst.w; x++ )
+        {
+            if ( 0U == s_dec.dec[0][(y * s_frame.dst.w) + x] )
+            {
+                char why[64];
+
+                (void)snprintf(why, sizeof(why), "pixel %u,%u is the stale buffer's", (unsigned)x, (unsigned)y);
+                TEST_FAIL_MESSAGE(why);
+            }
+        }
+    }
+}
+
+/** @brief The rows the background's fills paint: a fill of the glass's width in the colour @p rgb, counted. */
+static uint32_t fill_rows(uint32_t rgb)
+{
+    uint32_t rows = 0U;
+
+    for ( uint32_t i = 0U; i < (uint32_t)s_frame.count; i++ )
+    {
+        const kdrv_compose_pass_t *const p = &s_frame.pass[i];
+
+        if ( (KDRV_COMPOSE_PASS_FILL == p->kind) && ((0xFF000000U | rgb) == p->colour) && (GLASS_W == p->clip.w) )
+        {
+            rows += p->clip.h;
+        }
+    }
+    return rows;
+}
+
+/** @brief An RGB565 sprite @p w by @p h at (x, y). */
+static uint32_t solid(kode_stages_t *e, kode_stage_t *s, uint32_t w, uint32_t h, float x, float y)
+{
+    return sprite(s, texture_wh(e, w, h, WIDE_565), x, y);
+}
+
+TEST_CASE("the background is filled only in the rows no opaque picture covers across the stage",
+          "[kode_stage]")
+{
+    kode_stages_t     *e = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_dst_t const d = dst_glass();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(s, BLUE));
+    (void)solid(e, s, GLASS_W, 100U, 0.0f, 200.0f);
+    frame_ok(s, &d);
+    /* Two fills, above and below, then the picture. */
+    TEST_ASSERT_EQUAL_UINT16(3U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT16(0U, s_frame.pass[0].clip.y);
+    TEST_ASSERT_EQUAL_UINT16(200U, s_frame.pass[0].clip.h);
+    TEST_ASSERT_EQUAL_UINT16(300U, s_frame.pass[1].clip.y);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_H - 300U, s_frame.pass[1].clip.h);
+    TEST_ASSERT_EQUAL_UINT16(0U, s_frame.pass[1].from.y);
+    TEST_ASSERT_EQUAL_UINT16(GLASS_H - 300U, s_frame.pass[1].from.h);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_PASS_BLEND, s_frame.pass[2].kind);
+    all_decided();
+
+    /* Covering the whole stage, no fill at all. */
+    (void)solid(e, s, GLASS_W, GLASS_H, 0.0f, 0.0f);
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT32(0U, fill_rows(BLUE));
+    TEST_ASSERT_EQUAL_UINT16(2U, s_frame.count);
+    all_decided();
+    done(e, s);
+}
+
+TEST_CASE("tiles that meet cover their rows together; a gap of one row or one column is filled",
+          "[kode_stage]")
+{
+    kode_stages_t     *e = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_dst_t const d = dst_glass();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(s, BLUE));
+    (void)solid(e, s, 205U, 100U, 0.0f, 0.0f);
+    (void)solid(e, s, 205U, 100U, 205.0f, 0.0f);
+    /* One row apart: row 100 is the background's. */
+    (void)solid(e, s, 205U, 100U, 0.0f, 101.0f);
+    (void)solid(e, s, 205U, 100U, 205.0f, 101.0f);
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT32(1U + (GLASS_H - 201U), fill_rows(BLUE));
+    TEST_ASSERT_EQUAL_UINT16(100U, s_frame.pass[0].clip.y);
+    TEST_ASSERT_EQUAL_UINT16(1U, s_frame.pass[0].clip.h);
+    all_decided();
+    done(e, s);
+
+    /* One column apart: those rows are filled whole. */
+    kode_stage_t *const t = fresh(&e);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(t, BLUE));
+    (void)solid(e, t, 204U, 100U, 0.0f, 0.0f);
+    (void)solid(e, t, 205U, 100U, 205.0f, 0.0f);
+    frame_ok(t, &d);
+    TEST_ASSERT_EQUAL_UINT32(GLASS_H, fill_rows(BLUE));
+    all_decided();
+    done(e, t);
+}
+
+TEST_CASE("opacity 254, alpha, a turn by no quarter and a rounded corner leave the fill under them",
+          "[kode_stage]")
+{
+    kode_stages_t     *e = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_dst_t const d = dst_glass();
+    uint32_t const      a = solid(e, s, GLASS_W, 100U, 0.0f, 0.0f);
+    uint32_t const      b = sprite(s, texture_wh(e, GLASS_W, 100U, KSTAGE_FMT_BGRA8888), 0.0f, 100.0f);
+    uint32_t const      c = solid(e, s, GLASS_W, 100U, 0.0f, 200.0f);
+    uint32_t const      r = node(s, KSTAGE_NODE_RECT, 0.0f, 300.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(s, BLUE));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_opacity(s, a, (uint8_t)OPA_254));
+    (void)b;
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, c, 1.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, r, (float)GLASS_W, 100.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_radius(s, r, 8.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT32(GLASS_H, fill_rows(BLUE));
+    all_decided();
+    done(e, s);
+}
+
+TEST_CASE("a picture half off the stage, cut by a group's clip, or a fill covers only what it shows",
+          "[kode_stage]")
+{
+    kode_stages_t     *e = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_dst_t const d = dst_glass();
+    uint32_t const      g = node(s, KSTAGE_NODE_GROUP, 0.0f, 300.0f);
+    uint32_t            in = KSTAGE_NODE_NONE;
+    uint32_t const      r = node(s, KSTAGE_NODE_RECT, -10.0f, 450.0f);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(s, BLUE));
+    /* Rows 0 to 50 covered; the stage's left 100 columns of rows 100 to 200 not. */
+    (void)solid(e, s, GLASS_W, 100U, 0.0f, -50.0f);
+    (void)solid(e, s, GLASS_W, 100U, 100.0f, 100.0f);
+    /* A group 300 wide that clips a picture as wide as the stage. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, g, 300.0f, 100.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_clip(s, g, true));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_add(s, KSTAGE_NODE_SPRITE, g, &in));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_texture(s, in, texture_wh(e, GLASS_W, 100U, WIDE_565), 0, 0));
+    /* A rectangle past both sides: rows 450 to 502 covered. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, r, (float)GLASS_W + 20.0f, 80.0f));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT32(450U - 50U, fill_rows(BLUE));
+    TEST_ASSERT_EQUAL_UINT16(50U, s_frame.pass[0].clip.y);
+    all_decided();
+    done(e, s);
+}
+
+TEST_CASE("canvases scaled, turned and mirrored cover the rows they land on, and no row they land short of",
+          "[kode_stage]")
+{
+    static uint16_t     px[205U * 192U];
+    kode_stages_t     *e = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_dst_t const d = dst_glass();
+    uint32_t const      can  = node(s, KSTAGE_NODE_CANVAS, 102.5f, 214.0f);
+    uint32_t const      half = node(s, KSTAGE_NODE_CANVAS, 137.0f, 10.0f);
+    uint32_t const      turn = solid(e, s, 100U, GLASS_W, 0.0f, 0.0f);
+    kstage_canvas_t     c    = { px, 205U, 192U, 205U, KSTAGE_FMT_RGB565, canvas_lock, NULL };
+    kstage_canvas_t     c2   = { px, 137U, 40U, 205U, KSTAGE_FMT_RGB565, canvas_lock, NULL };
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(s, BLUE));
+    /* A node scales about its middle. The race's ground: twice its size,
+     * landed from (0, 118) to the foot of the stage. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_canvas(s, can, &c));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, can, 2.0f, 2.0f));
+    /* Three times a width of 137: 411 from column 0, cut by the stage's edge; rows 0 to 60. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_canvas(s, half, &c2));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, half, 3.0f, 1.5f));
+    /* A picture 100 x 410 turned a quarter and mirrored: 410 x 100 at rows 60 to 160. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_pos(s, turn, 155.0f, -95.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_turn(s, turn, 90.0f));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_mirror(s, turn, true, false));
+    frame_ok(s, &d);
+    all_decided();
+    /* Rows 0 to 60, 60 to 160 and 118 to the foot: nothing is left to fill. */
+    TEST_ASSERT_EQUAL_UINT32(0U, fill_rows(BLUE));
+    done(e, s);
+}
+
+TEST_CASE("more runs of rows than the fill is cut into: the last reaches down, every pixel decided",
+          "[kode_stage]")
+{
+    kode_stages_t     *e = NULL;
+    kode_stage_t *const s = fresh(&e);
+    kode_stage_dst_t const d = dst_glass();
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(s, BLUE));
+    for ( uint32_t i = 0U; i < 8U; i++ )
+    {
+        (void)solid(e, s, GLASS_W, 20U, 0.0f, (float)((i * 50U) + 10U));
+    }
+    frame_ok(s, &d);
+    all_decided();
+    TEST_ASSERT_TRUE(fill_rows(BLUE) < GLASS_H);
+    done(e, s);
+}
+
+/** @brief The next step of a scene's random walk. */
+static uint32_t lcg(uint32_t *seed)
+{
+    *seed = (*seed * LCG_MUL) + LCG_ADD;
+    return *seed >> LCG_SHIFT;
+}
+
+TEST_CASE("scenes at random: every pixel of every frame is decided by the frame alone", "[kode_stage]")
+{
+    uint32_t seed = 1U;
+
+    for ( uint32_t k = 0U; k < SCENES; k++ )
+    {
+        kode_stages_t     *e = NULL;
+        kode_stage_t *const s = fresh(&e);
+        kode_stage_dst_t const d = dst_glass();
+        uint32_t const      n = 1U + (lcg(&seed) % SCENE_NODES);
+
+        TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_bg_rgb(s, BLUE));
+        for ( uint32_t i = 0U; i < n; i++ )
+        {
+            uint32_t const pick = lcg(&seed) % 4U;
+            uint32_t const w    = 50U + (lcg(&seed) % 420U);
+            uint32_t const h    = 1U + (lcg(&seed) % 200U);
+            float const    x    = (float)(int32_t)(lcg(&seed) % 120U) - 60.0f;
+            float const    y    = (float)(int32_t)(lcg(&seed) % 560U) - 40.0f;
+            uint32_t       id   = KSTAGE_NODE_NONE;
+
+            if ( 3U == pick )
+            {
+                id = node(s, KSTAGE_NODE_RECT, x, y);
+                TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_shape(s, id, (float)w, (float)h));
+            }
+            else
+            {
+                kstage_fmt_t fmt = WIDE_565;
+
+                if ( 2U == pick )
+                {
+                    fmt = KSTAGE_FMT_BGRA8888;
+                }
+                id = sprite(s, texture_wh(e, w, h, fmt), x, y);
+                if ( 1U == pick )
+                {
+                    float const k2 = 1.0f + ((float)(lcg(&seed) % 9U) * 0.25f);
+
+                    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_scale(s, id, k2, k2));
+                }
+            }
+            if ( 0U == (lcg(&seed) % 5U) )
+            {
+                TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_opacity(s, id, (uint8_t)OPA_254));
+            }
+        }
+        frame_ok(s, &d);
+        all_decided();
+        done(e, s);
+    }
+}

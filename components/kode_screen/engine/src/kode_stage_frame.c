@@ -12,7 +12,8 @@
  * scratch picture is cut by kdrv_compose_cut(), and its blend reads what the
  * copy wrote of the walk's @c clip, never more. The scratch picture's size
  * is known only at the walk's end: the blends that read it are noted by
- * index and given it once it is held.
+ * index and given it once it is held. The background's fill is cut at the
+ * walk's end too, to the rows nothing drawn after it covers whole.
  */
 #include "kode_stage.h"
 
@@ -37,6 +38,10 @@
 #define ROOM_SIDES     4U          /**< The glass round a smaller stage's picture: above, below, left, right. */
 #define LEND_BITS      8U          /**< Passes noted in one byte of a frame's lend marks. */
 #define LEND_BYTES     (((KDRV_COMPOSE_FRAME_MAX + LEND_BITS) - 1U) / LEND_BITS) /**< Bytes of the lend marks. */
+
+#define COVER_MAX      32U         /**< Landings a part notes as covering what is under them; past these, none. */
+#define COVER_EDGES    ((2U * COVER_MAX) + 2U) /**< Row edges of the covers and of the background's fill. */
+#define FILL_RUNS_MAX  4U          /**< Fills the background's is cut into at most; the rest joins the last. */
 
 #define COPY_AND_BLEND 2U          /**< Passes of a part drawn through the scratch picture: a copy, then a blend. */
 #define RRECT_RUNS     2U          /**< A rounded rectangle's straight runs: across between its corners, and down. */
@@ -67,6 +72,10 @@ typedef struct {
     bool                  over;             /**< A pass did not fit. */
     kode_stage_why_t      why;              /**< The first refusal; KODE_STAGE_WHY_NONE for none. */
     uint8_t               lend[LEND_BYTES]; /**< One bit a pass: a blend that reads the scratch picture. */
+    uint32_t              bg_at;            /**< The part's background fill; KDRV_COMPOSE_NO_PASS for none. */
+    kstage_px_rect_t      bg_clip;          /**< What that fill paints. */
+    uint32_t              covers;           /**< Landings noted in @c cover. */
+    kstage_px_rect_t      cover[COVER_MAX]; /**< Blocks written whatever was under them, after the fill. */
 } build_t;
 
 /* ---- Pictures ---- */
@@ -239,7 +248,7 @@ static uint32_t pass_push(build_t *b, const kdrv_compose_pass_t *p)
  * @param at     The block.
  * @param colour 0xAARRGGBB; the alpha is written only into a BGRA8888 picture.
  */
-static void fill(build_t *b, uint8_t into, const kstage_px_rect_t *at, uint32_t colour)
+static uint32_t fill(build_t *b, uint8_t into, const kstage_px_rect_t *at, uint32_t colour)
 {
     kdrv_compose_pass_t    p    = pass_new((uint8_t)KDRV_COMPOSE_PASS_FILL, into);
     kstage_px_rect_t const size = px_rect(0, 0, at->w, at->h);
@@ -249,7 +258,26 @@ static void fill(build_t *b, uint8_t into, const kstage_px_rect_t *at, uint32_t 
     p.y      = (int16_t)at->y;
     p.clip   = rect_of(at);
     p.colour = colour;
-    (void)pass_push(b, &p);
+    return pass_push(b, &p);
+}
+
+/**
+ * @brief Note a pass that writes its block whatever was under it, for the
+ *        background's fill to leave the rows such passes cover.
+ * @param b  The frame being built.
+ * @param at The pass; KDRV_COMPOSE_NO_PASS notes nothing.
+ */
+static void cover_note(build_t *b, uint32_t at)
+{
+    kdrv_compose_cut_t cut;
+
+    (void)memset(&cut, 0, sizeof(cut));
+    if ( (KDRV_COMPOSE_NO_PASS != b->bg_at) && (KDRV_COMPOSE_NO_PASS != at) && (b->covers < COVER_MAX) &&
+         kdrv_compose_cut(&b->f->pass[at], &cut) )
+    {
+        b->cover[b->covers] = px_rect((int32_t)cut.x, (int32_t)cut.y, (int32_t)cut.w, (int32_t)cut.h);
+        b->covers++;
+    }
 }
 
 /**
@@ -272,7 +300,14 @@ static void blend(build_t *b, const kdrv_compose_pic_t *src, const kstage_px_rec
     p.clip   = rect_of(at);
     p.opa    = item->opacity;
     p.colour = item->rgb & RGB_MASK;
-    (void)pass_push(b, &p);
+
+    uint32_t const i = pass_push(b, &p);
+
+    if ( ((uint8_t)KDRV_COMPOSE_FMT_RGB565 == src->fmt) && (KSTAGE_OPAQUE == item->opacity) )
+    {
+        /* No alpha of its own and wholly opaque: what was under it is not read. */
+        cover_note(b, i);
+    }
 }
 
 /**
@@ -469,6 +504,12 @@ static void scratch_part(build_t *b, const scratch_copy_t *c, const kstage_item_
         if ( KDRV_COMPOSE_NO_PASS != i )
         {
             b->lend[i / LEND_BITS] |= (uint8_t)(1U << (i % LEND_BITS));
+        }
+        if ( ((uint8_t)KDRV_COMPOSE_FMT_RGB565 == c->copy.src.fmt) && (KSTAGE_OPAQUE == item->opacity) )
+        {
+            /* A copy of a picture with no alpha writes the scratch opaque, and
+             * the blend reads only what it wrote. */
+            cover_note(b, i);
         }
     }
 }
@@ -1292,7 +1333,17 @@ static bool draw_fill(build_t *b, const kstage_item_t *item)
     }
     else if ( KSTAGE_OPAQUE == item->opacity )
     {
-        fill(b, b->into, &item->clip, OPAQUE_ARGB | (item->rgb & RGB_MASK));
+        if ( KSTAGE_NODE_NONE == item->node )
+        {
+            /* The background's colour: noted, to be cut to what nothing covers. */
+            b->bg_at   = fill(b, b->into, &item->clip, OPAQUE_ARGB | (item->rgb & RGB_MASK));
+            b->bg_clip = item->clip;
+            b->covers  = 0U;
+        }
+        else
+        {
+            cover_note(b, fill(b, b->into, &item->clip, OPAQUE_ARGB | (item->rgb & RGB_MASK)));
+        }
     }
     else
     {
@@ -1343,6 +1394,228 @@ static void draw_item(build_t *b, const kstage_item_t *item)
     }
 }
 
+/* ---- The background's fill, cut to what nothing covers ---- */
+
+/**
+ * @brief Sort row edges, smallest first, and drop the repeats.
+ * @param e The edges.
+ * @param n How many.
+ * @return How many differ.
+ */
+static uint32_t edges_sort(int32_t e[], uint32_t n)
+{
+    uint32_t kept = 0U;
+
+    for ( uint32_t i = 1U; i < n; i++ )
+    {
+        int32_t const v = e[i];
+        uint32_t      j = i;
+
+        while ( (0U < j) && (e[j - 1U] > v) )
+        {
+            e[j] = e[j - 1U];
+            j--;
+        }
+        e[j] = v;
+    }
+    for ( uint32_t i = 0U; i < n; i++ )
+    {
+        if ( (0U == kept) || (e[kept - 1U] != e[i]) )
+        {
+            e[kept] = e[i];
+            kept++;
+        }
+    }
+    return kept;
+}
+
+/**
+ * @brief Whether the covers that hold the rows from @p y0 to @p y1 cover
+ *        every column of the fill between them.
+ * @param b  The frame being built.
+ * @param y0 The band's first row.
+ * @param y1 The row after its last.
+ * @return true when they do.
+ */
+static bool band_covered(const build_t *b, int32_t y0, int32_t y1)
+{
+    int32_t const x1    = b->bg_clip.x + b->bg_clip.w;
+    int32_t       reach = b->bg_clip.x;
+    bool          grew  = true;
+
+    /* The covers that hold the band, taken while one reaches further: at
+     * most as many rounds as covers. */
+    while ( grew && (reach < x1) )
+    {
+        grew = false;
+        for ( uint32_t i = 0U; i < b->covers; i++ )
+        {
+            const kstage_px_rect_t *const c = &b->cover[i];
+            int32_t const                 r = c->x + c->w;
+
+            if ( (c->y <= y0) && ((c->y + c->h) >= y1) && (c->x <= reach) && (r > reach) )
+            {
+                reach = r;
+                grew  = true;
+            }
+        }
+    }
+    return reach >= x1;
+}
+
+/**
+ * @brief The runs of rows of the background's fill that no cover covers whole.
+ * @param b   The frame being built, its fill noted.
+ * @param run Receives them, top first: each a row and a count of rows.
+ * @return How many, 0 to FILL_RUNS_MAX: past that, the last run reaches to
+ *         the last row uncovered.
+ */
+static uint32_t fill_runs(const build_t *b, kstage_px_rect_t run[FILL_RUNS_MAX])
+{
+    int32_t const y0 = b->bg_clip.y;
+    int32_t const y1 = b->bg_clip.y + b->bg_clip.h;
+    int32_t       edge[COVER_EDGES];
+    uint32_t      n    = 0U;
+    uint32_t      runs = 0U;
+
+    edge[n] = y0;
+    n++;
+    edge[n] = y1;
+    n++;
+    for ( uint32_t i = 0U; i < b->covers; i++ )
+    {
+        int32_t const top = b->cover[i].y;
+        int32_t const low = b->cover[i].y + b->cover[i].h;
+
+        if ( (top > y0) && (top < y1) )
+        {
+            edge[n] = top;
+            n++;
+        }
+        if ( (low > y0) && (low < y1) )
+        {
+            edge[n] = low;
+            n++;
+        }
+    }
+    n = edges_sort(edge, n);
+    for ( uint32_t i = 0U; (i + 1U) < n; i++ )
+    {
+        if ( !band_covered(b, edge[i], edge[i + 1U]) )
+        {
+            int32_t const h = edge[i + 1U] - edge[i];
+
+            if ( (0U < runs) && ((run[runs - 1U].y + run[runs - 1U].h) == edge[i]) )
+            {
+                run[runs - 1U].h += h;
+            }
+            else if ( FILL_RUNS_MAX > runs )
+            {
+                run[runs] = px_rect(b->bg_clip.x, edge[i], b->bg_clip.w, h);
+                runs++;
+            }
+            else
+            {
+                /* No fill left for another run: the last reaches down to it. */
+                run[runs - 1U].h = edge[i + 1U] - run[runs - 1U].y;
+            }
+        }
+    }
+    return runs;
+}
+
+/**
+ * @brief Whether a pass reads the scratch picture.
+ * @param b  The frame being built.
+ * @param at The pass.
+ * @return true when its lend mark is set.
+ */
+static bool lent(const build_t *b, uint32_t at)
+{
+    return 0U != (b->lend[at / LEND_BITS] & (uint8_t)(1U << (at % LEND_BITS)));
+}
+
+/**
+ * @brief Set or clear a pass's lend mark.
+ * @param b    The frame being built.
+ * @param at   The pass.
+ * @param mark Set it.
+ */
+static void lend_put(build_t *b, uint32_t at, bool mark)
+{
+    uint8_t const bit = (uint8_t)(1U << (at % LEND_BITS));
+
+    if ( mark )
+    {
+        b->lend[at / LEND_BITS] |= bit;
+    }
+    else
+    {
+        b->lend[at / LEND_BITS] &= (uint8_t)~bit;
+    }
+}
+
+/**
+ * @brief Cut the part's background fill to the runs of rows nothing it
+ *        draws later covers whole: a pass that lands a picture with no alpha
+ *        at full opacity, or a fill, writes its block whatever is under it,
+ *        so the fill under it never shows. The passes after the fill move
+ *        with their lend marks; a cut that would not fit the part's passes
+ *        leaves the fill whole.
+ * @param b The frame being built, its part's items drawn.
+ */
+static void fill_cut(build_t *b)
+{
+    kstage_px_rect_t run[FILL_RUNS_MAX];
+    uint32_t const   runs  = fill_runs(b, run);
+    uint32_t const   at    = b->bg_at;
+    uint32_t const   count = (uint32_t)b->f->count;
+    bool const       whole = (1U == runs) && (run[0].y == b->bg_clip.y) && (run[0].h == b->bg_clip.h);
+
+    if ( whole || ((count + runs) > (b->limit + 1U)) )
+    {
+        /* The fill as it is: nothing it paints is covered whole, or its runs do not fit. */
+    }
+    else
+    {
+        kdrv_compose_pass_t const bg = b->f->pass[at];
+
+        if ( 0U == runs )
+        {
+            for ( uint32_t i = at + 1U; i < count; i++ )
+            {
+                b->f->pass[i - 1U] = b->f->pass[i];
+                lend_put(b, i - 1U, lent(b, i));
+            }
+            lend_put(b, count - 1U, false);
+        }
+        else
+        {
+            uint32_t const more = runs - 1U;
+
+            for ( uint32_t i = count; i > (at + 1U); i-- )
+            {
+                b->f->pass[(i - 1U) + more] = b->f->pass[i - 1U];
+                lend_put(b, (i - 1U) + more, lent(b, i - 1U));
+            }
+            for ( uint32_t r = 0U; r < runs; r++ )
+            {
+                kstage_px_rect_t const size = px_rect(0, 0, run[r].w, run[r].h);
+                kdrv_compose_pass_t    p    = bg;
+
+                p.from = rect_of(&size);
+                p.x    = (int16_t)run[r].x;
+                p.y    = (int16_t)run[r].y;
+                p.clip = rect_of(&run[r]);
+                b->f->pass[at + r] = p;
+                lend_put(b, at + r, false);
+            }
+        }
+        b->f->count = (uint16_t)((count + runs) - 1U);
+    }
+    b->bg_at = KDRV_COMPOSE_NO_PASS;
+}
+
 /* ---- The frame ---- */
 
 /**
@@ -1369,7 +1642,7 @@ static void present(build_t *b, const kstage_fit_t *fit, uint32_t gw, uint32_t g
     {
         if ( (0 < room[i].w) && (0 < room[i].h) )
         {
-            fill(b, (uint8_t)KDRV_COMPOSE_INTO_DST, &room[i], OPAQUE_ARGB | (k->bg_rgb & RGB_MASK));
+            (void)fill(b, (uint8_t)KDRV_COMPOSE_INTO_DST, &room[i], OPAQUE_ARGB | (k->bg_rgb & RGB_MASK));
         }
     }
     p.src       = pic_of(b->s->e->pic.px, k->w, k->h, (uint8_t)KDRV_COMPOSE_FMT_RGB565);
@@ -1488,9 +1761,15 @@ static void part_draw(build_t *b, const kode_stage_part_t *part, uint32_t most, 
     {
         b->limit = most;
     }
+    b->bg_at  = KDRV_COMPOSE_NO_PASS;
+    b->covers = 0U;
     while ( (KODE_STAGE_WHY_NONE == b->why) && kstage_item_next(b->s->stage, &b->s->e->tex, &at, &item) )
     {
         draw_item(b, &item);
+    }
+    if ( (KODE_STAGE_WHY_NONE == b->why) && !b->over && (KDRV_COMPOSE_NO_PASS != b->bg_at) )
+    {
+        fill_cut(b);
     }
     if ( small && (KODE_STAGE_WHY_NONE == b->why) )
     {
