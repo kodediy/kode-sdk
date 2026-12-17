@@ -459,7 +459,9 @@ TEST_CASE("kode_print with a NULL format prints nothing and says why", "[kode_sy
 
     kode_print(NULL);
 
-    TEST_ASSERT_EQUAL_UINT(0U, fake_klog_count());
+    /* No line of the app's: the one line is the error's warning. */
+    TEST_ASSERT_EQUAL_UINT(1U, fake_klog_count());
+    TEST_ASSERT_EQUAL_STRING("!W 0 kode kode_print: format is NULL\n", fake_klog_last());
     TEST_ASSERT_EQUAL_STRING("format is NULL", kode_error());
 }
 
@@ -470,7 +472,8 @@ TEST_CASE("kode_print prints the reason the call before it left", "[kode_system]
     kode_print(NULL);
     kode_print("why: %s", kode_error());
 
-    TEST_ASSERT_EQUAL_UINT(1U, fake_klog_count());
+    /* The error's warning, then the app's line. */
+    TEST_ASSERT_EQUAL_UINT(2U, fake_klog_count());
     TEST_ASSERT_EQUAL_STRING("!N 0 app why: format is NULL\n", fake_klog_last());
     TEST_ASSERT_EQUAL_STRING("", kode_error());
 }

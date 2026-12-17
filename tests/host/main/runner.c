@@ -11,6 +11,17 @@
 
 #include "fakes.h"
 #include "fake_khal_worker.h"
+#include "kode_internal.h"
+
+/** @brief Forget every error text the log has said, as a boot does. */
+static void err_said_forget(void)
+{
+    for ( uint32_t i = 0U; KODE_ERR_SAID_MAX > i; i++ )
+    {
+        atomic_store(&kode_err_said.hash[i], 0U);
+    }
+    atomic_store(&kode_err_said.full_said, false);
+}
 
 /** @brief A level written to a pin, taken: the card's supply, like its drive below. */
 static kode_status_t level_taken(uint8_t pin, bool level, int calls)
@@ -60,6 +71,7 @@ void fakes_reset(void)
      * capture that holds only its own lines. */
     fake_media_reset();
     fake_klog_reset();
+    err_said_forget();
     fake_time_reset();
     fake_panic_reset();
     fake_port_reset();

@@ -126,7 +126,7 @@ static bool battery_get(kode_sys_battery_t *out)
     }
     else
     {
-        kode_err_set(BATTERY_TEXT_UNREAD);
+        kode_err_quiet(BATTERY_TEXT_UNREAD);
     }
     return ok;
 }
