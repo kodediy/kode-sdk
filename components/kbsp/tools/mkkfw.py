@@ -402,7 +402,9 @@ def files_block(folder: str, dest: int) -> bytes:
         if len(raw) > FL_NAME_MAX:
             raise ValueError(_long_name(rel, len(raw)))
         entries.append((raw, path))
-    entries.sort(key=lambda e: e[0])
+    # The board moves a file aside to its name plus a suffix while it replaces
+    # it, so a name goes before any that extends it, whatever their case.
+    entries.sort(key=lambda e: e[0].decode("utf-8").casefold())
     clash = fat_collision(sorted(rel for rel, _ in found))
     if clash:
         raise ValueError(f"{clash}: the board does not tell capital letters "

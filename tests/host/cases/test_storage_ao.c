@@ -5297,6 +5297,107 @@ TEST_CASE("a file already there under the same name is replaced",
     assert_put_bufs_freed();
     assert_fp_file("a.txt", FP_A, sizeof(FP_A));
     TEST_ASSERT_FALSE(fp_there("a.txt.tmp"));
+    TEST_ASSERT_FALSE_MESSAGE(fp_there("a.txt.bak"), "the old file stayed aside");
+}
+
+/* What a power cut between the two renames leaves: the old bytes aside, the
+ * new ones in the temporary and nothing on the name. */
+TEST_CASE("a put after one cut at its renames leaves the file alone in place",
+          "[storage_ao][appfiles][put]")
+{
+    FpFile const f[] = { { "a.txt", FP_A, sizeof(FP_A), false } };
+
+    storage_fresh();
+    fake_psram_reset();
+    fake_media_put_fs_path(".kode/appsfiles/demo/a.txt.bak", FP_OLD, sizeof(FP_OLD));
+    fake_media_put_fs_path(".kode/appsfiles/demo/a.txt.tmp", FP_B, sizeof(FP_B));
+
+    post_files_put("demo", f, 1U, APPDATA_MEDIUM_FS);
+    drain_write();
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK, take_files_put()->rc);
+    assert_put_bufs_freed();
+    assert_fp_file("a.txt", FP_A, sizeof(FP_A));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, fp_entries(), "a leftover stayed");
+}
+
+/* A folder with something in it on the name the old file is moved to: the move
+ * fails, and the old file has not been touched. */
+TEST_CASE("a put that cannot move the old file aside leaves it as it was",
+          "[storage_ao][appfiles][put]")
+{
+    FpFile const f[] = { { "a.txt", FP_A, sizeof(FP_A), false } };
+
+    storage_fresh();
+    fake_psram_reset();
+    fake_media_put_fs_path(".kode/appsfiles/demo/a.txt", FP_OLD, sizeof(FP_OLD));
+    fake_media_put_fs_path(".kode/appsfiles/demo/a.txt.bak/in", FP_B, sizeof(FP_B));
+
+    post_files_put("demo", f, 1U, APPDATA_MEDIUM_FS);
+    drain_write();
+
+    const AppFilesPutRspEvt *r = take_files_put();
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, r->rc);
+    TEST_ASSERT_EQUAL_STRING("a.txt", r->failed);
+    assert_put_bufs_freed();
+    assert_fp_file("a.txt", FP_OLD, sizeof(FP_OLD));
+    TEST_ASSERT_FALSE_MESSAGE(fp_there("a.txt.tmp"), "the temporary stayed");
+}
+
+/* The old file goes back when the new one will not take its name; when it will
+ * not go back either, it stays where it was moved, and the log says where. */
+TEST_CASE("a put whose temporary will not take the name puts the old file back",
+          "[storage_ao][appfiles][put]")
+{
+    FpFile const f[] = { { "a.txt", FP_A, sizeof(FP_A), false } };
+
+    for ( uint32_t fails = 1U; 2U >= fails; ++fails )
+    {
+        bool const back = (1U == fails);
+
+        storage_fresh();
+        fake_psram_reset();
+        fake_klog_reset();
+        fake_media_put_fs_path(".kode/appsfiles/demo/a.txt", FP_OLD, sizeof(FP_OLD));
+        fake_storage_libc_renames_fail(1U, fails);
+
+        post_files_put("demo", f, 1U, APPDATA_MEDIUM_FS);
+        drain_write();
+        fake_storage_libc_renames_fail(0U, 0U);
+
+        TEST_ASSERT_NOT_EQUAL(KODE_OK, take_files_put()->rc);
+        assert_put_bufs_freed();
+        TEST_ASSERT_EQUAL(back, fp_there("a.txt"));
+        TEST_ASSERT_EQUAL(!back, fp_there("a.txt.bak"));
+        TEST_ASSERT_EQUAL(!back, log_says("would not go back"));
+        if ( back )
+        {
+            assert_fp_file("a.txt", FP_OLD, sizeof(FP_OLD));
+        }
+        else
+        {
+            assert_fp_file("a.txt.bak", FP_OLD, sizeof(FP_OLD));
+        }
+        TEST_ASSERT_FALSE(fp_there("a.txt.tmp"));
+    }
+}
+
+TEST_CASE("a put onto a name a folder has fails and the folder stays",
+          "[storage_ao][appfiles][put]")
+{
+    FpFile const f[] = { { "a.txt", FP_A, sizeof(FP_A), false } };
+
+    storage_fresh();
+    fake_psram_reset();
+    fake_media_put_fs_path(".kode/appsfiles/demo/a.txt/in", FP_OLD, sizeof(FP_OLD));
+
+    post_files_put("demo", f, 1U, APPDATA_MEDIUM_FS);
+    drain_write();
+
+    TEST_ASSERT_NOT_EQUAL(KODE_OK, take_files_put()->rc);
+    assert_put_bufs_freed();
+    assert_fp_file("a.txt/in", FP_OLD, sizeof(FP_OLD));
+    TEST_ASSERT_FALSE(fp_there("a.txt.bak"));
 }
 
 TEST_CASE("a file the app wrote is still there after the put",
@@ -6059,6 +6160,27 @@ TEST_CASE("a reset over several large files folders ends inside its budget "
                              "the log does not count what stayed");
     TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, named,
                                    "the log does not name a folder that stayed");
+    TEST_ASSERT_TRUE_MESSAGE(r->more, "the answer does not say more is left");
+
+    /* The clears AO_Boot asks for after it take the rest. */
+    bool     more   = true;
+    unsigned clears = 1U;
+
+    for ( ; more && (KODE_RESET_FILES_CLEARS > clears); ++clears )
+    {
+        ask_clear("welcome");
+        for ( unsigned i = 0U; (CLEAR_STEPS_MAX > i) && (0U == ao_spy_count()); ++i )
+        {
+            (void)qf_support_pump(AO_Storage, 1U);
+        }
+        more = take_wipe()->more;
+    }
+    TEST_ASSERT_FALSE_MESSAGE(more, "the clears ran out with folders left");
+    for ( unsigned a = 0U; FR_RESET_APPS > a; ++a )
+    {
+        TEST_ASSERT_FALSE_MESSAGE(fr_there(false, app[a], ""),
+                                  "a files folder stayed after the last clear");
+    }
 }
 
 #define FR_RESET_SUBS  20U  /**< Subfolders of each folder the reset's clear
@@ -6097,6 +6219,7 @@ TEST_CASE("after a reset over three apps with files folders the clear removes "
 
     TEST_ASSERT_EQUAL_UINT8(KODE_OK, r->status);
     TEST_ASSERT_EQUAL_UINT8(APP_WIPE_FOLDER_REMOVED, r->fs.folder);
+    TEST_ASSERT_FALSE_MESSAGE(r->more, "more is said left with nothing left");
     for ( unsigned a = 0U; FR_RESET_APPS > a; ++a )
     {
         TEST_ASSERT_FALSE_MESSAGE(fr_there(false, app[a], ""),

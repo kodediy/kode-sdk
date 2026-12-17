@@ -44,12 +44,16 @@ ssize_t fake_storage_read(int fd, void *buf, size_t n);
 /** @brief remove(), failing for the name a case asks. @see remove */
 int fake_storage_remove(const char *path);
 
+/** @brief rename(), failing when a case arms it to. @see rename */
+int fake_storage_rename(const char *from, const char *to);
+
 #ifndef FAKE_STORAGE_LIBC_IMPL
 #define fstat fake_storage_fstat
 #define stat(path, st) fake_storage_stat((path), (st))
 #define lseek fake_storage_lseek
 #define read(fd, buf, n) fake_storage_read((fd), (buf), (n))
 #define remove(path) fake_storage_remove((path))
+#define rename(from, to) fake_storage_rename((from), (to))
 #endif
 
 #endif /* FAKE_STORAGE_LIBC_H_ */

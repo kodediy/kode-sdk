@@ -1868,7 +1868,9 @@ _Static_assert(KODE_RESET_FIND_MS > KODE_APPMGR_OPEN_MS,
                                          *   whole. Once they are spent the
                                          *   folder in hand and every files
                                          *   folder after it stay, said as
-                                         *   left, and the log counts them.   */
+                                         *   left, and the log counts them;
+                                         *   AO_Boot asks for another clear
+                                         *   (KODE_RESET_FILES_CLEARS).       */
 #define KODE_RESET_FILES_CUT_STEPS 1U   /**< The step of a clear that says
                                          *   the files folder in hand cut,
                                          *   once the shared passes are
@@ -1905,6 +1907,11 @@ _Static_assert(KODE_RESET_FILES_MS
                "walk keeps, and the passes its files folders share");
 _Static_assert(KODE_APPFILES_RM_PASS_MS <= KODE_RESET_FILES_STEP_MS,
                "a pass of a files folder fits the files step's average");
+#define KODE_RESET_FILES_CLEARS 8U      /**< Clears the files step asks for
+                                         *   at most, one after another while
+                                         *   the one before ran out of passes
+                                         *   with files folders left: each has
+                                         *   KODE_RESET_FILES_MS of its own.  */
 #define KODE_RESET_FILES_AGAIN_MS 500U  /**< The pause before the files step
                                          *   asks again for a clear AO_Storage
                                          *   refused for a transfer, inside
@@ -1934,7 +1941,8 @@ _Static_assert(KODE_APPFILES_RM_PASS_MS <= KODE_RESET_FILES_STEP_MS,
                                          *   write.                           */
 #define KODE_RESET_CONSOLE_MS   (KODE_RESET_FIND_MS + KODE_RESET_INSTALL_MS \
                                  + KODE_RESET_FIND_MS + KODE_RESET_APPS_MS \
-                                 + KODE_RESET_FILES_MS \
+                                 + (KODE_RESET_FILES_CLEARS \
+                                    * KODE_RESET_FILES_MS) \
                                  + KODE_RESET_LINK_MS + KODE_RESET_WIPE_MS \
                                  + KODE_RESET_NVS_MS + KODE_RESTART_DRAIN_MS)
                                         /**< How long the console waits for
@@ -1942,8 +1950,10 @@ _Static_assert(KODE_APPFILES_RM_PASS_MS <= KODE_RESET_FILES_STEP_MS,
                                          *   `factory_reset`: every step at
                                          *   its budget, one after another,
                                          *   the find twice (before and after
-                                         *   an install) and the drain that
-                                         *   precedes the restart.          */
+                                         *   an install), the files step
+                                         *   with every clear it may ask for,
+                                         *   and the drain that precedes the
+                                         *   restart.                         */
 
 /* ---- Event pools --------------------------------------------------------
  * QF requires pools registered in order of strictly increasing block size,

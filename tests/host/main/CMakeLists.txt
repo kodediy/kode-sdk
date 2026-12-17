@@ -584,14 +584,6 @@ set_source_files_properties(
     "${SDK_DIR}/components/kaos/storage/src/storage_fetch.c"
     PROPERTIES COMPILE_DEFINITIONS "net_stream_buf=host_fetch_stream_buf")
 
-# A replacement that fails at its second or third rename leaves states no host
-# folder can be made to produce on demand. The storage driver's rename() is
-# renamed here, for this source alone, to a function test_kode_file.c defines:
-# the real rename(), but for the ones a case arms to fail.
-set_source_files_properties(
-    "${SDK_DIR}/components/kdrv/storage/src/kdrv_storage.c"
-    PROPERTIES COMPILE_DEFINITIONS "rename=host_storage_rename")
-
 # The install records wait for the port their command came on: the Kode
 # channel and the BLE console are on for this source, so the cases can bring
 # either down and up and see the record told when it comes back.

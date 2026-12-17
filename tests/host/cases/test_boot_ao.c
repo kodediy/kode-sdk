@@ -4572,6 +4572,67 @@ TEST_CASE("a files step refused for a transfer asks again", "[boot_ao][reset][fi
     reset_down();
 }
 
+/** @brief AO_Storage's answer to a clear whose passes ran out. */
+static void answer_files_more(void)
+{
+    StorageAppWipeRspEvt e = { .super  = QEVT_INITIALIZER(STORAGE_APP_WIPE_RSP_SIG),
+                               .status = (uint8_t)KODE_OK, .more = true };
+
+    (void)snprintf(e.project, sizeof(e.project), "%s",
+                   CONFIG_KODEOS_WELCOME_APP);
+    e.fs.present = true;
+    e.fs.folder  = (uint8_t)APP_WIPE_FOLDER_LEFT;
+    QASM_DISPATCH(AO_Boot, &e.super, 0U);
+    reset_pump();
+}
+
+/* One clear takes so many passes: the reset asks for another, with a budget of
+ * its own, and erases the settings only after the last. */
+TEST_CASE("a clear that ran out of passes is followed by another",
+          "[boot_ao][reset][files]")
+{
+    static const char *const seeded[] = { "kset" };
+
+    reset_up();
+    nvs_seed_all(seeded, 1U);
+    reset_to_files();
+
+    (void)qf_support_tick(AO_Boot, QF_SUPPORT_STEPS(KODE_RESET_FILES_MS) - 2U);
+    answer_files_more();
+    expect_files_asked();
+    (void)qf_support_tick(AO_Boot, QF_SUPPORT_STEPS(KODE_RESET_FILES_MS) - 2U);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, (int)ao_spy_count(),
+        "the second clear has the first one's budget");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, fake_nvs_count(), "settings erased");
+
+    answer_files(KODE_OK, 0U, true);
+    TEST_ASSERT_EQUAL_UINT(0U, fake_nvs_count());
+    expect_reply(KBOOT_RESET_STEP_DONE, KODE_OK);
+    reset_down();
+}
+
+/* A clear that always has more left ends at the last one the step asks for,
+ * said, and the reset goes on. */
+TEST_CASE("the files step asks for so many clears and goes on",
+          "[boot_ao][reset][files]")
+{
+    reset_up();
+    reset_to_files();
+    fake_klog_reset();
+
+    for ( unsigned i = 1U; KODE_RESET_FILES_CLEARS > i; ++i )
+    {
+        answer_files_more();
+        TEST_ASSERT_EQUAL_INT(0, (int)ao_spy_count());
+        expect_files_asked();
+    }
+    TEST_ASSERT_FALSE(klog_has("the reset goes on"));
+    answer_files_more();
+    TEST_ASSERT_TRUE(klog_has("were not looked at; the reset goes on"));
+    expect_reply(KBOOT_RESET_STEP_DONE, KODE_OK);
+    reset_down();
+}
+
 /* The pool too dry for the request stops the reset at the step it belongs
  * to, before anything of the step is touched and with the settings kept. */
 TEST_CASE("a files step whose request cannot be posted stops the reset there",

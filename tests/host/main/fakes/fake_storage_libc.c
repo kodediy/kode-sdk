@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file fake_storage_libc.c
- * @brief fstat(), stat(), lseek(), read() and remove() under kdrv_storage.c, as the board answers them.
+ * @brief fstat(), stat(), lseek(), read(), remove() and rename() under kdrv_storage.c, as the board answers them.
  *
  * Every call reaches the host's own. The host's off_t is 64 bits and the
  * board's 32 bits and signed, so a size or a position from 2 GiB on is
@@ -31,6 +31,8 @@ static uint32_t s_seeks;        /**< lseek() calls since the reset. */
 static size_t   s_read_most;    /**< The most one read() gives; 0 is no limit. */
 static bool     s_read_cut;     /**< Every read() after one that gave bytes fails. */
 static bool     s_read_failing; /**< The cut has come: read() fails with EIO. */
+static uint32_t s_rename_pass;  /**< Renames that go through before the failing ones. */
+static uint32_t s_rename_fail;  /**< Renames that fail after those. */
 static char     s_remove_fails[64]; /**< remove() of a path ending in "/" and
                                      *   this name fails with EIO; "" for none. */
 
@@ -56,7 +58,34 @@ void fake_storage_libc_reset(void)
     s_read_most    = 0U;
     s_read_cut     = false;
     s_read_failing = false;
+    s_rename_pass  = 0U;
+    s_rename_fail  = 0U;
     s_remove_fails[0] = '\0';
+}
+
+void fake_storage_libc_renames_fail(uint32_t pass, uint32_t fail)
+{
+    s_rename_pass = pass;
+    s_rename_fail = fail;
+}
+
+int fake_storage_rename(const char *from, const char *to)
+{
+    if ( 0U < s_rename_pass )
+    {
+        --s_rename_pass;
+    }
+    else if ( 0U < s_rename_fail )
+    {
+        --s_rename_fail;
+        errno = EIO;
+        return -1;
+    }
+    else
+    {
+        /* none armed */
+    }
+    return rename(from, to);
 }
 
 void fake_storage_libc_remove_fails(const char *name)

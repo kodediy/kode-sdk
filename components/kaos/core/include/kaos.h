@@ -4397,8 +4397,9 @@ kode_status_t storage_app_wipe_request(const char *project, QActive *who);
  * again once its names are spent, while that walk's pass took something, up to
  * KODE_RESET_FILES_WALKS walks. Every files folder's passes past its first
  * share KODE_RESET_FILES_PASSES: once they are spent, the folder in hand and
- * every files folder after it stay, said as left, and the log counts them
- * and names the first. Answered once posted with a
+ * every files folder after it stay, said as left and in
+ * StorageAppWipeRspEvt.more, and the log counts them and names the first: each
+ * clear asked after it takes more of them. Answered once posted with a
  * StorageAppWipeRspEvt naming @p keep, per medium:
  * - `files` the images removed; `left` the images that would not go, and
  *   those listed that would not open or read;
@@ -4635,8 +4636,10 @@ typedef struct {
  * first. Makes `/.kode`, `/.kode/appsfiles`, the folder and each subfolder a
  * name has. Each file, in table order, is written one 32 KB chunk a step
  * under its name and ".tmp", its CRC32 checked against the table, then put in
- * the old file's place: the old file is removed and the temporary renamed, and
- * a removed old file is kept nowhere. A file the put does not bring is never
+ * the old file's place: the old file is moved aside under its name and ".bak",
+ * the temporary renamed, and the old file removed; a rename that fails puts the
+ * old file back. A file the app keeps under the name of one the put brings and
+ * ".bak" or ".tmp" is lost; every other file the put does not bring is never
  * touched: what the app wrote in the folder stays. On a failure the put stops
  * at that file: its temporary is removed, a subfolder made for it alone is
  * removed, and a folder the put made is removed with everything in it, one
@@ -5606,7 +5609,8 @@ const char *boot_reset_step_name(uint8_t step);
  * stops the reset before anything is erased. From the wipe on each step
  * erases, and one that fails stops the reset with the steps before it done and
  * the settings kept; the files step asks again for a clear refused for a
- * transfer, inside its budget. Then RESTART writes the welcome app's boot
+ * transfer, inside its budget, and for up to KODE_RESET_FILES_CLEARS clears,
+ * each with a budget of its own, while files folders are left. Then RESTART writes the welcome app's boot
  * request and restarts at once (no radio park, no clean channel leave); SHIP waits
  * for the cable out KODE_SHIP_UNPLUG_MS, erases NVS again and ships. kodeOS role only.
  *
