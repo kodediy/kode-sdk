@@ -3531,7 +3531,8 @@ public:
      * @brief kode_audio_play(): Play a WAV file and wait until it has been heard.
      *
      * Blocks. A file of another rate, width or channel count fails and says which;
-     * a .mp3 fails too.
+     * a .mp3 fails too. A sound played again starts without reading its file,
+     * unless a file changed on the board since.
      *
      * @param path "sd/..." or "flash/...", a 48 kHz mono 16-bit WAV.
      * @return true when it played to its end or Kode.audio.playStop() ended it; false with Kode.error() saying why.

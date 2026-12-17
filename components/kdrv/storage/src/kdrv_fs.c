@@ -4,6 +4,7 @@
  * @brief The internal FAT partition: the user's volume.
  */
 #include "kdrv_fs.h"
+#include "kdrv_storage.h"
 
 #include "khal_sync.h"
 
@@ -159,6 +160,7 @@ kode_status_t kdrv_fs_raw_begin(void)
     }
     s_raw = true;
     khal_mutex_unlock(s_lock);
+    kdrv_storage_touch();
     return KODE_OK;
 }
 
@@ -188,6 +190,7 @@ kode_status_t kdrv_fs_raw_end(void)
         rc = KODE_ERROR;
     }
     khal_mutex_unlock(s_lock);
+    kdrv_storage_touch();
     return rc;
 }
 

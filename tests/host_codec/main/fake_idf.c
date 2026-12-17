@@ -51,6 +51,8 @@ uint32_t     g_viol_ctrl;
 bool         g_psram;
 uint32_t     g_time_ms;
 uint32_t     g_reads;
+int16_t      g_tx[FAKE_TX_FRAMES];
+uint32_t     g_tx_n;
 
 static uint8_t s_tx_obj;                 /**< The address is the transmit handle. */
 static uint8_t s_rx_obj;                 /**< The address is the receive handle.  */
@@ -92,6 +94,7 @@ void fake_reset(void)
     g_read_hook    = NULL;
     g_read_result  = ESP_CODEC_DEV_OK;
     g_sem_signals  = 0U;
+    g_tx_n         = 0U;
     (void)memset(&s_pins, 0, sizeof(s_pins));
 }
 
@@ -280,7 +283,18 @@ int esp_codec_dev_close(esp_codec_dev_handle_t dev)
 
 int esp_codec_dev_write(esp_codec_dev_handle_t dev, void *data, int len)
 {
-    (void)dev; (void)data; (void)len;
+    const int16_t *const samples = (const int16_t *)data;
+    size_t const         frames  = ((size_t)len / sizeof(int16_t)) / FAKE_TX_SLOTS;
+
+    (void)dev;
+    for ( size_t f = 0U; frames > f; ++f )
+    {
+        if ( FAKE_TX_FRAMES > g_tx_n )
+        {
+            g_tx[g_tx_n] = samples[f * FAKE_TX_SLOTS];
+        }
+        ++g_tx_n;
+    }
     return ESP_CODEC_DEV_OK;
 }
 

@@ -38,6 +38,12 @@
 /** @brief Frames in one chunk. */
 #define AUDIO_CHUNK_FRAMES (AUDIO_FRAMES_PER_MS * AUDIO_CHUNK_MS)
 
+/** @brief Length of one write to the stream, ms: a stop or the next sound is heard within one. */
+#define AUDIO_WRITE_CHUNK_MS 20U
+
+/** @brief Frames in one write. */
+#define AUDIO_WRITE_FRAMES (AUDIO_FRAMES_PER_MS * AUDIO_WRITE_CHUNK_MS)
+
 /** @brief Bytes in a KB, for the text of the window's size. */
 #define AUDIO_KB 1024U
 
@@ -52,6 +58,24 @@
 
 /** @brief The name of the player's task. */
 #define AUDIO_TASK_NAME "kode_play"
+
+/** @brief Sounds the background player holds: the one it plays and the one handed to it. */
+#define AUDIO_BG_SLOTS 2U
+
+/** @brief How long the player waits for the next sound once one has ended, ms: what the stream still holds. */
+#define AUDIO_BG_LINGER_MS ((uint32_t)KODE_SYS_AUDIO_STREAM_FRAMES / AUDIO_FRAMES_PER_MS)
+
+/** @brief s_bg_hand: no player takes a sound; there is none, or it is closing. */
+#define AUDIO_HAND_SHUT 0U
+
+/** @brief s_bg_hand: the player plays, and nothing is handed to it. */
+#define AUDIO_HAND_OPEN 1U
+
+/** @brief s_bg_hand: the sound in slot 0 is handed to the player; slot n is this plus n. */
+#define AUDIO_HAND_SLOT 2U
+
+/** @brief Sounds whose first window is kept, so playing one again reads no file. */
+#define AUDIO_KEPT_SOUNDS 8U
 
 /** @brief The name of the recorder's task. */
 #define AUDIO_REC_TASK_NAME "kode_rec"
@@ -196,7 +220,7 @@ typedef struct {
     uint32_t           next;                      /**< Where the file's next window starts.        */
     uint32_t           left;                      /**< Sample bytes still in the file after the window. */
     uint32_t           held;                      /**< Sample bytes in the window not yet written. */
-    const atomic_bool *stop;                      /**< Ends the sound when set; NULL: never.       */
+    bool             (*stop)(void);               /**< Ends the sound when true; NULL: never.      */
 } play_t;
 
 /** @brief What one try carries. */
@@ -208,11 +232,44 @@ typedef struct {
 /** @brief The lock every public audio call holds; made on the first call. */
 static khal_mutex_t s_audio_lock;
 
-/** @brief The background sound; the caller fills it before its task starts and the task alone uses it after. */
-static play_t s_bg;
+/** @brief The background sounds: a caller fills a slot the player neither plays nor has been handed. */
+static play_t s_bg[AUDIO_BG_SLOTS];
+
+/** @brief What the player takes: AUDIO_HAND_SHUT, AUDIO_HAND_OPEN, or AUDIO_HAND_SLOT plus the slot handed. */
+static atomic_uint_least32_t s_bg_hand;
+
+/** @brief The slot last filled for the player; the audio lock's. */
+static uint32_t s_bg_given;
+
+_Static_assert(AUDIO_BG_SLOTS == 2U, "the slot not given is the other one");
 
 /** @brief The window of the sound a call plays and waits for; PSRAM, taken on first use and kept. */
 static void *s_fg_window;
+
+/**
+ * @brief A sound's first window as play_header() leaves it, kept in PSRAM.
+ *
+ * It stands while the storage's change number is the one it was read under,
+ * which every write, mount and format on the board moves. A card taken out
+ * or swapped moves nothing, so a sound already heard can still play from here
+ * after its card left, until a file call fails or a remount moves the number.
+ */
+typedef struct {
+    char     vol[KODE_PATH_MAX];           /**< The volume path.                     */
+    uint32_t changes;                      /**< The change number it was read under. */
+    uint32_t used;                         /**< s_sound_uses at its last play.       */
+    uint32_t size;                         /**< As play_t's.                         */
+    uint32_t next;                         /**< As play_t's.                         */
+    uint32_t left;                         /**< As play_t's.                         */
+    uint32_t held;                         /**< As play_t's.                         */
+    uint8_t  win[KODE_SYS_FILE_READ_MAX];  /**< The window's first held bytes.       */
+} sound_kept_t;
+
+/** @brief The kept sounds, each taken from PSRAM on first use; the audio lock's. */
+static sound_kept_t *s_sounds[AUDIO_KEPT_SOUNDS];
+
+/** @brief Plays of kept sounds so far, which orders them by last use; the audio lock's. */
+static uint32_t s_sound_uses;
 
 /** @brief The background task exists, from before it starts to its last statement. */
 static atomic_bool s_bg_running;
@@ -343,6 +400,107 @@ static void *window_get(void **slot)
         }
     }
     return *slot;
+}
+
+/**
+ * @brief Where @p vol is kept or is to be: its own entry, else an empty one, else the one played longest ago.
+ * @param vol The volume path.
+ * @return An index into s_sounds.
+ */
+static uint32_t sound_kept_slot(const char *vol)
+{
+    uint32_t pick  = AUDIO_KEPT_SOUNDS;
+    uint32_t empty = AUDIO_KEPT_SOUNDS;
+    uint32_t old   = 0U;
+
+    for ( uint32_t i = 0U; (i < AUDIO_KEPT_SOUNDS) && (AUDIO_KEPT_SOUNDS == pick); i++ )
+    {
+        const sound_kept_t *const k = s_sounds[i];
+
+        if ( NULL == k )
+        {
+            if ( AUDIO_KEPT_SOUNDS == empty )
+            {
+                empty = i;
+            }
+        }
+        else if ( strcmp(k->vol, vol) == 0 )
+        {
+            pick = i;
+        }
+        else if ( (NULL != s_sounds[old]) && (k->used < s_sounds[old]->used) )
+        {
+            old = i;
+        }
+        else
+        {
+            /* Played later than the oldest so far. */
+        }
+    }
+    if ( AUDIO_KEPT_SOUNDS == pick )
+    {
+        pick = old;
+        if ( AUDIO_KEPT_SOUNDS != empty )
+        {
+            pick = empty;
+        }
+    }
+    return pick;
+}
+
+/**
+ * @brief Fill @p p from its kept window, if it is kept and no file changed since.
+ * @param p       The sound; its volume path is set, its window taken.
+ * @param changes The change number now.
+ * @return true when @p p is ready to play; false: read the file.
+ */
+static bool sound_kept_take(play_t *p, uint32_t changes)
+{
+    sound_kept_t *const k   = s_sounds[sound_kept_slot(p->vol)];
+    bool          hit = false;
+
+    if ( (NULL != k) && (strcmp(k->vol, p->vol) == 0) && (k->changes == changes) )
+    {
+        s_sound_uses++;
+        k->used = s_sound_uses;
+        p->size = k->size;
+        p->next = k->next;
+        p->left = k->left;
+        p->held = k->held;
+        (void)memcpy(p->buf, k->win, k->held);
+        hit = true;
+    }
+    return hit;
+}
+
+/**
+ * @brief Keep @p p's first window, read under @p changes; with no PSRAM for it, nothing is kept.
+ * @param p       The sound as play_header() left it.
+ * @param changes The change number read before the file was.
+ */
+static void sound_keep(const play_t *p, uint32_t changes)
+{
+    const uint32_t i = sound_kept_slot(p->vol);
+
+    if ( NULL == s_sounds[i] )
+    {
+        /* cppcheck-suppress misra-c2012-11.5 ; PSRAM handed for one entry */
+        s_sounds[i] = (sound_kept_t *)khal_alloc_psram(sizeof(void *), sizeof(sound_kept_t));
+    }
+    sound_kept_t *const k = s_sounds[i];
+
+    if ( NULL != k )
+    {
+        (void)snprintf(k->vol, sizeof(k->vol), "%s", p->vol);
+        s_sound_uses++;
+        k->used    = s_sound_uses;
+        k->changes = changes;
+        k->size    = p->size;
+        k->next    = p->next;
+        k->left    = p->left;
+        k->held    = p->held;
+        (void)memcpy(k->win, p->buf, p->held);
+    }
 }
 
 /** @brief Whether @p path ends in ".mp3", in any case. */
@@ -520,8 +678,9 @@ static bool play_header(play_t *p)
  */
 static bool play_load(play_t *p, const char *user)
 {
-    kode_sys_file_status_t st = { false, false, 0U };
-    bool                   ok = false;
+    kode_sys_file_status_t st      = { false, false, 0U };
+    bool                   ok      = false;
+    const uint32_t         changes = kode_sys_files_changes();  /* before the file is read */
 
     p->stop = NULL;
     if ( kode_file_path(user, p->vol, sizeof(p->vol)) )
@@ -530,6 +689,10 @@ static bool play_load(play_t *p, const char *user)
         if ( is_mp3(user) )
         {
             kode_err_set("%s", AUDIO_MP3_TEXT);
+        }
+        else if ( sound_kept_take(p, changes) )
+        {
+            ok = true;
         }
         else
         {
@@ -555,6 +718,10 @@ static bool play_load(play_t *p, const char *user)
             {
                 p->size = st.size;
                 ok      = play_header(p);
+                if ( ok )
+                {
+                    sound_keep(p, changes);
+                }
             }
         }
     }
@@ -564,29 +731,35 @@ static bool play_load(play_t *p, const char *user)
 /** @brief Whether the sound is to end. */
 static bool play_stopped(const play_t *p)
 {
-    return (NULL != p->stop) && atomic_load(p->stop);
+    return (NULL != p->stop) && p->stop();
+}
+
+/** @brief Whether a play, a tone or samples are to end. */
+static bool sound_stopped(void)
+{
+    return atomic_load(&s_sound_stop);
 }
 
 /**
  * @brief Write @p total frames to the stream, a chunk at a time.
  * @param frames The samples.
  * @param total  How many.
- * @param stop   Ends the writing when set; NULL: never.
+ * @param stop   Ends the writing when true; NULL: never.
  * @return true when they were all written or the sound was stopped; false with the error set.
  */
-static bool frames_write(const int16_t *frames, uint32_t total, const atomic_bool *stop)
+static bool frames_write(const int16_t *frames, uint32_t total, bool (*stop)(void))
 {
     uint32_t done = 0U;
     bool     ok   = true;
 
-    while ( ok && (done < total) && ((NULL == stop) || !atomic_load(stop)) )
+    while ( ok && (done < total) && ((NULL == stop) || !stop()) )
     {
         uint32_t n     = total - done;
         size_t   taken = 0U;
 
-        if ( AUDIO_CHUNK_FRAMES < n )
+        if ( AUDIO_WRITE_FRAMES < n )
         {
-            n = AUDIO_CHUNK_FRAMES;
+            n = AUDIO_WRITE_FRAMES;
         }
         const kode_status_t rc = kode_block_audio_stream_write(&frames[done], n, AUDIO_WRITE_MS, &taken);
 
@@ -931,7 +1104,7 @@ bool kode_audio_play(const char *path)
             if ( (NULL != p.buf) && play_load(&p, path) && stream_begin(KODE_SYS_AUDIO_CHANNELS_MONO) )
             {
                 sound_arm(&s_fg_running);
-                p.stop = &s_sound_stop;
+                p.stop = &sound_stopped;
                 played = play_pump(&p);
                 (void)kode_block_audio_stream_close();
                 atomic_store(&s_fg_running, false);
@@ -942,16 +1115,157 @@ bool kode_audio_play(const char *path)
     return played;
 }
 
-/** @brief The background player's task: play the sound, close the stream, say it is over. */
+/** @brief Whether the background sound is to end: stopped, or another sound handed in its place. */
+static bool bg_cut(void)
+{
+    return atomic_load(&s_sound_stop) || (AUDIO_HAND_SLOT <= atomic_load(&s_bg_hand));
+}
+
+/** @brief bg_cut() as kode_retry() asks it. */
+static bool bg_called(void *ctx)
+{
+    (void)ctx;
+    return bg_cut();
+}
+
+/**
+ * @brief The player's next sound: one handed to it, waited for while the last one still sounds.
+ *
+ * With none, or once stopped, the player says it takes no more in the same
+ * step that finds none handed, so a sound handed meanwhile is never lost.
+ *
+ * @return The sound handed; NULL when the player is to end.
+ */
+static play_t *bg_next(void)
+{
+    play_t *next = NULL;
+    bool    shut = false;
+
+    (void)kode_retry(&bg_called, NULL, AUDIO_BG_LINGER_MS);
+    while ( (NULL == next) && !shut )
+    {
+        uint32_t open = AUDIO_HAND_OPEN;
+
+        if ( atomic_load(&s_sound_stop) )
+        {
+            atomic_store(&s_bg_hand, AUDIO_HAND_SHUT);
+            shut = true;
+        }
+        else if ( atomic_compare_exchange_strong(&s_bg_hand, &open, AUDIO_HAND_SHUT) )
+        {
+            shut = true;
+        }
+        else
+        {
+            const uint32_t hand = atomic_exchange(&s_bg_hand, AUDIO_HAND_OPEN);
+
+            if ( AUDIO_HAND_SLOT <= hand )
+            {
+                next = &s_bg[hand - AUDIO_HAND_SLOT];
+            }
+        }
+    }
+    return next;
+}
+
+/**
+ * @brief The background player's task: play each sound handed to it in place of the last, then close
+ *        the stream and say it is over.
+ */
 static void bg_task(void *arg)
 {
-    (void)arg;
-    if ( !play_pump(&s_bg) )
+    /* cppcheck-suppress misra-c2012-11.5 ; the argument is the slot the caller filled */
+    play_t *p = (play_t *)arg;
+
+    while ( NULL != p )
     {
-        KLOG_W(TAG, "%s: the sound ended early: %s", s_bg.user, kode_error());
+        if ( !play_pump(p) )
+        {
+            KLOG_W(TAG, "%s: the sound ended early: %s", p->user, kode_error());
+        }
+        p = bg_next();
+        if ( NULL != p )
+        {
+            (void)kode_block_audio_stream_drop(AUDIO_WRITE_MS);
+        }
     }
     (void)kode_block_audio_stream_close();
     atomic_store(&s_bg_running, false);
+}
+
+/**
+ * @brief The slot to fill for the player: the one handed and not taken yet, taken back; else the other.
+ * @return The slot, which the player neither plays nor will take.
+ */
+static uint32_t bg_slot(void)
+{
+    uint32_t handed = AUDIO_HAND_SLOT + s_bg_given;
+    uint32_t slot   = (AUDIO_BG_SLOTS - 1U) - s_bg_given;
+
+    if ( atomic_compare_exchange_strong(&s_bg_hand, &handed, AUDIO_HAND_OPEN) )
+    {
+        slot = s_bg_given;
+    }
+    return slot;
+}
+
+/**
+ * @brief Hand the sound in @p slot to the player, if it plays and is not stopping.
+ * @param slot A slot bg_slot() gave, filled.
+ * @return true when the player takes it in place of its sound.
+ */
+static bool bg_hand(uint32_t slot)
+{
+    uint32_t open   = AUDIO_HAND_OPEN;
+    bool     handed = false;
+
+    if ( !atomic_load(&s_sound_stop) )
+    {
+        handed = atomic_compare_exchange_strong(&s_bg_hand, &open, AUDIO_HAND_SLOT + slot);
+    }
+    if ( handed )
+    {
+        s_bg_given = slot;
+    }
+    return handed;
+}
+
+/**
+ * @brief Start the player on the sound in @p slot, once whatever sounded has ended.
+ * @param slot A slot bg_slot() gave, filled.
+ * @return true when it plays; false with the error set.
+ */
+static bool bg_launch(uint32_t slot)
+{
+    bool started = false;
+
+    if ( !sound_halt() )
+    {
+        kode_err_set("%s", AUDIO_BUSY_TEXT);
+    }
+    else if ( stream_begin(KODE_SYS_AUDIO_CHANNELS_MONO) )
+    {
+        sound_arm(&s_bg_running);
+        atomic_store(&s_bg_hand, AUDIO_HAND_OPEN);
+        s_bg_given = slot;
+        if ( khal_task_start(&bg_task, AUDIO_TASK_NAME, AUDIO_TASK_STACK_BYTES, AUDIO_TASK_PRIO, &s_bg[slot])
+             == KODE_OK )
+        {
+            started = true;
+        }
+        else
+        {
+            atomic_store(&s_bg_hand, AUDIO_HAND_SHUT);
+            atomic_store(&s_bg_running, false);
+            (void)kode_block_audio_stream_close();
+            kode_err_set("no memory for the sound's task");
+        }
+    }
+    else
+    {
+        /* stream_begin() said why */
+    }
+    return started;
 }
 
 bool kode_audio_play_start(const char *path)
@@ -968,31 +1282,27 @@ bool kode_audio_play_start(const char *path)
         {
             /* The error is set. */
         }
-        else if ( !sound_halt() )
-        {
-            kode_err_set("%s", AUDIO_BUSY_TEXT);
-        }
         else
         {
-            static void *window;  /* taken on the first background play, kept */
+            static void   *window[AUDIO_BG_SLOTS];  /* a slot's each, taken on its first play, kept */
+            const uint32_t slot = bg_slot();
+            play_t *const  p    = &s_bg[slot];
 
-            (void)memset(&s_bg, 0, sizeof(s_bg));
-            s_bg.buf = window_get(&window);
-            if ( (NULL != s_bg.buf) && play_load(&s_bg, path) && stream_begin(KODE_SYS_AUDIO_CHANNELS_MONO) )
+            (void)memset(p, 0, sizeof(*p));
+            p->buf = window_get(&window[slot]);
+            if ( (NULL != p->buf) && play_load(p, path) )
             {
-                sound_arm(&s_bg_running);
-                s_bg.stop = &s_sound_stop;
-                if ( khal_task_start(&bg_task, AUDIO_TASK_NAME, AUDIO_TASK_STACK_BYTES, AUDIO_TASK_PRIO,
-                                    NULL) == KODE_OK )
+                p->stop = &bg_cut;
+                started = bg_hand(slot);
+                if ( !started )
                 {
-                    started = true;
+                    started = bg_launch(slot);
                 }
-                else
-                {
-                    atomic_store(&s_bg_running, false);
-                    (void)kode_block_audio_stream_close();
-                    kode_err_set("no memory for the sound's task");
-                }
+            }
+            else
+            {
+                /* A sound playing is stopped first, whatever the file. */
+                (void)sound_halt();
             }
         }
         audio_leave();
@@ -1079,7 +1389,7 @@ static bool tone_play(uint16_t hz, uint32_t ms)
     if ( (NULL != p.buf) && stream_begin(KODE_SYS_AUDIO_CHANNELS_MONO) )
     {
         sound_arm(&s_fg_running);
-        p.stop = &s_sound_stop;
+        p.stop = &sound_stopped;
         heard  = tone_pump(&p, hz, ms);
         (void)kode_block_audio_stream_close();
         atomic_store(&s_fg_running, false);
@@ -1149,7 +1459,7 @@ bool kode_audio_play_samples(const int16_t *samples, uint32_t count)
         else if ( stream_begin(KODE_SYS_AUDIO_CHANNELS_MONO) )
         {
             sound_arm(&s_fg_running);
-            heard = frames_write(samples, count, &s_sound_stop);
+            heard = frames_write(samples, count, &sound_stopped);
             (void)kode_block_audio_stream_close();
             atomic_store(&s_fg_running, false);
         }

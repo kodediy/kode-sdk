@@ -9,6 +9,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -49,21 +50,54 @@ static bool s_copying;
 /* Whether the microSD has been tried since boot. See kdrv_storage_probe(). */
 static bool s_sd_tried;
 
+/* The change number. Moved after each change, never before: a reader that
+ * sees the old number may have read the new bytes, never the reverse. */
+static atomic_uint_least32_t s_changes;
+
+uint32_t kdrv_storage_changes(void)
+{
+    return (uint32_t)atomic_load(&s_changes);
+}
+
+void kdrv_storage_touch(void)
+{
+    /* cppcheck-suppress misra-c2012-17.3 ; <stdatomic.h>'s: the compiler sees it declared, cppcheck does not */
+    (void)atomic_fetch_add(&s_changes, 1U);
+}
+
+/**
+ * @brief Move the change number when @p m was not mounted and @p mount is.
+ * @param was   Whether @p m was mounted before.
+ * @param mount The mount point now; NULL: none.
+ * @return @p mount.
+ */
+static const char *mount_touch(bool was, const char *mount)
+{
+    if ( !was && (NULL != mount) )
+    {
+        kdrv_storage_touch();
+    }
+    return mount;
+}
+
 const char *kdrv_storage_mount(kdrv_medium_t m)
 {
+    bool const was = kdrv_storage_mounted(m);
+
     if ( KDRV_MEDIUM_SD == m )
     {
         s_sd_tried = true;
-        return kdrv_sd_mount();
+        return mount_touch(was, kdrv_sd_mount());
     }
-    return kdrv_fs_mount();
+    return mount_touch(was, kdrv_fs_mount());
 }
 
 const char *kdrv_storage_probe(kdrv_medium_t m)
 {
     if ( KDRV_MEDIUM_SD != m )
     {
-        return kdrv_fs_mount();       /* always there, costs nothing to retry */
+        /* always there, costs nothing to retry */
+        return mount_touch(kdrv_fs_mounted(), kdrv_fs_mount());
     }
     if ( kdrv_sd_mounted() )
     {
@@ -74,7 +108,7 @@ const char *kdrv_storage_probe(kdrv_medium_t m)
         return NULL;                  /* it already said no; do not ask again */
     }
     s_sd_tried = true;
-    return kdrv_sd_mount();
+    return mount_touch(false, kdrv_sd_mount());
 }
 
 void kdrv_storage_unmount(kdrv_medium_t m)
@@ -87,6 +121,7 @@ void kdrv_storage_unmount(kdrv_medium_t m)
     {
         kdrv_fs_unmount();
     }
+    kdrv_storage_touch();
 }
 
 kode_status_t kdrv_storage_card_rest(void)
@@ -96,6 +131,7 @@ kode_status_t kdrv_storage_card_rest(void)
         kdrv_sd_unmount();
         /* It was there: the next look for a file brings it back. */
         s_sd_tried = false;
+        kdrv_storage_touch();
     }
     return kdrv_sd_park();
 }
@@ -754,7 +790,10 @@ kode_status_t kdrv_storage_mkdir(const char *path)
     {
         return rc;
     }
-    if ( mkdir(real, 0777) != 0 )
+    int const made = mkdir(real, 0777);
+
+    kdrv_storage_touch();
+    if ( made != 0 )
     {
         /* ENOENT is the one errno a genuinely missing parent leaves behind -
          * mkdir() walked the path, found nothing at the second-to-last
@@ -797,7 +836,10 @@ kode_status_t kdrv_storage_unlink(const char *path)
     {
         return rc;
     }
-    if ( remove(real) != 0 )
+    int const gone = remove(real);
+
+    kdrv_storage_touch();
+    if ( gone != 0 )
     {
         return KODE_ERROR;
     }
@@ -816,7 +858,10 @@ kode_status_t kdrv_storage_rmdir(const char *path)
      * is not a directory (ENOTDIR) and one that still holds something
      * (ENOTEMPTY), both folded into KODE_ERROR the same way every other
      * libc refusal in this file is. */
-    if ( rmdir(real) != 0 )
+    int const gone = rmdir(real);
+
+    kdrv_storage_touch();
+    if ( gone != 0 )
     {
         return KODE_ERROR;
     }
@@ -893,7 +938,10 @@ kode_status_t kdrv_storage_rename(const char *from, const char *to)
         return KODE_ERROR;
     }
 
-    if ( rename(real_from, real_to) != 0 )
+    int const moved = rename(real_from, real_to);
+
+    kdrv_storage_touch();
+    if ( moved != 0 )
     {
         return KODE_ERROR;
     }
@@ -1112,6 +1160,8 @@ static kode_status_t path_write_open(const char *path, const char *mode, bool on
     }
 
     FILE *f = fopen(real, mode);
+
+    kdrv_storage_touch();
     if ( NULL == f )
     {
         /* The same table kdrv_storage_mkdir() reads, for the same reason.
@@ -1236,6 +1286,7 @@ void kdrv_storage_discard(void)
     }
 
     (void)remove(path);
+    kdrv_storage_touch();
 }
 
 kode_status_t kdrv_storage_write(const void *buf, size_t len)
@@ -1248,7 +1299,10 @@ kode_status_t kdrv_storage_write(const void *buf, size_t len)
     {
         return KODE_OK;
     }
-    if ( fwrite(buf, 1U, len, s_write) != len )
+    size_t const put = fwrite(buf, 1U, len, s_write);
+
+    kdrv_storage_touch();
+    if ( put != len )
     {
         return KODE_ERROR;
     }
@@ -1282,7 +1336,10 @@ kode_status_t kdrv_storage_close(void)
          * warning about: one failed write leaves FATFS holding sectors it
          * can never flush, and every later open on that volume comes back
          * zero length for the rest of the session. */
-        if ( fclose(s_write) != 0 )
+        int const shut = fclose(s_write);
+
+        kdrv_storage_touch();
+        if ( shut != 0 )
         {
             KLOG_E(TAG, "'%s' did not close cleanly; its last bytes may not "
                         "have reached the medium", s_write_path);
@@ -1311,6 +1368,7 @@ kode_status_t kdrv_storage_close(void)
         if ( '\0' != s_write_path[0] )
         {
             (void)remove(s_write_path);
+            kdrv_storage_touch();
         }
     }
 
@@ -1472,6 +1530,7 @@ kode_status_t kdrv_storage_copy_end(bool keep)
     if ( '\0' != path[0] )
     {
         (void)remove(path);
+        kdrv_storage_touch();
     }
     return rc;
 }
@@ -1503,7 +1562,10 @@ kode_status_t kdrv_storage_remove(const char *name, kdrv_medium_t m)
         return KODE_DENIED;
     }
 
-    if ( remove(real) != 0 )
+    int const gone = remove(real);
+
+    kdrv_storage_touch();
+    if ( gone != 0 )
     {
         return KODE_ERROR;
     }
@@ -1540,6 +1602,7 @@ kode_status_t kdrv_storage_selftest(kdrv_medium_t m)
                     && (memcmp(back, payload, sizeof(payload)) == 0);
     if ( NULL != f ) { (void)fclose(f); }
     (void)remove(path);
+    kdrv_storage_touch();
 
     return ok ? KODE_OK : KODE_ERROR;
 }

@@ -59,6 +59,26 @@ void kdrv_storage_unmount(kdrv_medium_t m);
  */
 kode_status_t kdrv_storage_card_rest(void);
 
+/**
+ * @brief The change number: it moves after every write, removal, rename,
+ * mount, unmount, raw write and format of either volume.
+ *
+ * Any task may read it. Two equal readings say nothing on the board changed
+ * in between; a card taken out or swapped moves it only once a file call
+ * fails or the card is mounted again.
+ *
+ * @return The number; only its equality means anything.
+ */
+uint32_t kdrv_storage_changes(void);
+
+/**
+ * @brief Move the change number, after a change made below this layer.
+ *
+ * For the volume's own drivers (a raw write, a format, a sector write), and
+ * for anything that writes a volume without this layer.
+ */
+void kdrv_storage_touch(void);
+
 /** @brief Whether @p m is mounted right now. */
 bool kdrv_storage_mounted(kdrv_medium_t m);
 

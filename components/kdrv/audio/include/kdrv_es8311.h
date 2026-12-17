@@ -344,6 +344,22 @@ kode_status_t kdrv_es8311_stream_write(uint32_t id, const int16_t *frames, size_
                                        size_t *taken);
 
 /**
+ * @brief Drop what the ring holds, so the next write is heard next. The writer's call.
+ *
+ * The stream job plays the first block of what is dropped faded out, so the
+ * sound it cuts ends without a click, and throws the rest away. Blocks until
+ * the job has done it, one block's time, @p ms at most; never from an Active
+ * Object, and never while the same writer's write is in flight.
+ *
+ * @param id The stream, as kdrv_es8311_stream_id() said.
+ * @param ms The longest to wait for the job.
+ * @return KODE_OK once the ring holds nothing of before the call,
+ *         KODE_DENIED when stream @p id is not the one open, KODE_TIMEOUT
+ *         when the job did not come round in @p ms.
+ */
+kode_status_t kdrv_es8311_stream_drop(uint32_t id, uint32_t ms);
+
+/**
  * @brief Say that no more frames are coming.
  *
  * FOR AO_AUDIO'S THREAD ONLY. The stream job plays what is still in the ring,

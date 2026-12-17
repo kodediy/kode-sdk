@@ -176,6 +176,17 @@ kode_status_t kode_block_audio_stream_write(const int16_t *frames, size_t n,
                                             uint32_t ms, size_t *taken);
 
 /**
+ * @brief Drop what the stream holds, so the next write is heard next.
+ * @note Blocks one block's time, @p ms at most. The writer's call, between its writes.
+ * @param ms The longest to wait for the stream to drop it.
+ * @return KODE_OK once nothing written before is left to play, the first
+ *         block of it faded out. KODE_DENIED when no stream is open, or the
+ *         one this call's opener opened has been closed for silence.
+ *         KODE_TIMEOUT when @p ms ran out first.
+ */
+kode_status_t kode_block_audio_stream_drop(uint32_t ms);
+
+/**
  * @brief Close the stream and wait until what it held has been heard.
  * @note Blocks. One task at a time; the opener may hand the stream over before it writes.
  * @return KODE_OK once the codec is free again; KODE_DENIED when no stream is
@@ -494,6 +505,13 @@ kode_status_t kode_block_nvs_set(const char *key, const char *value);
  *         staging buffer (first call). KODE_TIMEOUT when AO_Storage did not answer.
  */
 kode_status_t kode_block_file_status(const char *path, kode_sys_file_status_t *out);
+
+/**
+ * @brief The storage's change number (kdrv_storage_changes()): equal readings
+ *        say no file changed on the board in between. Never blocks.
+ * @return The number; only its equality means anything.
+ */
+uint32_t kode_sys_files_changes(void);
 
 /**
  * @brief How big the volume at @p path is and how much of it is free.
