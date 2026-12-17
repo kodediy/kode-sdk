@@ -67,6 +67,14 @@ extern uint32_t g_sem_signals;
 extern void (*g_read_hook)(void);
 /** @brief What esp_codec_dev_read() answers. A refusal hands out no block. */
 extern int g_read_result;
+/** @brief The codec's slots a frame takes: ES_SLOTS in kdrv_es8311.c. */
+#define FAKE_TX_SLOTS   2U
+/** @brief How many frames g_tx keeps. */
+#define FAKE_TX_FRAMES  16384U
+/** @brief The left slot of each frame esp_codec_dev_write() was given since fake_reset(), the first FAKE_TX_FRAMES. */
+extern int16_t g_tx[FAKE_TX_FRAMES];
+/** @brief How many frames esp_codec_dev_write() was given since fake_reset(). */
+extern uint32_t g_tx_n;
 
 /** @brief Calls that let go of the clock pad, or set it as an input, while a channel was enabled. */
 extern uint32_t g_viol_pad;

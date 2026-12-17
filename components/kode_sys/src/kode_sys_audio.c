@@ -362,6 +362,22 @@ kode_status_t kode_block_audio_stream_write(const int16_t *frames, size_t n,
     return kdrv_es8311_stream_write(id, frames, n, channels, ms, taken);
 }
 
+kode_status_t kode_block_audio_stream_drop(uint32_t ms)
+{
+    bool     on;
+    uint32_t id;
+
+    khal_mutex_lock(s_audio_lock);
+    on = s_stream_on && stream_alive();
+    id = s_stream_id;
+    khal_mutex_unlock(s_audio_lock);
+    if ( !on )
+    {
+        return KODE_DENIED;
+    }
+    return kdrv_es8311_stream_drop(id, ms);
+}
+
 kode_status_t kode_block_audio_stream_close(void)
 {
     kode_status_t rc  = KODE_TIMEOUT;

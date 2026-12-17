@@ -53,6 +53,7 @@
 #define TEST_CAP_FRAMES 64000U         /**< The most frames the capture holds.                         */
 #define TEST_FILE_BYTES 140000U        /**< The most bytes of a WAV file a case builds.                */
 #define TEST_CHUNK_FRAMES 4800U        /**< Frames in one chunk the player writes: 100 ms.             */
+#define TEST_WRITE_FRAMES 960U         /**< Frames in one write to the stream: 20 ms.                  */
 #define TEST_TWO_CHUNKS 7000U          /**< Frames of the shortest file that spans two chunks.         */
 #define TEST_TWO_WINDOWS 20000U        /**< Frames of a file that spans two windows of the file read.  */
 #define TEST_LONG_FRAMES 30000U        /**< Frames of a file the player can be stopped inside.         */
@@ -150,6 +151,8 @@ static uint32_t s_cap_n;                      /**< Frames captured.             
 static bool     s_cap_off;                    /**< The capture only counts: a long sound.      */
 static uint32_t s_seen;                       /**< Frames the stream was given, kept or not.   */
 static uint32_t s_writes;                     /**< Stream write calls seen.                    */
+static uint32_t s_drops;                      /**< Stream drops seen.                          */
+static uint32_t s_drop_at;                    /**< Frames captured when the last drop came.    */
 static uint32_t s_park_at;                    /**< The write call the player parks in; 0: none. */
 static SemaphoreHandle_t s_gate;              /**< The parked player waits on it.              */
 static SemaphoreHandle_t s_parked;            /**< Given when the player parks.                */
@@ -507,6 +510,20 @@ static kode_status_t on_stream_write(uint32_t id, const int16_t *frames, size_t 
     return s_write_rc;
 }
 
+/** @brief The stream drop of the codec: note where in the capture it came. */
+static kode_status_t on_stream_drop(uint32_t id, uint32_t ms, int calls)
+{
+    (void)ms;
+    (void)calls;
+    if ( id != s_stream_now )
+    {
+        s_fault = "a drop for a stream that is not the one open";
+    }
+    s_drops++;
+    s_drop_at = s_cap_n;
+    return KODE_OK;
+}
+
 /** @brief Whether a recording runs, as the stand-in's opens and closes left it. */
 static bool on_mic_on(uint32_t id, int ncalls)
 {
@@ -659,6 +676,7 @@ static void audio_fresh(void)
     Mockkdrv_es8311_Init();
     kdrv_es8311_stream_write_StubWithCallback(&on_stream_write);
     kdrv_es8311_stream_id_StubWithCallback(&on_stream_id);
+    kdrv_es8311_stream_drop_StubWithCallback(&on_stream_drop);
     kdrv_es8311_mic_on_StubWithCallback(&on_mic_on);
     kdrv_es8311_mic_read_StubWithCallback(&on_mic_read);
     kdrv_es8311_mic_id_StubWithCallback(&on_mic_id);
@@ -720,6 +738,8 @@ static void audio_fresh(void)
     s_seen         = 0U;
     s_cap_n        = 0U;
     s_writes       = 0U;
+    s_drops        = 0U;
+    s_drop_at      = 0U;
     s_park_at      = 0U;
     s_mic_shut_hook = NULL;
     s_store_hook   = NULL;
@@ -1038,12 +1058,12 @@ TEST_CASE("play_start plays in the background; stop ends it and closes the strea
     fake_time_delay_hook(NULL);
     TEST_ASSERT_FALSE(kode_audio_is_playing());
     TEST_ASSERT_EQUAL_UINT32(1U, s_closes);
-    TEST_ASSERT_EQUAL_UINT32(TEST_CHUNK_FRAMES, s_cap_n);
-    TEST_ASSERT_TRUE(cap_is(0U, TEST_SEED_A, 0U, TEST_CHUNK_FRAMES));
+    TEST_ASSERT_EQUAL_UINT32(TEST_WRITE_FRAMES, s_cap_n);
+    TEST_ASSERT_TRUE(cap_is(0U, TEST_SEED_A, 0U, TEST_WRITE_FRAMES));
 
     /* The next play works. */
     TEST_ASSERT_TRUE_MESSAGE(kode_audio_play("flash/a.wav"), kode_error());
-    TEST_ASSERT_EQUAL_UINT32(TEST_CHUNK_FRAMES + TEST_LONG_FRAMES, s_cap_n);
+    TEST_ASSERT_EQUAL_UINT32(TEST_WRITE_FRAMES + TEST_LONG_FRAMES, s_cap_n);
     audio_done();
 }
 
@@ -1074,7 +1094,8 @@ TEST_CASE("stop with nothing playing is true", "[kode_audio_standard]")
     audio_done();
 }
 
-TEST_CASE("a second play_start stops the first and plays the second", "[kode_audio_standard]")
+TEST_CASE("a play_start while a sound plays hands it to the player at once: one stream, the old sound dropped",
+          "[kode_audio_standard]")
 {
     const wav_t a = wav_plain(TEST_SEED_A, TEST_LONG_FRAMES);
     const wav_t b = wav_plain(TEST_SEED_B, TEST_TWO_WINDOWS);
@@ -1088,16 +1109,140 @@ TEST_CASE("a second play_start stops the first and plays the second", "[kode_aud
     TEST_ASSERT_TRUE(wait_parked());
 
     s_park_at = 0U;
-    fake_time_delay_hook(&yield_release);
     TEST_ASSERT_TRUE_MESSAGE(kode_audio_play_start("flash/b.wav"), kode_error());
-    fake_time_delay_hook(NULL);
+    TEST_ASSERT_TRUE_MESSAGE(atomic_load(&s_is_parked), "the call waited for the player");
+    TEST_ASSERT_TRUE(kode_audio_is_playing());
+    TEST_ASSERT_EQUAL_UINT32(1U, s_opens);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_closes);
+    gate_open();
     wait_idle();
 
+    TEST_ASSERT_EQUAL_UINT32(1U, s_opens);
+    TEST_ASSERT_EQUAL_UINT32(1U, s_closes);
+    TEST_ASSERT_EQUAL_UINT32(1U, s_drops);
+    TEST_ASSERT_EQUAL_UINT32(TEST_WRITE_FRAMES, s_drop_at);
+    TEST_ASSERT_EQUAL_UINT32(TEST_WRITE_FRAMES + TEST_TWO_WINDOWS, s_cap_n);
+    TEST_ASSERT_TRUE(cap_is(0U, TEST_SEED_A, 0U, TEST_WRITE_FRAMES));
+    TEST_ASSERT_TRUE(cap_is(TEST_WRITE_FRAMES, TEST_SEED_B, 0U, TEST_TWO_WINDOWS));
+    audio_done();
+}
+
+TEST_CASE("a sound handed and not yet taken is replaced by the next one asked", "[kode_audio_standard]")
+{
+    const wav_t a = wav_plain(TEST_SEED_A, TEST_LONG_FRAMES);
+    const wav_t b = wav_plain(TEST_SEED_A, TEST_TWO_CHUNKS);
+    const wav_t c = wav_plain(TEST_SEED_B, TEST_TWO_CHUNKS);
+
+    audio_fresh();
+    put_wav("a.wav", &a);
+    put_wav("b.wav", &b);
+    put_wav("c.wav", &c);
+
+    s_park_at = 1U;
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_play_start("flash/a.wav"), kode_error());
+    TEST_ASSERT_TRUE(wait_parked());
+
+    s_park_at = 0U;
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_play_start("flash/b.wav"), kode_error());
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_play_start("flash/c.wav"), kode_error());
+    gate_open();
+    wait_idle();
+
+    TEST_ASSERT_EQUAL_UINT32(1U, s_opens);
+    TEST_ASSERT_EQUAL_UINT32(1U, s_closes);
+    TEST_ASSERT_EQUAL_UINT32(1U, s_drops);
+    TEST_ASSERT_EQUAL_UINT32(TEST_WRITE_FRAMES + TEST_TWO_CHUNKS, s_cap_n);
+    TEST_ASSERT_TRUE(cap_is(0U, TEST_SEED_A, 0U, TEST_WRITE_FRAMES));
+    TEST_ASSERT_TRUE(cap_is(TEST_WRITE_FRAMES, TEST_SEED_B, 0U, TEST_TWO_CHUNKS));
+    audio_done();
+}
+
+TEST_CASE("a play_start of a bad file while a sound plays fails and the sound is stopped", "[kode_audio_standard]")
+{
+    const wav_t a = wav_plain(TEST_SEED_A, TEST_LONG_FRAMES);
+
+    audio_fresh();
+    put_wav("a.wav", &a);
+
+    s_park_at = 1U;
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_play_start("flash/a.wav"), kode_error());
+    TEST_ASSERT_TRUE(wait_parked());
+
+    s_park_at = 0U;
+    fake_time_delay_hook(&yield_release);
+    TEST_ASSERT_FALSE(kode_audio_play_start("flash/none.wav"));
+    fake_time_delay_hook(NULL);
+    TEST_ASSERT_EQUAL_STRING("flash/none.wav: no such file", kode_error());
+    TEST_ASSERT_FALSE(kode_audio_is_playing());
+    TEST_ASSERT_EQUAL_UINT32(1U, s_closes);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_drops);
+    TEST_ASSERT_EQUAL_UINT32(TEST_WRITE_FRAMES, s_cap_n);
+    audio_done();
+}
+
+TEST_CASE("a stop after a sound was handed ends the player and plays neither", "[kode_audio_standard]")
+{
+    const wav_t a = wav_plain(TEST_SEED_A, TEST_LONG_FRAMES);
+    const wav_t b = wav_plain(TEST_SEED_B, TEST_TWO_CHUNKS);
+
+    audio_fresh();
+    put_wav("a.wav", &a);
+    put_wav("b.wav", &b);
+
+    s_park_at = 1U;
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_play_start("flash/a.wav"), kode_error());
+    TEST_ASSERT_TRUE(wait_parked());
+
+    s_park_at = 0U;
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_play_start("flash/b.wav"), kode_error());
+    fake_time_delay_hook(&yield_release);
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_play_stop(), kode_error());
+    fake_time_delay_hook(NULL);
+
+    TEST_ASSERT_FALSE(kode_audio_is_playing());
+    TEST_ASSERT_EQUAL_UINT32(1U, s_closes);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_drops);
+    TEST_ASSERT_EQUAL_UINT32(TEST_WRITE_FRAMES, s_cap_n);
+
+    /* The next play_start opens a stream of its own. */
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_play_start("flash/b.wav"), kode_error());
+    wait_idle();
     TEST_ASSERT_EQUAL_UINT32(2U, s_opens);
-    TEST_ASSERT_EQUAL_UINT32(2U, s_closes);
-    TEST_ASSERT_EQUAL_UINT32(TEST_CHUNK_FRAMES + TEST_TWO_WINDOWS, s_cap_n);
-    TEST_ASSERT_TRUE(cap_is(0U, TEST_SEED_A, 0U, TEST_CHUNK_FRAMES));
-    TEST_ASSERT_TRUE(cap_is(TEST_CHUNK_FRAMES, TEST_SEED_B, 0U, TEST_TWO_WINDOWS));
+    TEST_ASSERT_TRUE(cap_is(TEST_WRITE_FRAMES, TEST_SEED_B, 0U, TEST_TWO_CHUNKS));
+    audio_done();
+}
+
+static bool s_tail_started;  /**< What the play_start asked while a sound's tail played answered. */
+
+/** @brief The clock hook the player meets while the last sound's tail plays: the next sound is asked. */
+static void tail_start(void)
+{
+    s_tail_started = kode_audio_play_start("flash/b.wav");
+}
+
+TEST_CASE("a sound asked while the last one's tail still plays goes on the same stream", "[kode_audio_standard]")
+{
+    const wav_t a = wav_plain(TEST_SEED_A, TEST_TWO_CHUNKS);
+    const wav_t b = wav_plain(TEST_SEED_B, TEST_TWO_CHUNKS);
+
+    audio_fresh();
+    put_wav("a.wav", &a);
+    put_wav("b.wav", &b);
+
+    s_tail_started = false;
+    fake_time_delay_hook(&tail_start);
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_play_start("flash/a.wav"), kode_error());
+    wait_idle();
+    fake_time_delay_hook(NULL);
+
+    TEST_ASSERT_TRUE(s_tail_started);
+    TEST_ASSERT_EQUAL_UINT32(1U, s_opens);
+    TEST_ASSERT_EQUAL_UINT32(1U, s_closes);
+    TEST_ASSERT_EQUAL_UINT32(1U, s_drops);
+    TEST_ASSERT_EQUAL_UINT32(TEST_TWO_CHUNKS, s_drop_at);
+    TEST_ASSERT_EQUAL_UINT32(2U * TEST_TWO_CHUNKS, s_cap_n);
+    TEST_ASSERT_TRUE(cap_is(0U, TEST_SEED_A, 0U, TEST_TWO_CHUNKS));
+    TEST_ASSERT_TRUE(cap_is(TEST_TWO_CHUNKS, TEST_SEED_B, 0U, TEST_TWO_CHUNKS));
     audio_done();
 }
 
@@ -1147,7 +1292,7 @@ TEST_CASE("a blocking play that waits out the whole bound while a sound plays in
     TEST_ASSERT_FALSE(kode_audio_play("flash/b.wav"));
     TEST_ASSERT_EQUAL_STRING("audio is busy", kode_error());
     TEST_ASSERT_TRUE(kode_audio_is_playing());
-    TEST_ASSERT_EQUAL_UINT32(TEST_CHUNK_FRAMES, s_cap_n);
+    TEST_ASSERT_EQUAL_UINT32(TEST_WRITE_FRAMES, s_cap_n);
     audio_done();
     TEST_ASSERT_FALSE(kode_audio_is_playing());
 }
@@ -1757,7 +1902,7 @@ TEST_CASE("a setting reads while another task's play holds the audio turn", "[ko
     audio_done();
 }
 
-TEST_CASE("a stop from another task ends a blocking play within one chunk and the next play is whole",
+TEST_CASE("a stop from another task ends a blocking play within one write and the next play is whole",
           "[kode_audio_standard]")
 {
     const wav_t w = wav_plain(TEST_SEED_A, TEST_LONG_FRAMES);
@@ -1776,13 +1921,13 @@ TEST_CASE("a stop from another task ends a blocking play within one chunk and th
     vSemaphoreDelete(s_task_go);
     vSemaphoreDelete(s_task_done);
     TEST_ASSERT_TRUE(s_task_ok);
-    TEST_ASSERT_EQUAL_UINT32(TEST_CHUNK_FRAMES, s_cap_n);
-    TEST_ASSERT_TRUE(cap_is(0U, TEST_SEED_A, 0U, TEST_CHUNK_FRAMES));
+    TEST_ASSERT_EQUAL_UINT32(TEST_WRITE_FRAMES, s_cap_n);
+    TEST_ASSERT_TRUE(cap_is(0U, TEST_SEED_A, 0U, TEST_WRITE_FRAMES));
     TEST_ASSERT_EQUAL_UINT32(1U, s_closes);
 
     s_park_at = 0U;
     TEST_ASSERT_TRUE_MESSAGE(kode_audio_play("flash/a.wav"), kode_error());
-    TEST_ASSERT_EQUAL_UINT32(TEST_CHUNK_FRAMES + TEST_LONG_FRAMES, s_cap_n);
+    TEST_ASSERT_EQUAL_UINT32(TEST_WRITE_FRAMES + TEST_LONG_FRAMES, s_cap_n);
     audio_done();
 }
 
@@ -1801,7 +1946,7 @@ TEST_CASE("a stop from another task ends a blocking tone", "[kode_audio_standard
     vSemaphoreDelete(s_task_go);
     vSemaphoreDelete(s_task_done);
     TEST_ASSERT_TRUE(s_task_ok);
-    TEST_ASSERT_EQUAL_UINT32(TEST_CHUNK_FRAMES, s_cap_n);
+    TEST_ASSERT_EQUAL_UINT32(TEST_WRITE_FRAMES, s_cap_n);
     TEST_ASSERT_EQUAL_UINT32(1U, s_closes);
     audio_done();
 }

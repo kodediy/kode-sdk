@@ -799,6 +799,7 @@ static int16_t      *s_stream_buf;    /**< Its storage. NULL until first opened.
 static khal_sem_t    s_stream_room;   /**< Given each time the job takes frames. */
 static volatile bool s_stream_open;   /**< Writes are taken: reset to end.       */
 static volatile bool s_stream_end;    /**< No more frames are coming.            */
+static volatile bool s_stream_drop;   /**< The writer asks the job to drop the ring. */
 /** @brief khal_time_ms() when a write last put frames in, or at the reset.
  *         One word the writer stores and the owner loads. */
 static volatile uint32_t s_stream_fed_ms;
@@ -834,6 +835,7 @@ kode_status_t kdrv_es8311_stream_reset(void)
         s_stream_serial = 1U;   /* 0 is "no stream" */
     }
     s_stream_end    = false;
+    s_stream_drop   = false;
     s_stream_open   = true;
     return KODE_OK;
 }
@@ -899,6 +901,42 @@ kode_status_t kdrv_es8311_stream_write(uint32_t id, const int16_t *frames, size_
     if ( NULL != taken )
     {
         *taken = done;
+    }
+    return rc;
+}
+
+kode_status_t kdrv_es8311_stream_drop(uint32_t id, uint32_t ms)
+{
+    kode_status_t    rc    = KODE_DENIED;
+    TickType_t const start = xTaskGetTickCount();
+    TickType_t const limit = pdMS_TO_TICKS(ms);
+
+    if ( (0U != id) && (kdrv_es8311_stream_id() == id) )
+    {
+        s_stream_drop = true;
+        rc            = KODE_TIMEOUT;
+    }
+    while ( KODE_TIMEOUT == rc )
+    {
+        TickType_t const spent = xTaskGetTickCount() - start;
+
+        if ( !s_stream_drop )
+        {
+            rc = KODE_OK;
+        }
+        else if ( kdrv_es8311_stream_id() != id )
+        {
+            rc = KODE_DENIED;
+        }
+        else if ( spent >= limit )
+        {
+            break;
+        }
+        else
+        {
+            /* The job gives this semaphore once it has dropped the ring. */
+            (void)khal_sem_wait_timeout(s_stream_room, ticks_ms(limit - spent));
+        }
     }
     return rc;
 }
@@ -1786,6 +1824,32 @@ static kode_status_t do_mic(void)
 }
 
 /**
+ * @brief Fade a block out: its first frame whole, its last nearly silent.
+ * @param n Frames of s_mono the block holds.
+ */
+static void stream_fade(uint32_t n)
+{
+    for ( uint32_t f = 0U; n > f; ++f )
+    {
+        uint32_t const left  = n - f;
+        int32_t const  faded = ((int32_t)s_mono[f] * (int32_t)left) / (int32_t)n;
+
+        s_mono[f] = (int16_t)faded;
+    }
+}
+
+/** @brief Throw away what the ring still holds, and tell the writer that asked. */
+static void stream_drop_rest(void)
+{
+    while ( 0U < kring_take(&s_stream, s_mono, (uint32_t)KTONE_BLOCK_FRAMES) )
+    {
+        /* every block taken is a block dropped */
+    }
+    s_stream_drop = false;
+    khal_sem_signal(s_stream_room);
+}
+
+/**
  * @brief Play the stream's ring until its writer is done with it.
  *
  * One block per pass, as PLAY writes them: whatever the ring holds, up to a
@@ -1794,7 +1858,8 @@ static kode_status_t do_mic(void)
  * what it is fed is a click; the write blocks for a free DMA buffer, so a dry
  * ring costs real time and never a spin. The converter speaks from the first
  * block with frames in it, and the job ends with the usual drain once the
- * writer has said it is done and the ring is empty.
+ * writer has said it is done and the ring is empty. A drop the writer asked
+ * for plays the block taken faded out and throws the rest of the ring away.
  *
  * @return KODE_OK, KODE_DENIED when closed, KODE_IO_ERROR when refused.
  */
@@ -1819,6 +1884,7 @@ static kode_status_t do_stream(void)
             /* The end is read before the take: a last write and the end
              * landing between the two would otherwise lose that write. */
             bool const     ending = s_stream_end;
+            bool const     drop   = s_stream_drop;
             uint32_t const n      = kring_take(&s_stream, s_mono,
                                                (uint32_t)KTONE_BLOCK_FRAMES);
             size_t f;
@@ -1827,11 +1893,19 @@ static kode_status_t do_stream(void)
             {
                 break;
             }
+            if ( drop )
+            {
+                stream_fade(n);
+            }
             tx_silence();
             for ( f = 0U; (size_t)n > f; ++f )
             {
                 s_txb[f * ES_SLOTS]        = s_mono[f];
                 s_txb[(f * ES_SLOTS) + 1U] = s_mono[f];
+            }
+            if ( drop )
+            {
+                stream_drop_rest();
             }
             if ( esp_codec_dev_write(s_dev, s_txb, (int)ES_BLOCK_BYTES)
                 != ESP_CODEC_DEV_OK )
