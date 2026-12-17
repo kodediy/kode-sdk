@@ -101,6 +101,8 @@
 #define TEST_ELAPSED_MS 30U            /**< Time a recording has run when its status is read, ms.      */
 #define TEST_PAST_END_MS 5000U         /**< Time well past a recording's end, ms.                      */
 #define TEST_PARTIAL_FRAMES 1000U      /**< Frames a stopped recording holds.                          */
+#define TEST_KEPT_SOUNDS 8U           /**< Sounds the layer keeps the first window of.                 */
+#define TEST_KEPT_NAME_BYTES 24U      /**< Bytes of a kept sound's name in a case.                    */
 #define TEST_SHORT_FRAMES 240U         /**< Frames a short second recording brings.                    */
 #define TEST_SAMPLES_FRAMES 960U       /**< Frames of the caller's own buffer in the samples cases.    */
 #define TEST_SAMPLES_SENTINEL ((int16_t)-1) /**< What a frame the recording never wrote still holds.   */
@@ -240,6 +242,8 @@ static uint32_t wav_build(const wav_t *w)
 static void put_wav(const char *name, const wav_t *w)
 {
     fake_media_put_fs_path(name, s_file, wav_build(w));
+    /* Written behind the driver's back: say so, as a write through it does. */
+    kdrv_storage_touch();
 }
 
 /** @brief Whether capture frames from @p at are pattern @p seed from frame @p from, @p n of them. */
@@ -697,6 +701,7 @@ static void audio_fresh(void)
     drain(AO_Audio);
 
     fake_media_reset();
+    kdrv_storage_touch();
     fake_sem_reset();
     fake_time_reset();
     while ( xSemaphoreTake(s_gate, 0U) == pdTRUE )
@@ -1243,6 +1248,105 @@ TEST_CASE("a sound asked while the last one's tail still plays goes on the same 
     TEST_ASSERT_EQUAL_UINT32(2U * TEST_TWO_CHUNKS, s_cap_n);
     TEST_ASSERT_TRUE(cap_is(0U, TEST_SEED_A, 0U, TEST_TWO_CHUNKS));
     TEST_ASSERT_TRUE(cap_is(TEST_TWO_CHUNKS, TEST_SEED_B, 0U, TEST_TWO_CHUNKS));
+    audio_done();
+}
+
+TEST_CASE("a sound played again reads no file: its first window is kept", "[kode_audio_standard]")
+{
+    const wav_t a = wav_plain(TEST_SEED_A, TEST_SHORT_FRAMES);
+    uint32_t    waits;
+
+    audio_fresh();
+    put_wav("a.wav", &a);
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_play("flash/a.wav"), kode_error());
+    waits   = s_store_waits;
+    s_cap_n = 0U;
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_play("flash/a.wav"), kode_error());
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(waits, s_store_waits, "storage was asked nothing");
+    TEST_ASSERT_EQUAL_UINT32(TEST_SHORT_FRAMES, s_cap_n);
+    TEST_ASSERT_TRUE(cap_is(0U, TEST_SEED_A, 0U, TEST_SHORT_FRAMES));
+
+    s_cap_n = 0U;
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_play_start("flash/a.wav"), kode_error());
+    wait_idle();
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(waits, s_store_waits, "nor for the background play");
+    TEST_ASSERT_EQUAL_UINT32(TEST_SHORT_FRAMES, s_cap_n);
+    TEST_ASSERT_TRUE(cap_is(0U, TEST_SEED_A, 0U, TEST_SHORT_FRAMES));
+    audio_done();
+}
+
+TEST_CASE("a sound kept is read again once a file was written", "[kode_audio_standard]")
+{
+    const wav_t a = wav_plain(TEST_SEED_A, TEST_SHORT_FRAMES);
+    const wav_t b = wav_plain(TEST_SEED_B, TEST_SHORT_FRAMES);
+    uint32_t    waits;
+
+    audio_fresh();
+    put_wav("a.wav", &a);
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_play("flash/a.wav"), kode_error());
+    const uint32_t len = wav_build(&b);
+    TEST_ASSERT_TRUE_MESSAGE(kode_file_write_bytes("flash/a.wav", s_file, len), kode_error());
+
+    waits   = s_store_waits;
+    s_cap_n = 0U;
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_play("flash/a.wav"), kode_error());
+    TEST_ASSERT_TRUE_MESSAGE(waits < s_store_waits, "the file was read");
+    TEST_ASSERT_EQUAL_UINT32(TEST_SHORT_FRAMES, s_cap_n);
+    TEST_ASSERT_TRUE(cap_is(0U, TEST_SEED_B, 0U, TEST_SHORT_FRAMES));
+    audio_done();
+}
+
+TEST_CASE("the ninth sound kept takes the place of the one played longest ago", "[kode_audio_standard]")
+{
+    const wav_t a = wav_plain(TEST_SEED_A, TEST_SHORT_FRAMES);
+    char        name[TEST_KEPT_NAME_BYTES];
+    uint32_t    waits;
+
+    audio_fresh();
+    for ( uint32_t i = 0U; i <= TEST_KEPT_SOUNDS; i++ )
+    {
+        (void)snprintf(name, sizeof(name), "k%u.wav", (unsigned)i);
+        put_wav(name, &a);
+    }
+    for ( uint32_t i = 0U; i <= TEST_KEPT_SOUNDS; i++ )
+    {
+        (void)snprintf(name, sizeof(name), "flash/k%u.wav", (unsigned)i);
+        TEST_ASSERT_TRUE_MESSAGE(kode_audio_play(name), kode_error());
+    }
+
+    waits = s_store_waits;
+    for ( uint32_t i = 1U; i <= TEST_KEPT_SOUNDS; i++ )
+    {
+        (void)snprintf(name, sizeof(name), "flash/k%u.wav", (unsigned)i);
+        TEST_ASSERT_TRUE_MESSAGE(kode_audio_play(name), kode_error());
+    }
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(waits, s_store_waits, "the last eight are kept");
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_play("flash/k0.wav"), kode_error());
+    TEST_ASSERT_TRUE_MESSAGE(waits < s_store_waits, "the first was let go");
+    audio_done();
+}
+
+TEST_CASE("a sound with no memory to be kept still plays", "[kode_audio_standard]")
+{
+    const wav_t a = wav_plain(TEST_SEED_A, TEST_SHORT_FRAMES);
+    const wav_t b = wav_plain(TEST_SEED_B, TEST_SHORT_FRAMES);
+
+    audio_fresh();
+    put_wav("a.wav", &a);
+    put_wav("nokeep.wav", &b);
+    /* The play's own window is taken first, so only the keeping is refused. */
+    TEST_ASSERT_TRUE_MESSAGE(kode_audio_play("flash/a.wav"), kode_error());
+
+    fake_psram_refuse(TEST_KEPT_SOUNDS);
+    for ( uint32_t i = 0U; i < 2U; i++ )
+    {
+        s_cap_n = 0U;
+        TEST_ASSERT_TRUE_MESSAGE(kode_audio_play("flash/nokeep.wav"), kode_error());
+        TEST_ASSERT_EQUAL_STRING("", kode_error());
+        TEST_ASSERT_EQUAL_UINT32(TEST_SHORT_FRAMES, s_cap_n);
+        TEST_ASSERT_TRUE(cap_is(0U, TEST_SEED_B, 0U, TEST_SHORT_FRAMES));
+    }
+    fake_psram_refuse(0U);
     audio_done();
 }
 

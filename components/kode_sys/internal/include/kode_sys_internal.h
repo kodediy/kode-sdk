@@ -507,6 +507,13 @@ kode_status_t kode_block_nvs_set(const char *key, const char *value);
 kode_status_t kode_block_file_status(const char *path, kode_sys_file_status_t *out);
 
 /**
+ * @brief The storage's change number (kdrv_storage_changes()): equal readings
+ *        say no file changed on the board in between. Never blocks.
+ * @return The number; only its equality means anything.
+ */
+uint32_t kode_sys_files_changes(void);
+
+/**
  * @brief How big the volume at @p path is and how much of it is free.
  * @note Blocks (an AO uses kode_sys_file_space()). One file call at a time.
  *       On a large card the first count can take hundreds of milliseconds.

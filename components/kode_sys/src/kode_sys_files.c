@@ -9,6 +9,7 @@
 #include "kode_sys_priv.h"
 
 #include "kaos.h"
+#include "kdrv_storage.h"
 #include "khal_sync.h"
 #include "khal_system.h"
 
@@ -204,6 +205,11 @@ static kode_status_t fs_path_op_locked(uint8_t op, const char *path)
 
     storage_path_request_wait(&s_fs_wait, gen, op, path);
     return fs_await(gen);
+}
+
+uint32_t kode_sys_files_changes(void)
+{
+    return kdrv_storage_changes();
 }
 
 kode_status_t kode_block_file_status(const char *path, kode_sys_file_status_t *out)

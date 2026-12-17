@@ -4,6 +4,7 @@
  * @brief The microSD card: what it says it is, and the state of the volume.
  */
 #include "kdrv_sd.h"
+#include "kdrv_storage.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -411,6 +412,7 @@ kode_status_t kdrv_sd_format(void)
 {
     kode_status_t const st = khal_sdmmc_format();
 
+    kdrv_storage_touch();
     if ( KODE_OK != st )
     {
         /* The seam leaves nothing mounted on any failure, so the identity
@@ -430,7 +432,10 @@ kode_status_t kdrv_sd_read_sectors(uint32_t first, uint32_t count, void *dst)
 kode_status_t kdrv_sd_write_sectors(uint32_t first, uint32_t count,
                                     const void *src)
 {
-    return khal_sdmmc_write_sectors(first, count, src);
+    kode_status_t const st = khal_sdmmc_write_sectors(first, count, src);
+
+    kdrv_storage_touch();
+    return st;
 }
 
 /* ---- Mounting ------------------------------------------------------------ */

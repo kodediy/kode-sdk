@@ -74,6 +74,9 @@
 /** @brief s_bg_hand: the sound in slot 0 is handed to the player; slot n is this plus n. */
 #define AUDIO_HAND_SLOT 2U
 
+/** @brief Sounds whose first window is kept, so playing one again reads no file. */
+#define AUDIO_KEPT_SOUNDS 8U
+
 /** @brief The name of the recorder's task. */
 #define AUDIO_REC_TASK_NAME "kode_rec"
 
@@ -243,6 +246,31 @@ _Static_assert(AUDIO_BG_SLOTS == 2U, "the slot not given is the other one");
 /** @brief The window of the sound a call plays and waits for; PSRAM, taken on first use and kept. */
 static void *s_fg_window;
 
+/**
+ * @brief A sound's first window as play_header() leaves it, kept in PSRAM.
+ *
+ * It stands while the storage's change number is the one it was read under,
+ * which every write, mount and format on the board moves. A card taken out
+ * or swapped moves nothing, so a sound already heard can still play from here
+ * after its card left, until a file call fails or a remount moves the number.
+ */
+typedef struct {
+    char     vol[KODE_PATH_MAX];           /**< The volume path.                     */
+    uint32_t changes;                      /**< The change number it was read under. */
+    uint32_t used;                         /**< s_sound_uses at its last play.       */
+    uint32_t size;                         /**< As play_t's.                         */
+    uint32_t next;                         /**< As play_t's.                         */
+    uint32_t left;                         /**< As play_t's.                         */
+    uint32_t held;                         /**< As play_t's.                         */
+    uint8_t  win[KODE_SYS_FILE_READ_MAX];  /**< The window's first held bytes.       */
+} sound_kept_t;
+
+/** @brief The kept sounds, each taken from PSRAM on first use; the audio lock's. */
+static sound_kept_t *s_sounds[AUDIO_KEPT_SOUNDS];
+
+/** @brief Plays of kept sounds so far, which orders them by last use; the audio lock's. */
+static uint32_t s_sound_uses;
+
 /** @brief The background task exists, from before it starts to its last statement. */
 static atomic_bool s_bg_running;
 
@@ -372,6 +400,107 @@ static void *window_get(void **slot)
         }
     }
     return *slot;
+}
+
+/**
+ * @brief Where @p vol is kept or is to be: its own entry, else an empty one, else the one played longest ago.
+ * @param vol The volume path.
+ * @return An index into s_sounds.
+ */
+static uint32_t sound_kept_slot(const char *vol)
+{
+    uint32_t pick  = AUDIO_KEPT_SOUNDS;
+    uint32_t empty = AUDIO_KEPT_SOUNDS;
+    uint32_t old   = 0U;
+
+    for ( uint32_t i = 0U; (i < AUDIO_KEPT_SOUNDS) && (AUDIO_KEPT_SOUNDS == pick); i++ )
+    {
+        const sound_kept_t *const k = s_sounds[i];
+
+        if ( NULL == k )
+        {
+            if ( AUDIO_KEPT_SOUNDS == empty )
+            {
+                empty = i;
+            }
+        }
+        else if ( strcmp(k->vol, vol) == 0 )
+        {
+            pick = i;
+        }
+        else if ( (NULL != s_sounds[old]) && (k->used < s_sounds[old]->used) )
+        {
+            old = i;
+        }
+        else
+        {
+            /* Played later than the oldest so far. */
+        }
+    }
+    if ( AUDIO_KEPT_SOUNDS == pick )
+    {
+        pick = old;
+        if ( AUDIO_KEPT_SOUNDS != empty )
+        {
+            pick = empty;
+        }
+    }
+    return pick;
+}
+
+/**
+ * @brief Fill @p p from its kept window, if it is kept and no file changed since.
+ * @param p       The sound; its volume path is set, its window taken.
+ * @param changes The change number now.
+ * @return true when @p p is ready to play; false: read the file.
+ */
+static bool sound_kept_take(play_t *p, uint32_t changes)
+{
+    sound_kept_t *const k   = s_sounds[sound_kept_slot(p->vol)];
+    bool          hit = false;
+
+    if ( (NULL != k) && (strcmp(k->vol, p->vol) == 0) && (k->changes == changes) )
+    {
+        s_sound_uses++;
+        k->used = s_sound_uses;
+        p->size = k->size;
+        p->next = k->next;
+        p->left = k->left;
+        p->held = k->held;
+        (void)memcpy(p->buf, k->win, k->held);
+        hit = true;
+    }
+    return hit;
+}
+
+/**
+ * @brief Keep @p p's first window, read under @p changes; with no PSRAM for it, nothing is kept.
+ * @param p       The sound as play_header() left it.
+ * @param changes The change number read before the file was.
+ */
+static void sound_keep(const play_t *p, uint32_t changes)
+{
+    const uint32_t i = sound_kept_slot(p->vol);
+
+    if ( NULL == s_sounds[i] )
+    {
+        /* cppcheck-suppress misra-c2012-11.5 ; PSRAM handed for one entry */
+        s_sounds[i] = (sound_kept_t *)khal_alloc_psram(sizeof(void *), sizeof(sound_kept_t));
+    }
+    sound_kept_t *const k = s_sounds[i];
+
+    if ( NULL != k )
+    {
+        (void)snprintf(k->vol, sizeof(k->vol), "%s", p->vol);
+        s_sound_uses++;
+        k->used    = s_sound_uses;
+        k->changes = changes;
+        k->size    = p->size;
+        k->next    = p->next;
+        k->left    = p->left;
+        k->held    = p->held;
+        (void)memcpy(k->win, p->buf, p->held);
+    }
 }
 
 /** @brief Whether @p path ends in ".mp3", in any case. */
@@ -549,8 +678,9 @@ static bool play_header(play_t *p)
  */
 static bool play_load(play_t *p, const char *user)
 {
-    kode_sys_file_status_t st = { false, false, 0U };
-    bool                   ok = false;
+    kode_sys_file_status_t st      = { false, false, 0U };
+    bool                   ok      = false;
+    const uint32_t         changes = kode_sys_files_changes();  /* before the file is read */
 
     p->stop = NULL;
     if ( kode_file_path(user, p->vol, sizeof(p->vol)) )
@@ -559,6 +689,10 @@ static bool play_load(play_t *p, const char *user)
         if ( is_mp3(user) )
         {
             kode_err_set("%s", AUDIO_MP3_TEXT);
+        }
+        else if ( sound_kept_take(p, changes) )
+        {
+            ok = true;
         }
         else
         {
@@ -584,6 +718,10 @@ static bool play_load(play_t *p, const char *user)
             {
                 p->size = st.size;
                 ok      = play_header(p);
+                if ( ok )
+                {
+                    sound_keep(p, changes);
+                }
             }
         }
     }
