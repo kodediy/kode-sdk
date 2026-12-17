@@ -15,8 +15,7 @@ void serve() {
 void buildWall() {
   for (int row = 0; row < 4; row++) {
     for (int column = 0; column < 5; column++) {
-      KodeSprite brick = rows[row].spawn(50 + column * 62, 100 + row * 30);
-      brick.setFrames(1, 2);  // Whole on top, cracked below: show the whole one.
+      rows[row].spawn(50 + column * 62, 100 + row * 30);
     }
   }
   bricksLeft = 20;
@@ -33,6 +32,7 @@ void setup() {
   ball.bounceOnEdges();
   for (int row = 0; row < 4; row++) {
     rows[row] = Kode.screen.addCrowd(colours[row], 5);
+    rows[row].setFrames(1, 2);  // Whole on top, cracked below: every brick shows the whole one.
   }
   buildWall();
   serve();
