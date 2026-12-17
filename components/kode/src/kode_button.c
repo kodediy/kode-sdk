@@ -55,12 +55,10 @@ static uint8_t button_find(const char *name)
         else if ( kode_name_is(name, s_short_bottom) )
         {
             kode_err_set("unknown button '%s' (did you mean '%s'?)", name, KODE_BUTTON_BOTTOM);
-            kode_name_unknown_warn(KODE_NAME_BUTTON);
         }
         else
         {
             kode_err_set("unknown button '%s'", name);
-            kode_name_unknown_warn(KODE_NAME_BUTTON);
         }
     }
     return found;

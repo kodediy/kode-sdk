@@ -45,49 +45,58 @@ bool kode_standard_ao_screen_post(QEvt const *e);
 /**
  * @brief The first thing every kode.h call does: refuse an interrupt, a call
  *        before the scheduler runs and an Active Object, else bring the
- *        system up and clear the task's error.
+ *        system up, clear the task's error and keep @p name for its log.
  *
  * The text kode_error() gave before stays whole, so the call can read it as
  * one of its arguments; a failure of the call writes over it.
  *
- * @param name The public name of the call: the name a refusal carries.
+ * @param name The public name of the call: the name a refusal and a logged
+ *             error carry; a text that lives as long as the program.
  * @return true when the call may go on; false when it must return its failure value.
  */
 bool kode_enter(const char *name);
 
+/** @brief Error texts the log remembers having said since boot. */
+#define KODE_ERR_SAID_MAX 32U
+
+/** @brief The texts said since boot, by hash; a host case clears it. */
+typedef struct {
+    _Atomic uint32_t hash[KODE_ERR_SAID_MAX];  /**< A text's hash, or 0 for a free entry. */
+    atomic_bool      full_said;                /**< The line that says no more are logged is out. */
+} kode_err_said_t;
+
+/** @brief The one table of texts said, shared by every task. */
+extern kode_err_said_t kode_err_said;
+
 /**
  * @brief Keep @p fmt, formatted, as the calling task's last error, at most
  *        KODE_ERROR_MAX bytes; a longer text is cut and ends in an ellipsis.
+ *
+ * The first time a text is set since boot it is also a warning in the log,
+ * `<call>: <text>` with the name kode_enter() last took in the task, or the
+ * text alone when it names that call already. A task that never entered a
+ * call, a worker of the SDK's own, writes nothing: its owner says why. The
+ * same text again, from any task, writes nothing. Once KODE_ERR_SAID_MAX
+ * texts are said, one line says that no more are, and the log hears nothing
+ * else. The log takes no lock and allocates nothing.
+ *
+ * For a mistake or a fault. An ordinary outcome takes kode_err_quiet().
+ *
  * @param fmt printf-style format.
  */
 void kode_err_set(const char *fmt, ...) KODE_PRINTF_FORMAT(1, 2);
 
-/** @brief The kinds of name kode.h takes as text; each warns of its first unknown name. */
-typedef enum {
-    KODE_NAME_BUTTON = 0,     /**< A button: KODE_BUTTON_UP...                  */
-    KODE_NAME_IMU_AXIS,       /**< An IMU axis: KODE_IMU_ACCEL_X...             */
-    KODE_NAME_MAG_AXIS,       /**< A magnetometer axis: KODE_MAG_X...           */
-    KODE_NAME_VIBRATION,      /**< A vibration: KODE_HAPTIC_CLICK...            */
-    KODE_NAME_AUDIO_SETTING,  /**< An audio setting: KODE_AUDIO_VOLUME...       */
-    KODE_NAME_IR_PROTOCOL,    /**< An infrared protocol: KODE_IR_NEC.           */
-    KODE_NAME_NFC_TYPE,       /**< An NFC type: KODE_NFC_TEXT...                */
-    KODE_NAME_EVENT,          /**< An event: KODE_EVENT_BUTTON_TOP_PRESSED...   */
-    KODE_NAME_KINDS           /**< How many kinds there are.                    */
-} kode_name_kind_t;
-
-/** @brief One bit per kode_name_kind_t already warned of since boot; a host case clears it. */
-extern _Atomic uint32_t kode_name_warned;
-
 /**
- * @brief Write the calling task's error, kode_error()'s text, to the log as a
- *        warning, the first time since boot a name of @p kind is unknown.
+ * @brief Keep @p fmt as the calling task's last error, as kode_err_set() does,
+ *        and write nothing to the log.
  *
- * Called right after the kode_err_set() that refuses the name. Later calls for
- * the same kind write nothing. Takes no lock: safe from any task.
+ * For an ordinary outcome that is no mistake and no fault: a wait that timed
+ * out, nothing there yet, a question answered no; and for a better text that
+ * replaces an error already said.
  *
- * @param kind The kind of the name refused; a value past the last writes nothing.
+ * @param fmt printf-style format.
  */
-void kode_name_unknown_warn(kode_name_kind_t kind);
+void kode_err_quiet(const char *fmt, ...) KODE_PRINTF_FORMAT(1, 2);
 
 /**
  * @brief Call @p attempt at once, then every KODE_RETRY_STEP_MS, until it answers

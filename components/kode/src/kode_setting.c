@@ -239,7 +239,7 @@ const char *kode_setting_get(const char *key)
                 }
                 else if ( KODE_DENIED == rc )
                 {
-                    kode_err_set("setting '%s' is not set", key);
+                    kode_err_quiet("setting '%s' is not set", key);
                 }
                 else
                 {

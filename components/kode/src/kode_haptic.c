@@ -227,7 +227,6 @@ bool kode_haptic_play(const char *profile)
         else if ( !profile_find(profile, &t.profile) )
         {
             kode_err_set("unknown vibration '%s'", profile);
-            kode_name_unknown_warn(KODE_NAME_VIBRATION);
         }
         else
         {

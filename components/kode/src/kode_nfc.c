@@ -222,7 +222,6 @@ static bool type_parse(const char *type, bool allow_uid, nfc_type_t *out)
     else
     {
         kode_err_set("unknown NFC type '%s'", type);
-        kode_name_unknown_warn(KODE_NAME_NFC_TYPE);
         ok = false;
     }
     return ok;
@@ -373,7 +372,7 @@ static void nfc_explain(const nfc_try_t *t, uint32_t ms)
 {
     if ( KODE_TIMEOUT == t->rc )
     {
-        kode_err_set("no NFC tag in %" PRIu32 " ms", ms);
+        kode_err_quiet("no NFC tag in %" PRIu32 " ms", ms);
     }
     else if ( t->unusable && (NFC_OP_WRITE != t->op) )
     {
@@ -461,7 +460,7 @@ kode_tag_t kode_nfc_read_id(uint32_t ms)
         }
         else if ( 0U == ms )
         {
-            kode_err_set(KODE_NFC_NO_TIME_TEXT);
+            kode_err_quiet(KODE_NFC_NO_TIME_TEXT);
         }
         else
         {
@@ -494,7 +493,7 @@ static void text_read(char *text, bool want_uri, uint32_t ms)
     }
     else if ( 0U == ms )
     {
-        kode_err_set(KODE_NFC_NO_TIME_TEXT);
+        kode_err_quiet(KODE_NFC_NO_TIME_TEXT);
     }
     else
     {
@@ -574,7 +573,7 @@ bool kode_nfc_read_message(void *buf, uint32_t cap, uint32_t *len, uint32_t ms)
             }
             else if ( 0U == ms )
             {
-                kode_err_set(KODE_NFC_NO_TIME_TEXT);
+                kode_err_quiet(KODE_NFC_NO_TIME_TEXT);
             }
             else
             {
@@ -655,7 +654,7 @@ bool kode_nfc_write(const char *type, const char *data, uint32_t ms)
             }
             else if ( 0U == ms )
             {
-                kode_err_set(KODE_NFC_NO_TIME_TEXT);
+                kode_err_quiet(KODE_NFC_NO_TIME_TEXT);
             }
             else
             {

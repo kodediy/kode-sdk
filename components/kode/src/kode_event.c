@@ -431,7 +431,7 @@ static bool event_listen(const char *name)
             char why[KODE_ERROR_MAX];
 
             text_copy(why, sizeof(why), kode_error());
-            kode_err_set("'%s' cannot be heard: %s", name, why);
+            kode_err_quiet("'%s' cannot be heard: %s", name, why);   /* why was said when it was set */
         }
     }
     else
@@ -515,7 +515,6 @@ static bool name_prepare_known(const char *event, char *out)
     if ( ok && !event_is_known(out) )
     {
         kode_err_set("unknown event '%s'", event);
-        kode_name_unknown_warn(KODE_NAME_EVENT);
         ok = false;
     }
     if ( ok )
@@ -1268,7 +1267,7 @@ bool kode_event_wait(const char *event, uint32_t ms, kode_event_t *out)
                 ok = task_wait(events_get(), t, want, ms);
                 if ( !ok )
                 {
-                    kode_err_set("no '%s' event within %u ms", want, (unsigned)ms);
+                    kode_err_quiet("no '%s' event within %u ms", want, (unsigned)ms);
                 }
                 else if ( NULL != out )
                 {

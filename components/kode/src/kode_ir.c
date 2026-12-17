@@ -235,7 +235,6 @@ bool kode_ir_send(const char *protocol, uint32_t address, uint32_t command)
         else if ( !kode_name_is(protocol, KODE_IR_NEC) )
         {
             kode_err_set("protocol '%s' not supported", protocol);
-            kode_name_unknown_warn(KODE_NAME_IR_PROTOCOL);
         }
         else if ( KODE_IR_FILE_VALUE_MAX < address )
         {
@@ -449,7 +448,7 @@ kode_ir_heard_t kode_ir_listen(kdrv_ir_symbol_t *sym, uint32_t *n, uint32_t ms, 
         }
         else if ( (KODE_FOREVER != ms) && ((kode_sys_time_ms() - t.start) >= ms) )
         {
-            kode_err_set("no infrared signal in %" PRIu32 " ms", ms);
+            kode_err_quiet("no infrared signal in %" PRIu32 " ms", ms);
             going = false;
         }
         else if ( (kode_sys_time_ms() - t.began) < t.window )
@@ -528,7 +527,7 @@ kode_ir_code_t kode_ir_last(void)
         }
         else if ( KODE_DENIED == rc )
         {
-            kode_err_set("no infrared signal heard yet");
+            kode_err_quiet("no infrared signal heard yet");
         }
         else
         {

@@ -11,6 +11,7 @@
 
 #include "khal_system.h"
 #include "kode_log.h"
+#include "kode_sys.h"
 #include "kode_screen_priv.h"
 
 #define TAG "kode.compass"
@@ -42,7 +43,7 @@ typedef struct {
     int32_t  lo[KDRV_QMC5883P_AXES];    /**< Least, mG.                              */
     int32_t  hi[KDRV_QMC5883P_AXES];    /**< Greatest, mG.                           */
     int32_t  mark[KDRV_QMC5883P_AXES];  /**< The spans when one last grew, mG.       */
-    uint32_t grew_ms;                   /**< kode_uptime_ms() of that growth.         */
+    uint32_t grew_ms;                   /**< kode_sys_time_ms() of that growth.       */
     int16_t *kept;                      /**< The readings, KDRV_QMC5883P_AXES each.  */
     uint32_t n;                         /**< Readings kept, up to KODE_COMPASS_READS_MAX. */
     uint32_t shown;                     /**< The progress on the sheet, per cent.    */
@@ -237,7 +238,7 @@ static bool sweep_round(const sweep_t *s)
  * time since one last grew gives the rest.
  *
  * @param s   The sweep.
- * @param now kode_uptime_ms().
+ * @param now kode_sys_time_ms().
  * @return The progress; it falls back when a span grows.
  */
 static uint32_t sweep_progress(const sweep_t *s, uint32_t now)
@@ -259,7 +260,7 @@ static uint32_t sweep_progress(const sweep_t *s, uint32_t now)
 /**
  * @brief Show the sweep's progress, which never falls, and what to do.
  * @param s     The sweep.
- * @param now   kode_uptime_ms().
+ * @param now   kode_sys_time_ms().
  * @param words What to do has changed: show it even if the progress did not grow.
  */
 static void sheet_progress(sweep_t *s, uint32_t now, bool words)
@@ -296,7 +297,7 @@ static void sheet_progress(sweep_t *s, uint32_t now, bool words)
  */
 static bool sweep_collect(const kode_compass_io_t *io, sweep_t *s, bool *done)
 {
-    const uint32_t start = kode_uptime_ms();
+    const uint32_t start = kode_sys_time_ms();
     bool           ok    = true;
     bool           more  = true;
 
@@ -308,7 +309,7 @@ static bool sweep_collect(const kode_compass_io_t *io, sweep_t *s, bool *done)
         ok = io->read(mg);
         if ( ok )
         {
-            const uint32_t now   = kode_uptime_ms();
+            const uint32_t now   = kode_sys_time_ms();
             bool           words = false;
 
             sweep_add(s, mg, now);
@@ -400,7 +401,7 @@ bool kode_compass_run(const kode_compass_io_t *io)
         bool    done = false;
         char    why[COMPASS_WHY_MAX];
 
-        sweep_start(&sweep, kode_uptime_ms());
+        sweep_start(&sweep, kode_sys_time_ms());
         /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is readings */
         sweep.kept = (int16_t *)khal_alloc_psram(COMPASS_READS_ALIGN, sizeof(int16_t) * KDRV_QMC5883P_AXES
                                                  * KODE_COMPASS_READS_MAX);
@@ -423,7 +424,7 @@ bool kode_compass_run(const kode_compass_io_t *io)
         else
         {
             sheet_end(sweep.again, sweep.shown, KODE_COMPASS_WHY_MS);
-            kode_err_set("%s", why);
+            kode_err_quiet("%s", why);   /* said when it was set */
         }
     }
     return ok;

@@ -118,11 +118,9 @@ typedef struct {
  * @param axis  What the caller typed.
  * @param names The axis names.
  * @param count How many there are.
- * @param kind  KODE_NAME_IMU_AXIS or KODE_NAME_MAG_AXIS: what an unknown name warns as.
  * @return The index; @p count when there is none.
  */
-static uint32_t axis_find(const char *axis, const char *const *names, uint32_t count,
-                          kode_name_kind_t kind)
+static uint32_t axis_find(const char *axis, const char *const *names, uint32_t count)
 {
     uint32_t found = count;
 
@@ -142,7 +140,6 @@ static uint32_t axis_find(const char *axis, const char *const *names, uint32_t c
         if ( found == count )
         {
             kode_err_set("unknown axis '%s'", axis);
-            kode_name_unknown_warn(kind);
         }
     }
     return found;
@@ -482,7 +479,7 @@ float kode_imu_read_axis(const char *axis)
             [IMU_AXIS_GYRO_Y] = KODE_IMU_GYRO_Y, [IMU_AXIS_GYRO_Z] = KODE_IMU_GYRO_Z,
             [IMU_AXIS_TEMP] = KODE_IMU_TEMP
         };
-        const uint32_t idx = axis_find(axis, names, (uint32_t)IMU_AXIS_COUNT, KODE_NAME_IMU_AXIS);
+        const uint32_t idx = axis_find(axis, names, (uint32_t)IMU_AXIS_COUNT);
         kode_imu_t     reading = imu_none();
 
         if ( ((uint32_t)IMU_AXIS_COUNT > idx) && imu_sample(&reading) )
@@ -515,7 +512,7 @@ float kode_mag_read_axis(const char *axis)
         static const char *const names[MAG_AXIS_COUNT] = {
             [MAG_AXIS_X] = KODE_MAG_X, [MAG_AXIS_Y] = KODE_MAG_Y, [MAG_AXIS_Z] = KODE_MAG_Z
         };
-        const uint32_t idx = axis_find(axis, names, (uint32_t)MAG_AXIS_COUNT, KODE_NAME_MAG_AXIS);
+        const uint32_t idx = axis_find(axis, names, (uint32_t)MAG_AXIS_COUNT);
         kode_mag_t     reading = mag_none();
 
         if ( ((uint32_t)MAG_AXIS_COUNT > idx) && mag_sample(&reading) )
@@ -567,7 +564,7 @@ static float heading_read(const kdrv_qmc5883p_cal_t *corr)
         }
         else if ( KCOMPASS_MOVING == why )
         {
-            kode_err_set("the Dot is moving too much to tell which way is up");
+            kode_err_quiet("the Dot is moving too much to tell which way is up");
         }
         else
         {
