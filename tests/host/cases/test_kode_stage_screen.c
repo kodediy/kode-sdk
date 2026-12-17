@@ -1738,3 +1738,75 @@ TEST_CASE("a refused sprite's place keeps the picture it is given, and gives bac
     kode_stage_screen_free(h);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
 }
+
+TEST_CASE("a body's step reaches its node: its place, its frame and whether it shows", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e = engine();
+    kode_stage_screen_t *const h = holder(e, SLOT_A);
+    const uint32_t             n = rect(h, PLACE_0, GEN_A, 0U);
+    kstage_body_t              b;
+
+    (void)n;
+    (void)memset(&b, 0, sizeof(b));
+    b.x       = AT_X;
+    b.y       = AT_Y;
+    b.visible = false;
+    b.dirty   = (uint8_t)KSTAGE_BODY_MOVED;
+    kode_stage_screen_body(h, PLACE_0, &b);
+
+    const kstage_node_t *const k = kstage_node_get(kode_stage_read(kode_stage_screen_stage(h)), h->place[PLACE_0].node);
+
+    TEST_ASSERT_NOT_NULL(k);
+    TEST_ASSERT_EQUAL_FLOAT(AT_X, k->x);
+    TEST_ASSERT_EQUAL_FLOAT(AT_Y, k->y);
+    TEST_ASSERT_TRUE(k->visible);
+    b.dirty = (uint8_t)KSTAGE_BODY_SHOWN;
+    kode_stage_screen_body(h, PLACE_0, &b);
+    TEST_ASSERT_FALSE(k->visible);
+    /* A place with no node is left alone. */
+    kode_stage_screen_body(h, PLACE_1, &b);
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("a burst puts its circles in front, shows them while they live, and a shake ends where it began", "[kode_stage_screen]")
+{
+    kode_stages_t *const       e    = engine();
+    kode_stage_screen_t *const h    = holder(e, SLOT_A);
+    uint32_t                   seen = 0U;
+
+    (void)rect(h, PLACE_0, GEN_A, 0U);
+    TEST_ASSERT_FALSE(kode_stage_screen_sparks_live(h));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_burst(h, AT_X, AT_Y, 0xFFCC00UL));
+    TEST_ASSERT_TRUE(kode_stage_screen_sparks_live(h));
+    TEST_ASSERT_TRUE(h->sparked);
+    TEST_ASSERT_TRUE(kode_stage_screen_sparks(h, 0.02f));
+    for ( uint32_t i = 0U; i < KSTAGE_SPARKS_MAX; i++ )
+    {
+        const kstage_node_t *const k = kstage_node_get(kode_stage_read(kode_stage_screen_stage(h)), h->spark[i]);
+
+        TEST_ASSERT_NOT_NULL(k);
+        TEST_ASSERT_EQUAL_INT32(INT32_MAX, k->layer);
+        if ( k->visible )
+        {
+            TEST_ASSERT_EQUAL_UINT32(0xFFCC00UL, k->rgb);
+            seen++;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_BURST_SPARKS, seen);
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_screen_shake(h));
+    for ( uint32_t i = 0U; (i < 100U) && kode_stage_screen_sparks_live(h); i++ )
+    {
+        (void)kode_stage_screen_sparks(h, 0.02f);
+    }
+    TEST_ASSERT_FALSE(kode_stage_screen_sparks_live(h));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_stage_read(kode_stage_screen_stage(h))->shift_x);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_stage_read(kode_stage_screen_stage(h))->shift_y);
+    for ( uint32_t i = 0U; i < KSTAGE_SPARKS_MAX; i++ )
+    {
+        TEST_ASSERT_FALSE(kstage_node_get(kode_stage_read(kode_stage_screen_stage(h)), h->spark[i])->visible);
+    }
+    kode_stage_screen_free(h);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}

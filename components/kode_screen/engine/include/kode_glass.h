@@ -98,6 +98,7 @@ typedef struct {
     uint32_t           waits;  /**< The frames asked for that @c app sums. */
     uint32_t           queue;  /**< Microseconds those asks waited for the screen to take them, summed. */
     uint32_t           pace;   /**< Refreshes a frame took at the window's last frame. */
+    uint32_t           motion; /**< Microseconds the steps of the bodies, sparks and shake took, summed. */
     kode_glass_tally_t tally;  /**< Their passes and pixels, summed. */
 } kode_glass_cost_t;
 
@@ -113,6 +114,7 @@ typedef struct {
     uint32_t           waits; /**< The frames asked for that @c app sums. */
     uint32_t           queue; /**< Their wait for the screen to take them, us, summed. */
     uint32_t           pace;  /**< Refreshes a frame takes. */
+    uint32_t           motion; /**< The step of the bodies, sparks and shake before its build, us. */
 } kode_glass_sample_t;
 
 /** @brief The glass's state: a field of the screen's own PSRAM block, zeroed before the first call. */
@@ -147,6 +149,8 @@ typedef struct {
     uint32_t              app_waits;      /**< The frames asked for that @c app_us sums; added by the screen. */
     uint32_t              queue_us;       /**< Their wait for the screen to take them, us, summed; added by the screen. */
     uint32_t              pace;           /**< Refreshes a frame takes; set by the screen. */
+    uint32_t              motion_us;      /**< The step of the bodies, sparks and shake before the last frame
+                                           *   built, us; set by the screen. */
     kode_glass_cost_t     cost;           /**< The cost window. */
 } kode_glass_t;
 

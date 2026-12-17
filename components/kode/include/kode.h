@@ -4093,6 +4093,197 @@ bool kode_node_set_opacity(kode_node_t n, uint8_t opacity);
  */
 bool kode_node_set_color(kode_node_t n, kode_color_t c);
 
+/* ---- Games ---- */
+
+/* Motion lives in the screen: a node given a speed, or moved by the pad,
+ * goes on moving by itself, stepped once a frame by the seconds really gone,
+ * never more than 50 ms at once, so a game covers the same distance at any
+ * frame rate. Frames are drawn only while something moves, animates, sparks
+ * or shakes; a still stage costs nothing. Speeds are in stage pixels a
+ * second.
+ *
+ * The questions (kode_node_touches(), kode_node_is_off_screen(),
+ * kode_node_bounce_off(), a crowd's) and kode_node_get_x() answer from where
+ * the nodes are now: what the calling task set with kode_node_set_position(),
+ * kode_node_set_speed(), kode_node_remove() or kode_crowd_spawn() is counted
+ * at once, before any frame is drawn. A meeting is looked for along both
+ * nodes' last steps, so a fast node never passes through a thin one between
+ * two frames. A circle scaled the same both ways meets as a circle; every
+ * other node as its box after its scale, turned to the nearest quarter. A
+ * label's box is its ink's, known once its text is drawn. A group covers
+ * nothing.
+ *
+ * With kode_screen_wait_frame() in use, the motion is stepped with the frame
+ * that carries the loop's own changes, so a frame never shows one without
+ * the other. */
+
+#define KODE_STAGE_SPARKS_MAX 16U  /**< Of a screen's KODE_STAGE_NODES_MAX nodes, the ones its sparks keep:
+                                        a stage holds KODE_STAGE_NODES_MAX - KODE_STAGE_SPARKS_MAX of its own. */
+#define KODE_BURST_SPARKS     8U   /**< The sparks one kode_screen_burst() throws. */
+#define KODE_ANIMATE_MAX      1000.0f /**< The most frames a second kode_sprite_animate() takes. */
+
+/** @brief A crowd of a kept screen's stage: a group of copies of one picture, 0 for none; valid likewise. */
+typedef uint32_t kode_crowd_t;
+
+/**
+ * @brief Set a stage node moving: it goes on by itself, a frame at a time.
+ * @param n A stage node.
+ * @param x Speed across, stage pixels a second; negative to the left.
+ * @param y Speed down, likewise; negative up. (0, 0) stops it.
+ * @return true when it moves so; false with kode_error() saying why ("no
+ *         such stage node", "a widget does not move by itself" or "a speed
+ *         is a finite number").
+ */
+bool kode_node_set_speed(kode_node_t n, float x, float y);
+
+/**
+ * @brief Let the pad move a stage node while it is held, on top of its own speed.
+ *
+ * Left and right move it across at @p x, up and down at @p y; both held at
+ * once on one axis cancel. Held on a diagonal with @p x and @p y equal, it
+ * goes as fast as along a straight line.
+ *
+ * @param n A stage node.
+ * @param x Speed across while left or right is held, stage pixels a second, 0 or more; 0 ignores them.
+ * @param y Speed down while up or down is held, likewise. (0, 0) ends it.
+ * @return true when it moves so; false with kode_error() saying why ("no
+ *         such stage node", "a widget does not move by itself" or "a pad's
+ *         speed is a finite number, 0 or more").
+ */
+bool kode_node_move_with_pad(kode_node_t n, float x, float y);
+
+/**
+ * @brief Keep a stage node's box on the stage: it stops at the edges and
+ *        keeps its speed. Takes the place of kode_node_bounce_on_edges().
+ * @param n A stage node.
+ * @return true; false with kode_error() saying why ("no such stage node" or
+ *         "a widget does not move by itself").
+ */
+bool kode_node_stay_on_screen(kode_node_t n);
+
+/**
+ * @brief Bounce a stage node on the stage's edges: its box stops at them and
+ *        its speed turns back inward. Takes the place of kode_node_stay_on_screen().
+ * @param n A stage node.
+ * @return true; false with kode_error() saying why, as kode_node_stay_on_screen().
+ */
+bool kode_node_bounce_on_edges(kode_node_t n);
+
+/**
+ * @brief Whether no part of a stage node's box is on the stage.
+ * @param n A stage node.
+ * @return true when none is, and with kode_error() saying why for a handle
+ *         that names no stage node ("no such stage node").
+ */
+bool kode_node_is_off_screen(kode_node_t n);
+
+/**
+ * @brief Whether two stage nodes of one screen touch: both shown, and
+ *        overlapping now or anywhere along their last steps.
+ * @param a A stage node.
+ * @param b Another of the same stage.
+ * @return true when they touch; false, with kode_error() saying why for a
+ *         handle that names no stage node ("no such stage node", "the two
+ *         nodes are on different stages").
+ */
+bool kode_node_touches(kode_node_t a, kode_node_t b);
+
+/**
+ * @brief Bounce a stage node off another it reached: its speed turns back
+ *        on the side it met, and it is put clear of the other, which stays
+ *        as it is. The same meeting answers true once.
+ *
+ * Two circles turn back along the line between their centres.
+ *
+ * @param a The stage node that bounces.
+ * @param b The one it bounces off.
+ * @return true when @p a reached @p b and bounced; false, with kode_error()
+ *         saying why, as kode_node_touches().
+ */
+bool kode_node_bounce_off(kode_node_t a, kode_node_t b);
+
+/**
+ * @brief Go round a sprite's frames (kode_sprite_set_frames()) by itself,
+ *        from the one it shows, back to frame 0 after the last.
+ * @param s          A sprite.
+ * @param per_second Frames a second, 0 to KODE_ANIMATE_MAX; 0 stops it at the frame it shows.
+ * @return true; false with kode_error() saying why ("no such stage node",
+ *         "this stage node is not a sprite" or "a rate is 0 to 1000 frames a second").
+ */
+bool kode_sprite_animate(kode_sprite_t s, float per_second);
+
+/**
+ * @brief Add a crowd to the stage: a group of copies of one PNG file,
+ *        hidden until kode_crowd_spawn() brings one out.
+ *
+ * The file is read once, as kode_screen_add_sprite() reads it, and every
+ * copy shares its pixels. A copy is a sprite: every sprite and node call
+ * takes it, kode_node_remove() puts it back in the crowd, and a copy that has
+ * been on the stage and leaves it goes back by itself. Removing the crowd
+ * removes its copies. The crowd and its copies count against the stage's
+ * nodes.
+ *
+ * @param path "sd/..." or "flash/...".
+ * @param most How many copies, 1 or more.
+ * @return The crowd; 0 with kode_error() saying why, as
+ *         kode_screen_add_sprite() does, also "a crowd holds 1 copy or more"
+ *         or "a stage holds 240 nodes at most".
+ */
+kode_crowd_t kode_screen_add_crowd(const char *path, uint32_t most);
+
+/**
+ * @brief Bring a copy out of a crowd: still, shown, at a place, clean of
+ *        what it did before (no speed, no pad, no edges, no animation, frame
+ *        0, its own scale, no turn, no mirror, whole).
+ * @param c A crowd.
+ * @param x Where across, from the crowd's position.
+ * @param y Where down.
+ * @return The copy; 0 with kode_error() saying why ("every copy of the crowd
+ *         is out", "no such stage node", "this stage node is not a crowd" or
+ *         "the screen is busy").
+ */
+kode_sprite_t kode_crowd_spawn(kode_crowd_t c, float x, float y);
+
+/**
+ * @brief The first copy out of a crowd that touches a node (kode_node_touches()).
+ * @param c A crowd.
+ * @param n A stage node of the same stage.
+ * @return The copy; 0 for none, and with kode_error() saying why for a
+ *         handle that names no crowd or no stage node.
+ */
+kode_sprite_t kode_crowd_touched_by(kode_crowd_t c, kode_node_t n);
+
+/**
+ * @brief Bounce a node off the first copy out of a crowd it reached (kode_node_bounce_off()).
+ * @param a The stage node that bounces.
+ * @param c A crowd of the same stage.
+ * @return The copy it bounced off; 0 for none, and with kode_error() saying
+ *         why for a handle that names no crowd or no stage node.
+ */
+kode_sprite_t kode_crowd_bounce_off(kode_node_t a, kode_crowd_t c);
+
+/**
+ * @brief Throw KODE_BURST_SPARKS sparks out of a point of the stage of the
+ *        screen being built; they fly out, shrink, fade and go in under half
+ *        a second, in front of every node. With KODE_STAGE_SPARKS_MAX in the
+ *        air already, the newest are dropped.
+ * @param x     The point across, stage pixels.
+ * @param y     The point down.
+ * @param color Their colour, such as KODE_YELLOW; the top byte is ignored.
+ * @return true when they are on their way; false with kode_error() saying why
+ *         ("a point is a finite number", "no screen is being built" or "the
+ *         screen is busy").
+ */
+bool kode_screen_burst(float x, float y, kode_color_t color);
+
+/**
+ * @brief Knock the stage of the screen being built: every node shakes to and
+ *        fro for a fifth of a second, the background still.
+ * @return true when it is on its way; false with kode_error() saying why
+ *         ("no screen is being built" or "the screen is busy").
+ */
+bool kode_screen_shake(void);
+
 /* ---- Background ---- */
 
 /**

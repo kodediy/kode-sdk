@@ -16,6 +16,7 @@
 #include "kdrv_qmc5883p.h"
 #include "kode.h"
 #include "kode_internal.h"
+#include "kstage_body.h"
 #include "kstage_node.h"
 
 /** @brief Bits of a node handle that hold its place on the screen: 0 is the screen, 1 and up its widgets. */
@@ -985,6 +986,245 @@ void kode_stage_app_bg_drop(uint32_t slot);
  * @param slot The kept screen.
  */
 void kode_stage_app_screen_changed(uint32_t slot);
+
+/* ---- A screen's bodies: the motion (kode_motion.c) ----
+ *
+ * One table of bodies per kept screen (kstage_body.h), by place, under a lock
+ * of its own: the app's calls write it at once and ask it questions, the
+ * Active Object steps the shown screen's. The app's half calls these with the
+ * screen lock held; the lock is taken inside each, for a read or a write. */
+
+/** @brief What kode_motion_set() sets. */
+typedef enum {
+    KODE_MOTION_SPEED = 0, /**< Its speed: @c a across, @c b down. */
+    KODE_MOTION_PAD,       /**< Its speeds under the pad: @c a across, @c b down. */
+    KODE_MOTION_STAY,      /**< It stays on the stage. */
+    KODE_MOTION_BOUNCE,    /**< It bounces on the stage's edges. */
+    KODE_MOTION_ANIMATE    /**< Its frames a second: @c a. */
+} kode_motion_t;
+
+/** @brief What kode_motion_ask() asks or does. */
+typedef enum {
+    KODE_ASK_OFF = 0,      /**< Is @c a off the stage. */
+    KODE_ASK_TOUCH,        /**< Does @c a touch @c b. */
+    KODE_ASK_BOUNCE,       /**< Bounce @c a off @c b. */
+    KODE_ASK_CROWD_TOUCH,  /**< The copy of crowd @c a that touches @c b. */
+    KODE_ASK_CROWD_BOUNCE, /**< Bounce @c a off a copy of crowd @c b. */
+    KODE_ASK_CROWD_TAKE,   /**< Take a copy of crowd @c a out. */
+    KODE_ASK_CROWD_PUT,    /**< Put copy @c a back. */
+    KODE_ASK_CROWD,        /**< Is @c a a crowd: has it a copy. */
+    KODE_ASK_COPY          /**< Is @c a a crowd's copy. */
+} kode_ask_t;
+
+/**
+ * @brief Make the bodies' lock: the first screen call's.
+ * @return true when it is made, also when it was already.
+ */
+bool kode_motion_start(void);
+
+/**
+ * @brief A slot's bodies, taken with its stage's first node.
+ * @param slot The kept screen.
+ * @return true when it has them; false with the error set.
+ */
+bool kode_motion_take(uint32_t slot);
+
+/**
+ * @brief A new node's body: at (0, 0), still.
+ * @param slot   The kept screen.
+ * @param place  Its place.
+ * @param kind   Its kind.
+ * @param parent Its parent's place; KSTAGE_BODY_NONE for the stage.
+ * @param w      A sprite's frame's, or a canvas's, width; 0 for the other kinds.
+ * @param h      Its height.
+ * @param shown  It is shown, as the app sees it.
+ */
+void kode_motion_add(uint32_t slot, uint32_t place, kstage_kind_t kind, uint32_t parent, float w, float h,
+                     bool shown);
+
+/**
+ * @brief A node's body gone with its place.
+ * @param slot  The kept screen.
+ * @param place Its place.
+ */
+void kode_motion_drop(uint32_t slot, uint32_t place);
+
+/**
+ * @brief Every body of a slot gone: its screen started over or went.
+ * @param slot The kept screen.
+ */
+void kode_motion_clear(uint32_t slot);
+
+/**
+ * @brief The size of a slot's stage, for its edges.
+ * @param slot The kept screen.
+ * @param w    Width.
+ * @param h    Height.
+ */
+void kode_motion_size(uint32_t slot, uint32_t w, uint32_t h);
+
+/**
+ * @brief A float property set on a node: a position (with no step behind
+ *        it), a size, scales, a turn or a radius; any other changes nothing.
+ * @param slot  The kept screen.
+ * @param place Its place.
+ * @param prop  The KODE_NODE_PROP_*.
+ * @param a     Its first value.
+ * @param b     Its second value.
+ */
+void kode_motion_prop(uint32_t slot, uint32_t place, uint32_t prop, float a, float b);
+
+/**
+ * @brief A node shown or hidden.
+ * @param slot  The kept screen.
+ * @param place Its place.
+ * @param shown true when shown.
+ */
+void kode_motion_shown(uint32_t slot, uint32_t place, bool shown);
+
+/**
+ * @brief A node's new parent.
+ * @param slot   The kept screen.
+ * @param place  Its place.
+ * @param parent The parent's place; KSTAGE_BODY_NONE for the stage.
+ */
+void kode_motion_parent(uint32_t slot, uint32_t place, uint32_t parent);
+
+/**
+ * @brief A sprite's frame's size, its frames and the one it shows.
+ * @param slot   The kept screen.
+ * @param place  Its place.
+ * @param w      A frame's width.
+ * @param h      Its height.
+ * @param frames Its frames.
+ * @param frame  The one shown.
+ */
+void kode_motion_cut(uint32_t slot, uint32_t place, float w, float h, uint32_t frames, uint32_t frame);
+
+/**
+ * @brief Make a sprite a crowd's copy.
+ * @param slot  The kept screen.
+ * @param place The copy's place.
+ * @param crowd The crowd's place.
+ */
+void kode_motion_crowd(uint32_t slot, uint32_t place, uint32_t crowd);
+
+/**
+ * @brief Where a node is now, from its parent.
+ * @param slot  The kept screen.
+ * @param place Its place.
+ * @param x     Receives across.
+ * @param y     Receives down.
+ * @return true; false when the slot has no bodies.
+ */
+bool kode_motion_at(uint32_t slot, uint32_t place, float *x, float *y);
+
+/**
+ * @brief Set a node's motion.
+ * @param slot  The kept screen.
+ * @param place Its place.
+ * @param what  What is set.
+ * @param a     Its first value, as kode_motion_t says.
+ * @param b     Its second.
+ * @return true; false when the slot has no bodies.
+ */
+bool kode_motion_set(uint32_t slot, uint32_t place, kode_motion_t what, float a, float b);
+
+/**
+ * @brief Ask the bodies a question, or have a crowd or a bounce act.
+ * @param slot The kept screen.
+ * @param ask  What, as kode_ask_t says.
+ * @param a    Its first place.
+ * @param b    Its second place, where it takes one.
+ * @return @p a for a yes, the copy's place for a crowd's answer;
+ *         KSTAGE_BODY_NONE for a no, none, or a slot with no bodies.
+ */
+uint32_t kode_motion_ask(uint32_t slot, kode_ask_t ask, uint32_t a, uint32_t b);
+
+/**
+ * @brief A label's box, once its text is drawn: the Active Object's.
+ * @param slot  The kept screen.
+ * @param place Its place.
+ * @param w     The mask's width; 0 for no text.
+ * @param h     Its height.
+ * @param ox    Its left edge from the label's position.
+ * @param oy    Its top edge from it.
+ */
+void kode_motion_label(uint32_t slot, uint32_t place, uint32_t w, uint32_t h, int32_t ox, int32_t oy);
+
+/**
+ * @brief Whether a slot's next step can move anything (kstage_bodies_live()).
+ * @param slot The kept screen.
+ * @param pad  The pad held.
+ * @return true when it can.
+ */
+bool kode_motion_live(uint32_t slot, kstage_pad_t pad);
+
+/**
+ * @brief Step a slot's bodies and set what moved on its stage: the Active Object's.
+ * @param slot The kept screen.
+ * @param s    The seconds since the last step.
+ * @param pad  The pad held.
+ * @param h    Its stage holder.
+ * @return true when a body changed.
+ */
+bool kode_motion_step(uint32_t slot, float s, kstage_pad_t pad, struct kode_stage_screen *h);
+
+/* ---- A screen's stage: the games' calls of the app's half (kode_stage_app.c) ---- */
+
+/**
+ * @brief Set a stage node's motion, and post that it changed. Takes the screen lock.
+ * @param who  The public call, for its errors.
+ * @param n    The node.
+ * @param what What is set.
+ * @param a    Its first value, checked.
+ * @param b    Its second.
+ * @return true when posted or noted; false with kode_error() saying why.
+ */
+bool kode_stage_motion(const char *who, kode_node_t n, kode_motion_t what, float a, float b);
+
+/**
+ * @brief Ask a question of one stage node or two, or bounce one off another;
+ *        a bounce posts where it put the node. Takes the screen lock.
+ * @param who The public call, for its errors.
+ * @param ask KODE_ASK_OFF, _TOUCH, _BOUNCE, _CROWD_TOUCH or _CROWD_BOUNCE.
+ * @param a   The first node, or the crowd for KODE_ASK_CROWD_TOUCH.
+ * @param b   The second, or the crowd for KODE_ASK_CROWD_BOUNCE; 0 for KODE_ASK_OFF.
+ * @param out Receives the answer: @p a for a yes, a copy's handle for a
+ *            crowd's; 0 for a no or none.
+ * @return true when asked; false with kode_error() saying why.
+ */
+bool kode_stage_ask(const char *who, kode_ask_t ask, kode_node_t a, kode_node_t b, kode_node_t *out);
+
+/**
+ * @brief Add a hidden sprite to a crowd's group. Takes the screen lock.
+ * @param who   The public call, for its errors.
+ * @param crowd The crowd's group.
+ * @param tex   The texture, its pixels taken on every outcome.
+ * @return The copy; 0 with kode_error() saying why.
+ */
+kode_node_t kode_stage_copy_add(const char *who, kode_node_t crowd, kode_stage_tex_in_t *tex);
+
+/**
+ * @brief Bring a crowd's copy out, clean, at a place, and post it. Takes the screen lock.
+ * @param who   The public call, for its errors.
+ * @param crowd The crowd.
+ * @param x     Across.
+ * @param y     Down.
+ * @return The copy; 0 with kode_error() saying why.
+ */
+kode_node_t kode_stage_spawn(const char *who, kode_node_t crowd, float x, float y);
+
+/**
+ * @brief Post sparks or a shake for the stage of the screen being built. Takes the screen lock.
+ * @param who The public call, for its errors.
+ * @param op  KODE_SCREEN_OP_STAGE_BURST or KODE_SCREEN_OP_STAGE_SHAKE.
+ * @param x   The burst's point across.
+ * @param y   Its point down.
+ * @param rgb Its colour.
+ * @return true when posted; false with kode_error() saying why.
+ */
+bool kode_stage_flourish(const char *who, uint8_t op, float x, float y, uint32_t rgb);
 
 /**
  * @brief Add a decoded picture to the screen as an image widget.

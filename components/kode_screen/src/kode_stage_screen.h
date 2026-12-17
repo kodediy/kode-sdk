@@ -23,7 +23,9 @@
 #include "kode_defs.h"
 #include "kode_stage.h"
 #include "kqp_signals.h"
+#include "kstage_body.h"
 #include "kstage_node.h"
+#include "kstage_spark.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -226,6 +228,9 @@ typedef struct kode_stage_screen {
                                                       reference held until another is set or the holder
                                                       goes, the stage holding its own; KSTAGE_TEX_NONE for none. */
     kode_stage_place_t place[KSTAGE_NODES_MAX];  /**< Each place's node. */
+    kstage_sparks_t    sparks;                   /**< Its sparks and its shake. */
+    uint32_t           spark[KSTAGE_SPARKS_MAX]; /**< The sparks' circles on the stage, in front of every node. */
+    bool               sparked;                  /**< The circles are on the stage: added at the first burst. */
 } kode_stage_screen_t;
 
 /**
@@ -423,6 +428,48 @@ kode_status_t kode_stage_screen_bg_tex(kode_stage_screen_t *s, uint32_t tex);
  */
 uint32_t kode_stage_screen_hit(const kode_stage_screen_t *s, int32_t gx, int32_t gy, uint32_t glass_w,
                               uint32_t glass_h);
+
+/**
+ * @brief Set on the stage what a body's step changed: the position, the
+ *        frame and whether it is shown, as its dirty marks say.
+ * @param s     The holder; NULL does nothing.
+ * @param place The body's place, the node's.
+ * @param b     The body.
+ */
+void kode_stage_screen_body(kode_stage_screen_t *s, uint32_t place, const kstage_body_t *b);
+
+/**
+ * @brief Throw a burst of sparks (kstage_sparks_burst()); the stage and the
+ *        sparks' KSTAGE_SPARKS_MAX circles are made at the first.
+ * @param s   The holder.
+ * @param x   The point across, stage pixels.
+ * @param y   The point down.
+ * @param rgb Their colour, 0xRRGGBB.
+ * @return KODE_OK; KODE_DENIED for a NULL holder; the stage's refusal of the circles.
+ */
+kode_status_t kode_stage_screen_burst(kode_stage_screen_t *s, float x, float y, uint32_t rgb);
+
+/**
+ * @brief Start a shake of the stage (kstage_shake_start()).
+ * @param s The holder.
+ * @return KODE_OK; KODE_DENIED for a NULL holder.
+ */
+kode_status_t kode_stage_screen_shake(kode_stage_screen_t *s);
+
+/**
+ * @brief Whether a spark lives or the shake lasts.
+ * @param s The holder; NULL has none.
+ * @return true when one does.
+ */
+bool kode_stage_screen_sparks_live(const kode_stage_screen_t *s);
+
+/**
+ * @brief Step the sparks and the shake, and set them on the stage.
+ * @param s   The holder; NULL does nothing.
+ * @param sec The seconds since the last step.
+ * @return true while a spark lives or the shake lasts.
+ */
+bool kode_stage_screen_sparks(kode_stage_screen_t *s, float sec);
 
 #ifdef __cplusplus
 }

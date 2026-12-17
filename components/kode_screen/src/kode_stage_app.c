@@ -5,6 +5,8 @@
  *        a call can be refused for, and posts to the Active Object.
  *
  * Every table here is guarded by the screen lock (kode_screen_lock_enter()).
+ * Where a node is, its shape and its motion are its body's (kode_motion.c),
+ * written with every change before the change is posted.
  * The texture table mirrors the Active Object's: one reference for each node
  * and background that shows a texture, the slot freed with the last, so a
  * call knows at once that a texture is held, or that no slot is left. A
@@ -32,6 +34,14 @@
 
 _Static_assert(KSTAGE_TEX_MAX < TEX_NONE, "a texture's index fits a byte and is never TEX_NONE");
 _Static_assert(KSTAGE_NODES_MAX < PLACE_NONE, "a place fits a uint16_t and is never PLACE_NONE");
+_Static_assert(PLACE_NONE == KSTAGE_BODY_NONE, "a body's parent is the place the table keeps");
+_Static_assert(KODE_STAGE_SPARKS_MAX == KSTAGE_SPARKS_MAX, "the sparks' share is the pool's size");
+_Static_assert(KODE_BURST_SPARKS == KSTAGE_BURST_SPARKS, "a burst throws the sparks the header says");
+_Static_assert(KODE_STAGE_NODES_MAX == KSTAGE_NODES_MAX, "a stage's nodes are the engine's");
+
+#define APP_NODES_MAX (KSTAGE_NODES_MAX - KSTAGE_SPARKS_MAX) /**< The nodes the app adds: the sparks keep the rest. */
+#define SPAWN_CHANGES 7U /**< The changes a spawn posts: its place, its looks set back, and shown. */
+#define SPAWN_VALUES  3U /**< Each one's property and its two values. */
 
 /** @brief One kept screen's stage nodes, by place. */
 typedef struct {
@@ -40,15 +50,12 @@ typedef struct {
     uint16_t parent[KSTAGE_NODES_MAX];  /**< Each node's parent's place; PLACE_NONE for the stage. */
     uint8_t  tex[KSTAGE_NODES_MAX];     /**< The texture each node shows; TEX_NONE for none. */
     uint8_t  kind[KSTAGE_NODES_MAX];    /**< Each node's kstage_kind_t. */
-    float    x[KSTAGE_NODES_MAX];       /**< Each node's position across, as last set; stage pixels. */
-    float    y[KSTAGE_NODES_MAX];       /**< Each node's position down, likewise. */
     uint8_t  bg_tex;                    /**< The texture over the background; TEX_NONE for none. */
     uint32_t slot;                      /**< The kept screen the table is for. */
     char    *text[KSTAGE_NODES_MAX];    /**< A label's text, KODE_WIDGET_TEXT_MAX bytes of PSRAM; NULL for others. */
     bool     known[KSTAGE_NODES_MAX];   /**< A label's text is the one last handed to the screen, not refused since. */
     uint32_t cols[KSTAGE_NODES_MAX];    /**< A sprite's frames across its picture, as last set; 1 for others. */
     uint32_t rows[KSTAGE_NODES_MAX];    /**< Its frames down, likewise. */
-    uint32_t frame[KSTAGE_NODES_MAX];   /**< The frame it shows, as last set. */
 } app_stage_t;
 
 /** @brief One texture as the Active Object's table holds it. */
@@ -67,7 +74,7 @@ static app_stage_t *s_stages[KODE_SCREENS_MAX];
 static app_tex_t *s_tex;
 
 /**
- * @brief A slot's table, taken when it has none.
+ * @brief A slot's table and its bodies, taken when it has none.
  * @param slot The kept screen.
  * @return It; NULL with the error set when PSRAM has no room.
  */
@@ -97,7 +104,14 @@ static app_stage_t *stage_take(uint32_t slot)
             s_stages[slot] = t;
         }
     }
-    return s_stages[slot];
+    app_stage_t *kept = s_stages[slot];
+
+    /* The bodies come with the table: both are taken before the first node. */
+    if ( (NULL != kept) && !kode_motion_take(slot) )
+    {
+        kept = NULL;
+    }
+    return kept;
 }
 
 /**
@@ -298,11 +312,9 @@ static void place_free(app_stage_t *t, uint32_t place)
     t->tex[place]    = TEX_NONE;
     t->gen[place]    = 0U;
     t->parent[place] = PLACE_NONE;
-    t->x[place]      = 0.0f;
-    t->y[place]      = 0.0f;
     t->cols[place]   = KSTAGE_FRAMES_ONE;
     t->rows[place]   = KSTAGE_FRAMES_ONE;
-    t->frame[place]  = 0U;
+    kode_motion_drop(t->slot, place);
     t->count--;
 }
 
@@ -470,10 +482,13 @@ static kode_node_t shown_with_frame(app_stage_t *t, uint32_t slot, uint32_t plac
  *               taken on every outcome.
  * @param cw     A canvas's width; 0 for the other kinds.
  * @param ch     A canvas's height; 0 for the other kinds.
+ * @param hide   true to add it hidden for good, as a crowd's copy is; false
+ *               to add it shown, or hidden until the next frame while the
+ *               app waits for frames.
  * @return The node; 0 with the error set.
  */
 static kode_node_t app_node_add(kstage_kind_t kind, kode_node_t parent, kode_stage_tex_in_t *tex, uint32_t cw,
-                            uint32_t ch)
+                                uint32_t ch, bool hide)
 {
     kode_node_t  node    = 0U;
     uint32_t     slot    = KODE_SLOT_NONE;
@@ -491,9 +506,11 @@ static kode_node_t app_node_add(kstage_kind_t kind, kode_node_t parent, kode_sta
         t  = stage_take(slot);
         ok = (NULL != t);
     }
-    if ( ok && (KSTAGE_NODES_MAX <= t->count) )
+    if ( ok && (APP_NODES_MAX <= t->count) )
     {
-        kode_err_set("a stage holds %" PRIu32 " nodes at most", (uint32_t)KODE_STAGE_NODES_MAX);
+        const uint32_t most = APP_NODES_MAX;
+
+        kode_err_set("a stage holds %" PRIu32 " nodes at most", most);
         ok = false;
     }
     if ( ok && (0U != parent) )
@@ -544,7 +561,8 @@ static kode_node_t app_node_add(kstage_kind_t kind, kode_node_t parent, kode_sta
     if ( ok )
     {
         const uint32_t    ngen   = node_gen_next();
-        const bool        hidden = kode_screen_frames_waited();
+        const bool        waited = kode_screen_frames_waited();
+        const bool        hidden = hide || waited;
         const char       *key    = "";
         uint32_t          what   = (uint32_t)kind;
         kode_canvasbuf_t *b      = NULL;
@@ -600,7 +618,15 @@ static kode_node_t app_node_add(kstage_kind_t kind, kode_node_t parent, kode_sta
             text             = NULL;
             t->count++;
             node = kode_stage_node_make(slot, ngen, place);
-            if ( hidden )
+            if ( KSTAGE_NODE_SPRITE == kind )
+            {
+                kode_motion_add(slot, place, kind, up, (float)s_tex[t_index].w, (float)s_tex[t_index].h, !hide);
+            }
+            else
+            {
+                kode_motion_add(slot, place, kind, up, (float)cw, (float)ch, !hide);
+            }
+            if ( waited && !hide )
             {
                 node = shown_with_frame(t, slot, place, node);
             }
@@ -640,7 +666,7 @@ kode_node_t kode_stage_node_add(const char *who, kstage_kind_t kind, kode_node_t
     {
         if ( kind_ok(kind, tex) )
         {
-            node = app_node_add(kind, parent, tex, 0U, 0U);
+            node = app_node_add(kind, parent, tex, 0U, 0U, false);
         }
         kode_screen_lock_leave();
     }
@@ -660,7 +686,7 @@ kode_node_t kode_stage_canvas_add(const char *who, uint32_t w, uint32_t h)
         }
         else
         {
-            node = app_node_add(KSTAGE_NODE_CANVAS, 0U, NULL, w, h);
+            node = app_node_add(KSTAGE_NODE_CANVAS, 0U, NULL, w, h, false);
         }
         kode_screen_lock_leave();
     }
@@ -757,7 +783,16 @@ bool kode_stage_node_remove(const char *who, kode_node_t n)
         app_stage_t *const t     = node_find(n, &slot, &place);
 
         ok = (NULL != t);
-        if ( ok )
+        if ( ok && (KSTAGE_BODY_NONE != kode_motion_ask(slot, KODE_ASK_COPY, place, 0U)) )
+        {
+            /* A crowd's copy goes back in, hidden and still: it stays the crowd's. */
+            ok = change_post(slot, n, KODE_NODE_PROP_VISIBLE, 0, 0);
+            if ( ok )
+            {
+                (void)kode_motion_ask(slot, KODE_ASK_CROWD_PUT, place, 0U);
+            }
+        }
+        else if ( ok )
         {
             kode_send_t s;
 
@@ -772,6 +807,10 @@ bool kode_stage_node_remove(const char *who, kode_node_t n)
             {
                 places_remove(t, place);
             }
+        }
+        else
+        {
+            /* the error is set */
         }
         kode_screen_lock_leave();
     }
@@ -855,9 +894,14 @@ static bool frame_post(app_stage_t *t, uint32_t slot, uint32_t place, kode_node_
 
     if ( ok )
     {
-        t->cols[place]  = cols;
-        t->rows[place]  = rows;
-        t->frame[place] = frame;
+        /* A live sprite always holds its texture. */
+        const app_tex_t *const x  = &s_tex[t->tex[place]];
+        uint32_t const         fw = x->w / cols;
+        uint32_t const         fh = x->h / rows;
+
+        t->cols[place] = cols;
+        t->rows[place] = rows;
+        kode_motion_cut(slot, place, (float)fw, (float)fh, cols * rows, frame);
     }
     return ok;
 }
@@ -996,8 +1040,13 @@ static bool image_post(app_stage_t *t, uint32_t slot, uint32_t place, kode_node_
     }
     if ( ok )
     {
+        uint32_t const fw = s_tex[i].w / t->cols[place];
+        uint32_t const fh = s_tex[i].h / t->rows[place];
+
         tex_unref(t->tex[place]);
         t->tex[place] = (uint8_t)i;
+        /* The same frame of the new picture: only the body's size changes. */
+        kode_motion_prop(slot, place, KODE_NODE_PROP_SIZE, (float)fw, (float)fh);
     }
     else
     {
@@ -1219,6 +1268,11 @@ bool kode_stage_node_set(const char *who, kode_node_t n, uint32_t prop, int32_t 
         if ( ok && (KODE_NODE_PROP_PARENT == prop) )
         {
             t->parent[place] = (uint16_t)up;
+            kode_motion_parent(slot, place, up);
+        }
+        if ( ok && (KODE_NODE_PROP_VISIBLE == prop) )
+        {
+            kode_motion_shown(slot, place, 0 != a);
         }
         kode_screen_lock_leave();
     }
@@ -1231,9 +1285,9 @@ bool kode_stage_node_setf(const char *who, kode_node_t n, uint32_t prop, float a
 
     if ( ok )
     {
-        uint32_t           slot  = KODE_SLOT_NONE;
-        uint32_t           place = 0U;
-        app_stage_t *const t     = node_find(n, &slot, &place);
+        uint32_t                 slot  = KODE_SLOT_NONE;
+        uint32_t                 place = 0U;
+        const app_stage_t *const t     = node_find(n, &slot, &place);
 
         ok = (NULL != t);
         if ( ok && (KODE_NODE_PROP_POSITION != prop) && (KODE_NODE_PROP_SIZE != prop)
@@ -1256,10 +1310,9 @@ bool kode_stage_node_setf(const char *who, kode_node_t n, uint32_t prop, float a
         {
             ok = change_post(slot, n, prop, kode_f32_bits(a), kode_f32_bits(b));
         }
-        if ( ok && (KODE_NODE_PROP_POSITION == prop) )
+        if ( ok )
         {
-            t->x[place] = a;
-            t->y[place] = b;
+            kode_motion_prop(slot, place, prop, a, b);
         }
         kode_screen_lock_leave();
     }
@@ -1272,17 +1325,18 @@ bool kode_stage_node_move(const char *who, kode_node_t n, float dx, float dy)
 
     if ( ok )
     {
-        uint32_t           slot  = KODE_SLOT_NONE;
-        uint32_t           place = 0U;
-        app_stage_t *const t     = node_find(n, &slot, &place);
-        float              x     = 0.0f;
-        float              y     = 0.0f;
+        uint32_t                 slot  = KODE_SLOT_NONE;
+        uint32_t                 place = 0U;
+        const app_stage_t *const t     = node_find(n, &slot, &place);
+        float                    x     = 0.0f;
+        float                    y     = 0.0f;
 
         ok = (NULL != t);
         if ( ok )
         {
-            x  = t->x[place] + dx;
-            y  = t->y[place] + dy;
+            (void)kode_motion_at(slot, place, &x, &y);
+            x += dx;
+            y += dy;
             ok = (0 != isfinite(x)) && (0 != isfinite(y));
             if ( !ok )
             {
@@ -1295,8 +1349,7 @@ bool kode_stage_node_move(const char *who, kode_node_t n, float dx, float dy)
         }
         if ( ok )
         {
-            t->x[place] = x;
-            t->y[place] = y;
+            kode_motion_prop(slot, place, KODE_NODE_PROP_POSITION, x, y);
         }
         kode_screen_lock_leave();
     }
@@ -1313,12 +1366,7 @@ bool kode_stage_node_at(const char *who, kode_node_t n, float *x, float *y)
         uint32_t                 place = 0U;
         const app_stage_t *const t     = node_find(n, &slot, &place);
 
-        ok = (NULL != t);
-        if ( ok )
-        {
-            *x = t->x[place];
-            *y = t->y[place];
-        }
+        ok = (NULL != t) && kode_motion_at(slot, place, x, y);
         kode_screen_lock_leave();
     }
     return ok;
@@ -1362,6 +1410,10 @@ bool kode_stage_size_set(const char *who, uint32_t w, uint32_t h)
             s.num[1] = (int32_t)h;
             s.text   = "";
             ok       = built_post(&s);
+            if ( ok && (NULL != stage_take(s.slot)) )
+            {
+                kode_motion_size(s.slot, w, h);
+            }
         }
         kode_screen_lock_leave();
     }
@@ -1469,6 +1521,234 @@ void kode_stage_app_screen_changed(uint32_t slot)
             tex_unref(t->bg_tex);
             t->bg_tex = TEX_NONE;
             t->count  = 0U;
+            kode_motion_clear(slot);
         }
     }
+}
+
+/* ---- Games ---- */
+
+bool kode_stage_motion(const char *who, kode_node_t n, kode_motion_t what, float a, float b)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t                 slot  = KODE_SLOT_NONE;
+        uint32_t                 place = 0U;
+        const app_stage_t *const t     = node_find(n, &slot, &place);
+
+        ok = (NULL != t);
+        if ( ok && (KODE_MOTION_ANIMATE == what) && ((uint8_t)KSTAGE_NODE_SPRITE != t->kind[place]) )
+        {
+            kode_err_set("this stage node is not a sprite");
+            ok = false;
+        }
+        if ( ok )
+        {
+            ok = kode_motion_set(slot, place, what, a, b);
+        }
+        if ( ok )
+        {
+            /* Nothing to set on the glass: the post wakes the frames. */
+            ok = change_post(slot, n, KODE_NODE_PROP_MOTION, 0, 0);
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+/**
+ * @brief The live crowd a handle names; the caller holds the screen lock.
+ * @param n     The handle.
+ * @param slot  Out: its screen's slot.
+ * @param place Out: its place.
+ * @return The slot's table; NULL with the error set when it names no live
+ *         group, or one with no copy.
+ */
+static app_stage_t *crowd_find(kode_node_t n, uint32_t *slot, uint32_t *place)
+{
+    app_stage_t *t = node_find(n, slot, place);
+
+    if ( (NULL != t) && (KSTAGE_BODY_NONE == kode_motion_ask(*slot, KODE_ASK_CROWD, *place, 0U)) )
+    {
+        kode_err_set("this stage node is not a crowd");
+        t = NULL;
+    }
+    return t;
+}
+
+/**
+ * @brief Post where a body is now, from its body: after a bounce.
+ * @param slot  Its screen's slot.
+ * @param place Its place.
+ * @param n     Its handle.
+ * @return true when posted or noted; false with the error set.
+ */
+static bool place_post(uint32_t slot, uint32_t place, kode_node_t n)
+{
+    float x = 0.0f;
+    float y = 0.0f;
+
+    (void)kode_motion_at(slot, place, &x, &y);
+    return change_post(slot, n, KODE_NODE_PROP_POSITION, kode_f32_bits(x), kode_f32_bits(y));
+}
+
+bool kode_stage_ask(const char *who, kode_ask_t ask, kode_node_t a, kode_node_t b, kode_node_t *out)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    *out = 0U;
+    if ( ok )
+    {
+        uint32_t           slot_a  = KODE_SLOT_NONE;
+        uint32_t           slot_b  = KODE_SLOT_NONE;
+        uint32_t           place_a = 0U;
+        uint32_t           place_b = 0U;
+        const app_stage_t *t       = NULL;
+
+        if ( KODE_ASK_CROWD_TOUCH == ask )
+        {
+            t = crowd_find(a, &slot_a, &place_a);
+        }
+        else
+        {
+            t = node_find(a, &slot_a, &place_a);
+        }
+        ok = (NULL != t);
+        if ( ok && (KODE_ASK_OFF != ask) )
+        {
+            if ( KODE_ASK_CROWD_BOUNCE == ask )
+            {
+                ok = (NULL != crowd_find(b, &slot_b, &place_b));
+            }
+            else
+            {
+                ok = (NULL != node_find(b, &slot_b, &place_b));
+            }
+            if ( ok && (slot_a != slot_b) )
+            {
+                kode_err_set("the two nodes are on different stages");
+                ok = false;
+            }
+        }
+        if ( ok )
+        {
+            const uint32_t got = kode_motion_ask(slot_a, ask, place_a, place_b);
+
+            if ( KSTAGE_NODES_MAX > got )
+            {
+                *out = kode_stage_node_make(slot_a, t->gen[got], got);
+            }
+            if ( (0U != *out) && ((KODE_ASK_BOUNCE == ask) || (KODE_ASK_CROWD_BOUNCE == ask)) )
+            {
+                /* It was put clear: the glass is told where. */
+                ok = place_post(slot_a, place_a, a);
+            }
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+kode_node_t kode_stage_copy_add(const char *who, kode_node_t crowd, kode_stage_tex_in_t *tex)
+{
+    kode_node_t node = 0U;
+
+    if ( !kode_screen_lock_enter(who) )
+    {
+        khal_free(tex->pixels);
+        tex->pixels = NULL;
+    }
+    else
+    {
+        uint32_t slot  = KODE_SLOT_NONE;
+        uint32_t place = 0U;
+        uint32_t up    = 0U;
+
+        node = app_node_add(KSTAGE_NODE_SPRITE, crowd, tex, 0U, 0U, true);
+        if ( (0U != node) && (NULL != node_find(node, &slot, &place)) && (NULL != node_find(crowd, &slot, &up)) )
+        {
+            kode_motion_crowd(slot, place, up);
+        }
+        kode_screen_lock_leave();
+    }
+    return node;
+}
+
+kode_node_t kode_stage_spawn(const char *who, kode_node_t crowd, float x, float y)
+{
+    kode_node_t node = 0U;
+    bool        ok   = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t                 slot  = KODE_SLOT_NONE;
+        uint32_t                 place = 0U;
+        const app_stage_t *const t     = crowd_find(crowd, &slot, &place);
+        uint32_t                 at    = KSTAGE_BODY_NONE;
+
+        if ( NULL != t )
+        {
+            at = kode_motion_ask(slot, KODE_ASK_CROWD_TAKE, place, 0U);
+            if ( KSTAGE_NODES_MAX <= at )
+            {
+                kode_err_set("every copy of the crowd is out");
+            }
+        }
+        if ( KSTAGE_NODES_MAX > at )
+        {
+            const kode_node_t c   = kode_stage_node_make(slot, t->gen[at], at);
+            const uint32_t    cut = t->cols[at] | (t->rows[at] << KODE_NODE_FRAME_ROWS_SHIFT);
+
+            /* Its looks set back and its place, then shown: no frame shows it as it was. */
+            const int32_t clean[SPAWN_CHANGES][SPAWN_VALUES] = {
+                { (int32_t)KODE_NODE_PROP_POSITION, kode_f32_bits(x), kode_f32_bits(y) },
+                { (int32_t)KODE_NODE_PROP_SCALE, kode_f32_bits(1.0f), kode_f32_bits(1.0f) },
+                { (int32_t)KODE_NODE_PROP_TURN, kode_f32_bits(0.0f), 0 },
+                { (int32_t)KODE_NODE_PROP_MIRROR, 0, 0 },
+                { (int32_t)KODE_NODE_PROP_OPACITY, (int32_t)KSTAGE_OPAQUE, 0 },
+                { (int32_t)KODE_NODE_PROP_FRAME, 0, (int32_t)cut },
+                { (int32_t)KODE_NODE_PROP_VISIBLE, 1, 0 },
+            };
+
+            kode_motion_prop(slot, at, KODE_NODE_PROP_POSITION, x, y);
+            for ( uint32_t i = 0U; ok && (i < SPAWN_CHANGES); i++ )
+            {
+                ok = change_post(slot, c, (uint32_t)clean[i][0], clean[i][1], clean[i][2]);
+            }
+            if ( ok )
+            {
+                node = c;
+            }
+            else
+            {
+                /* Not all of it reached the screen: the copy goes back in, hidden. */
+                (void)change_post(slot, c, KODE_NODE_PROP_VISIBLE, 0, 0);
+                (void)kode_motion_ask(slot, KODE_ASK_CROWD_PUT, at, 0U);
+            }
+        }
+        kode_screen_lock_leave();
+    }
+    return node;
+}
+
+bool kode_stage_flourish(const char *who, uint8_t op, float x, float y, uint32_t rgb)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        kode_send_t s;
+
+        (void)memset(&s, 0, sizeof(s));
+        s.op     = op;
+        s.num[0] = kode_f32_bits(x);
+        s.num[1] = kode_f32_bits(y);
+        s.num[2] = (int32_t)rgb;
+        s.text   = "";
+        ok       = built_post(&s);
+        kode_screen_lock_leave();
+    }
+    return ok;
 }

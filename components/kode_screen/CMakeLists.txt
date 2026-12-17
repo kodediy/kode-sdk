@@ -2,7 +2,7 @@
 # declared in kode.h). An app that draws names it; kode does not.
 #
 # Two halves. kode_widget.c, kode_canvas.c, kode_png.c, kode_compass.c,
-# kode_stage_app.c and kode_stage_nodes.c run in the app's tasks: they post,
+# kode_stage_app.c, kode_stage_nodes.c and kode_motion.c run in the app's tasks: they post,
 # draw, read PNG files, guide the compass and keep the stage's nodes.
 # kode_screen.c runs on the standard layer's Active Object: it keeps the
 # screens the requests describe and draws each frame through the glass.
@@ -27,7 +27,7 @@ idf_component_register(
     SRCS "src/kode_widget.c" "src/kode_canvas.c" "src/kode_png.c" "src/kode_compass.c" "src/kode_look.c"
          "engine/src/kode_stage.c" "engine/src/kode_stage_frame.c" "engine/src/kode_glass_rule.c"
          "engine/src/kode_glass.c" "src/kode_wstage.c" "src/kode_stage_screen.c"
-         "src/kode_stage_app.c" "src/kode_stage_nodes.c" "src/kode_system_stage.c" "src/kode_press.c"
+         "src/kode_stage_app.c" "src/kode_stage_nodes.c" "src/kode_motion.c" "src/kode_system_stage.c" "src/kode_press.c"
          "src/kode_screen.c"
     PRIV_INCLUDE_DIRS "src" "engine/include"
     REQUIRES kode

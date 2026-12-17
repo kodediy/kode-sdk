@@ -675,6 +675,11 @@ kode_status_t kode_stage_remove(kode_stage_t *s, uint32_t node)
     return st;
 }
 
+kode_status_t kode_stage_set_shift(kode_stage_t *s, float dx, float dy)
+{
+    return kstage_set_shift(stage_of(s), dx, dy);
+}
+
 kode_status_t kode_stage_set_pos(kode_stage_t *s, uint32_t node, float x, float y)
 {
     return kstage_node_set_pos(stage_of(s), node, x, y);

@@ -77,6 +77,12 @@ _Static_assert(KODE_LOOK_LEVEL_KNOB_PAD == KUI_LEVEL_KNOB_PAD, "a slider among f
 /** @brief The most ticks the frame's one-shot is armed for: the back-off, rounded up, the longest wait it has. */
 #define FRAME_TICKS_MAX ((KODE_GLASS_RETRY_US + FRAME_US_PER_TICK - 1U) / FRAME_US_PER_TICK)
 
+/** @brief Microseconds in a second: a step's time in seconds. */
+#define MOTION_US_PER_S 1000000.0f
+
+/** @brief How long after a waiter's answer its next wait holds the motion, microseconds. */
+#define MOTION_HOLD_US (KODE_FRAME_HOLD_MS * 1000U)
+
 /** @brief One kept screen: what the requests describe, its stage holder, its widget stage and its scrollers. */
 typedef struct {
     uint32_t             slot;  /**< Where it is kept.                                                       */
@@ -139,6 +145,13 @@ typedef struct {
     bool                 answered;               /**< A waiter has been answered: answered_at holds when. */
     uint32_t             answered_at;            /**< When the waiters were last answered, khal_time_us() cut to 32
                                                   *   bits: the cost line's app step counts from it. */
+    bool                 motion_on;              /**< The shown screen's bodies, sparks or shake were live after the
+                                                  *   last step: motion_at holds when its clock starts. */
+    uint32_t             motion_at;              /**< When the motion was last stepped, or woke, khal_time_us() cut
+                                                  *   to 32 bits. */
+    bool                 motion_woke;            /**< A request or a button came since the last owe: the bodies may
+                                                  *   move though the last step moved none. */
+    bool                 motion_moved;           /**< The last step moved a body. */
 } glass_t;
 
 static void glass_change(glass_t *g, kode_glass_change_t what, uint32_t slot);
@@ -699,6 +712,17 @@ static void label_text(glass_t *g, kode_stage_screen_t *h, uint32_t node, const 
             {
                 /* Blank from the allocator; the text's origin sits at (-ink_x, -ink_y) in it. */
                 st = kode_stage_screen_label(h, node, mask, w, tall, box.ink_x, box.ink_y);
+            }
+        }
+        if ( KODE_OK == st )
+        {
+            uint32_t slot  = KODE_SLOT_NONE;
+            uint32_t place = 0U;
+
+            /* The label meets as the box its ink covers. */
+            if ( kode_stage_node_split(node, &slot, NULL, &place) )
+            {
+                kode_motion_label(slot, place, w, tall, box.ink_x, box.ink_y);
             }
         }
         if ( (KODE_OK != st) && (KODE_ERROR != st) )
@@ -1744,6 +1768,37 @@ static void stage_request(glass_t *g, KodeScreenReqEvt const *r)
 }
 
 /**
+ * @brief Apply a KODE_SCREEN_OP_STAGE_BURST or _SHAKE to the stage of the
+ *        screen at its slot; a refused burst is said once.
+ * @param g The glass.
+ * @param r The request.
+ */
+static void flourish_request(glass_t *g, KodeScreenReqEvt const *r)
+{
+    const screen_t *const s  = screen_at(g, r->slot);
+    kode_status_t         st = KODE_DENIED;
+
+    if ( NULL == s )
+    {
+        /* no screen: nothing to spark */
+    }
+    else if ( KODE_SCREEN_OP_STAGE_SHAKE == r->op )
+    {
+        st = kode_stage_screen_shake(s->stage);
+    }
+    else
+    {
+        st = kode_stage_screen_burst(s->stage, kode_bits_f32(r->num[0]), kode_bits_f32(r->num[1]),
+                                     (uint32_t)r->num[2]);
+    }
+    if ( KODE_OK != st )
+    {
+        KLOG_D(TAG, "sparks of screen %" PRIu32 " refused (status %d)", (uint32_t)r->slot, (int)st);
+        glass_refuse(g, KODE_STAGE_REFUSED_NODE);
+    }
+}
+
+/**
  * @brief Apply one change of a frame through the request it stands for.
  *
  * A change for a screen that is no longer kept, or for an older screen of the
@@ -2225,6 +2280,88 @@ static void scrollers_step(glass_t *g)
 }
 
 /**
+ * @brief The pad held now, from the buttons' mask.
+ * @return Each axis -1, 0 or 1; both ways held on one axis is 0.
+ */
+static kstage_pad_t pad_held(void)
+{
+    const uint32_t mask  = kode_sys_button_read_mask();
+    const uint32_t right = (mask >> (uint32_t)KODE_SYS_BUTTON_RIGHT) & 1U;
+    const uint32_t left  = (mask >> (uint32_t)KODE_SYS_BUTTON_LEFT) & 1U;
+    const uint32_t down  = (mask >> (uint32_t)KODE_SYS_BUTTON_DOWN) & 1U;
+    const uint32_t up    = (mask >> (uint32_t)KODE_SYS_BUTTON_UP) & 1U;
+    kstage_pad_t   pad   = { 0, 0 };
+
+    pad.x = (int32_t)right - (int32_t)left;
+    pad.y = (int32_t)down - (int32_t)up;
+    return pad;
+}
+
+/**
+ * @brief Whether a waiter's next wait holds the motion: it was answered
+ *        within KODE_FRAME_HOLD_MS and has not asked again, so the frame
+ *        its wait asks steps the motion with its own changes.
+ * @param g   The glass.
+ * @param now Now, khal_time_us() cut to 32 bits.
+ * @return true while it holds.
+ */
+static bool motion_held(const glass_t *g, uint32_t now)
+{
+    return g->answered && ((now - g->answered_at) < MOTION_HOLD_US);
+}
+
+/**
+ * @brief Step the shown screen's bodies, sparks and shake by the time since
+ *        the last step, never more than KSTAGE_STEP_MAX_S, and set what
+ *        moved on its stage; a waiter's wait holds it (motion_held()).
+ * @param g The glass.
+ */
+static void motion_step(glass_t *g)
+{
+    screen_t *const s   = screen_shown(g);
+    const uint32_t  now = (uint32_t)khal_time_us();
+
+    if ( (NULL != s) && (NULL != s->stage) && g->motion_on && !motion_held(g, now) )
+    {
+        const uint32_t gone = now - g->motion_at;
+        const float    sec  = (float)gone / MOTION_US_PER_S;
+
+        g->motion_at    = now;
+        g->motion_moved = kode_motion_step(s->stage->slot, sec, pad_held(), s->stage);
+        (void)kode_stage_screen_sparks(s->stage, sec);
+        /* The cost line's: the step alone. */
+        g->glass.motion_us += (uint32_t)khal_time_us() - now;
+    }
+}
+
+/**
+ * @brief Whether the shown screen's motion goes on: a body that can move and
+ *        moved at the last step, or may since a request or a button came; a
+ *        spark; a shake. Starts the motion's clock when it wakes.
+ * @param g The glass.
+ * @return true when the next frame steps something.
+ */
+static bool motion_live(glass_t *g)
+{
+    const screen_t *const s    = screen_shown(g);
+    bool                  live = false;
+
+    if ( (NULL != s) && (NULL != s->stage) )
+    {
+        live = kode_stage_screen_sparks_live(s->stage) ||
+               ((g->motion_moved || g->motion_woke) && kode_motion_live(s->stage->slot, pad_held()));
+    }
+    if ( live && !g->motion_on )
+    {
+        g->motion_at    = (uint32_t)khal_time_us();
+        g->motion_moved = true;
+    }
+    g->motion_on   = live;
+    g->motion_woke = false;
+    return live;
+}
+
+/**
  * @brief After every step: a frame owed armed, or the glass that cannot draw
  *        the shown screen's stage refused once. A back-off arms the frame
  *        for its end; a scroller moving by itself arms the next; something
@@ -2257,7 +2394,7 @@ static void glass_owe(glass_t *g)
         /* No two framebuffers, or a frame lost this boot. */
         glass_refuse(g, KODE_STAGE_REFUSED_GLASS);
     }
-    else if ( kode_glass_owed(&g->glass, app, widgets, system) || scrollers_moving(g) )
+    else if ( motion_live(g) || kode_glass_owed(&g->glass, app, widgets, system) || scrollers_moving(g) )
     {
         draw = true;
     }
@@ -2317,6 +2454,7 @@ static void frame_fired(glass_t *g)
             glass_retry(g);
         }
         scrollers_step(g);
+        motion_step(g);
         /* A back-off holds the draw alone (nothing is built then); the waiters
          * are answered once the frame is built, before it runs, so the app's
          * step runs beside the drawing and its changes reach the next frame. */
@@ -2432,6 +2570,11 @@ static void request_apply(glass_t *g, KodeScreenReqEvt const *r)
             compass_request(g, r);
             break;
         }
+        case KODE_SCREEN_OP_STAGE_BURST:
+        case KODE_SCREEN_OP_STAGE_SHAKE: {
+            flourish_request(g, r);
+            break;
+        }
         default: {
             widget_request(screen_at(g, r->slot), r);
             break;
@@ -2542,6 +2685,11 @@ static bool screen_event(QEvt const *e)
     bool           handled = true;
 
     g->step_at = (uint32_t)khal_time_us();
+    if ( (QSignal)KODE_SCREEN_FRAME_SIG != e->sig )
+    {
+        /* A request or a button may set something moving: the next owe looks. */
+        g->motion_woke = true;
+    }
     switch ( e->sig )
     {
         case DISPLAY_STATE_SIG: {
@@ -2576,6 +2724,10 @@ static bool screen_event(QEvt const *e)
         }
         case KODE_SCREEN_REQ_SIG: {
             request_apply(g, Q_EVT_CAST(KodeScreenReqEvt));
+            break;
+        }
+        case BUTTON_EVT_SIG: {
+            /* The pad moves a body: the owe after this step looks. */
             break;
         }
         default: {

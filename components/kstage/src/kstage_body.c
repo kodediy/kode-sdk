@@ -36,7 +36,7 @@ typedef struct {
  * @param at The place.
  * @return true when it does.
  */
-static bool held(const kstage_bodies_t *t, uint32_t at)
+static bool body_held(const kstage_bodies_t *t, uint32_t at)
 {
     return (KSTAGE_NODES_MAX > at) && t->body[at].used;
 }
@@ -54,7 +54,7 @@ static void body_world(const kstage_bodies_t *t, uint32_t at, float *x, float *y
     float    wy = t->body[at].y;
     uint32_t p  = t->body[at].parent;
 
-    for ( uint32_t step = 0U; (step < KSTAGE_NODES_MAX) && held(t, p); step++ )
+    for ( uint32_t step = 0U; (step < KSTAGE_NODES_MAX) && body_held(t, p); step++ )
     {
         wx += t->body[p].x;
         wy += t->body[p].y;
@@ -91,7 +91,7 @@ void kstage_body_add(kstage_bodies_t *t, uint32_t at, kstage_kind_t kind, uint32
 
 void kstage_body_place(kstage_bodies_t *t, uint32_t at, float x, float y)
 {
-    if ( held(t, at) )
+    if ( body_held(t, at) )
     {
         kstage_body_t *const b = &t->body[at];
 
@@ -104,7 +104,7 @@ void kstage_body_place(kstage_bodies_t *t, uint32_t at, float x, float y)
 
 void kstage_body_clean(kstage_bodies_t *t, uint32_t at)
 {
-    if ( held(t, at) )
+    if ( body_held(t, at) )
     {
         kstage_body_t *const b = &t->body[at];
 
@@ -135,10 +135,10 @@ void kstage_body_box(const kstage_bodies_t *t, uint32_t at, kstage_box_t *box)
 
 bool kstage_body_shown(const kstage_bodies_t *t, uint32_t at)
 {
-    bool     shown = held(t, at);
+    bool     shown = body_held(t, at);
     uint32_t p     = at;
 
-    for ( uint32_t step = 0U; shown && (step < KSTAGE_NODES_MAX) && held(t, p); step++ )
+    for ( uint32_t step = 0U; shown && (step < KSTAGE_NODES_MAX) && body_held(t, p); step++ )
     {
         shown = t->body[p].visible;
         p     = t->body[p].parent;
@@ -163,7 +163,7 @@ bool kstage_body_off(const kstage_bodies_t *t, uint32_t at)
 {
     bool off = true;
 
-    if ( held(t, at) )
+    if ( body_held(t, at) )
     {
         kstage_box_t b;
 
@@ -287,7 +287,7 @@ typedef struct {
     uint32_t n;     /**< The substeps. */
     float   dx;     /**< The first's last step across, the second's taken off. */
     float   dy;     /**< Down, likewise. */
-} sweep_t;
+} swept_t;
 
 /**
  * @brief Look along two bodies' last steps for where they first overlap.
@@ -302,9 +302,9 @@ typedef struct {
  * @param sb Receives the second's.
  * @return Where they met.
  */
-static sweep_t sweep(const kstage_bodies_t *t, uint32_t a, uint32_t b, solid_t *sa, solid_t *sb)
+static swept_t sweep(const kstage_bodies_t *t, uint32_t a, uint32_t b, solid_t *sa, solid_t *sb)
 {
-    sweep_t w   = { false, 0U, 1U, 0.0f, 0.0f };
+    swept_t w   = { false, 0U, 1U, 0.0f, 0.0f };
     float   adx = 0.0f;
     float   ady = 0.0f;
     float   bdx = 0.0f;
@@ -357,7 +357,7 @@ bool kstage_body_touch(const kstage_bodies_t *t, uint32_t a, uint32_t b)
     {
         solid_t       sa;
         solid_t       sb;
-        const sweep_t w = sweep(t, a, b, &sa, &sb);
+        const swept_t w = sweep(t, a, b, &sa, &sb);
 
         met = w.met;
     }
@@ -387,7 +387,7 @@ static float depth(float a0, float a1, float b0, float b1)
  *            overlapped from the step's start.
  * @return SIDE_ROUND for two circles; else the axis it crossed last.
  */
-static side_t side_met(const sweep_t *w, const solid_t *sa, const solid_t *sb, solid_t *was)
+static side_t side_met(const swept_t *w, const solid_t *sa, const solid_t *sb, solid_t *was)
 {
     side_t      side = SIDE_X;
     const float back = ((float)w->at / (float)w->n) - 1.0f;
@@ -505,7 +505,7 @@ static void bounce_axis(kstage_body_t *b, side_t side, const solid_t *sa, const 
  * @param sa  Its shape now.
  * @param sb  The other's.
  */
-static void bounce_round(kstage_body_t *b, const sweep_t *w, const solid_t *was, const solid_t *sa,
+static void bounce_round(kstage_body_t *b, const swept_t *w, const solid_t *was, const solid_t *sa,
                          const solid_t *sb)
 {
     const float bx = sb->box.x + sb->r;
@@ -548,7 +548,7 @@ bool kstage_body_bounce(kstage_bodies_t *t, uint32_t a, uint32_t b)
     {
         solid_t       sa;
         solid_t       sb;
-        const sweep_t w = sweep(t, a, b, &sa, &sb);
+        const swept_t w = sweep(t, a, b, &sa, &sb);
 
         met = w.met;
         if ( met )
@@ -814,7 +814,7 @@ uint32_t kstage_crowd_take(kstage_bodies_t *t, uint32_t crowd, float x, float y)
 
 bool kstage_crowd_put(kstage_bodies_t *t, uint32_t at)
 {
-    const bool copy = held(t, at) && ((uint16_t)KSTAGE_BODY_NONE != t->body[at].crowd);
+    const bool copy = body_held(t, at) && ((uint16_t)KSTAGE_BODY_NONE != t->body[at].crowd);
 
     if ( copy )
     {

@@ -13,8 +13,10 @@
 #include "kstage_fit.h"
 #include "kstage_item.h"
 #include "kstage_px.h"
+#include "kstage_spark.h"
 
 #define HOLD_ALIGN 8U /**< Alignment asked for a holder's block. */
+#define SPARK_LAYER INT32_MAX /**< The sparks' layer: in front of every node of the app's. */
 
 _Static_assert(KODE_STAGE_NODES_MAX == KSTAGE_NODES_MAX, "a screen holds the nodes one stage holds");
 _Static_assert(KSTAGE_TEX_KEY_MAX >= KODE_FILE_PATH_MAX, "a texture's key holds any path the file layer takes");
@@ -262,6 +264,7 @@ kode_stage_screen_t *kode_stage_screen_make(kode_stages_t *e, uint32_t slot, uin
         s->h      = h;
         s->bg_rgb = KSTAGE_RGB_BLACK;
         s->bg_tex = KSTAGE_TEX_NONE;
+        kstage_sparks_init(&s->sparks);
     }
     return s;
 }
@@ -735,6 +738,11 @@ static kode_status_t prop_apply(kode_stage_screen_t *s, uint32_t node, uint32_t 
                                       (uint32_t)a);
             break;
         }
+        case KODE_NODE_PROP_MOTION: {
+            /* Nothing to set: the step reads the body. */
+            st = KODE_OK;
+            break;
+        }
         case KODE_NODE_PROP_REMOVE: {
             st = kode_stage_remove(k, node);
             if ( KODE_OK == st )
@@ -1059,3 +1067,132 @@ uint32_t kode_stage_screen_hit(const kode_stage_screen_t *s, int32_t gx, int32_t
     return found;
 }
 
+
+void kode_stage_screen_body(kode_stage_screen_t *s, uint32_t place, const kstage_body_t *b)
+{
+    uint32_t n = KSTAGE_NODE_NONE;
+
+    if ( (NULL != s) && (NULL != s->stage) && (KSTAGE_NODES_MAX > place) && (0U != s->place[place].gen) )
+    {
+        n = s->place[place].node;
+    }
+    if ( KSTAGE_NODE_NONE != n )
+    {
+        if ( 0U != (b->dirty & KSTAGE_BODY_MOVED) )
+        {
+            (void)kode_stage_set_pos(s->stage, n, b->x, b->y);
+        }
+        if ( 0U != (b->dirty & KSTAGE_BODY_FRAMED) )
+        {
+            const kstage_node_t *const k = kstage_node_get(kode_stage_read(s->stage), n);
+
+            if ( NULL != k )
+            {
+                (void)kode_stage_set_frame(s->stage, n, k->cols, k->rows, b->frame);
+            }
+        }
+        if ( 0U != (b->dirty & KSTAGE_BODY_SHOWN) )
+        {
+            (void)kode_stage_set_visible(s->stage, n, b->visible);
+        }
+    }
+}
+
+/**
+ * @brief Add the sparks' circles to the stage, hidden, at their first burst.
+ * @param s The holder, with a stage.
+ * @return KODE_OK when they are there; else the stage's refusal, the ones
+ *         added taken off again.
+ */
+static kode_status_t sparks_make(kode_stage_screen_t *s)
+{
+    kode_status_t st = KODE_OK;
+
+    for ( uint32_t i = 0U; (i < KSTAGE_SPARKS_MAX) && (KODE_OK == st) && !s->sparked; i++ )
+    {
+        st = kode_stage_add(s->stage, KSTAGE_NODE_CIRCLE, KSTAGE_NODE_NONE, &s->spark[i]);
+        if ( KODE_OK == st )
+        {
+            (void)kode_stage_set_layer(s->stage, s->spark[i], SPARK_LAYER);
+            (void)kode_stage_set_visible(s->stage, s->spark[i], false);
+        }
+        else
+        {
+            for ( uint32_t j = 0U; j < i; j++ )
+            {
+                (void)kode_stage_remove(s->stage, s->spark[j]);
+            }
+        }
+    }
+    if ( KODE_OK == st )
+    {
+        s->sparked = true;
+    }
+    return st;
+}
+
+kode_status_t kode_stage_screen_burst(kode_stage_screen_t *s, float x, float y, uint32_t rgb)
+{
+    kode_status_t st = KODE_DENIED;
+
+    if ( NULL != s )
+    {
+        st = kode_stage_screen_start(s);
+    }
+    if ( (KODE_OK == st) && !s->sparked )
+    {
+        st = sparks_make(s);
+    }
+    if ( KODE_OK == st )
+    {
+        (void)kstage_sparks_burst(&s->sparks, x, y, rgb & KODE_TEXT_RGB_MASK);
+    }
+    return st;
+}
+
+kode_status_t kode_stage_screen_shake(kode_stage_screen_t *s)
+{
+    kode_status_t st = KODE_DENIED;
+
+    if ( NULL != s )
+    {
+        kstage_shake_start(&s->sparks);
+        st = KODE_OK;
+    }
+    return st;
+}
+
+bool kode_stage_screen_sparks_live(const kode_stage_screen_t *s)
+{
+    return (NULL != s) && kstage_sparks_live(&s->sparks);
+}
+
+bool kode_stage_screen_sparks(kode_stage_screen_t *s, float sec)
+{
+    bool live = false;
+
+    if ( (NULL != s) && (NULL != s->stage) && kstage_sparks_live(&s->sparks) )
+    {
+        float dx = 0.0f;
+        float dy = 0.0f;
+
+        live = kstage_sparks_step(&s->sparks, sec);
+        for ( uint32_t i = 0U; s->sparked && (i < KSTAGE_SPARKS_MAX); i++ )
+        {
+            const kstage_spark_t *const k = &s->sparks.spark[i];
+            const float                 r = kstage_spark_radius(k);
+
+            if ( 0.0f < r )
+            {
+                (void)kode_stage_set_pos(s->stage, s->spark[i], k->x, k->y);
+                (void)kode_stage_set_radius(s->stage, s->spark[i], r);
+                (void)kode_stage_set_rgb(s->stage, s->spark[i], k->rgb);
+                (void)kode_stage_set_opacity(s->stage, s->spark[i], kstage_spark_opacity(k));
+            }
+            (void)kode_stage_set_visible(s->stage, s->spark[i], 0.0f < r);
+        }
+        kstage_shake_at(&s->sparks, &dx, &dy);
+        (void)kode_stage_set_shift(s->stage, dx, dy);
+    }
+    return live;
+}

@@ -825,6 +825,11 @@ static QState KodeStandard_running(KodeStandard * const me, QEvt const * const e
         case BUTTON_EVT_SIG: {
             const ButtonEvt *const be = Q_EVT_CAST(ButtonEvt);
 
+            /* The screen hears it too: the pad moves its bodies. */
+            if ( NULL != me->screen )
+            {
+                (void)me->screen->event(e);
+            }
             if ( be->pressed )
             {
                 button_event(be->id, KODE_BUTTON_EDGE_PRESSED);

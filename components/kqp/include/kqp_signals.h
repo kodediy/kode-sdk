@@ -7828,6 +7828,10 @@ typedef struct {
                                    *   @c num[1] the texture's size and layout, @c text its key,
                                    *   @c pixels the decoded texture or NULL. The sprite keeps its
                                    *   frames; a refused picture leaves the one it had. */
+#define KODE_SCREEN_OP_STAGE_BURST 29U /**< Sparks out of a point of the stage of the screen at @c slot:
+                                   *   @c num[0] and @c num[1] the point's floats' bits, @c num[2]
+                                   *   their 0xRRGGBB.                                  */
+#define KODE_SCREEN_OP_STAGE_SHAKE 30U /**< A shake of the stage of the screen at @c slot.         */
 
 /** @brief Which property a KODE_SCREEN_OP_NODE changes. */
 #define KODE_NODE_PROP_VISIBLE 1U /**< @c num[1] is 1 to show the node, 0 to hide it.  */
@@ -7847,6 +7851,7 @@ typedef struct {
 #define KODE_NODE_PROP_FRAME   15U /**< A stage sprite's frames: the first value the frame shown, the
                                     *   second its columns of frames in the low half
                                     *   (KODE_NODE_FRAME_COLS_MASK) and its rows above it. */
+#define KODE_NODE_PROP_MOTION  16U /**< A stage node's motion changed: nothing to set, the screen steps its body. */
 #define KODE_NODE_FRAME_ROWS_SHIFT 16U /**< Where a KODE_NODE_PROP_FRAME's rows sit in its second value. */
 #define KODE_NODE_FRAME_COLS_MASK  0xFFFFU /**< Its columns, under the rows. */
 

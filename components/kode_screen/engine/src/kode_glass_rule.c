@@ -284,6 +284,7 @@ bool kode_glass_cost_add(kode_glass_cost_t *c, const kode_glass_sample_t *s, uin
     c->waits += s->waits;
     c->queue += s->queue;
     c->pace = s->pace;
+    c->motion += s->motion;
     if ( c->most < both )
     {
         c->most = both;

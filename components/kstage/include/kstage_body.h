@@ -45,12 +45,10 @@ extern "C" {
 #define KSTAGE_BODY_FRAMED   0x02U   /**< Its frame changed. */
 #define KSTAGE_BODY_SHOWN    0x04U   /**< Its visibility changed. */
 
-/** @brief What a body does at the stage's edges. */
-typedef enum {
-    KSTAGE_EDGE_NONE = 0, /**< Nothing: it goes past them. */
-    KSTAGE_EDGE_STAY,     /**< Its box stops at them; its speed is kept. */
-    KSTAGE_EDGE_BOUNCE    /**< Its box stops at them and its speed turns back inward. */
-} kstage_edge_t;
+/* What a body does at the stage's edges, its edge field. */
+#define KSTAGE_EDGE_NONE   0U /**< Nothing: it goes past them. */
+#define KSTAGE_EDGE_STAY   1U /**< Its box stops at them; its speed is kept. */
+#define KSTAGE_EDGE_BOUNCE 2U /**< Its box stops at them and its speed turns back inward. */
 
 /** @brief One node's body. */
 typedef struct {
@@ -70,7 +68,7 @@ typedef struct {
     uint16_t       parent;  /**< Its parent's place; KSTAGE_BODY_NONE for the stage. */
     uint16_t       crowd;   /**< Its crowd's place; KSTAGE_BODY_NONE for none. */
     uint8_t        kind;    /**< Its kstage_kind_t. */
-    uint8_t        edge;    /**< Its kstage_edge_t. */
+    uint8_t        edge;    /**< KSTAGE_EDGE_*. */
     uint8_t        dirty;   /**< KSTAGE_BODY_* the step changed since its owner last cleared them. */
     bool           used;    /**< A node holds the place. */
     bool           visible; /**< It is shown, its parents aside. */

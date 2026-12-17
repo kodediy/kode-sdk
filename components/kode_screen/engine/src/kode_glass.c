@@ -52,8 +52,9 @@ static void glass_cost_say(const kode_glass_cost_t *c)
     }
     GLASS_SAY(TAG, "frame: %" PRIu32 " frames, pace %" PRIu32 ", app %" PRIu32 " us (%" PRIu32 " asks), queue %"
               PRIu32 " us, flip %" PRIu32 " us, build %" PRIu32 " us, run %" PRIu32 " us, max %" PRIu32
-              " us, late %" PRIu32 " us most, asks %" PRIu32 " us", n, c->pace, c->app / waits, c->waits,
-              c->queue / waits, c->flip / n, c->build / n, c->run / n, c->most, c->late, c->asks / n);
+              " us, late %" PRIu32 " us most, asks %" PRIu32 " us, motion %" PRIu32 " us", n, c->pace,
+              c->app / waits, c->waits, c->queue / waits, c->flip / n, c->build / n, c->run / n, c->most, c->late,
+              c->asks / n, c->motion / n);
     GLASS_SAY(TAG, "passes: fill %" PRIu32 " %" PRIu32 " kpx, copy %" PRIu32 " %" PRIu32 " kpx, blend %" PRIu32
               " %" PRIu32 " kpx, %" PRIu32 " into scratch", t->passes[KDRV_COMPOSE_PASS_FILL] / n,
               (t->px[KDRV_COMPOSE_PASS_FILL] / n) / GLASS_PX_PER_KPX, t->passes[KDRV_COMPOSE_PASS_COPY] / n,
@@ -81,7 +82,8 @@ static void glass_cost(kode_glass_t *g, uint32_t now)
     s.app   = g->app_us;
     s.waits = g->app_waits;
     s.queue = g->queue_us;
-    s.pace  = g->pace;
+    s.pace   = g->pace;
+    s.motion = g->motion_us;
     if ( kode_glass_cost_add(&g->cost, &s, now) )
     {
         glass_cost_say(&g->cost);
@@ -262,6 +264,7 @@ kode_status_t kode_glass_frame_run(kode_glass_t *g, const kode_stage_t *app)
             g->app_us    = 0U;
             g->app_waits = 0U;
             g->queue_us  = 0U;
+            g->motion_us = 0U;
         }
         kode_glass_after(g, app, rc, owed, glass_now());
     }

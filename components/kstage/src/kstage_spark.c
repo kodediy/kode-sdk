@@ -25,8 +25,9 @@ void kstage_sparks_init(kstage_sparks_t *p)
 
 uint32_t kstage_sparks_burst(kstage_sparks_t *p, float x, float y, uint32_t rgb)
 {
-    uint32_t    thrown = 0U;
-    const float tilt   = SPARK_TILT * (float)(p->bursts % KSTAGE_BURST_SPARKS);
+    uint32_t const turn   = p->bursts % KSTAGE_BURST_SPARKS;
+    uint32_t       thrown = 0U;
+    const float    tilt   = SPARK_TILT * (float)turn;
 
     for ( uint32_t i = 0U; (i < KSTAGE_SPARKS_MAX) && (thrown < KSTAGE_BURST_SPARKS); i++ )
     {

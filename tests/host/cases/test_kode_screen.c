@@ -5544,6 +5544,9 @@ TEST_CASE("a background picture and a sprite of one file share its texture", "[k
 /** @brief Bytes of a test texture's key. */
 #define STAGE_KEY_MAX 24U
 
+/** @brief The nodes an app adds to a stage: the sparks keep the rest. */
+#define STAGE_APP_NODES (KODE_STAGE_NODES_MAX - KODE_STAGE_SPARKS_MAX)
+
 /** @brief The frame refusal a waiter hears: a serial over a reason (kode_stage_refusal_word()). */
 #define STAGE_REFUSAL(serial) (((uint32_t)(serial) << KODE_STAGE_REFUSAL_WHY_BITS) | KODE_STAGE_REFUSED_GLASS)
 
@@ -5561,13 +5564,13 @@ static kode_stage_tex_in_t stage_tex(const char *key)
     return t;
 }
 
-TEST_CASE("a stage holds 256 nodes and the call for the next is refused", "[kode_stage]")
+TEST_CASE("a stage holds 240 nodes of the app's and the call for the next is refused", "[kode_stage]")
 {
     screens_case();
     const kode_screen_t s = kode_screen_make("Stage");
 
     TEST_ASSERT_TRUE(seen_wait(1U));
-    for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
+    for ( uint32_t i = 0U; i < STAGE_APP_NODES; i++ )
     {
         const kode_node_t n = kode_stage_node_add("kode_stage_add", KSTAGE_NODE_RECT, 0U, NULL);
 
@@ -5579,7 +5582,7 @@ TEST_CASE("a stage holds 256 nodes and the call for the next is refused", "[kode
     const uint32_t before = atomic_load(&s_req_n);
 
     TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_node_add("kode_stage_add", KSTAGE_NODE_RECT, 0U, NULL));
-    TEST_ASSERT_EQUAL_STRING("a stage holds 256 nodes at most", kode_error());
+    TEST_ASSERT_EQUAL_STRING("a stage holds 240 nodes at most", kode_error());
     frame_quiet(before);
     screen_drop(s);
 }
@@ -6136,25 +6139,25 @@ TEST_CASE("a stage's size is the glass for 0 x 0, any smaller size, and never la
     screen_drop(s);
 }
 
-TEST_CASE("256 stage nodes fit, the next is refused, and one fits again after a removal", "[kode_stage]")
+TEST_CASE("240 stage nodes fit, the next is refused, and one fits again after a removal", "[kode_stage]")
 {
     screens_case();
     const kode_screen_t s    = kode_screen_make("Stage");
     kode_group_t        last = 0U;
 
     TEST_ASSERT_TRUE(seen_wait(1U));
-    for ( uint32_t i = 0U; i < KODE_STAGE_NODES_MAX; i++ )
+    for ( uint32_t i = 0U; i < STAGE_APP_NODES; i++ )
     {
         last = kode_screen_add_group();
         TEST_ASSERT_NOT_EQUAL_UINT32(0U, last);
         TEST_ASSERT_TRUE(seen_wait(1U));
     }
     TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_rect(1.0f, 1.0f, KODE_RED));
-    TEST_ASSERT_EQUAL_STRING("a stage holds 256 nodes at most", kode_error());
+    TEST_ASSERT_EQUAL_STRING("a stage holds 240 nodes at most", kode_error());
     TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_label("x"));
-    TEST_ASSERT_EQUAL_STRING("a stage holds 256 nodes at most", kode_error());
+    TEST_ASSERT_EQUAL_STRING("a stage holds 240 nodes at most", kode_error());
     TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_stage_canvas(1U, 1U));
-    TEST_ASSERT_EQUAL_STRING("a stage holds 256 nodes at most", kode_error());
+    TEST_ASSERT_EQUAL_STRING("a stage holds 240 nodes at most", kode_error());
     TEST_ASSERT_TRUE(kode_node_remove(last));
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_rect(1.0f, 1.0f, KODE_RED));
@@ -6241,14 +6244,14 @@ TEST_CASE("a node whose showing cannot be posted stays hidden and is not handed 
     fake_psram_refuse(0U);
     TEST_ASSERT_TRUE(gate_open(taken));
 
-    /* The node stays hidden and keeps its place: 255 more fit, not 256. */
-    for ( uint32_t i = 1U; i < KODE_STAGE_NODES_MAX; i++ )
+    /* The node stays hidden and keeps its place: 239 more fit, not 240. */
+    for ( uint32_t i = 1U; i < STAGE_APP_NODES; i++ )
     {
         TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_screen_add_group());
         TEST_ASSERT_TRUE(seen_wait(1U));
     }
     TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_group());
-    TEST_ASSERT_EQUAL_STRING("a stage holds 256 nodes at most", kode_error());
+    TEST_ASSERT_EQUAL_STRING("a stage holds 240 nodes at most", kode_error());
     screen_drop(s);
 }
 
@@ -7414,5 +7417,163 @@ TEST_CASE("a sprite given a file another sprite shows shares its texture and rea
     TEST_ASSERT_TRUE(kode_node_remove(b));
     TEST_ASSERT_TRUE(seen_wait(1U));
     TEST_ASSERT_FALSE(kode_stage_tex_held("flash/a.png"));
+    screen_drop(s);
+}
+
+/* ---- Games: the app's half ---- */
+
+TEST_CASE("a stage node set moving posts a motion change; a widget or a bad value is refused", "[kode_games]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const kode_shape_t  r = kode_screen_add_rect(10.0f, 10.0f, KODE_RED);
+    const kode_widget_t w = kode_screen_add_text("w");
+
+    TEST_ASSERT_TRUE(seen_wait(4U));
+    TEST_ASSERT_TRUE(kode_node_set_speed(r, 100.0f, -50.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    stage_set_is(r, KODE_NODE_PROP_MOTION, 0, 0);
+    TEST_ASSERT_TRUE(kode_node_move_with_pad(r, 200.0f, 200.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_node_stay_on_screen(r));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_node_bounce_on_edges(r));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_FALSE(kode_node_set_speed(w, 1.0f, 0.0f));
+    TEST_ASSERT_EQUAL_STRING("a widget does not move by itself", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_speed(0U, 1.0f, 0.0f));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_speed(r, NAN, 0.0f));
+    TEST_ASSERT_EQUAL_STRING("a speed is a finite number", kode_error());
+    TEST_ASSERT_FALSE(kode_node_move_with_pad(r, -1.0f, 0.0f));
+    TEST_ASSERT_EQUAL_STRING("a pad's speed is a finite number, 0 or more", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_animate(r, 10.0f));
+    TEST_ASSERT_EQUAL_STRING("this stage node is not a sprite", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_animate(r, KODE_ANIMATE_MAX + 1.0f));
+    TEST_ASSERT_EQUAL_STRING("a rate is 0 to 1000 frames a second", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+    screen_drop(s);
+}
+
+TEST_CASE("touches and off screen answer at once from where the calling task put the nodes", "[kode_games]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const kode_shape_t a = kode_screen_add_rect(10.0f, 10.0f, KODE_RED);
+    const kode_shape_t b = kode_screen_add_rect(10.0f, 10.0f, KODE_BLUE);
+    const kode_shape_t c = kode_screen_add_circle(5.0f, KODE_GREEN);
+
+    TEST_ASSERT_TRUE(seen_wait(9U));
+    TEST_ASSERT_TRUE(kode_node_set_position(b, 5.0f, 5.0f));
+    TEST_ASSERT_TRUE(kode_node_touches(a, b));
+    TEST_ASSERT_TRUE(kode_node_set_position(b, 100.0f, 100.0f));
+    TEST_ASSERT_FALSE(kode_node_touches(a, b));
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    TEST_ASSERT_FALSE(kode_node_is_off_screen(a));
+    TEST_ASSERT_TRUE(kode_node_set_position(a, -50.0f, 10.0f));
+    TEST_ASSERT_TRUE(kode_node_is_off_screen(a));
+    /* A circle meets as a circle, from its centre: the corner of its box is not it. */
+    TEST_ASSERT_TRUE(kode_node_set_position(c, 100.0f, 100.0f));
+    TEST_ASSERT_TRUE(kode_node_set_position(b, 102.0f, 102.0f));
+    TEST_ASSERT_TRUE(kode_node_touches(c, b));
+    TEST_ASSERT_TRUE(kode_node_set_position(b, 104.0f, 104.0f));
+    TEST_ASSERT_FALSE(kode_node_touches(c, b));
+    /* A hidden node touches nothing. */
+    TEST_ASSERT_TRUE(kode_node_set_position(b, 100.0f, 100.0f));
+    TEST_ASSERT_TRUE(kode_node_touches(c, b));
+    TEST_ASSERT_TRUE(kode_node_set_visible(b, false));
+    TEST_ASSERT_FALSE(kode_node_touches(c, b));
+    TEST_ASSERT_TRUE(seen_wait(8U));
+    TEST_ASSERT_FALSE(kode_node_touches(a, 0U));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+    screen_drop(s);
+}
+
+TEST_CASE("a crowd's copies come out clean, run out, and go back in on a remove", "[kode_games]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    kode_png_t          png = picture(STAGE_TEX_SIDE, STAGE_TEX_SIDE);
+    const kode_sprite_t one = kode_stage_sprite_add("flash/c.png", &png);
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_crowd("flash/c.png", 0U));
+    TEST_ASSERT_EQUAL_STRING("a crowd holds 1 copy or more", kode_error());
+
+    /* The texture is held: the copies share it with no file read. */
+    const kode_crowd_t crowd = kode_screen_add_crowd("flash/c.png", 2U);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, crowd);
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    TEST_ASSERT_TRUE(kode_node_remove(one));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+
+    uint32_t            first = atomic_load(&s_req_n);
+    const kode_sprite_t a     = kode_crowd_spawn(crowd, 30.0f, 40.0f);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, a);
+    TEST_ASSERT_TRUE(seen_wait(7U));
+    TEST_ASSERT_EQUAL_INT32((int32_t)KODE_NODE_PROP_POSITION, s_nums[first % OPS_LOG_MAX][0]);
+    stage_set_is(a, KODE_NODE_PROP_VISIBLE, 1, 0);
+    TEST_ASSERT_EQUAL_FLOAT(30.0f, kode_node_get_x(a));
+
+    const kode_sprite_t b = kode_crowd_spawn(crowd, 200.0f, 40.0f);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, b);
+    TEST_ASSERT_NOT_EQUAL_UINT32(a, b);
+    TEST_ASSERT_TRUE(seen_wait(7U));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_crowd_spawn(crowd, 0.0f, 0.0f));
+    TEST_ASSERT_EQUAL_STRING("every copy of the crowd is out", kode_error());
+
+    /* A node over b: the crowd answers with b. */
+    const kode_shape_t r = kode_screen_add_rect(4.0f, 4.0f, KODE_RED);
+
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    TEST_ASSERT_TRUE(kode_node_set_position(r, 201.0f, 41.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT32(b, kode_crowd_touched_by(crowd, r));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_crowd_touched_by(r, r));
+    TEST_ASSERT_EQUAL_STRING("this stage node is not a crowd", kode_error());
+
+    /* A remove puts a copy back: hidden, not gone, and out again at once. */
+    first = atomic_load(&s_req_n);
+    TEST_ASSERT_TRUE(kode_node_remove(b));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    stage_set_is(b, KODE_NODE_PROP_VISIBLE, 0, 0);
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_crowd_touched_by(crowd, r));
+    TEST_ASSERT_EQUAL_UINT32(b, kode_crowd_spawn(crowd, 1.0f, 2.0f));
+    TEST_ASSERT_TRUE(seen_wait(7U));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_crowd_spawn(r, 0.0f, 0.0f));
+    TEST_ASSERT_EQUAL_STRING("this stage node is not a crowd", kode_error());
+    screen_drop(s);
+}
+
+TEST_CASE("a burst and a shake are posted for the screen being built", "[kode_games]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_screen_burst(12.5f, 30.0f, 0xAB123456U));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_BURST, s_last.op);
+    TEST_ASSERT_EQUAL_INT32(kode_f32_bits(12.5f), s_last.num[0]);
+    TEST_ASSERT_EQUAL_INT32(kode_f32_bits(30.0f), s_last.num[1]);
+    TEST_ASSERT_EQUAL_INT32(0x123456, s_last.num[2]);
+    TEST_ASSERT_TRUE(kode_screen_shake());
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_SHAKE, s_last.op);
+    TEST_ASSERT_FALSE(kode_screen_burst(INFINITY, 0.0f, KODE_RED));
+    TEST_ASSERT_EQUAL_STRING("a point is a finite number", kode_error());
     screen_drop(s);
 }

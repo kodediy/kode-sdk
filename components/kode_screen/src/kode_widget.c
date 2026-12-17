@@ -270,6 +270,11 @@ static bool widget_screen_start(void)
             ok = false;
         }
     }
+    if ( ok && !kode_motion_start() )
+    {
+        kode_err_set("no memory for the screen lock");
+        ok = false;
+    }
     if ( ok && (NULL == s_conn_lock) )
     {
         s_conn_lock = khal_mutex_create();

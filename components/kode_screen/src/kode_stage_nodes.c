@@ -683,3 +683,275 @@ bool kode_node_set_color(kode_node_t n, kode_color_t c)
     }
     return ok;
 }
+
+/* ---- Games ---- */
+
+/**
+ * @brief Set a stage node's motion: the prologue, the handle and the values checked.
+ * @param who   The public call.
+ * @param n     The node.
+ * @param what  What is set.
+ * @param a     Its first value.
+ * @param b     Its second value.
+ * @return As kode_stage_motion().
+ */
+static bool motion_set(const char *who, kode_node_t n, kode_motion_t what, float a, float b)
+{
+    bool ok = kode_screen_enter(who);
+
+    if ( ok && (!kode_stage_node_split(n, NULL, NULL, NULL)) )
+    {
+        /* A screen's or a widget's handle: only a stage node moves. */
+        if ( kode_node_split(n, NULL, NULL, NULL) )
+        {
+            kode_err_set("a widget does not move by itself");
+        }
+        else
+        {
+            kode_err_set("no such stage node");
+        }
+        ok = false;
+    }
+    if ( ok && (KODE_MOTION_SPEED == what) && ((0 == isfinite(a)) || (0 == isfinite(b))) )
+    {
+        kode_err_set("a speed is a finite number");
+        ok = false;
+    }
+    if ( ok && (KODE_MOTION_PAD == what) && ((!node_extent_ok(a)) || (!node_extent_ok(b))) )
+    {
+        kode_err_set("a pad's speed is a finite number, 0 or more");
+        ok = false;
+    }
+    if ( ok && (KODE_MOTION_ANIMATE == what) && ((!node_extent_ok(a)) || (KODE_ANIMATE_MAX < a)) )
+    {
+        kode_err_set("a rate is 0 to %" PRIu32 " frames a second", (uint32_t)KSTAGE_ANIMATE_MAX);
+        ok = false;
+    }
+    if ( ok )
+    {
+        ok = kode_stage_motion(who, n, what, a, b);
+    }
+    return ok;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_node_set_speed(kode_node_t n, float x, float y)
+{
+    return motion_set("kode_node_set_speed", n, KODE_MOTION_SPEED, x, y);
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_node_move_with_pad(kode_node_t n, float x, float y)
+{
+    return motion_set("kode_node_move_with_pad", n, KODE_MOTION_PAD, x, y);
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_node_stay_on_screen(kode_node_t n)
+{
+    return motion_set("kode_node_stay_on_screen", n, KODE_MOTION_STAY, 0.0f, 0.0f);
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_node_bounce_on_edges(kode_node_t n)
+{
+    return motion_set("kode_node_bounce_on_edges", n, KODE_MOTION_BOUNCE, 0.0f, 0.0f);
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_sprite_animate(kode_sprite_t s, float per_second)
+{
+    return motion_set("kode_sprite_animate", s, KODE_MOTION_ANIMATE, per_second, 0.0f);
+}
+
+/**
+ * @brief Ask a question of stage nodes: the prologue and the handles checked.
+ * @param who The public call.
+ * @param ask What.
+ * @param a   The first node or crowd.
+ * @param b   The second, or 0 for none.
+ * @return The answer, as kode_stage_ask() gives it; 0 for a no, none or an error.
+ */
+static kode_node_t motion_ask(const char *who, kode_ask_t ask, kode_node_t a, kode_node_t b)
+{
+    kode_node_t out = 0U;
+    bool        ok  = kode_screen_enter(who);
+
+    if ( ok )
+    {
+        ok = stage_handle(a, "box");
+    }
+    if ( ok && (KODE_ASK_OFF != ask) )
+    {
+        ok = stage_handle(b, "box");
+    }
+    if ( ok )
+    {
+        (void)kode_stage_ask(who, ask, a, b, &out);
+    }
+    return out;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_node_is_off_screen(kode_node_t n)
+{
+    bool off = true;
+    bool ok  = kode_screen_enter("kode_node_is_off_screen");
+
+    if ( ok )
+    {
+        ok = stage_handle(n, "box");
+    }
+    if ( ok )
+    {
+        kode_node_t out = 0U;
+
+        if ( kode_stage_ask("kode_node_is_off_screen", KODE_ASK_OFF, n, 0U, &out) )
+        {
+            off = (0U != out);
+        }
+    }
+    return off;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_node_touches(kode_node_t a, kode_node_t b)
+{
+    return 0U != motion_ask("kode_node_touches", KODE_ASK_TOUCH, a, b);
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_node_bounce_off(kode_node_t a, kode_node_t b)
+{
+    return 0U != motion_ask("kode_node_bounce_off", KODE_ASK_BOUNCE, a, b);
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+kode_sprite_t kode_crowd_touched_by(kode_crowd_t c, kode_node_t n)
+{
+    return motion_ask("kode_crowd_touched_by", KODE_ASK_CROWD_TOUCH, c, n);
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+kode_sprite_t kode_crowd_bounce_off(kode_node_t a, kode_crowd_t c)
+{
+    return motion_ask("kode_crowd_bounce_off", KODE_ASK_CROWD_BOUNCE, a, c);
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+kode_crowd_t kode_screen_add_crowd(const char *path, uint32_t most)
+{
+    const char *const who   = "kode_screen_add_crowd";
+    kode_crowd_t      crowd = 0U;
+    uint32_t          made  = 0U;
+    bool              ok    = kode_screen_enter(who);
+
+    if ( ok && (NULL == path) )
+    {
+        kode_err_set("path is NULL");
+        ok = false;
+    }
+    if ( ok && (0U == most) )
+    {
+        kode_err_set("a crowd holds 1 copy or more");
+        ok = false;
+    }
+    if ( ok )
+    {
+        crowd = kode_stage_node_add(who, KSTAGE_NODE_GROUP, 0U, NULL);
+        ok    = (0U != crowd);
+    }
+    if ( ok && !kode_stage_tex_held(path) )
+    {
+        /* The first copy reads the file; the rest share its texture. */
+        kode_png_t          png = { 0U, 0U, NULL };
+        kode_stage_tex_in_t tex;
+
+        ok = kode_png_load(who, path, &png);
+        if ( ok )
+        {
+            ok = sprite_tex(path, &png, &tex);
+        }
+        if ( ok )
+        {
+            ok = (0U != kode_stage_copy_add(who, crowd, &tex));
+            made++;
+        }
+    }
+    for ( uint32_t i = made; ok && (i < most); i++ )
+    {
+        kode_stage_tex_in_t tex = { path, NULL, 0U, 0U, KSTAGE_FMT_BGRA8888 };
+
+        ok = (0U != kode_stage_copy_add(who, crowd, &tex));
+    }
+    if ( (!ok) && (0U != crowd) )
+    {
+        /* Its copies go with it; the error said is the refusal's, which the removal's prologue forgets. */
+        const char *const said = kode_error();
+        char              why[KODE_WIDGET_TEXT_MAX];
+        size_t            n    = 0U;
+
+        while ( (n < (sizeof(why) - 1U)) && ('\0' != said[n]) )
+        {
+            why[n] = said[n];
+            n++;
+        }
+        why[n] = '\0';
+        (void)kode_stage_node_remove(who, crowd);
+        kode_err_set("%s", why);
+        crowd = 0U;
+    }
+    return crowd;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+kode_sprite_t kode_crowd_spawn(kode_crowd_t c, float x, float y)
+{
+    kode_sprite_t copy = 0U;
+    bool          ok   = kode_screen_enter("kode_crowd_spawn");
+
+    if ( ok )
+    {
+        ok = stage_handle(c, "copies");
+    }
+    if ( ok && ((0 == isfinite(x)) || (0 == isfinite(y))) )
+    {
+        kode_err_set("a position is a number");
+        ok = false;
+    }
+    if ( ok )
+    {
+        copy = kode_stage_spawn("kode_crowd_spawn", c, x, y);
+    }
+    return copy;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_screen_burst(float x, float y, kode_color_t color)
+{
+    bool ok = kode_screen_enter("kode_screen_burst");
+
+    if ( ok && ((0 == isfinite(x)) || (0 == isfinite(y))) )
+    {
+        kode_err_set("a point is a finite number");
+        ok = false;
+    }
+    if ( ok )
+    {
+        ok = kode_stage_flourish("kode_screen_burst", (uint8_t)KODE_SCREEN_OP_STAGE_BURST, x, y,
+                                 color & KODE_TEXT_RGB_MASK);
+    }
+    return ok;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_screen_shake(void)
+{
+    bool ok = kode_screen_enter("kode_screen_shake");
+
+    if ( ok )
+    {
+        ok = kode_stage_flourish("kode_screen_shake", (uint8_t)KODE_SCREEN_OP_STAGE_SHAKE, 0.0f, 0.0f, 0U);
+    }
+    return ok;
+}

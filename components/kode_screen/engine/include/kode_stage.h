@@ -310,6 +310,9 @@ kode_status_t kode_stage_add(kode_stage_t *s, kstage_kind_t kind, uint32_t paren
  */
 kode_status_t kode_stage_remove(kode_stage_t *s, uint32_t node);
 
+/** @brief As kstage_set_shift(). @param s The stage. @param dx Across. @param dy Down. @return As it. */
+kode_status_t kode_stage_set_shift(kode_stage_t *s, float dx, float dy);
+
 /** @brief As kstage_node_set_pos(). @param s The stage. @param node The node. @param x Column. @param y Row. @return As it. */
 kode_status_t kode_stage_set_pos(kode_stage_t *s, uint32_t node, float x, float y);
 
