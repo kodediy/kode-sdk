@@ -51,6 +51,10 @@ typedef void (*khal_power_wake_cb_t)(void *arg);
  * selection is cleared first, so the pads keep their own configuration in
  * light sleep whatever the image that ran before the restart left set.
  *
+ * UART1's bus clock is off from startup until a driver opens the port, so a
+ * light sleep does not wait for a UART whose clock source that image left
+ * stopped.
+ *
  * @return KODE_OK; KODE_NO_RESOURCES when the lock could not be created;
  *         KODE_ERROR when power management would not configure.
  */
