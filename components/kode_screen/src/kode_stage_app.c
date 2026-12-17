@@ -1824,11 +1824,14 @@ static void copy_dress(app_stage_t *t, uint32_t slot, uint32_t crowd, uint32_t a
 {
     /* A live copy always holds its texture, which a crowd's cut divides evenly. */
     const app_tex_t *const x = &s_tex[t->tex[at]];
+    uint32_t               w = 0U;
+    uint32_t               h = 0U;
 
     t->cols[at] = t->cols[crowd];
     t->rows[at] = t->rows[crowd];
-    kode_motion_cut(slot, at, (float)(x->w / t->cols[at]), (float)(x->h / t->rows[at]), t->cols[at] * t->rows[at],
-                    0U);
+    w           = x->w / t->cols[at];
+    h           = x->h / t->rows[at];
+    kode_motion_cut(slot, at, (float)w, (float)h, t->cols[at] * t->rows[at], 0U);
     (void)kode_motion_set(slot, at, KODE_MOTION_ANIMATE, t->fps[crowd], 0.0f);
 }
 
@@ -1933,9 +1936,9 @@ bool kode_stage_crowd_clear(const char *who, kode_node_t c)
 
     if ( ok )
     {
-        uint32_t           slot  = KODE_SLOT_NONE;
-        uint32_t           crowd = 0U;
-        app_stage_t *const t     = crowd_find(c, &slot, &crowd);
+        uint32_t                 slot  = KODE_SLOT_NONE;
+        uint32_t                 crowd = 0U;
+        const app_stage_t *const t     = crowd_find(c, &slot, &crowd);
 
         ok = (NULL != t);
         for ( uint32_t i = 0U; ok && (i < KSTAGE_NODES_MAX); i++ )
