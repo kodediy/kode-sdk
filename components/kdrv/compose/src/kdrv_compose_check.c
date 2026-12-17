@@ -26,6 +26,12 @@ typedef struct {
     uint32_t w;     /**< Places they land on. */
 } cut_kept_t;
 
+/* Whether each landed side runs from the source's far end, by quarter turns
+ * counter-clockwise, before the mirror: a turn lands the source's top row as
+ * the left column, read upwards. */
+static const bool s_back_x[KDRV_COMPOSE_TURNS] = { false, false, true, true };  /**< The landed width's. */
+static const bool s_back_y[KDRV_COMPOSE_TURNS] = { false, true, true, false };  /**< The landed height's. */
+
 uint32_t kdrv_compose_px_bytes(uint8_t fmt)
 {
     static const uint32_t BYTES[KDRV_COMPOSE_FMTS] = {
@@ -567,11 +573,6 @@ static bool cut_side(cut_side_t const *side, cut_kept_t *kept)
  */
 static bool cut_sides(const kdrv_compose_pass_t *pass, cut_side_t *across, cut_side_t *down)
 {
-    /* Whether each landed side runs from the source's far end, by quarter
-     * turns counter-clockwise, before the mirror: a turn lands the source's
-     * top row as the left column, read upwards. */
-    static const bool BACK_X[KDRV_COMPOSE_TURNS] = { false, false, true, true };
-    static const bool BACK_Y[KDRV_COMPOSE_TURNS] = { false, true, true, false };
     bool odd = false;
 
     across->len  = pass->from.w;
@@ -587,8 +588,8 @@ static bool cut_sides(const kdrv_compose_pass_t *pass, cut_side_t *across, cut_s
         bool const     mirr_y  = (0U != (pass->flags & KDRV_COMPOSE_MIRROR_Y));
 
         odd          = (0U != (t % 2U));
-        across->back = (BACK_X[t] != mirr_x);
-        down->back   = (BACK_Y[t] != mirr_y);
+        across->back = (s_back_x[t] != mirr_x);
+        down->back   = (s_back_y[t] != mirr_y);
         across->s    = pass->sx;
         down->s      = pass->sy;
         if ( odd )
@@ -641,4 +642,369 @@ bool kdrv_compose_cut(const kdrv_compose_pass_t *pass, kdrv_compose_cut_t *out)
         }
     }
     return ok;
+}
+
+/** @brief One source side a copy may be cut along, and where its search starts. */
+typedef struct {
+    bool     width;  /**< The side is the source's width; else its height. */
+    uint32_t len;    /**< Its source pixels. */
+    uint16_t s;      /**< Its scale, in sixteenths. */
+    bool     back;   /**< Its pixels land from the source's far end. */
+    uint32_t first;  /**< The strip of its last source pixels tried first. */
+} piece_side_t;
+
+/** @brief Where a side is cut, from the source's start. */
+typedef struct {
+    uint32_t n_first;  /**< The first piece's source pixels, from the side's start. */
+    uint32_t from;     /**< The source pixel the second starts on: n_first, or fewer to overlap. */
+} piece_split_t;
+
+/**
+ * @brief What a side leaves for its last unit: the remainder, or a whole unit for none.
+ * @param n    The side's length.
+ * @param unit The unit's.
+ * @return 1 to @p unit.
+ */
+static uint32_t unit_left(uint32_t n, uint32_t unit)
+{
+    uint32_t left = n % unit;
+
+    if ( 0U == left )
+    {
+        left = unit;
+    }
+    return left;
+}
+
+/**
+ * @brief A scaler unit's output columns for an output format.
+ * @param fmt A KDRV_COMPOSE_FMT_*.
+ * @return KDRV_COMPOSE_UNIT_W32 past 16 bits a pixel, else KDRV_COMPOSE_UNIT_W16.
+ */
+static uint32_t unit_cols(uint8_t fmt)
+{
+    uint32_t cols = KDRV_COMPOSE_UNIT_W16;
+
+    if ( KDRV_COMPOSE_NARROW_BITS < (kdrv_compose_px_bytes(fmt) * KDRV_COMPOSE_BITS_PER_BYTE) )
+    {
+        cols = KDRV_COMPOSE_UNIT_W32;
+    }
+    return cols;
+}
+
+bool kdrv_compose_unended(uint32_t w, uint32_t h, uint16_t sx, uint16_t sy, uint8_t fmt,
+                          uint32_t mb_rows)
+{
+    uint32_t const bits  = kdrv_compose_px_bytes(fmt) * KDRV_COMPOSE_BITS_PER_BYTE;
+    uint32_t const cols  = unit_cols(fmt);
+    bool           never = false;
+
+    if ( 0U != mb_rows )
+    {
+        uint32_t const w_out  = kdrv_compose_scaled(w, sx);
+        uint32_t const h_left = kdrv_compose_scaled(unit_left(h, mb_rows), sy);
+        bool const     units  = (w_out > cols) || (h > mb_rows);
+
+        never = units && ((unit_left(w_out, cols) * h_left * bits) == KDRV_COMPOSE_FIFO_BITS);
+    }
+    return never;
+}
+
+/**
+ * @brief The side of a cut copy along @p width or its height, as a cut in two takes it.
+ * @param pass    The pass.
+ * @param cut     Its cut.
+ * @param fmt     The output's format.
+ * @param mb_rows The macro block's rows.
+ * @param width   true for the source's width.
+ * @param side    Filled in.
+ */
+static void piece_side(const kdrv_compose_pass_t *pass, const kdrv_compose_cut_t *cut, uint8_t fmt,
+                       uint32_t mb_rows, bool width, piece_side_t *side)
+{
+    uint32_t const t       = (uint32_t)pass->turns % KDRV_COMPOSE_TURNS;
+    bool const     odd     = (0U != (t % 2U));
+    bool const     along_x = (width != odd);
+    bool const     mirr_x  = (0U != (pass->flags & KDRV_COMPOSE_MIRROR_X));
+    bool const     mirr_y  = (0U != (pass->flags & KDRV_COMPOSE_MIRROR_Y));
+
+    side->width = width;
+    side->back  = (s_back_y[t] != mirr_y);
+    if ( along_x )
+    {
+        side->back = (s_back_x[t] != mirr_x);
+    }
+    side->first = 1U;
+    if ( width )
+    {
+        side->len = cut->from.w;
+        side->s   = pass->sx;
+        if ( 0U != pass->sx )
+        {
+            /* Source columns that land as the last unit's columns and one more. */
+            uint32_t const need = unit_left(kdrv_compose_scaled(cut->from.w, pass->sx), unit_cols(fmt)) + 1U;
+
+            side->first = ((need * KDRV_COMPOSE_SCALE_ONE) + (uint32_t)pass->sx - 1U) / (uint32_t)pass->sx;
+        }
+    }
+    else
+    {
+        side->len   = cut->from.h;
+        side->s     = pass->sy;
+        side->first = unit_left(cut->from.h, mb_rows) + 1U;
+    }
+}
+
+/**
+ * @brief Whether a copy cut in two along a side leaves two pieces the accelerator ends.
+ *
+ * From the source's start, as the scaler samples: the first piece is the
+ * first @p n_first source pixels, the second those from @p from on, its
+ * output ending where the whole's ends. Seamless, the second starts on a
+ * source pixel that lands on a whole output pixel, @p from times the scale a
+ * multiple of 16, so the scaler samples it on the whole's grid; otherwise on
+ * a grid moved by under an output pixel. The first piece reaches the
+ * second's start; where they overlap, the second writes last.
+ *
+ * @param side    The side.
+ * @param n_first The first piece's source pixels, 1 to the side's less one.
+ * @param from    Where the second starts, 1 to @p n_first.
+ * @param cut     The copy's cut.
+ * @param sx      Its scale across.
+ * @param sy      Down.
+ * @param fmt     The output's format.
+ * @param mb_rows  The macro block's rows.
+ * @param seamless Only a seamless cut fits.
+ * @return true when it does.
+ */
+static bool split_fits(const piece_side_t *side, uint32_t n_first, uint32_t from,
+                       const kdrv_compose_cut_t *cut, uint16_t sx, uint16_t sy, uint8_t fmt,
+                       uint32_t mb_rows, bool seamless)
+{
+    uint32_t const n_second = side->len - from;
+    uint32_t const lands    = kdrv_compose_scaled(n_first, side->s);
+    uint32_t const lands2   = kdrv_compose_scaled(n_second, side->s);
+    bool const     aligned  = (0U == ((from * (uint32_t)side->s) % KDRV_COMPOSE_SCALE_ONE));
+    bool           fits     = false;
+
+    if ( (aligned || (!seamless)) && (0U != lands) && (0U != lands2)
+        && ((kdrv_compose_scaled(side->len, side->s) - lands2) <= lands) )
+    {
+        if ( side->width )
+        {
+            fits = (!kdrv_compose_unended(n_first, cut->from.h, sx, sy, fmt, mb_rows))
+                   && (!kdrv_compose_unended(n_second, cut->from.h, sx, sy, fmt, mb_rows));
+        }
+        else
+        {
+            fits = (!kdrv_compose_unended(cut->from.w, n_first, sx, sy, fmt, mb_rows))
+                   && (!kdrv_compose_unended(cut->from.w, n_second, sx, sy, fmt, mb_rows));
+        }
+    }
+    return fits;
+}
+
+/**
+ * @brief The strip a side is cut at with no overlap: of the source's last pixels, the first
+ *        that fits from the side's first try on, and with @p wrap from 1 after.
+ * @param side    The side, 2 source pixels or more.
+ * @param cut     The copy's cut.
+ * @param sx      Its scale across.
+ * @param sy      Down.
+ * @param fmt     The output's format.
+ * @param mb_rows The macro block's rows.
+ * @param wrap    Try the strips under the first try too.
+ * @param split   Receives the first piece's source pixels and where the second starts.
+ * @return true when one fits.
+ */
+static bool strip_find(const piece_side_t *side, const kdrv_compose_cut_t *cut, uint16_t sx,
+                       uint16_t sy, uint8_t fmt, uint32_t mb_rows, bool wrap, piece_split_t *split)
+{
+    uint32_t const span  = side->len - 1U;
+    uint32_t       tries = 0U;
+    bool           found = false;
+
+    if ( wrap )
+    {
+        tries = span;
+    }
+    else if ( side->first <= span )
+    {
+        tries = (span - side->first) + 1U;
+    }
+    else
+    {
+        /* No strip as wide as the first try: none without wrapping. */
+    }
+    for ( uint32_t i = 0U; (i < tries) && (!found); i++ )
+    {
+        uint32_t const n_strip = (((side->first - 1U) + i) % span) + 1U;
+        uint32_t const n_first = side->len - n_strip;
+
+        if ( split_fits(side, n_first, n_first, cut, sx, sy, fmt, mb_rows, true) )
+        {
+            split->n_first = n_first;
+            split->from    = n_first;
+            found          = true;
+        }
+    }
+    return found;
+}
+
+/**
+ * @brief Two pieces of a side that may overlap: the longest first piece, then the latest
+ *        start of the second, that fit.
+ * @param side    The side, 2 source pixels or more.
+ * @param cut     The copy's cut.
+ * @param sx      Its scale across.
+ * @param sy      Down.
+ * @param fmt     The output's format.
+ * @param mb_rows  The macro block's rows.
+ * @param seamless Only a seamless cut fits.
+ * @param split    Receives the split.
+ * @return true when one fits.
+ */
+static bool overlap_find(const piece_side_t *side, const kdrv_compose_cut_t *cut, uint16_t sx,
+                         uint16_t sy, uint8_t fmt, uint32_t mb_rows, bool seamless,
+                         piece_split_t *split)
+{
+    bool found = false;
+
+    for ( uint32_t n_first = side->len - 1U; (0U < n_first) && (!found); n_first-- )
+    {
+        for ( uint32_t from = n_first; (0U < from) && (!found); from-- )
+        {
+            if ( split_fits(side, n_first, from, cut, sx, sy, fmt, mb_rows, seamless) )
+            {
+                split->n_first = n_first;
+                split->from    = from;
+                found          = true;
+            }
+        }
+    }
+    return found;
+}
+
+/**
+ * @brief Cut a copy in two along a side: the source's first pixels run first, the rest
+ *        second, each landing where its output lands in the whole's.
+ * @param pass  The pass.
+ * @param cut   Its cut.
+ * @param side  The side.
+ * @param split Where: the first piece's source pixels and the second's start.
+ * @param piece Receives the two pieces.
+ */
+static void pieces_make(const kdrv_compose_pass_t *pass, const kdrv_compose_cut_t *cut,
+                        const piece_side_t *side, const piece_split_t *split,
+                        kdrv_compose_cut_t piece[KDRV_COMPOSE_PIECES])
+{
+    bool const     odd      = (0U != (((uint32_t)pass->turns % KDRV_COMPOSE_TURNS) % 2U));
+    bool const     along_x  = (side->width != odd);
+    uint32_t const n_second = side->len - split->from;
+    uint32_t const whole    = kdrv_compose_scaled(side->len, side->s);
+    uint32_t const lands0   = kdrv_compose_scaled(split->n_first, side->s);
+    uint32_t const lands1   = kdrv_compose_scaled(n_second, side->s);
+    uint32_t       at0      = 0U;  /* where each lands, from the cut's first landed place */
+    uint32_t       at1      = whole - lands1;
+
+    if ( side->back )
+    {
+        /* The source's start lands at the far end. */
+        at0 = whole - lands0;
+        at1 = 0U;
+    }
+    piece[0] = *cut;
+    piece[1] = *cut;
+    if ( side->width )
+    {
+        piece[0].from.w = (uint16_t)split->n_first;
+        piece[1].from.x = (uint16_t)((uint32_t)cut->from.x + split->from);
+        piece[1].from.w = (uint16_t)n_second;
+    }
+    else
+    {
+        piece[0].from.h = (uint16_t)split->n_first;
+        piece[1].from.y = (uint16_t)((uint32_t)cut->from.y + split->from);
+        piece[1].from.h = (uint16_t)n_second;
+    }
+    if ( along_x )
+    {
+        piece[0].x = (uint16_t)((uint32_t)cut->x + at0);
+        piece[0].w = (uint16_t)lands0;
+        piece[1].x = (uint16_t)((uint32_t)cut->x + at1);
+        piece[1].w = (uint16_t)lands1;
+    }
+    else
+    {
+        piece[0].y = (uint16_t)((uint32_t)cut->y + at0);
+        piece[0].h = (uint16_t)lands0;
+        piece[1].y = (uint16_t)((uint32_t)cut->y + at1);
+        piece[1].h = (uint16_t)lands1;
+    }
+}
+
+uint32_t kdrv_compose_pieces(const kdrv_compose_pass_t *pass, const kdrv_compose_cut_t *cut,
+                             uint8_t fmt, uint32_t mb_rows,
+                             kdrv_compose_cut_t piece[KDRV_COMPOSE_PIECES])
+{
+    uint32_t count = 1U;
+
+    piece[0] = *cut;
+    if ( kdrv_compose_unended(cut->from.w, cut->from.h, pass->sx, pass->sy, fmt, mb_rows) )
+    {
+        piece_side_t  across;
+        piece_side_t  down;
+        piece_split_t split = { 0U, 0U };
+        bool          found = false;
+        bool          width = true;
+
+        piece_side(pass, cut, fmt, mb_rows, true, &across);
+        piece_side(pass, cut, fmt, mb_rows, false, &down);
+        for ( uint32_t way = 0U; (way < KDRV_COMPOSE_PIECE_WAYS) && (!found); way++ )
+        {
+            /* The strips from the first try on, then every strip. */
+            bool const wrap = (0U != way);
+
+            if ( 1U < across.len )
+            {
+                found = strip_find(&across, cut, pass->sx, pass->sy, fmt, mb_rows, wrap, &split);
+                width = true;
+            }
+            if ( (!found) && (1U < down.len) )
+            {
+                found = strip_find(&down, cut, pass->sx, pass->sy, fmt, mb_rows, wrap, &split);
+                width = false;
+            }
+        }
+        for ( uint32_t way = 0U; (way < KDRV_COMPOSE_PIECE_WAYS) && (!found); way++ )
+        {
+            /* Seamless first, then with the second piece's grid moved by under an output pixel. */
+            bool const seamless = (0U == way);
+
+            if ( 1U < across.len )
+            {
+                found = overlap_find(&across, cut, pass->sx, pass->sy, fmt, mb_rows, seamless, &split);
+                width = true;
+            }
+            if ( (!found) && (1U < down.len) )
+            {
+                found = overlap_find(&down, cut, pass->sx, pass->sy, fmt, mb_rows, seamless, &split);
+                width = false;
+            }
+        }
+        count = 0U;
+        if ( found )
+        {
+            if ( width )
+            {
+                pieces_make(pass, cut, &across, &split, piece);
+            }
+            else
+            {
+                pieces_make(pass, cut, &down, &split, piece);
+            }
+            count = KDRV_COMPOSE_PIECES;
+        }
+    }
+    return count;
 }
