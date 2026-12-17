@@ -3841,6 +3841,11 @@ kode_sprite_t kode_screen_add_sprite(const char *path);
  * a frame's of it. The picture changes as a node is added, not with the
  * frame. A refusal leaves the picture the sprite had.
  *
+ * A file no sprite shows any more is read and decoded again, which takes
+ * about a frame's time for a small picture. Pictures a sprite changes between
+ * during play go in one sheet instead, shown with kode_sprite_set_frames()
+ * and kode_sprite_set_frame(), which read no file.
+ *
  * A sheet cut otherwise takes three calls: kode_sprite_set_frames() with 1
  * and 1, this one, then kode_sprite_set_frames() with its cut. A frame drawn
  * between the last two shows the whole sheet, so hide the sprite across the
@@ -3868,7 +3873,10 @@ bool kode_sprite_set_image(kode_sprite_t s, const char *path);
  * frame's: its position, scale, mirror, turn and a finger landing on it
  * follow the frame, and no pixel of another frame shows. 1 x 1 is the whole
  * picture, as kode_screen_add_sprite() shows it. Sprites of one file keep
- * sharing its pixels; each has its own frames.
+ * sharing its pixels; each has its own frames. The pictures a sprite changes
+ * between during play (a paddle's two colours, a heart full and empty) go in
+ * one sheet: kode_sprite_set_frame() then changes the picture with no file
+ * read, where kode_sprite_set_image() reads one.
  *
  * @param s       A sprite.
  * @param columns Frames across, 1 or more, dividing the picture's width.

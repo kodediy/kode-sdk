@@ -2128,6 +2128,11 @@ public:
      * a frame's of it. The picture changes as a node is added, not with the
      * frame. A refusal leaves the picture the sprite had.
      *
+     * A file no sprite shows any more is read and decoded again, which takes
+     * about a frame's time for a small picture. Pictures a sprite changes between
+     * during play go in one sheet instead, shown with sprite.setFrames()
+     * and sprite.setFrame(), which read no file.
+     *
      * A sheet cut otherwise takes three calls: sprite.setFrames() with 1
      * and 1, this one, then sprite.setFrames() with its cut. A frame drawn
      * between the last two shows the whole sheet, so hide the sprite across the
@@ -2157,7 +2162,10 @@ public:
      * frame's: its position, scale, mirror, turn and a finger landing on it
      * follow the frame, and no pixel of another frame shows. 1 x 1 is the whole
      * picture, as Kode.screen.addSprite() shows it. Sprites of one file keep
-     * sharing its pixels; each has its own frames.
+     * sharing its pixels; each has its own frames. The pictures a sprite changes
+     * between during play (a paddle's two colours, a heart full and empty) go in
+     * one sheet: sprite.setFrame() then changes the picture with no file
+     * read, where sprite.setImage() reads one.
      *
      * @param columns Frames across, 1 or more, dividing the picture's width.
      * @param rows    Frames down, 1 or more, dividing its height.
