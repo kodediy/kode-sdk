@@ -10,6 +10,8 @@
 
 #include "driver/ppa.h"
 #include "esp_cache.h"
+#include "hal/ppa_ll.h"
+#include "soc/ppa_struct.h"
 
 #include "sdkconfig.h"
 
@@ -229,49 +231,110 @@ static kode_status_t client_ready(size_t kind, ppa_client_handle_t *client)
 }
 
 /**
- * @brief A copy: scaled, turned and mirrored.
- * @param dst  The destination.
- * @param pass The pass, checked.
- * @param src  The picture it reads.
- * @param cut  What of it is written.
- * @return KODE_OK; KODE_NO_RESOURCES with no client; KODE_ERROR when refused.
+ * @brief The rows of the scaler's macro block, as the driver reads them; the accelerator is clocked.
+ * @return KDRV_COMPOSE_MB_ROWS16 or KDRV_COMPOSE_MB_ROWS32.
  */
-static kode_status_t copy_run(const kdrv_compose_pic_t *dst, const kdrv_compose_pass_t *pass,
-                              const kdrv_compose_pic_t *src, kdrv_compose_cut_t const *cut)
+static uint32_t mb_rows(void)
+{
+    uint32_t rows = KDRV_COMPOSE_MB_ROWS32;
+
+    if ( PPA_LL_SRM_MB_SIZE_16_16 == ppa_ll_srm_get_mb_size(&PPA) )
+    {
+        rows = KDRV_COMPOSE_MB_ROWS16;
+    }
+    return rows;
+}
+
+/**
+ * @brief One piece of a copy: scaled, turned and mirrored.
+ * @param client The scaler's client.
+ * @param dst    The destination.
+ * @param pass   The pass, checked.
+ * @param src    The picture it reads.
+ * @param cut    The piece written.
+ * @param whole  The copy it is a piece of, for the log.
+ * @return KODE_OK; KODE_ERROR when refused.
+ */
+static kode_status_t copy_run(ppa_client_handle_t client, const kdrv_compose_pic_t *dst,
+                              const kdrv_compose_pass_t *pass, const kdrv_compose_pic_t *src,
+                              kdrv_compose_cut_t const *cut, kdrv_compose_cut_t const *whole)
 {
     /* The driver's angles, by quarter turns counter-clockwise. */
     static const ppa_srm_rotation_angle_t ANGLES[KDRV_COMPOSE_TURNS] = {
         PPA_SRM_ROTATION_ANGLE_0, PPA_SRM_ROTATION_ANGLE_90,
         PPA_SRM_ROTATION_ANGLE_180, PPA_SRM_ROTATION_ANGLE_270,
     };
+    kode_status_t         rc = KODE_OK;
+    ppa_srm_oper_config_t cfg;
+
+    (void)memset(&cfg, 0, sizeof(cfg));
+    in_of(&cfg.in, src, cut->from.x, cut->from.y, cut->from.w, cut->from.h);
+    cfg.in.cm          = mode_of(src->fmt);
+    cfg.rgb_swap       = false;  /* Both swaps off: see mode_of(). */
+    cfg.byte_swap      = false;
+    out_of(&cfg.out, dst, cut->x, cut->y);
+    cfg.out.cm         = mode_of(dst->fmt);
+    cfg.rotation_angle = ANGLES[pass->turns];
+    cfg.scale_x        = (float)pass->sx / COMPOSE_SCALE_ONE_F;
+    cfg.scale_y        = (float)pass->sy / COMPOSE_SCALE_ONE_F;
+    cfg.mirror_x       = (0U != (pass->flags & KDRV_COMPOSE_MIRROR_X));
+    cfg.mirror_y       = (0U != (pass->flags & KDRV_COMPOSE_MIRROR_Y));
+    cfg.mode           = PPA_TRANS_MODE_BLOCKING;
+
+    out_rows_write_back(dst, cut->y, cut->h);
+    if ( ppa_do_scale_rotate_mirror(client, &cfg) != ESP_OK )
+    {
+        KLOG_W(TAG, "the PPA refused a %ux%u piece of a %ux%u copy at %u/16 by %u/16, %u turn(s)",
+               (unsigned)cut->from.w, (unsigned)cut->from.h, (unsigned)whole->from.w,
+               (unsigned)whole->from.h, (unsigned)pass->sx, (unsigned)pass->sy, (unsigned)pass->turns);
+        rc = KODE_ERROR;
+    }
+    return rc;
+}
+
+/**
+ * @brief A copy, run as the pieces the accelerator ends.
+ *
+ * The accelerator may never end a copy whose last unit holds exactly its
+ * FIFO's 1,536 bits and is not the only one (kdrv_compose_unended()): one
+ * such copy ends a thousand times running and another hangs on its first,
+ * and then its wait never returns and every later pass waits behind it.
+ * Such a copy runs as two pieces (kdrv_compose_pieces()), which write the
+ * whole's pixels but, scaled up, those within half a source pixel of the cut.
+ *
+ * @param dst  The destination.
+ * @param pass The pass, checked.
+ * @param src  The picture it reads.
+ * @param cut  What of it is written.
+ * @return KODE_OK; KODE_NO_RESOURCES with no client; KODE_ERROR when refused, or
+ *         when no cut leaves both pieces ended and nothing is drawn, said once.
+ */
+static kode_status_t copy_cut(const kdrv_compose_pic_t *dst, const kdrv_compose_pass_t *pass,
+                              const kdrv_compose_pic_t *src, kdrv_compose_cut_t const *cut)
+{
     ppa_client_handle_t client = NULL;
     kode_status_t       rc     = client_ready(COMPOSE_SRM, &client);
 
     if ( KODE_OK == rc )
     {
-        ppa_srm_oper_config_t cfg;
+        kdrv_compose_cut_t piece[KDRV_COMPOSE_PIECES];
+        uint32_t const     n = kdrv_compose_pieces(pass, cut, dst->fmt, mb_rows(), piece);
 
-        (void)memset(&cfg, 0, sizeof(cfg));
-        in_of(&cfg.in, src, cut->from.x, cut->from.y, cut->from.w, cut->from.h);
-        cfg.in.cm          = mode_of(src->fmt);
-        cfg.rgb_swap       = false;  /* Both swaps off: see mode_of(). */
-        cfg.byte_swap      = false;
-        out_of(&cfg.out, dst, cut->x, cut->y);
-        cfg.out.cm         = mode_of(dst->fmt);
-        cfg.rotation_angle = ANGLES[pass->turns];
-        cfg.scale_x        = (float)pass->sx / COMPOSE_SCALE_ONE_F;
-        cfg.scale_y        = (float)pass->sy / COMPOSE_SCALE_ONE_F;
-        cfg.mirror_x       = (0U != (pass->flags & KDRV_COMPOSE_MIRROR_X));
-        cfg.mirror_y       = (0U != (pass->flags & KDRV_COMPOSE_MIRROR_Y));
-        cfg.mode           = PPA_TRANS_MODE_BLOCKING;
-
-        out_rows_write_back(dst, cut->y, cut->h);
-        if ( ppa_do_scale_rotate_mirror(client, &cfg) != ESP_OK )
+        if ( 0U == n )
         {
-            KLOG_W(TAG, "the PPA refused a %ux%u copy at %u/16 by %u/16, %u turn(s)",
-                   (unsigned)cut->from.w, (unsigned)cut->from.h, (unsigned)pass->sx,
-                   (unsigned)pass->sy, (unsigned)pass->turns);
+            static bool said = false;  /* the left-out copy is said once a boot */
+
+            if ( !said )
+            {
+                said = true;
+                KLOG_W(TAG, "a %ux%u copy at %u/16 by %u/16 is left out: the accelerator may never end it",
+                       (unsigned)cut->from.w, (unsigned)cut->from.h, (unsigned)pass->sx, (unsigned)pass->sy);
+            }
             rc = KODE_ERROR;
+        }
+        for ( uint32_t i = 0U; (i < n) && (KODE_OK == rc); i++ )
+        {
+            rc = copy_run(client, dst, pass, src, &piece[i], cut);
         }
     }
     return rc;
@@ -405,7 +468,7 @@ kode_status_t kdrv_compose_pass_run(const kdrv_compose_pic_t *dst, const kdrv_co
         {
             src = glass;
         }
-        rc = copy_run(dst, pass, src, &cut);
+        rc = copy_cut(dst, pass, src, &cut);
     }
     else
     {
