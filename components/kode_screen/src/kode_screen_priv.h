@@ -708,6 +708,16 @@ typedef struct {
 } kode_stage_tex_in_t;
 
 /**
+ * @brief A decoded picture as a texture: RGB565 when nothing shows through
+ *        it, so it lands as a copy; BGRA8888 else.
+ * @param path The file's path: the texture's key, and its name in an error.
+ * @param png  The picture, its size checked; its pixels are taken on every outcome.
+ * @param tex  Out: the texture, its pixels the caller's to hand on.
+ * @return true with the texture; false with the error set when PSRAM has no room.
+ */
+bool kode_stage_tex_pack(const char *path, kode_png_t *png, kode_stage_tex_in_t *tex);
+
+/**
  * @brief Whether the screen holds a texture under a key, so the caller need not decode it again.
  *
  * True from the post that carried it to the last removal of the nodes and

@@ -324,6 +324,29 @@ static uint8_t *png_to_565(const char *path, kode_png_t *png)
     return (uint8_t *)px;
 }
 
+bool kode_stage_tex_pack(const char *path, kode_png_t *png, kode_stage_tex_in_t *tex)
+{
+    bool ok = true;
+
+    tex->key = path;
+    tex->w   = png->w;
+    tex->h   = png->h;
+    if ( png_opaque(png) )
+    {
+        tex->fmt    = KSTAGE_FMT_RGB565;
+        tex->pixels = png_to_565(path, png);
+        ok          = (NULL != tex->pixels);
+    }
+    else
+    {
+        kstage_tex_from_rgba(png->rgba, png->w * png->h);
+        tex->fmt    = KSTAGE_FMT_BGRA8888;
+        tex->pixels = png->rgba;
+        png->rgba   = NULL;
+    }
+    return ok;
+}
+
 /**
  * @brief A decoded picture as a sprite's texture: RGB565 when nothing shows
  *        through it, BGRA8888 else.
@@ -346,17 +369,9 @@ static bool sprite_tex(const char *path, kode_png_t *png, kode_stage_tex_in_t *t
         kode_png_say(path, KODE_PNG_TOO_BIG, KODE_PNG_ROOM_SHEET, png->w, png->h);
         kode_png_free(png);
     }
-    else if ( png_opaque(png) )
-    {
-        tex->fmt    = KSTAGE_FMT_RGB565;
-        tex->pixels = png_to_565(path, png);
-        ok          = (NULL != tex->pixels);
-    }
     else
     {
-        kstage_tex_from_rgba(png->rgba, png->w * png->h);
-        tex->pixels = png->rgba;
-        png->rgba   = NULL;
+        ok = kode_stage_tex_pack(path, png, tex);
     }
     return ok;
 }

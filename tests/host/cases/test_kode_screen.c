@@ -8147,3 +8147,24 @@ TEST_CASE("a sprite meets with its hit box, mirrored with it, and the whole pict
     TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
     screen_drop(s);
 }
+
+TEST_CASE("a background picture with no transparency is kept as RGB565, as a sprite's is", "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    kode_png_t png = picture_opaque();
+
+    png.rgba[0] = 0xFFU;
+    png.rgba[1] = 0x00U;
+    png.rgba[2] = 0x00U;
+    TEST_ASSERT_TRUE(kode_screen_background_image_add("flash/city.png", &png));
+    TEST_ASSERT_NULL(png.rgba);
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_BG, s_last.op);
+    TEST_ASSERT_EQUAL_UINT32(kode_stage_tex_word(STAGE_TEX_SIDE, STAGE_TEX_SIDE, KSTAGE_FMT_RGB565),
+                             (uint32_t)s_last.num[3]);
+    TEST_ASSERT_EQUAL_HEX16(0xF800U, s_stage_px0);  /* red */
+    screen_drop(s);
+}

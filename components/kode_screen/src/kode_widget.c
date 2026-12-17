@@ -1724,11 +1724,12 @@ bool kode_screen_background_image_add(const char *path, kode_png_t *png)
     else
     {
         /* The picture is the stage's background texture, shared by its path. */
-        kode_stage_tex_in_t tex = { path, png->rgba, png->w, png->h, KSTAGE_FMT_BGRA8888 };
+        kode_stage_tex_in_t tex = { path, NULL, 0U, 0U, KSTAGE_FMT_BGRA8888 };
 
-        kstage_tex_from_rgba(png->rgba, png->w * png->h);
-        png->rgba = NULL;
-        ok        = kode_stage_bg_tex_set(BG_IMAGE_WHO, &tex);
+        if ( kode_stage_tex_pack(path, png, &tex) )
+        {
+            ok = kode_stage_bg_tex_set(BG_IMAGE_WHO, &tex);
+        }
     }
     kode_png_free(png);
     return ok;
