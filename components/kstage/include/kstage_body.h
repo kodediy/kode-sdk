@@ -191,7 +191,8 @@ bool kstage_bodies_live(const kstage_bodies_t *t, kstage_pad_t pad);
  * @param t   The table.
  * @param s   The seconds since the last step.
  * @param pad The pad held.
- * @return true when any body changed.
+ * @return true when any body changed, or an animation went on between two
+ *         of its frames: the next step may change something.
  */
 bool kstage_bodies_step(kstage_bodies_t *t, float s, kstage_pad_t pad);
 
@@ -224,8 +225,9 @@ bool kstage_crowd_put(kstage_bodies_t *t, uint32_t at);
 uint32_t kstage_crowd_touched(const kstage_bodies_t *t, uint32_t crowd, uint32_t b);
 
 /**
- * @brief Bounce a body off the first copy out of a crowd it met
- *        (kstage_body_bounce()).
+ * @brief Bounce a body off the copy out of a crowd it met first along its
+ *        step (kstage_body_bounce()); the first in place order of those met
+ *        at once.
  * @param t     The table.
  * @param a     The body that bounces.
  * @param crowd The crowd's place.

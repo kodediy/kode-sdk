@@ -406,7 +406,6 @@ static side_t side_met(const swept_t *w, const solid_t *sa, const solid_t *sb, s
     }
     else
     {
-
         const kstage_box_t *const p = &was->box;
         const kstage_box_t *const q = &sb->box;
         const bool apart_x = !spans_meet(p->x, p->x + p->w, q->x, q->x + q->w);
@@ -760,10 +759,14 @@ bool kstage_bodies_step(kstage_bodies_t *t, float s, kstage_pad_t pad)
                 b->dirty |= (uint8_t)KSTAGE_BODY_MOVED;
                 any       = true;
             }
-            if ( animates(b) && animate(b, dt) )
+            if ( animates(b) )
             {
-                b->dirty |= (uint8_t)KSTAGE_BODY_FRAMED;
-                any       = true;
+                /* An animation goes on between its frames too: the steps must go on to turn the next. */
+                any = true;
+                if ( animate(b, dt) )
+                {
+                    b->dirty |= (uint8_t)KSTAGE_BODY_FRAMED;
+                }
             }
             if ( b->out && copy_watch(t, i) )
             {
@@ -846,13 +849,34 @@ uint32_t kstage_crowd_touched(const kstage_bodies_t *t, uint32_t crowd, uint32_t
 uint32_t kstage_crowd_bounce(kstage_bodies_t *t, uint32_t a, uint32_t crowd)
 {
     uint32_t found = KSTAGE_BODY_NONE;
+    float    first = 0.0f;
 
-    for ( uint32_t i = 0U; (i < KSTAGE_NODES_MAX) && (KSTAGE_BODY_NONE == found); i++ )
+    /* The copy met first along the step, not the first in place order: a fast
+     * body bounces off the near row and never reaches the one behind it. */
+    for ( uint32_t i = 0U; i < KSTAGE_NODES_MAX; i++ )
     {
-        if ( copy_of(t, i, crowd) && t->body[i].out && kstage_body_bounce(t, a, i) )
+        if ( copy_of(t, i, crowd) && t->body[i].out && (a != i) && kstage_body_shown(t, a)
+             && kstage_body_shown(t, i) )
         {
-            found = i;
+            solid_t       sa;
+            solid_t       sb;
+            const swept_t w = sweep(t, a, i, &sa, &sb);
+
+            if ( w.met )
+            {
+                const float when = (float)w.at / (float)w.n;
+
+                if ( (KSTAGE_BODY_NONE == found) || (when < first) )
+                {
+                    found = i;
+                    first = when;
+                }
+            }
         }
+    }
+    if ( (KSTAGE_BODY_NONE != found) && !kstage_body_bounce(t, a, found) )
+    {
+        found = KSTAGE_BODY_NONE;
     }
     return found;
 }

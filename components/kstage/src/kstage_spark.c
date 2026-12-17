@@ -15,8 +15,11 @@
 #define SPARK_TILT      0.37f       /**< How far each burst turns its ring from the last, radians. */
 #define SPARK_OPAQUE    255.0f      /**< A spark's opacity as it leaves. */
 #define SHAKE_DOWN      0.5f        /**< A shake's reach down, a share of its reach across. */
-#define SHAKE_WAYS      4U          /**< The steps of a shake's pattern, which then starts again. */
-#define SHAKE_DOWN_STEP 2U          /**< Down leans the other way every this many steps. */
+#define SHAKE_WAYS      4U          /**< The knocks of a shake's pattern, which then starts again. */
+#define SHAKE_DOWN_STEP 2U          /**< Down leans the other way every this many knocks. */
+#define SHAKE_KNOCK_S   0.0333333f  /**< How long the stage leans one way: a knock, seconds. */
+#define SHAKE_NUDGE     0.25f       /**< A share of a knock added before it is counted, so a frame
+                                         that lands on a knock's edge counts the same at 30 and 60 fps. */
 
 void kstage_sparks_init(kstage_sparks_t *p)
 {
@@ -58,8 +61,7 @@ uint32_t kstage_sparks_burst(kstage_sparks_t *p, float x, float y, uint32_t rgb)
 
 void kstage_shake_start(kstage_sparks_t *p)
 {
-    p->shake  = KSTAGE_SHAKE_S;
-    p->shakes = 0U;
+    p->shake = KSTAGE_SHAKE_S;
 }
 
 bool kstage_sparks_step(kstage_sparks_t *p, float s)
@@ -83,7 +85,6 @@ bool kstage_sparks_step(kstage_sparks_t *p, float s)
     if ( 0.0f < p->shake )
     {
         p->shake = fmaxf(p->shake - dt, 0.0f);
-        p->shakes++;
     }
     return kstage_sparks_live(p);
 }
@@ -117,8 +118,11 @@ void kstage_shake_at(const kstage_sparks_t *p, float *dx, float *dy)
     *dy = 0.0f;
     if ( 0.0f < p->shake )
     {
-        const float    reach = KSTAGE_SHAKE_PX * (p->shake / KSTAGE_SHAKE_S);
-        const uint32_t way   = p->shakes % SHAKE_WAYS;
+        const float    reach  = KSTAGE_SHAKE_PX * (p->shake / KSTAGE_SHAKE_S);
+        const float    gone   = fmaxf(KSTAGE_SHAKE_S - p->shake, 0.0f);
+        /* Which way it leans comes from the time it has shaken, not the steps: the same at any frame rate. */
+        const uint32_t knocks = (uint32_t)floorf((gone / SHAKE_KNOCK_S) + SHAKE_NUDGE);
+        const uint32_t way    = knocks % SHAKE_WAYS;
 
         *dx = reach;
         if ( 0U != (way & 1U) )

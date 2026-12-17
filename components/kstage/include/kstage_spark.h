@@ -45,7 +45,6 @@ typedef struct {
 typedef struct {
     kstage_spark_t spark[KSTAGE_SPARKS_MAX]; /**< The sparks. */
     float          shake;                    /**< Seconds left of the shake; 0 for none. */
-    uint32_t       shakes;                   /**< Steps of the shake so far: which way it leans. */
     uint32_t       bursts;                   /**< Bursts so far: each turns its ring a little. */
 } kstage_sparks_t;
 

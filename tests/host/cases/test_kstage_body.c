@@ -434,6 +434,68 @@ TEST_CASE("a shake moves the stage to and fro and dies away", "[kstage_spark]")
     TEST_ASSERT_FLOAT_WITHIN(EPS, 0.0f, dy);
 }
 
+TEST_CASE("an animation slower than the steps keeps them going until its frame turns", "[kstage_body]")
+{
+    fresh();
+    kstage_body_add(&s_t, 0U, KSTAGE_NODE_SPRITE, KSTAGE_BODY_NONE);
+    s_t.body[0].frames = 4U;
+    s_t.body[0].fps    = 2.0f;
+    /* Half a second to a frame: the first steps turn none, and must still say to go on. */
+    TEST_ASSERT_TRUE(kstage_bodies_step(&s_t, FPS_60, NO_PAD));
+    TEST_ASSERT_EQUAL_UINT32(0U, s_t.body[0].frame);
+    TEST_ASSERT_EQUAL_HEX8(0U, s_t.body[0].dirty & KSTAGE_BODY_FRAMED);
+    steps(30U, FPS_60, NO_PAD);
+    TEST_ASSERT_EQUAL_UINT32(1U, s_t.body[0].frame);
+    /* A body pinned at an edge by its speed changes nothing: the steps may stop. */
+    fresh();
+    rect(0U, STAGE_W - 10.0f, 0.0f, 10.0f, 10.0f);
+    s_t.body[0].vx   = 100.0f;
+    s_t.body[0].edge = (uint8_t)KSTAGE_EDGE_STAY;
+    TEST_ASSERT_FALSE(kstage_bodies_step(&s_t, FPS_60, NO_PAD));
+}
+
+TEST_CASE("a fast body bounces off the copy it meets first along its step, not the first by place", "[kstage_body]")
+{
+    crowd(2U);
+    /* Place 1 is the far row, place 2 the near one: a ball going up meets 2 first. */
+    (void)kstage_crowd_take(&s_t, 0U, 100.0f, 100.0f);
+    (void)kstage_crowd_take(&s_t, 0U, 100.0f, 130.0f);
+    circle(10U, 110.0f, 160.0f, 5.0f);
+    s_t.body[10].vy = -3000.0f;
+    steps(1U, FPS_60, NO_PAD);
+    TEST_ASSERT_EQUAL_UINT32(2U, kstage_crowd_bounce(&s_t, 10U, 0U));
+    TEST_ASSERT_TRUE(s_t.body[10].vy > 0.0f);
+    /* Put clear below the near row, it is past neither. */
+    TEST_ASSERT_TRUE(s_t.body[10].y > 150.0f);
+}
+
+TEST_CASE("a shake leans the same way after the same time at any frame rate", "[kstage_spark]")
+{
+    kstage_sparks_t fast;
+    kstage_sparks_t slow;
+    float           fx = 0.0f;
+    float           fy = 0.0f;
+    float           sx = 0.0f;
+    float           sy = 0.0f;
+
+    kstage_sparks_init(&fast);
+    kstage_sparks_init(&slow);
+    kstage_shake_start(&fast);
+    kstage_shake_start(&slow);
+    for ( uint32_t i = 0U; i < 4U; i++ )
+    {
+        (void)kstage_sparks_step(&fast, FPS_60 / 2.0f);
+    }
+    for ( uint32_t i = 0U; i < 2U; i++ )
+    {
+        (void)kstage_sparks_step(&slow, FPS_60);
+    }
+    kstage_shake_at(&fast, &fx, &fy);
+    kstage_shake_at(&slow, &sx, &sy);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, sx, fx);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, sy, fy);
+}
+
 TEST_CASE("a shape's box is a rectangle's from its corner", "[kstage_body]")
 {
     kstage_box_t       b;
