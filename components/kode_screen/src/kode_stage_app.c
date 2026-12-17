@@ -270,7 +270,9 @@ static uint32_t tex_take(kode_stage_tex_in_t *tex, uint32_t *word)
 }
 
 /**
- * @brief The place a stage node's handle names, checked.
+ * @brief The place a stage node's handle names, checked: a crowd's copy that
+ *        went back in names nothing, as a removed node does, and the next
+ *        time it comes out it has a new handle (kode_stage_spawn()).
  * @param n     The handle.
  * @param slot  Out: its screen's slot.
  * @param place Out: its place.
@@ -285,7 +287,8 @@ static app_stage_t *node_find(kode_node_t n, uint32_t *slot, uint32_t *place)
     {
         t = s_stages[*slot];
     }
-    if ( (NULL == t) || (0U == gen) || (t->gen[*place] != gen) )
+    if ( (NULL == t) || (0U == gen) || (t->gen[*place] != gen)
+         || (KSTAGE_BODY_NONE != kode_motion_ask(*slot, KODE_ASK_IN, *place, 0U)) )
     {
         kode_err_set("no such stage node");
         t = NULL;
@@ -1263,16 +1266,31 @@ bool kode_stage_node_set(const char *who, kode_node_t n, uint32_t prop, int32_t 
         }
         if ( ok )
         {
+            const uint32_t was_up = t->parent[place];
+            float          was    = 0.0f;
+            float          unused = 0.0f;
+
+            /* The body first, then the post (kode_motion.c): a step between reads the new one. */
+            (void)kode_motion_get(slot, place, KODE_NODE_PROP_VISIBLE, &was, &unused);
+            if ( KODE_NODE_PROP_PARENT == prop )
+            {
+                t->parent[place] = (uint16_t)up;
+                kode_motion_parent(slot, place, up);
+            }
+            if ( KODE_NODE_PROP_VISIBLE == prop )
+            {
+                kode_motion_shown(slot, place, 0 != a);
+            }
             ok = change_post(slot, n, prop, a, b);
-        }
-        if ( ok && (KODE_NODE_PROP_PARENT == prop) )
-        {
-            t->parent[place] = (uint16_t)up;
-            kode_motion_parent(slot, place, up);
-        }
-        if ( ok && (KODE_NODE_PROP_VISIBLE == prop) )
-        {
-            kode_motion_shown(slot, place, 0 != a);
+            if ( (!ok) && (KODE_NODE_PROP_PARENT == prop) )
+            {
+                t->parent[place] = (uint16_t)was_up;
+                kode_motion_parent(slot, place, was_up);
+            }
+            if ( (!ok) && (KODE_NODE_PROP_VISIBLE == prop) )
+            {
+                kode_motion_shown(slot, place, 0.0f != was);
+            }
         }
         kode_screen_lock_leave();
     }
@@ -1308,11 +1326,17 @@ bool kode_stage_node_setf(const char *who, kode_node_t n, uint32_t prop, float a
         }
         if ( ok )
         {
-            ok = change_post(slot, n, prop, kode_f32_bits(a), kode_f32_bits(b));
-        }
-        if ( ok )
-        {
+            float was_a = 0.0f;
+            float was_b = 0.0f;
+
+            /* The body first, then the post (kode_motion.c): a step between reads the new one. */
+            (void)kode_motion_get(slot, place, prop, &was_a, &was_b);
             kode_motion_prop(slot, place, prop, a, b);
+            ok = change_post(slot, n, prop, kode_f32_bits(a), kode_f32_bits(b));
+            if ( !ok )
+            {
+                kode_motion_prop(slot, place, prop, was_a, was_b);
+            }
         }
         kode_screen_lock_leave();
     }
@@ -1328,15 +1352,17 @@ bool kode_stage_node_move(const char *who, kode_node_t n, float dx, float dy)
         uint32_t                 slot  = KODE_SLOT_NONE;
         uint32_t                 place = 0U;
         const app_stage_t *const t     = node_find(n, &slot, &place);
+        float                    was_x = 0.0f;
+        float                    was_y = 0.0f;
         float                    x     = 0.0f;
         float                    y     = 0.0f;
 
         ok = (NULL != t);
         if ( ok )
         {
-            (void)kode_motion_at(slot, place, &x, &y);
-            x += dx;
-            y += dy;
+            (void)kode_motion_at(slot, place, &was_x, &was_y);
+            x = was_x + dx;
+            y = was_y + dy;
             ok = (0 != isfinite(x)) && (0 != isfinite(y));
             if ( !ok )
             {
@@ -1345,11 +1371,13 @@ bool kode_stage_node_move(const char *who, kode_node_t n, float dx, float dy)
         }
         if ( ok )
         {
-            ok = change_post(slot, n, KODE_NODE_PROP_POSITION, kode_f32_bits(x), kode_f32_bits(y));
-        }
-        if ( ok )
-        {
+            /* The body first, then the post (kode_motion.c): a step between reads the new one. */
             kode_motion_prop(slot, place, KODE_NODE_PROP_POSITION, x, y);
+            ok = change_post(slot, n, KODE_NODE_PROP_POSITION, kode_f32_bits(x), kode_f32_bits(y));
+            if ( !ok )
+            {
+                kode_motion_prop(slot, place, KODE_NODE_PROP_POSITION, was_x, was_y);
+            }
         }
         kode_screen_lock_leave();
     }
@@ -1683,14 +1711,15 @@ kode_node_t kode_stage_spawn(const char *who, kode_node_t crowd, float x, float 
 
     if ( ok )
     {
-        uint32_t                 slot  = KODE_SLOT_NONE;
-        uint32_t                 place = 0U;
-        const app_stage_t *const t     = crowd_find(crowd, &slot, &place);
-        uint32_t                 at    = KSTAGE_BODY_NONE;
+        uint32_t           slot  = KODE_SLOT_NONE;
+        uint32_t           place = 0U;
+        app_stage_t *const t     = crowd_find(crowd, &slot, &place);
+        uint32_t           at    = KSTAGE_BODY_NONE;
 
         if ( NULL != t )
         {
-            at = kode_motion_ask(slot, KODE_ASK_CROWD_TAKE, place, 0U);
+            /* Out and at its place in one hold of the bodies' lock: no step sees it elsewhere. */
+            at = kode_motion_spawn(slot, place, x, y);
             if ( KSTAGE_NODES_MAX <= at )
             {
                 kode_err_set("every copy of the crowd is out");
@@ -1698,8 +1727,11 @@ kode_node_t kode_stage_spawn(const char *who, kode_node_t crowd, float x, float 
         }
         if ( KSTAGE_NODES_MAX > at )
         {
-            const kode_node_t c   = kode_stage_node_make(slot, t->gen[at], at);
-            const uint32_t    cut = t->cols[at] | (t->rows[at] << KODE_NODE_FRAME_ROWS_SHIFT);
+            /* A new handle for this time out: the last time's names nothing. */
+            const kode_node_t was  = kode_stage_node_make(slot, t->gen[at], at);
+            const uint32_t    ngen = node_gen_next();
+            const kode_node_t c    = kode_stage_node_make(slot, ngen, at);
+            const uint32_t    cut  = t->cols[at] | (t->rows[at] << KODE_NODE_FRAME_ROWS_SHIFT);
 
             /* Its looks set back and its place, then shown: no frame shows it as it was. */
             const int32_t clean[SPAWN_CHANGES][SPAWN_VALUES] = {
@@ -1712,7 +1744,11 @@ kode_node_t kode_stage_spawn(const char *who, kode_node_t crowd, float x, float 
                 { (int32_t)KODE_NODE_PROP_VISIBLE, 1, 0 },
             };
 
-            kode_motion_prop(slot, at, KODE_NODE_PROP_POSITION, x, y);
+            ok = change_post(slot, was, KODE_NODE_PROP_RENAME, (int32_t)ngen, 0);
+            if ( ok )
+            {
+                t->gen[at] = ngen;
+            }
             for ( uint32_t i = 0U; ok && (i < SPAWN_CHANGES); i++ )
             {
                 ok = change_post(slot, c, (uint32_t)clean[i][0], clean[i][1], clean[i][2]);
@@ -1724,7 +1760,7 @@ kode_node_t kode_stage_spawn(const char *who, kode_node_t crowd, float x, float 
             else
             {
                 /* Not all of it reached the screen: the copy goes back in, hidden. */
-                (void)change_post(slot, c, KODE_NODE_PROP_VISIBLE, 0, 0);
+                (void)change_post(slot, kode_stage_node_make(slot, t->gen[at], at), KODE_NODE_PROP_VISIBLE, 0, 0);
                 (void)kode_motion_ask(slot, KODE_ASK_CROWD_PUT, at, 0U);
             }
         }

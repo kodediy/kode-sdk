@@ -7852,6 +7852,8 @@ typedef struct {
                                     *   second its columns of frames in the low half
                                     *   (KODE_NODE_FRAME_COLS_MASK) and its rows above it. */
 #define KODE_NODE_PROP_MOTION  16U /**< A stage node's motion changed: nothing to set, the screen steps its body. */
+#define KODE_NODE_PROP_RENAME  17U /**< A crowd's copy comes out again: the first value is its place's new
+                                    *   generation, so the handles of its last time out name nothing. */
 #define KODE_NODE_FRAME_ROWS_SHIFT 16U /**< Where a KODE_NODE_PROP_FRAME's rows sit in its second value. */
 #define KODE_NODE_FRAME_COLS_MASK  0xFFFFU /**< Its columns, under the rows. */
 

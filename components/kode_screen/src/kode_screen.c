@@ -2311,10 +2311,13 @@ static bool motion_held(const glass_t *g, uint32_t now)
 }
 
 /**
- * @brief Step the shown screen's bodies, sparks and shake by the time since
- *        the last step, never more than KSTAGE_STEP_MAX_S, and set what
- *        moved on its stage; a waiter's wait holds it (motion_held()).
- * @param g The glass.
+ * @brief Step the shown screen's bodies, sparks and shake by the time from
+ *        the last step to this frame's due time, never more than
+ *        KSTAGE_STEP_MAX_S, and set what moved on its stage; a waiter's wait
+ *        holds it (motion_held()). The due time, not the time the step runs:
+ *        the frame shows the stage at its refresh, so a late step moves no
+ *        node further than the refresh it lands on.
+ * @param g The glass, its frame_last the frame's due time.
  */
 static void motion_step(glass_t *g)
 {
@@ -2323,10 +2326,16 @@ static void motion_step(glass_t *g)
 
     if ( (NULL != s) && (NULL != s->stage) && g->motion_on && !motion_held(g, now) )
     {
-        const uint32_t gone = now - g->motion_at;
-        const float    sec  = (float)gone / MOTION_US_PER_S;
+        const uint32_t at   = g->frame_last;
+        uint32_t       gone = 0U;
 
-        g->motion_at    = now;
+        if ( !kode_time_before(at, g->motion_at) )
+        {
+            gone = at - g->motion_at;
+        }
+        const float sec = (float)gone / MOTION_US_PER_S;
+
+        g->motion_at    = at;
         g->motion_moved = kode_motion_step(s->stage->slot, sec, pad_held(), s->stage);
         (void)kode_stage_screen_sparks(s->stage, sec);
         /* The cost line's: the step alone. */

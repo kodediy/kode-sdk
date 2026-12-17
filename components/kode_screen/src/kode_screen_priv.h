@@ -1010,10 +1010,10 @@ typedef enum {
     KODE_ASK_BOUNCE,       /**< Bounce @c a off @c b. */
     KODE_ASK_CROWD_TOUCH,  /**< The copy of crowd @c a that touches @c b. */
     KODE_ASK_CROWD_BOUNCE, /**< Bounce @c a off a copy of crowd @c b. */
-    KODE_ASK_CROWD_TAKE,   /**< Take a copy of crowd @c a out. */
     KODE_ASK_CROWD_PUT,    /**< Put copy @c a back. */
     KODE_ASK_CROWD,        /**< Is @c a a crowd: has it a copy. */
-    KODE_ASK_COPY          /**< Is @c a a crowd's copy. */
+    KODE_ASK_COPY,         /**< Is @c a a crowd's copy. */
+    KODE_ASK_IN            /**< Is @c a a crowd's copy that is in: its handle names nothing. */
 } kode_ask_t;
 
 /**
@@ -1118,6 +1118,30 @@ void kode_motion_crowd(uint32_t slot, uint32_t place, uint32_t crowd);
  * @return true; false when the slot has no bodies.
  */
 bool kode_motion_at(uint32_t slot, uint32_t place, float *x, float *y);
+
+/**
+ * @brief What a body holds of a property, to set it back: a position, a
+ *        size, scales, a turn, a radius, or whether it is shown (1 or 0).
+ * @param slot  The kept screen.
+ * @param place Its place.
+ * @param prop  KODE_NODE_PROP_POSITION, _SIZE, _SCALE, _TURN, _RADIUS or _VISIBLE.
+ * @param a     Receives its first value.
+ * @param b     Receives its second; 0 for one that has none.
+ * @return true; false when the slot has no bodies or the body has no such property.
+ */
+bool kode_motion_get(uint32_t slot, uint32_t place, uint32_t prop, float *a, float *b);
+
+/**
+ * @brief Take a crowd's copy out at a place, in one hold of the lock, so no
+ *        step sees it anywhere else (kstage_crowd_take()); its marks are
+ *        cleared, as the caller posts the copy itself.
+ * @param slot  The kept screen.
+ * @param crowd The crowd's place.
+ * @param x     Across.
+ * @param y     Down.
+ * @return The copy's place; KSTAGE_BODY_NONE when every copy is out or the slot has no bodies.
+ */
+uint32_t kode_motion_spawn(uint32_t slot, uint32_t crowd, float x, float y);
 
 /**
  * @brief Set a node's motion.

@@ -773,6 +773,15 @@ kode_status_t kode_stage_screen_set(kode_stage_screen_t *s, uint32_t node, uint3
     {
         /* dropped: not a place the app holds */
     }
+    else if ( KODE_NODE_PROP_RENAME == prop )
+    {
+        /* The place keeps its node; its handle is the new generation's from here on. */
+        if ( 0U != ((uint32_t)a & KODE_STAGE_GEN_MASK) )
+        {
+            s->place[place].gen = (uint32_t)a & KODE_STAGE_GEN_MASK;
+            st                  = KODE_OK;
+        }
+    }
     else if ( place_reserved(&s->place[place]) )
     {
         st = reserved_set(s, place, prop, a);

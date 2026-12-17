@@ -284,6 +284,82 @@ bool kode_motion_at(uint32_t slot, uint32_t place, float *x, float *y)
     return ok;
 }
 
+bool kode_motion_get(uint32_t slot, uint32_t place, uint32_t prop, float *a, float *b)
+{
+    const kstage_bodies_t *const t  = body_enter(slot);
+    bool                         ok = false;
+
+    if ( NULL != t )
+    {
+        if ( KSTAGE_NODES_MAX > place )
+        {
+            const kstage_body_t *const body = &t->body[place];
+
+            ok = true;
+            *b = 0.0f;
+            switch ( prop )
+            {
+                case KODE_NODE_PROP_POSITION: {
+                    *a = body->x;
+                    *b = body->y;
+                    break;
+                }
+                case KODE_NODE_PROP_SIZE: {
+                    *a = body->shape.w;
+                    *b = body->shape.h;
+                    break;
+                }
+                case KODE_NODE_PROP_SCALE: {
+                    *a = body->shape.sx;
+                    *b = body->shape.sy;
+                    break;
+                }
+                case KODE_NODE_PROP_TURN: {
+                    *a = body->shape.turn;
+                    break;
+                }
+                case KODE_NODE_PROP_RADIUS: {
+                    *a = body->shape.r;
+                    break;
+                }
+                case KODE_NODE_PROP_VISIBLE: {
+                    *a = 0.0f;
+                    if ( body->visible )
+                    {
+                        *a = 1.0f;
+                    }
+                    break;
+                }
+                default: {
+                    /* no other property is a body's */
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        body_leave();
+    }
+    return ok;
+}
+
+uint32_t kode_motion_spawn(uint32_t slot, uint32_t crowd, float x, float y)
+{
+    kstage_bodies_t *const t  = body_enter(slot);
+    uint32_t               at = KSTAGE_BODY_NONE;
+
+    if ( NULL != t )
+    {
+        at = kstage_crowd_take(t, crowd, x, y);
+        if ( KSTAGE_NODES_MAX > at )
+        {
+            /* The caller posts the copy: the step's marks would say it twice. */
+            t->body[at].dirty = 0U;
+        }
+        body_leave();
+    }
+    return at;
+}
+
 bool kode_motion_set(uint32_t slot, uint32_t place, kode_motion_t what, float a, float b)
 {
     kstage_bodies_t *const t  = body_enter(slot);
@@ -356,10 +432,6 @@ uint32_t kode_motion_ask(uint32_t slot, kode_ask_t ask, uint32_t a, uint32_t b)
                 answer = kstage_crowd_bounce(t, a, b);
                 break;
             }
-            case KODE_ASK_CROWD_TAKE: {
-                answer = kstage_crowd_take(t, a, 0.0f, 0.0f);
-                break;
-            }
             case KODE_ASK_CROWD_PUT: {
                 yes = kstage_crowd_put(t, a);
                 break;
@@ -369,6 +441,11 @@ uint32_t kode_motion_ask(uint32_t slot, kode_ask_t ask, uint32_t a, uint32_t b)
                 {
                     yes = t->body[i].used && ((uint32_t)t->body[i].crowd == a);
                 }
+                break;
+            }
+            case KODE_ASK_IN: {
+                yes = (KSTAGE_NODES_MAX > a) && t->body[a].used && ((uint16_t)KSTAGE_BODY_NONE != t->body[a].crowd)
+                      && !t->body[a].out;
                 break;
             }
             default: {
@@ -382,11 +459,7 @@ uint32_t kode_motion_ask(uint32_t slot, kode_ask_t ask, uint32_t a, uint32_t b)
             answer = a;
         }
         /* What a call changes it posts itself: only the step's own changes go by the bodies. */
-        if ( (KODE_ASK_CROWD_TAKE == ask) && (KSTAGE_NODES_MAX > answer) )
-        {
-            t->body[answer].dirty = 0U;
-        }
-        else if ( (KSTAGE_NODES_MAX > a) &&
+        if ( (KSTAGE_NODES_MAX > a) &&
                   ((KODE_ASK_BOUNCE == ask) || (KODE_ASK_CROWD_BOUNCE == ask) || (KODE_ASK_CROWD_PUT == ask)) )
         {
             t->body[a].dirty = 0U;
@@ -422,7 +495,7 @@ void kode_motion_label(uint32_t slot, uint32_t place, uint32_t w, uint32_t h, in
 bool kode_motion_live(uint32_t slot, kstage_pad_t pad)
 {
     const kstage_bodies_t *const t    = body_enter(slot);
-    bool                   live = false;
+    bool                         live = false;
 
     if ( NULL != t )
     {

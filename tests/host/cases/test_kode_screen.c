@@ -99,6 +99,9 @@ static uint32_t          s_frame_due;     /**< When the fake's last frame was du
 static bool              s_frame_once;    /**< The fake has answered a waiter: s_frame_due holds a time. */
 static _Atomic uint8_t   s_ops[OPS_LOG_MAX]; /**< Each request's op, by its number s_req_n, in a ring. */
 static int32_t           s_nums[OPS_LOG_MAX][2]; /**< Each request's num[0] and num[1], likewise. */
+static float             s_set_body[2];          /**< The body's position when the last stage position change
+                                                  *   reached the fake: the body is written before the post. */
+static bool              s_set_shown;            /**< The body shown when the last visibility change reached it. */
 static uint16_t          s_stage_px0;     /**< The first RGB565 pixel of the last stage texture handed, as it came. */
 static uint8_t           s_wop[KODE_SCREENS_MAX][KODE_WIDGETS_MAX];  /**< The op that added each widget, as the fake was handed it. */
 static int32_t           s_wval[KODE_SCREENS_MAX][KODE_WIDGETS_MAX]; /**< Each widget's value, as the fake keeps it.            */
@@ -484,6 +487,23 @@ static bool fake_event(QEvt const *e)
         else if ( ((uint8_t)KODE_SCREEN_OP_VALUE_SET == s_last.op) && (KODE_WIDGETS_MAX > s_last.widget) )
         {
             fake_value_set(s_last.slot, s_slot_gen[s_last.slot], s_last.widget, s_last.num[0]);
+        }
+        else if ( ((uint8_t)KODE_SCREEN_OP_STAGE_SET == s_last.op)
+                  && ((KODE_NODE_PROP_POSITION == (uint32_t)s_last.num[0])
+                      || (KODE_NODE_PROP_VISIBLE == (uint32_t)s_last.num[0])) )
+        {
+            uint32_t slot  = 0U;
+            uint32_t gen   = 0U;
+            uint32_t place = 0U;
+            float    seen  = 0.0f;
+            float    none  = 0.0f;
+
+            if ( kode_stage_node_split((kode_node_t)s_last.num[3], &slot, &gen, &place) )
+            {
+                (void)kode_motion_at(slot, place, &s_set_body[0], &s_set_body[1]);
+                (void)kode_motion_get(slot, place, KODE_NODE_PROP_VISIBLE, &seen, &none);
+                s_set_shown = (0.0f != seen);
+            }
         }
         else if ( (uint8_t)KODE_SCREEN_OP_BUTTON == s_last.op )
         {
@@ -7522,8 +7542,9 @@ TEST_CASE("a crowd's copies come out clean, run out, and go back in on a remove"
     const kode_sprite_t a     = kode_crowd_spawn(crowd, 30.0f, 40.0f);
 
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, a);
-    TEST_ASSERT_TRUE(seen_wait(7U));
-    TEST_ASSERT_EQUAL_INT32((int32_t)KODE_NODE_PROP_POSITION, s_nums[first % OPS_LOG_MAX][0]);
+    TEST_ASSERT_TRUE(seen_wait(8U));
+    TEST_ASSERT_EQUAL_INT32((int32_t)KODE_NODE_PROP_RENAME, s_nums[first % OPS_LOG_MAX][0]);
+    TEST_ASSERT_EQUAL_INT32((int32_t)KODE_NODE_PROP_POSITION, s_nums[(first + 1U) % OPS_LOG_MAX][0]);
     stage_set_is(a, KODE_NODE_PROP_VISIBLE, 1, 0);
     TEST_ASSERT_EQUAL_FLOAT(30.0f, kode_node_get_x(a));
 
@@ -7531,7 +7552,7 @@ TEST_CASE("a crowd's copies come out clean, run out, and go back in on a remove"
 
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, b);
     TEST_ASSERT_NOT_EQUAL_UINT32(a, b);
-    TEST_ASSERT_TRUE(seen_wait(7U));
+    TEST_ASSERT_TRUE(seen_wait(8U));
     TEST_ASSERT_EQUAL_UINT32(0U, kode_crowd_spawn(crowd, 0.0f, 0.0f));
     TEST_ASSERT_EQUAL_STRING("every copy of the crowd is out", kode_error());
 
@@ -7545,16 +7566,101 @@ TEST_CASE("a crowd's copies come out clean, run out, and go back in on a remove"
     TEST_ASSERT_EQUAL_UINT32(0U, kode_crowd_touched_by(r, r));
     TEST_ASSERT_EQUAL_STRING("this stage node is not a crowd", kode_error());
 
-    /* A remove puts a copy back: hidden, not gone, and out again at once. */
+    /* A remove puts a copy back: hidden, not gone, its handle stale, and out again at once with a new one. */
     first = atomic_load(&s_req_n);
     TEST_ASSERT_TRUE(kode_node_remove(b));
     TEST_ASSERT_TRUE(seen_wait(1U));
     stage_set_is(b, KODE_NODE_PROP_VISIBLE, 0, 0);
     TEST_ASSERT_EQUAL_UINT32(0U, kode_crowd_touched_by(crowd, r));
-    TEST_ASSERT_EQUAL_UINT32(b, kode_crowd_spawn(crowd, 1.0f, 2.0f));
-    TEST_ASSERT_TRUE(seen_wait(7U));
+    TEST_ASSERT_FALSE(kode_node_set_position(b, 5.0f, 5.0f));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+    TEST_ASSERT_FALSE(kode_node_remove(b));
+
+    const kode_sprite_t again = kode_crowd_spawn(crowd, 1.0f, 2.0f);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, again);
+    TEST_ASSERT_NOT_EQUAL_UINT32(b, again);
+    TEST_ASSERT_TRUE(seen_wait(8U));
+    TEST_ASSERT_FALSE(kode_node_set_visible(b, false));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, kode_node_get_x(again));
     TEST_ASSERT_EQUAL_UINT32(0U, kode_crowd_spawn(r, 0.0f, 0.0f));
     TEST_ASSERT_EQUAL_STRING("this stage node is not a crowd", kode_error());
+    screen_drop(s);
+}
+
+TEST_CASE("a copy taken at a place above the top stays out: no step sees it anywhere else", "[kode_games]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    kode_png_t          png = picture(STAGE_TEX_SIDE, STAGE_TEX_SIDE);
+    const kode_sprite_t one = kode_stage_sprite_add("flash/c.png", &png);
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const kode_crowd_t crowd = kode_screen_add_crowd("flash/c.png", 2U);
+
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    (void)one;
+    /* Above the top, as a falling coin starts: it has not been on the stage yet, so it is not leaving it. */
+    const kode_sprite_t c = kode_crowd_spawn(crowd, 100.0f, -(float)STAGE_TEX_SIDE);
+
+    TEST_ASSERT_TRUE(seen_wait(8U));
+    TEST_ASSERT_TRUE(kode_node_set_speed(c, 0.0f, 120.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+
+    uint32_t slot  = 0U;
+    uint32_t gen   = 0U;
+    uint32_t place = 0U;
+
+    TEST_ASSERT_TRUE(kode_stage_node_split(c, &slot, &gen, &place));
+    const kstage_pad_t still = { 0, 0 };
+
+    (void)kode_motion_step(slot, 0.016f, still, NULL);
+    TEST_ASSERT_EQUAL_FLOAT(100.0f, kode_node_get_x(c));
+    TEST_ASSERT_TRUE(kode_node_set_visible(c, true));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+
+    /* Out and at its place in one hold of the bodies' lock: never out at the corner for a step to see. */
+    uint32_t cslot  = 0U;
+    uint32_t cplace = 0U;
+    float    x      = 0.0f;
+    float    y      = 0.0f;
+
+    TEST_ASSERT_TRUE(kode_stage_node_split(crowd, &cslot, &gen, &cplace));
+    const uint32_t at = kode_motion_spawn(cslot, cplace, 70.0f, -40.0f);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(KSTAGE_BODY_NONE, at);
+    TEST_ASSERT_TRUE(kode_motion_at(cslot, at, &x, &y));
+    TEST_ASSERT_EQUAL_FLOAT(70.0f, x);
+    TEST_ASSERT_EQUAL_FLOAT(-40.0f, y);
+    TEST_ASSERT_EQUAL_UINT32(KSTAGE_BODY_NONE, kode_motion_spawn(cslot, cplace, 0.0f, 0.0f));
+    screen_drop(s);
+}
+
+TEST_CASE("a node's body is written before its change is posted", "[kode_games]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const kode_shape_t r = kode_screen_add_rect(4.0f, 4.0f, KODE_RED);
+
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    TEST_ASSERT_TRUE(kode_node_set_position(r, 50.0f, 60.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_FLOAT(50.0f, s_set_body[0]);
+    TEST_ASSERT_EQUAL_FLOAT(60.0f, s_set_body[1]);
+    TEST_ASSERT_TRUE(kode_node_move(r, 5.0f, -10.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_FLOAT(55.0f, s_set_body[0]);
+    TEST_ASSERT_EQUAL_FLOAT(50.0f, s_set_body[1]);
+    TEST_ASSERT_TRUE(kode_node_set_visible(r, false));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_FALSE(s_set_shown);
+    TEST_ASSERT_TRUE(kode_node_set_visible(r, true));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(s_set_shown);
     screen_drop(s);
 }
 
