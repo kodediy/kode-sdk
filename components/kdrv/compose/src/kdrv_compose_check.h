@@ -50,6 +50,70 @@ bool kdrv_compose_pass_make(kdrv_compose_pass_t *pass, uint8_t kind, uint16_t x,
 void kdrv_compose_landed(const kdrv_compose_rect_t *from, uint16_t sx, uint16_t sy, uint8_t turns,
                          uint32_t *w, uint32_t *h);
 
+#define KDRV_COMPOSE_FIFO_BITS  1536U  /**< The 2D-DMA's FIFO behind the scaler: 12 lines of 128 bits. */
+#define KDRV_COMPOSE_UNIT_W16   64U    /**< A scaler unit's output columns at 16 bits a pixel. */
+#define KDRV_COMPOSE_UNIT_W32   32U    /**< Its output columns at 32 bits a pixel. */
+#define KDRV_COMPOSE_MB_ROWS16  16U    /**< A unit's input rows with the 16 by 16 macro block. */
+#define KDRV_COMPOSE_MB_ROWS32  32U    /**< With the 32 by 32 one, the P4 v3's reset value. */
+#define KDRV_COMPOSE_PIECES     2U     /**< The most passes one copy runs as. */
+
+/**
+ * @brief Whether the accelerator never ends a copy of this block.
+ *
+ * The scaler writes a copy in units of 64 output columns (32 at 32 bits a
+ * pixel) by @p mb_rows input rows, the last unit of each side holding what
+ * is left. ESP-IDF v6.1 turns the units' order off (its DIG-734
+ * workaround) only when the last unit holds fewer bits than the 2D-DMA's
+ * FIFO, and a copy whose last unit holds exactly KDRV_COMPOSE_FIFO_BITS in
+ * more than one unit does not end on the board: its wait never returns. The
+ * last unit's columns are the output width modulo the unit's, its rows the
+ * input rows modulo @p mb_rows scaled down, each 0 counting as a whole
+ * unit, every scale rounded down as the driver does.
+ *
+ * @param w       The block's source columns.
+ * @param h       Its source rows.
+ * @param sx      Scale along its width, in sixteenths.
+ * @param sy      Along its height.
+ * @param fmt     The output's KDRV_COMPOSE_FMT_*.
+ * @param mb_rows The macro block's rows: KDRV_COMPOSE_MB_ROWS16 or _ROWS32.
+ * @return true for a block of more than one unit whose last unit holds the FIFO's bits.
+ */
+bool kdrv_compose_unended(uint32_t w, uint32_t h, uint16_t sx, uint16_t sy, uint8_t fmt,
+                          uint32_t mb_rows);
+
+/**
+ * @brief The passes a cut copy runs as, so that the accelerator ends each one.
+ *
+ * A copy the accelerator ends is one piece, the cut itself. One it never
+ * ends (kdrv_compose_unended()) is cut in two along a source side, the
+ * piece landing first run first and the second ending where the whole
+ * ends, neither of them unended. In this order:
+ *
+ * - the strip of its last source columns that lands as the last unit's
+ *   columns and one more, else the first strip past it, else from 1; then
+ *   the same with its rows, starting at the last unit's rows and one more.
+ *   A strip is cut only where the piece landing first covers whole output
+ *   pixels, its source pixels times the scale a multiple of 16: the scaler
+ *   starts the second piece on the pixel the whole would, so the pieces
+ *   write the whole's pixels and no seam shows, turned and mirrored alike;
+ * - two pieces that overlap, the second starting on such a source pixel
+ *   inside the first and writing the overlap again with the same pixels;
+ * - two pieces with no such pixel to start on, which only a block under 32
+ *   source pixels a side needs: the second piece's pixels are sampled from
+ *   its own start, each at most one source pixel from the whole's.
+ *
+ * @param pass    The pass: its scales, turn and mirrors.
+ * @param cut     What of it is written, from kdrv_compose_cut().
+ * @param fmt     The output's KDRV_COMPOSE_FMT_*.
+ * @param mb_rows The macro block's rows.
+ * @param piece   Receives the pieces, in the order they run.
+ * @return 1 or 2 pieces; 0 when no cut in two leaves both ended, which no
+ *         block up to 64 by 64 source pixels at any two scales meets.
+ */
+uint32_t kdrv_compose_pieces(const kdrv_compose_pass_t *pass, const kdrv_compose_cut_t *cut,
+                             uint8_t fmt, uint32_t mb_rows,
+                             kdrv_compose_cut_t piece[KDRV_COMPOSE_PIECES]);
+
 #ifdef __cplusplus
 }
 #endif
