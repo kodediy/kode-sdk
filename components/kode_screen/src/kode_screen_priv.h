@@ -1286,6 +1286,14 @@ bool kode_stage_crowd_frames(const char *who, kode_node_t c, uint32_t cols, uint
 bool kode_stage_crowd_animate(const char *who, kode_node_t c, float per_second);
 
 /**
+ * @brief Put every copy of a crowd that is out back in, as a remove puts one.
+ * @param who The public call, for its errors.
+ * @param c   The crowd.
+ * @return true when every one is on its way back; false with kode_error() saying why.
+ */
+bool kode_stage_crowd_clear(const char *who, kode_node_t c);
+
+/**
  * @brief Post sparks or a shake for the stage of the screen being built. Takes the screen lock.
  * @param who The public call, for its errors.
  * @param op  KODE_SCREEN_OP_STAGE_BURST or KODE_SCREEN_OP_STAGE_SHAKE.

@@ -4276,6 +4276,15 @@ bool kode_crowd_set_frames(kode_crowd_t c, uint32_t columns, uint32_t rows);
 bool kode_crowd_animate(kode_crowd_t c, float per_second);
 
 /**
+ * @brief Put every copy of a crowd that is out back in, as kode_node_remove()
+ *        puts one: hidden and still, its handle naming nothing from then on.
+ * @param c A crowd.
+ * @return true, also when no copy was out; false with kode_error() saying
+ *         why ("no such stage node" or "this stage node is not a crowd").
+ */
+bool kode_crowd_remove_all(kode_crowd_t c);
+
+/**
  * @brief Bring a copy out of a crowd: still, shown, at a place, clean of
  *        what it did before (no speed, no pad, no edges, frame 0, its own
  *        scale, no turn, no mirror, whole), cut and going round its frames

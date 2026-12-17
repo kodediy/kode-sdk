@@ -3981,6 +3981,17 @@ public:
     }
 
     /**
+     * @brief kode_crowd_remove_all(): Put every copy of a crowd that is out back in, as node.remove()
+     *                                 puts one: hidden and still, its handle naming nothing from then on.
+     * @return true, also when no copy was out; false with Kode.error() saying
+     *         why ("no such stage node" or "this stage node is not a crowd").
+     */
+    bool removeAll(void) const
+    {
+        return kode_crowd_remove_all(handle);
+    }
+
+    /**
      * @brief kode_crowd_spawn(): Bring a copy out of a crowd: still, shown, at a place, clean of
      *                            what it did before (no speed, no pad, no edges, frame 0, its own
      *                            scale, no turn, no mirror, whole), cut and going round its frames

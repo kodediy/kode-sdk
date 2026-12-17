@@ -1001,6 +1001,22 @@ bool kode_crowd_animate(kode_crowd_t c, float per_second)
 }
 
 /* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_crowd_remove_all(kode_crowd_t c)
+{
+    bool ok = kode_screen_enter("kode_crowd_remove_all");
+
+    if ( ok )
+    {
+        ok = stage_handle(c, "copies");
+    }
+    if ( ok )
+    {
+        ok = kode_stage_crowd_clear("kode_crowd_remove_all", c);
+    }
+    return ok;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
 kode_sprite_t kode_crowd_spawn(kode_crowd_t c, float x, float y)
 {
     kode_sprite_t copy = 0U;

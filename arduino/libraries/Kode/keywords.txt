@@ -184,6 +184,7 @@ recordStart	KEYWORD2
 recordStatus	KEYWORD2
 recordStop	KEYWORD2
 remove	KEYWORD2
+removeAll	KEYWORD2
 removeListener	KEYWORD2
 rename	KEYWORD2
 resolve	KEYWORD2

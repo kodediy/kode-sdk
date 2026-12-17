@@ -777,6 +777,24 @@ bool kode_stage_canvas_named(kode_node_t n)
     return ok;
 }
 
+/**
+ * @brief Put a crowd's copy back in, hidden and still: it stays the crowd's.
+ * @param slot  Its slot.
+ * @param n     Its handle.
+ * @param place Its place.
+ * @return true when posted; false with the error set.
+ */
+static bool copy_put(uint32_t slot, kode_node_t n, uint32_t place)
+{
+    const bool ok = change_post(slot, n, KODE_NODE_PROP_VISIBLE, 0, 0);
+
+    if ( ok )
+    {
+        (void)kode_motion_ask(slot, KODE_ASK_CROWD_PUT, place, 0U);
+    }
+    return ok;
+}
+
 bool kode_stage_node_remove(const char *who, kode_node_t n)
 {
     bool ok = kode_screen_lock_enter(who);
@@ -790,12 +808,7 @@ bool kode_stage_node_remove(const char *who, kode_node_t n)
         ok = (NULL != t);
         if ( ok && (KSTAGE_BODY_NONE != kode_motion_ask(slot, KODE_ASK_COPY, place, 0U)) )
         {
-            /* A crowd's copy goes back in, hidden and still: it stays the crowd's. */
-            ok = change_post(slot, n, KODE_NODE_PROP_VISIBLE, 0, 0);
-            if ( ok )
-            {
-                (void)kode_motion_ask(slot, KODE_ASK_CROWD_PUT, place, 0U);
-            }
+            ok = copy_put(slot, n, place);
         }
         else if ( ok )
         {
@@ -1813,6 +1826,29 @@ bool kode_stage_crowd_animate(const char *who, kode_node_t c, float per_second)
             {
                 ok = kode_motion_set(slot, i, KODE_MOTION_ANIMATE, per_second, 0.0f)
                      && change_post(slot, kode_stage_node_make(slot, t->gen[i], i), KODE_NODE_PROP_MOTION, 0, 0);
+            }
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+bool kode_stage_crowd_clear(const char *who, kode_node_t c)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t           slot  = KODE_SLOT_NONE;
+        uint32_t           crowd = 0U;
+        app_stage_t *const t     = crowd_find(c, &slot, &crowd);
+
+        ok = (NULL != t);
+        for ( uint32_t i = 0U; ok && (i < KSTAGE_NODES_MAX); i++ )
+        {
+            if ( copy_out(t, slot, crowd, i) )
+            {
+                ok = copy_put(slot, kode_stage_node_make(slot, t->gen[i], i), i);
             }
         }
         kode_screen_lock_leave();

@@ -7969,3 +7969,47 @@ TEST_CASE("a crowd's frames and rate are checked as a sprite's, and only a crowd
     TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
     screen_drop(s);
 }
+
+TEST_CASE("a crowd's remove all puts every copy back, and each comes out again", "[kode_games]")
+{
+    kode_screen_t       s = 0U;
+    const kode_crowd_t  c = crowd_of_three(&s);
+    const kode_sprite_t a = kode_crowd_spawn(c, 10.0f, 10.0f);
+
+    TEST_ASSERT_TRUE(seen_wait(8U));
+    const kode_sprite_t b = kode_crowd_spawn(c, 30.0f, 10.0f);
+
+    TEST_ASSERT_TRUE(seen_wait(8U));
+    TEST_ASSERT_TRUE(kode_crowd_remove_all(c));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    stage_set_is(b, KODE_NODE_PROP_VISIBLE, 0, 0);
+    TEST_ASSERT_FALSE(kode_node_set_position(a, 5.0f, 5.0f));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+    TEST_ASSERT_FALSE(kode_node_remove(b));
+
+    /* None out: nothing to put back, and nothing posted. */
+    uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_TRUE(kode_crowd_remove_all(c));
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+
+    /* All three out again. */
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_crowd_spawn(c, 1.0f, 1.0f));
+    TEST_ASSERT_TRUE(seen_wait(8U));
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_crowd_spawn(c, 2.0f, 1.0f));
+    TEST_ASSERT_TRUE(seen_wait(8U));
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_crowd_spawn(c, 3.0f, 1.0f));
+    TEST_ASSERT_TRUE(seen_wait(8U));
+
+    /* Not a crowd. */
+    const kode_shape_t r = kode_screen_add_rect(4.0f, 4.0f, KODE_RED);
+
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    before = atomic_load(&s_req_n);
+    TEST_ASSERT_FALSE(kode_crowd_remove_all(r));
+    TEST_ASSERT_EQUAL_STRING("this stage node is not a crowd", kode_error());
+    TEST_ASSERT_FALSE(kode_crowd_remove_all(0U));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+    screen_drop(s);
+}
