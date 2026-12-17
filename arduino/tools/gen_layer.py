@@ -23,8 +23,9 @@ job: those of LEFT_OUT, every function of a group in LEFT_OUT_GROUPS, and an
 event's name, kode_event_<name>(void), which a sketch names by its constant
 KODE_EVENT_<NAME>. left_out() lists them, and a line of a table that names
 nothing in kode.h, or an event's name with no constant, stops the run.
-DEFAULTS gives trailing parameters that are NULL in the common case a default
-in the method's declaration; a line kode.h does not bear out stops the run.
+DEFAULTS gives trailing parameters that are NULL, or one plain value, in the
+common case a default in the method's declaration (burst(caught) throws yellow
+sparks); a line kode.h does not bear out stops the run.
 
 A narrow integer passed by value (NARROW) is an int32_t in the method, which
 hands kode.h the number brought into the narrow type's range, so 256 asks for
@@ -41,8 +42,8 @@ call's parameters (moveWithPad(260)). A handle of PASSED_HANDLES may follow a
 method's own, its class befriending the classes that take it; such a method is
 defined after every class, which are all declared ahead of the first.
 
-KodeTimer is the layer's own, from no call: passed() is true once each time
-its seconds have gone by, on kode_uptime_ms().
+KodeTimer is the layer's own, from no call: passed() is true once when its
+seconds have gone by, on kode_uptime_ms(); periods missed whole count as one.
 
 A function that takes a format is three methods: the format with arguments,
 where an argument that holds a text (a String) is passed as its characters;
@@ -177,13 +178,15 @@ RENAMED = {
     "kode_pin_power_3v3": ("header", "power3v3"),
     "kode_pin_power_5v":  ("header", "power5v"),
     "kode_crowd_bounce_off": ("kode_node_t", "bounceOff"),
+    "kode_screen_burst_from": ("screen", "burst"),
 }
 
 # The functions whose method shares its name with another's, an overload told
 # apart by the type it takes: ball.bounceOff(bat) is kode_node_bounce_off() and
-# ball.bounceOff(bricks) kode_crowd_bounce_off(). Two methods of one name that
+# ball.bounceOff(bricks) kode_crowd_bounce_off(); Kode.screen.burst(caught)
+# is kode_screen_burst_from(), Kode.screen.burst(x, y) the point's. Two methods of one name that
 # take the same types, or a line that names no function, stop the run.
-OVERLOADED = ("kode_crowd_bounce_off",)
+OVERLOADED = ("kode_crowd_bounce_off", "kode_screen_burst_from")
 
 # The functions with a second method that takes one value for two of their
 # parameters, as function -> (the value's name, the parameters it is passed
@@ -222,8 +225,9 @@ LEFT_OUT_GROUPS = {
 EVENT_NAME = re.compile(r"kode_event_([a-z0-9_]+)")
 EVENT_NAME_RETURN = "const char *"
 
-# The defaults of trailing parameters that are NULL in the common case, as
-# function -> {parameter: the default as C++ text}. kode.h allows NULL for each.
+# The defaults of trailing parameters that are NULL, or one plain value, in the
+# common case, as function -> {parameter: the default as C++ text}. kode.h
+# allows NULL for each NULL given.
 DEFAULTS = {
     "kode_event_wait":           {"out": "nullptr"},
     "kode_audio_stream_write":   {"taken": "nullptr"},
@@ -238,6 +242,8 @@ DEFAULTS = {
     "kode_screen_new":           {"title": "nullptr"},
     "kode_screen_make":          {"title": "nullptr"},
     "kode_screen_add_value":     {"unit": "nullptr"},
+    "kode_screen_burst":         {"color": "KODE_YELLOW"},
+    "kode_screen_burst_from":    {"color": "KODE_YELLOW"},
 }
 
 # The narrow integers a method takes as int32_t, as C type -> (the function
@@ -1006,12 +1012,16 @@ def node_lines(handle, owners):
 
     Every other class of NODE_CALLS turns into a KodeNode by itself, so
     sprite.setParent(group) reads as it does in C; KodeNode lets a class
-    whose methods take one read its handle.
+    whose methods take one read its handle, a group's class among them.
     """
     node = HANDLES[NODE_HANDLE]
     if handle == NODE_HANDLE:
         friends = [f"friend class {HANDLES[other]};" for other in HANDLES
                    if other != NODE_HANDLE and takes_a_node(owners.get(other, []))]
+        # A group's method takes the node first, having no handle of its own: Kode.screen.burst(caught).
+        friends += [f"friend class {group_class_name(group)};" for group in sorted(owners)
+                    if group and group not in HANDLES
+                    and any(param.type == NODE_HANDLE for method in owners[group] for param in method.fn.params)]
         width = max((len(friend) for friend in friends), default=0)
         return [f"    {friend.ljust(width)} /**< Its methods hand a {node}'s handle to kode.h. */"
                 for friend in friends]
@@ -1163,7 +1173,7 @@ def timer_lines():
     """KodeTimer: true once each time its seconds have gone by, on kode.h's clock (the core's is declared later)."""
     return [
         "/**",
-        " * @brief A beat for a sketch's loop: passed() is true once each time its seconds have gone by.",
+        " * @brief A beat for a sketch's loop: passed() is true once when its seconds have gone by.",
         " *",
         " * It counts from its first passed(), on kode_uptime_ms(). A period missed whole is",
         " * dropped: a late loop sees one true, never a burst of them. The layer's own; kode.h has",
@@ -1186,7 +1196,8 @@ def timer_lines():
         "",
         "    /**",
         "     * @brief Whether the period has gone by since it was last true, or since the first call.",
-        "     * @return true once for each period gone by; false at the first call.",
+        "     * @return true when a period has gone by, once for it: periods missed whole in between",
+        "     *         count as one; false at the first call.",
         "     */",
         f"    bool {TIMER_METHOD}(void)",
         "    {",

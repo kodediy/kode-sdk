@@ -28,7 +28,7 @@ void loop() {
   if (caught) {
     points++;
     score.setText("%d", points);
-    Kode.screen.burst(caught.getX(), caught.getY(), KODE_YELLOW);
+    Kode.screen.burst(caught);
     Kode.haptic.play("click");
     caught.remove();
   }

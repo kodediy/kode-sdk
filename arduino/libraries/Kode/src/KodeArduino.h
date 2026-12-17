@@ -646,13 +646,14 @@ public:
 
 private:
     kode_node_t handle; /**< What kode.h knows it by. */
-    friend class KodeWidget; /**< Its methods hand a KodeNode's handle to kode.h. */
-    friend class KodeCanvas; /**< Its methods hand a KodeNode's handle to kode.h. */
-    friend class KodeSprite; /**< Its methods hand a KodeNode's handle to kode.h. */
-    friend class KodeShape;  /**< Its methods hand a KodeNode's handle to kode.h. */
-    friend class KodeLabel;  /**< Its methods hand a KodeNode's handle to kode.h. */
-    friend class KodeGroup;  /**< Its methods hand a KodeNode's handle to kode.h. */
-    friend class KodeCrowd;  /**< Its methods hand a KodeNode's handle to kode.h. */
+    friend class KodeWidget;  /**< Its methods hand a KodeNode's handle to kode.h. */
+    friend class KodeCanvas;  /**< Its methods hand a KodeNode's handle to kode.h. */
+    friend class KodeSprite;  /**< Its methods hand a KodeNode's handle to kode.h. */
+    friend class KodeShape;   /**< Its methods hand a KodeNode's handle to kode.h. */
+    friend class KodeLabel;   /**< Its methods hand a KodeNode's handle to kode.h. */
+    friend class KodeGroup;   /**< Its methods hand a KodeNode's handle to kode.h. */
+    friend class KodeCrowd;   /**< Its methods hand a KodeNode's handle to kode.h. */
+    friend class Kode_screen; /**< Its methods hand a KodeNode's handle to kode.h. */
 };
 
 /** @brief A kept screen: the calls of kode.h that take a kode_screen_t. */
@@ -4252,7 +4253,7 @@ inline KodeSprite KodeCrowd::bounceOff(KodeCrowd c) const
 /* ---- Arduino's own ---- */
 
 /**
- * @brief A beat for a sketch's loop: passed() is true once each time its seconds have gone by.
+ * @brief A beat for a sketch's loop: passed() is true once when its seconds have gone by.
  *
  * It counts from its first passed(), on kode_uptime_ms(). A period missed whole is
  * dropped: a late loop sees one true, never a burst of them. The layer's own; kode.h has
@@ -4275,7 +4276,8 @@ public:
 
     /**
      * @brief Whether the period has gone by since it was last true, or since the first call.
-     * @return true once for each period gone by; false at the first call.
+     * @return true when a period has gone by, once for it: periods missed whole in between
+     *         count as one; false at the first call.
      */
     bool passed(void)
     {
@@ -7026,9 +7028,27 @@ public:
      *         ("a point is a finite number", "no screen is being built" or "the
      *         screen is busy").
      */
-    bool burst(float x, float y, kode_color_t color) const
+    bool burst(float x, float y, kode_color_t color = KODE_YELLOW) const
     {
         return kode_screen_burst(x, y, color);
+    }
+
+    /**
+     * @brief kode_screen_burst_from(): Throw KODE_BURST_SPARKS sparks out of the middle of a stage node as
+     *                                  it is drawn (a sprite, a shape, a label, a crowd's copy), its
+     *                                  parents, scales and turn counted, as Kode.screen.burst() throws
+     *                                  them out of a point. The middle is read once, when called: the node
+     *                                  may be removed or come out again on the next line.
+     * @param n     A stage node of any kept screen; its own stage gets the sparks.
+     *              A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @param color Their colour, such as KODE_YELLOW; the top byte is ignored.
+     * @return true when they are on their way; false with Kode.error() saying why,
+     *         and no spark thrown ("no such stage node" for 0, a widget, a
+     *         removed node or a copy back in its crowd, or "the screen is busy").
+     */
+    bool burst(KodeNode n, kode_color_t color = KODE_YELLOW) const
+    {
+        return kode_screen_burst_from(n.handle, color);
     }
 
     /**

@@ -485,6 +485,9 @@ void loop(void)
     KodeSprite caught = coins.touchedBy(kody);
     if (caught && caught.isOffScreen() && caught.touches(bat)) {
         (void)Kode.screen.burst(caught.getX(), caught.getY(), KODE_YELLOW);
+        (void)Kode.screen.burst(caught.getX(), caught.getY());
+        (void)Kode.screen.burst(caught);
+        (void)Kode.screen.burst(caught, KODE_RED);
         (void)Kode.screen.shake();
         (void)caught.remove();
     }
