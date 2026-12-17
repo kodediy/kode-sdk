@@ -4249,9 +4249,37 @@ bool kode_sprite_animate(kode_sprite_t s, float per_second);
 kode_crowd_t kode_screen_add_crowd(const char *path, uint32_t most);
 
 /**
+ * @brief Cut every copy of a crowd into frames, as kode_sprite_set_frames()
+ *        cuts a sprite: the copies out now, at frame 0, and each copy as it
+ *        comes out. A copy's own kode_sprite_set_frames() holds for its time
+ *        out; the next time it comes out it has the crowd's again.
+ * @param c       A crowd.
+ * @param columns Frames across the picture, 1 or more; with @p rows 1 and 1, the whole picture.
+ * @param rows    Frames down, 1 or more.
+ * @return true when the change is on its way; false with kode_error() saying
+ *         why ("a sprite's columns and rows are 1 or more", "a picture of
+ *         <w> x <h> does not cut into <c> x <r> equal frames", "no such stage
+ *         node" or "this stage node is not a crowd").
+ */
+bool kode_crowd_set_frames(kode_crowd_t c, uint32_t columns, uint32_t rows);
+
+/**
+ * @brief Go round every copy's frames by itself, as kode_sprite_animate()
+ *        does a sprite's: the copies out now, from the frame each shows, and
+ *        each copy as it comes out, from frame 0. A copy's own
+ *        kode_sprite_animate() holds for its time out.
+ * @param c          A crowd.
+ * @param per_second Frames a second, 0 to KODE_ANIMATE_MAX; 0 stops them at the frame each shows.
+ * @return true; false with kode_error() saying why ("no such stage node",
+ *         "this stage node is not a crowd" or "a rate is 0 to 1000 frames a second").
+ */
+bool kode_crowd_animate(kode_crowd_t c, float per_second);
+
+/**
  * @brief Bring a copy out of a crowd: still, shown, at a place, clean of
- *        what it did before (no speed, no pad, no edges, no animation, frame
- *        0, its own scale, no turn, no mirror, whole).
+ *        what it did before (no speed, no pad, no edges, frame 0, its own
+ *        scale, no turn, no mirror, whole), cut and going round its frames
+ *        as its crowd says (kode_crowd_set_frames(), kode_crowd_animate()).
  * @param c A crowd.
  * @param x Where across, from the crowd's position.
  * @param y Where down.

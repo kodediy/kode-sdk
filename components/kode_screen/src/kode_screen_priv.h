@@ -1137,7 +1137,8 @@ bool kode_motion_at(uint32_t slot, uint32_t place, float *x, float *y);
  * @param slot  The kept screen.
  * @param place Its place.
  * @param prop  KODE_NODE_PROP_POSITION, _SIZE, _SCALE, _TURN, _RADIUS,
- *              _VISIBLE, or _MOTION for its speed across and down.
+ *              _VISIBLE, _MOTION for its speed across and down, or _FRAME
+ *              for the frame it shows and the frames it is cut into.
  * @param a     Receives its first value.
  * @param b     Receives its second; 0 for one that has none.
  * @return true; false when the slot has no bodies or the body has no such property.
@@ -1262,6 +1263,27 @@ kode_node_t kode_stage_copy_add(const char *who, kode_node_t crowd, kode_stage_t
  * @return The copy; 0 with kode_error() saying why.
  */
 kode_node_t kode_stage_spawn(const char *who, kode_node_t crowd, float x, float y);
+
+/**
+ * @brief A crowd's frames, for every copy: posted at frame 0 for the copies
+ *        out, kept for the spawns to come. Checked as a sprite's cut.
+ * @param who  The public call, for its errors.
+ * @param c    The crowd.
+ * @param cols Frames across, 1 or more.
+ * @param rows Frames down, 1 or more.
+ * @return true when posted; false with kode_error() saying why.
+ */
+bool kode_stage_crowd_frames(const char *who, kode_node_t c, uint32_t cols, uint32_t rows);
+
+/**
+ * @brief A crowd's frames a second, for every copy: set on the copies out,
+ *        kept for the spawns to come. The caller checks the rate.
+ * @param who        The public call, for its errors.
+ * @param c          The crowd.
+ * @param per_second Frames a second; 0 stops them.
+ * @return true when posted; false with kode_error() saying why.
+ */
+bool kode_stage_crowd_animate(const char *who, kode_node_t c, float per_second);
 
 /**
  * @brief Post sparks or a shake for the stage of the screen being built. Takes the screen lock.

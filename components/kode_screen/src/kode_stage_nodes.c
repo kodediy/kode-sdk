@@ -964,6 +964,43 @@ kode_crowd_t kode_screen_add_crowd(const char *path, uint32_t most)
 }
 
 /* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_crowd_set_frames(kode_crowd_t c, uint32_t columns, uint32_t rows)
+{
+    bool ok = kode_screen_enter("kode_crowd_set_frames");
+
+    if ( ok )
+    {
+        ok = stage_handle(c, "frames");
+    }
+    if ( ok )
+    {
+        ok = kode_stage_crowd_frames("kode_crowd_set_frames", c, columns, rows);
+    }
+    return ok;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_crowd_animate(kode_crowd_t c, float per_second)
+{
+    bool ok = kode_screen_enter("kode_crowd_animate");
+
+    if ( ok )
+    {
+        ok = stage_handle(c, "frames");
+    }
+    if ( ok && ((!node_extent_ok(per_second)) || (KODE_ANIMATE_MAX < per_second)) )
+    {
+        kode_err_set("a rate is 0 to %" PRIu32 " frames a second", (uint32_t)KSTAGE_ANIMATE_MAX);
+        ok = false;
+    }
+    if ( ok )
+    {
+        ok = kode_stage_crowd_animate("kode_crowd_animate", c, per_second);
+    }
+    return ok;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
 kode_sprite_t kode_crowd_spawn(kode_crowd_t c, float x, float y)
 {
     kode_sprite_t copy = 0U;

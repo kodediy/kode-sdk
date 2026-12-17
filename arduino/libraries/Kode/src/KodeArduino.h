@@ -3950,9 +3950,41 @@ public:
     }
 
     /**
+     * @brief kode_crowd_set_frames(): Cut every copy of a crowd into frames, as sprite.setFrames()
+     *                                 cuts a sprite: the copies out now, at frame 0, and each copy as it
+     *                                 comes out. A copy's own sprite.setFrames() holds for its time
+     *                                 out; the next time it comes out it has the crowd's again.
+     * @param columns Frames across the picture, 1 or more; with @p rows 1 and 1, the whole picture.
+     * @param rows    Frames down, 1 or more.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("a sprite's columns and rows are 1 or more", "a picture of
+     *         <w> x <h> does not cut into <c> x <r> equal frames", "no such stage
+     *         node" or "this stage node is not a crowd").
+     */
+    bool setFrames(uint32_t columns, uint32_t rows) const
+    {
+        return kode_crowd_set_frames(handle, columns, rows);
+    }
+
+    /**
+     * @brief kode_crowd_animate(): Go round every copy's frames by itself, as sprite.animate()
+     *                              does a sprite's: the copies out now, from the frame each shows, and
+     *                              each copy as it comes out, from frame 0. A copy's own
+     *                              sprite.animate() holds for its time out.
+     * @param per_second Frames a second, 0 to KODE_ANIMATE_MAX; 0 stops them at the frame each shows.
+     * @return true; false with Kode.error() saying why ("no such stage node",
+     *         "this stage node is not a crowd" or "a rate is 0 to 1000 frames a second").
+     */
+    bool animate(float per_second) const
+    {
+        return kode_crowd_animate(handle, per_second);
+    }
+
+    /**
      * @brief kode_crowd_spawn(): Bring a copy out of a crowd: still, shown, at a place, clean of
-     *                            what it did before (no speed, no pad, no edges, no animation, frame
-     *                            0, its own scale, no turn, no mirror, whole).
+     *                            what it did before (no speed, no pad, no edges, frame 0, its own
+     *                            scale, no turn, no mirror, whole), cut and going round its frames
+     *                            as its crowd says (crowd.setFrames(), crowd.animate()).
      * @param x Where across, from the crowd's position.
      * @param y Where down.
      * @return The copy; 0 with Kode.error() saying why ("every copy of the crowd

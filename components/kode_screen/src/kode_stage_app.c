@@ -56,6 +56,7 @@ typedef struct {
     bool     known[KSTAGE_NODES_MAX];   /**< A label's text is the one last handed to the screen, not refused since. */
     uint32_t cols[KSTAGE_NODES_MAX];    /**< A sprite's frames across its picture, as last set; 1 for others. */
     uint32_t rows[KSTAGE_NODES_MAX];    /**< Its frames down, likewise. */
+    float    fps[KSTAGE_NODES_MAX];     /**< A crowd's frames a second for each copy that comes out; 0 for others. */
 } app_stage_t;
 
 /** @brief One texture as the Active Object's table holds it. */
@@ -317,6 +318,7 @@ static void place_free(app_stage_t *t, uint32_t place)
     t->parent[place] = PLACE_NONE;
     t->cols[place]   = KSTAGE_FRAMES_ONE;
     t->rows[place]   = KSTAGE_FRAMES_ONE;
+    t->fps[place]    = 0.0f;
     kode_motion_drop(t->slot, place);
     t->count--;
 }
@@ -1704,6 +1706,120 @@ kode_node_t kode_stage_copy_add(const char *who, kode_node_t crowd, kode_stage_t
     return node;
 }
 
+/**
+ * @brief Give a copy its crowd's cut and rate: kept in the table, written in its body.
+ * @param t     The slot's table.
+ * @param slot  The slot.
+ * @param crowd The crowd's place.
+ * @param at    The copy's place.
+ */
+static void copy_dress(app_stage_t *t, uint32_t slot, uint32_t crowd, uint32_t at)
+{
+    /* A live copy always holds its texture, which a crowd's cut divides evenly. */
+    const app_tex_t *const x = &s_tex[t->tex[at]];
+
+    t->cols[at] = t->cols[crowd];
+    t->rows[at] = t->rows[crowd];
+    kode_motion_cut(slot, at, (float)(x->w / t->cols[at]), (float)(x->h / t->rows[at]), t->cols[at] * t->rows[at],
+                    0U);
+    (void)kode_motion_set(slot, at, KODE_MOTION_ANIMATE, t->fps[crowd], 0.0f);
+}
+
+/**
+ * @brief Whether a place holds a copy of a crowd that is out.
+ * @param t     The slot's table.
+ * @param slot  The slot.
+ * @param crowd The crowd's place.
+ * @param at    The place.
+ * @return true when it does.
+ */
+static bool copy_out(const app_stage_t *t, uint32_t slot, uint32_t crowd, uint32_t at)
+{
+    return (0U != t->gen[at]) && ((uint32_t)t->parent[at] == crowd)
+           && (KSTAGE_BODY_NONE == kode_motion_ask(slot, KODE_ASK_IN, at, 0U));
+}
+
+bool kode_stage_crowd_frames(const char *who, kode_node_t c, uint32_t cols, uint32_t rows)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t           slot  = KODE_SLOT_NONE;
+        uint32_t           crowd = 0U;
+        app_stage_t *const t     = crowd_find(c, &slot, &crowd);
+        uint32_t           first = PLACE_NONE;
+
+        ok = (NULL != t);
+        if ( ok && ((0U == cols) || (0U == rows)) )
+        {
+            kode_err_set("a sprite's columns and rows are 1 or more");
+            ok = false;
+        }
+        for ( uint32_t i = 0U; ok && (PLACE_NONE == first) && (i < KSTAGE_NODES_MAX); i++ )
+        {
+            if ( (0U != t->gen[i]) && ((uint32_t)t->parent[i] == crowd) )
+            {
+                first = i;
+            }
+        }
+        if ( ok && (PLACE_NONE != first) )
+        {
+            /* Every copy shows the crowd's one picture. */
+            const app_tex_t *const x = &s_tex[t->tex[first]];
+
+            if ( !cut_even(x->w, x->h, cols, rows) )
+            {
+                kode_err_set("a picture of %" PRIu32 " x %" PRIu32 " does not cut into %" PRIu32 " x %" PRIu32
+                             " equal frames", x->w, x->h, cols, rows);
+                ok = false;
+            }
+        }
+        if ( ok )
+        {
+            t->cols[crowd] = cols;
+            t->rows[crowd] = rows;
+        }
+        for ( uint32_t i = 0U; ok && (i < KSTAGE_NODES_MAX); i++ )
+        {
+            if ( copy_out(t, slot, crowd, i) )
+            {
+                ok = frame_post(t, slot, i, kode_stage_node_make(slot, t->gen[i], i), cols, rows, 0U);
+            }
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
+bool kode_stage_crowd_animate(const char *who, kode_node_t c, float per_second)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t           slot  = KODE_SLOT_NONE;
+        uint32_t           crowd = 0U;
+        app_stage_t *const t     = crowd_find(c, &slot, &crowd);
+
+        ok = (NULL != t);
+        if ( ok )
+        {
+            t->fps[crowd] = per_second;
+        }
+        for ( uint32_t i = 0U; ok && (i < KSTAGE_NODES_MAX); i++ )
+        {
+            if ( copy_out(t, slot, crowd, i) )
+            {
+                ok = kode_motion_set(slot, i, KODE_MOTION_ANIMATE, per_second, 0.0f)
+                     && change_post(slot, kode_stage_node_make(slot, t->gen[i], i), KODE_NODE_PROP_MOTION, 0, 0);
+            }
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
 kode_node_t kode_stage_spawn(const char *who, kode_node_t crowd, float x, float y)
 {
     kode_node_t node = 0U;
@@ -1727,6 +1843,9 @@ kode_node_t kode_stage_spawn(const char *who, kode_node_t crowd, float x, float 
         }
         if ( KSTAGE_NODES_MAX > at )
         {
+            /* Its crowd's cut and rate, which its own calls of the last time out gave way to. */
+            copy_dress(t, slot, place, at);
+
             /* A new handle for this time out: the last time's names nothing. */
             const kode_node_t was  = kode_stage_node_make(slot, t->gen[at], at);
             const uint32_t    ngen = node_gen_next();

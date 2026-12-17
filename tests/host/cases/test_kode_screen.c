@@ -7829,3 +7829,143 @@ TEST_CASE("a node's speed reads back as set, turned by a bounce, and 0 for none"
     TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
     screen_drop(s);
 }
+
+/** @brief The frame a node's body shows now. */
+static uint32_t frame_of(kode_node_t n)
+{
+    uint32_t slot  = 0U;
+    uint32_t gen   = 0U;
+    uint32_t place = 0U;
+    float    f     = 0.0f;
+    float    all   = 0.0f;
+
+    TEST_ASSERT_TRUE(kode_stage_node_split(n, &slot, &gen, &place));
+    TEST_ASSERT_TRUE(kode_motion_get(slot, place, KODE_NODE_PROP_FRAME, &f, &all));
+    return (uint32_t)f;
+}
+
+/** @brief The frames a node's body is cut into. */
+static uint32_t frames_of(kode_node_t n)
+{
+    uint32_t slot  = 0U;
+    uint32_t gen   = 0U;
+    uint32_t place = 0U;
+    float    f     = 0.0f;
+    float    all   = 0.0f;
+
+    TEST_ASSERT_TRUE(kode_stage_node_split(n, &slot, &gen, &place));
+    TEST_ASSERT_TRUE(kode_motion_get(slot, place, KODE_NODE_PROP_FRAME, &f, &all));
+    return (uint32_t)all;
+}
+
+/** @brief Step a node's screen by @p n steps of 50 ms. */
+static void steps_of(kode_node_t node, uint32_t n)
+{
+    uint32_t slot  = 0U;
+    uint32_t gen   = 0U;
+    uint32_t place = 0U;
+
+    TEST_ASSERT_TRUE(kode_stage_node_split(node, &slot, &gen, &place));
+    for ( uint32_t i = 0U; i < n; i++ )
+    {
+        (void)kode_motion_step(slot, 0.05f, s_still, NULL);
+    }
+}
+
+/** @brief A crowd of three copies of an 8 x 4 picture, on a fresh screen. */
+static kode_crowd_t crowd_of_three(kode_screen_t *s)
+{
+    screens_case();
+    *s = kode_screen_make("Stage");
+    TEST_ASSERT_TRUE(seen_wait(1U));
+
+    kode_png_t          png = picture(8U, 4U);
+    const kode_sprite_t one = kode_stage_sprite_add("flash/k.png", &png);
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const kode_crowd_t c = kode_screen_add_crowd("flash/k.png", 3U);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, c);
+    TEST_ASSERT_TRUE(seen_wait(4U));
+    TEST_ASSERT_TRUE(kode_node_remove(one));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    return c;
+}
+
+TEST_CASE("a crowd's frames and rate reach the copies out and every copy that comes out", "[kode_games]")
+{
+    kode_screen_t      s = 0U;
+    const kode_crowd_t c = crowd_of_three(&s);
+    const kode_sprite_t a = kode_crowd_spawn(c, 10.0f, 10.0f);
+
+    TEST_ASSERT_TRUE(seen_wait(8U));
+    TEST_ASSERT_EQUAL_UINT32(1U, frames_of(a));
+
+    /* Cut and set going: the copy out takes both at once. */
+    TEST_ASSERT_TRUE(kode_crowd_set_frames(c, 4U, 2U));
+    TEST_ASSERT_TRUE(kode_crowd_animate(c, 10.0f));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_EQUAL_UINT32(8U, frames_of(a));
+    steps_of(a, 4U);
+    TEST_ASSERT_EQUAL_UINT32(2U, frame_of(a));
+
+    /* A copy that comes out later: cut and going, from frame 0, its frame posted with its looks. */
+    const uint32_t      first = atomic_load(&s_req_n);
+    const kode_sprite_t b     = kode_crowd_spawn(c, 50.0f, 10.0f);
+
+    TEST_ASSERT_TRUE(seen_wait(8U));
+    TEST_ASSERT_EQUAL_INT32((int32_t)KODE_NODE_PROP_FRAME, s_nums[(first + 6U) % OPS_LOG_MAX][0]);
+    TEST_ASSERT_EQUAL_UINT32(8U, frames_of(b));
+    TEST_ASSERT_EQUAL_UINT32(0U, frame_of(b));
+    steps_of(b, 2U);
+    TEST_ASSERT_EQUAL_UINT32(1U, frame_of(b));
+
+    /* A copy's own cut and rate win for its time out; back in and out again, it has the crowd's. */
+    TEST_ASSERT_TRUE(kode_sprite_set_frames(b, 2U, 1U));
+    TEST_ASSERT_TRUE(kode_sprite_animate(b, 0.0f));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_EQUAL_UINT32(2U, frames_of(b));
+    TEST_ASSERT_TRUE(kode_node_remove(b));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+
+    const kode_sprite_t again = kode_crowd_spawn(c, 50.0f, 10.0f);
+
+    TEST_ASSERT_TRUE(seen_wait(8U));
+    TEST_ASSERT_EQUAL_UINT32(8U, frames_of(again));
+    steps_of(again, 2U);
+    TEST_ASSERT_EQUAL_UINT32(1U, frame_of(again));
+
+    /* Stopped on the crowd: the copies out stop where they are. */
+    TEST_ASSERT_TRUE(kode_crowd_animate(c, 0.0f));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    const uint32_t at = frame_of(a);
+
+    steps_of(a, 4U);
+    TEST_ASSERT_EQUAL_UINT32(at, frame_of(a));
+    screen_drop(s);
+}
+
+TEST_CASE("a crowd's frames and rate are checked as a sprite's, and only a crowd takes them", "[kode_games]")
+{
+    kode_screen_t      s = 0U;
+    const kode_crowd_t c = crowd_of_three(&s);
+    const kode_shape_t r = kode_screen_add_rect(4.0f, 4.0f, KODE_RED);
+
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_FALSE(kode_crowd_set_frames(c, 0U, 2U));
+    TEST_ASSERT_EQUAL_STRING("a sprite's columns and rows are 1 or more", kode_error());
+    TEST_ASSERT_FALSE(kode_crowd_set_frames(c, 3U, 1U));
+    TEST_ASSERT_EQUAL_STRING("a picture of 8 x 4 does not cut into 3 x 1 equal frames", kode_error());
+    TEST_ASSERT_FALSE(kode_crowd_animate(c, -1.0f));
+    TEST_ASSERT_EQUAL_STRING("a rate is 0 to 1000 frames a second", kode_error());
+    TEST_ASSERT_FALSE(kode_crowd_set_frames(r, 1U, 1U));
+    TEST_ASSERT_EQUAL_STRING("this stage node is not a crowd", kode_error());
+    TEST_ASSERT_FALSE(kode_crowd_animate(r, 1.0f));
+    TEST_ASSERT_EQUAL_STRING("this stage node is not a crowd", kode_error());
+    TEST_ASSERT_FALSE(kode_crowd_animate(0U, 1.0f));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+    screen_drop(s);
+}

@@ -323,6 +323,11 @@ bool kode_motion_get(uint32_t slot, uint32_t place, uint32_t prop, float *a, flo
                     *a = body->shape.r;
                     break;
                 }
+                case KODE_NODE_PROP_FRAME: {
+                    *a = (float)body->frame;
+                    *b = (float)body->frames;
+                    break;
+                }
                 case KODE_NODE_PROP_MOTION: {
                     *a = body->vx;
                     *b = body->vy;
