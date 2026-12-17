@@ -23,6 +23,8 @@ CONFIG_KODE_JPEG=y
 # Low power, resting only when the sketch asks: no idle count. (kdefs)
 CONFIG_KODE_LOWPOWER=y
 CONFIG_KODE_LOWPOWER_IDLE=n
+# Opaque pictures, a backdrop among them, land as one copy, not a blend. (kode_screen)
+CONFIG_KODE_SCREEN_OPAQUE_COPY=y
 # The log starts at warnings. (klog)
 CONFIG_KLOG_DEFAULT_LEVEL_WARN=y
 # I2C0 and SPI2 are the app's, the ones Wire and SPI open; the board keeps I2C1 and SPI3. (kbsp)
