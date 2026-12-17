@@ -9,6 +9,7 @@
 #include "unity.h"
 
 #include "khal_nvs.h"
+#include "nvs.h"
 
 #define NS   "kodetest"
 #define NS2  "otherns"
@@ -511,6 +512,21 @@ TEST_CASE("erasing an empty namespace succeeds", "[khal_nvs]")
     TEST_ASSERT_EQUAL_INT(KODE_OK, khal_nvs_erase_namespace(NS_A));
 }
 
+/* The store never gives a namespace's name back: erasing one nobody wrote
+ * must not make it. */
+TEST_CASE("erasing a namespace never written makes none", "[khal_nvs]")
+{
+    nvs_stats_t before;
+    nvs_stats_t after;
+
+    wipe_all();
+    TEST_ASSERT_EQUAL_INT(ESP_OK, nvs_get_stats(NULL, &before));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, khal_nvs_erase_namespace("kapp.00000000"));
+    TEST_ASSERT_EQUAL_INT(ESP_OK, nvs_get_stats(NULL, &after));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)before.namespace_count,
+                             (uint32_t)after.namespace_count);
+}
+
 TEST_CASE("a namespace name that does not fit is refused, not shortened",
           "[khal_nvs]")
 {
@@ -563,6 +579,27 @@ TEST_CASE("a store a newer NVS wrote is erased at init, and the boot says so",
 #define QUOTA_OTHER     "abcdefghijabcdefghijabcdefghija"  /**< 31 others.     */
 #define QUOTA_LONGER    "0123456789012345678901234567890+" /**< 32: three entries. */
 
+/**
+ * @brief The share's rule for a namespace held to its share alone.
+ * @param ns A namespace.
+ * @return false: no other namespace counts.
+ */
+static bool quota_alone(const char *ns)
+{
+    (void)ns;
+    return false;
+}
+
+/**
+ * @brief The share's rule for both quota namespaces, counted together.
+ * @param ns A namespace.
+ * @return true for NSQ and NSQ_OTHER.
+ */
+static bool quota_both(const char *ns)
+{
+    return (strcmp(ns, NSQ) == 0) || (strcmp(ns, NSQ_OTHER) == 0);
+}
+
 /** @brief Empty both quota namespaces, so a case starts from nothing. */
 static void quota_fresh(void)
 {
@@ -580,7 +617,7 @@ static void quota_fill(void)
     {
         (void)snprintf(key, sizeof(key), "k%u", i);
         TEST_ASSERT_EQUAL_INT(KODE_OK,
-            khal_nvs_set_str_within(NSQ, key, QUOTA_VALUE, QUOTA_SHARE));
+            khal_nvs_set_str_within(NSQ, key, QUOTA_VALUE, QUOTA_SHARE, quota_alone));
     }
 }
 
@@ -594,7 +631,7 @@ TEST_CASE("a write past a namespace's share is refused, and nothing is written",
     quota_fill();
 
     TEST_ASSERT_EQUAL_INT(KODE_NO_RESOURCES,
-        khal_nvs_set_str_within(NSQ, "over", QUOTA_VALUE, QUOTA_SHARE));
+        khal_nvs_set_str_within(NSQ, "over", QUOTA_VALUE, QUOTA_SHARE, quota_alone));
     TEST_ASSERT_EQUAL_INT(KODE_DENIED,
         khal_nvs_get_str(NSQ, "over", out, sizeof(out)));
 
@@ -613,9 +650,9 @@ TEST_CASE("a write that fills the share exactly is taken", "[khal_nvs]")
     quota_fresh();
 
     TEST_ASSERT_EQUAL_INT(KODE_NO_RESOURCES,
-        khal_nvs_set_str_within(NSQ, "k", QUOTA_VALUE, QUOTA_KEY_BYTES - 1U));
+        khal_nvs_set_str_within(NSQ, "k", QUOTA_VALUE, QUOTA_KEY_BYTES - 1U, quota_alone));
     TEST_ASSERT_EQUAL_INT(KODE_OK,
-        khal_nvs_set_str_within(NSQ, "k", QUOTA_VALUE, QUOTA_KEY_BYTES));
+        khal_nvs_set_str_within(NSQ, "k", QUOTA_VALUE, QUOTA_KEY_BYTES, quota_alone));
 }
 
 /* A full share must not lock a value in: replacing it frees what it held. */
@@ -627,13 +664,13 @@ TEST_CASE("replacing a value counts the room the old one frees", "[khal_nvs]")
     quota_fill();
 
     TEST_ASSERT_EQUAL_INT(KODE_OK,
-        khal_nvs_set_str_within(NSQ, "k0", QUOTA_OTHER, QUOTA_SHARE));
+        khal_nvs_set_str_within(NSQ, "k0", QUOTA_OTHER, QUOTA_SHARE, quota_alone));
     TEST_ASSERT_EQUAL_INT(KODE_OK, khal_nvs_get_str(NSQ, "k0", out, sizeof(out)));
     TEST_ASSERT_EQUAL_STRING(QUOTA_OTHER, out);
 
     /* One entry more than it frees is past the share. */
     TEST_ASSERT_EQUAL_INT(KODE_NO_RESOURCES,
-        khal_nvs_set_str_within(NSQ, "k0", QUOTA_LONGER, QUOTA_SHARE));
+        khal_nvs_set_str_within(NSQ, "k0", QUOTA_LONGER, QUOTA_SHARE, quota_alone));
     TEST_ASSERT_EQUAL_INT(KODE_OK, khal_nvs_get_str(NSQ, "k0", out, sizeof(out)));
     TEST_ASSERT_EQUAL_STRING(QUOTA_OTHER, out);
 }
@@ -645,7 +682,7 @@ TEST_CASE("erasing a key gives its room back to the share", "[khal_nvs]")
 
     TEST_ASSERT_EQUAL_INT(KODE_OK, khal_nvs_erase(NSQ, "k0"));
     TEST_ASSERT_EQUAL_INT(KODE_OK,
-        khal_nvs_set_str_within(NSQ, "fresh", QUOTA_VALUE, QUOTA_SHARE));
+        khal_nvs_set_str_within(NSQ, "fresh", QUOTA_VALUE, QUOTA_SHARE, quota_alone));
 }
 
 /* The share holds one namespace back, and nobody else: kodeOS's own keys
@@ -657,7 +694,47 @@ TEST_CASE("a namespace's share counts its own keys alone", "[khal_nvs]")
 
     TEST_ASSERT_EQUAL_INT(KODE_OK, khal_nvs_set_str(NSQ_OTHER, "plain", QUOTA_VALUE));
     TEST_ASSERT_EQUAL_INT(KODE_OK,
-        khal_nvs_set_str_within(NSQ_OTHER, "held", QUOTA_VALUE, QUOTA_SHARE));
+        khal_nvs_set_str_within(NSQ_OTHER, "held", QUOTA_VALUE, QUOTA_SHARE, quota_alone));
+}
+
+/* Every namespace the rule takes in shares the one budget. */
+TEST_CASE("a share counts every namespace its rule takes in", "[khal_nvs]")
+{
+    char out[QUOTA_KEY_BYTES];
+
+    quota_fresh();
+    quota_fill();
+
+    TEST_ASSERT_EQUAL_INT(KODE_NO_RESOURCES,
+        khal_nvs_set_str_within(NSQ_OTHER, "held", QUOTA_VALUE, QUOTA_SHARE,
+                                quota_both));
+    TEST_ASSERT_EQUAL_INT(KODE_DENIED,
+        khal_nvs_get_str(NSQ_OTHER, "held", out, sizeof(out)));
+
+    /* One key gone from the first gives the second its room. */
+    TEST_ASSERT_EQUAL_INT(KODE_OK, khal_nvs_erase(NSQ, "k0"));
+    TEST_ASSERT_EQUAL_INT(KODE_OK,
+        khal_nvs_set_str_within(NSQ_OTHER, "held", QUOTA_VALUE, QUOTA_SHARE,
+                                quota_both));
+}
+
+/* A namespace outside the rule takes nothing from the share. */
+TEST_CASE("a namespace outside the share's rule is not counted", "[khal_nvs]")
+{
+    quota_fresh();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, khal_nvs_set_str(NS_A, "big", QUOTA_LONGER));
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK,
+        khal_nvs_set_str_within(NSQ, "k", QUOTA_VALUE, QUOTA_KEY_BYTES,
+                                quota_both));
+}
+
+TEST_CASE("a write within a share with no rule is refused", "[khal_nvs]")
+{
+    quota_fresh();
+
+    TEST_ASSERT_EQUAL_INT(KODE_ERROR,
+        khal_nvs_set_str_within(NSQ, "k", QUOTA_VALUE, QUOTA_SHARE, NULL));
 }
 
 TEST_CASE("a null value is refused by the write within a share", "[khal_nvs]")
@@ -665,5 +742,5 @@ TEST_CASE("a null value is refused by the write within a share", "[khal_nvs]")
     quota_fresh();
 
     TEST_ASSERT_EQUAL_INT(KODE_ERROR,
-        khal_nvs_set_str_within(NSQ, "k", NULL, QUOTA_SHARE));
+        khal_nvs_set_str_within(NSQ, "k", NULL, QUOTA_SHARE, quota_alone));
 }

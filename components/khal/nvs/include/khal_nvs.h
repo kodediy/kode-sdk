@@ -63,24 +63,37 @@ kode_status_t khal_nvs_set_str(const char *ns, const char *key,
                                const char *value);
 
 /**
- * @brief Write a string and commit it, unless @p ns would then take more than
- *        @p share bytes of the store.
+ * @brief Which namespaces share one budget with the one written.
+ * @param ns A namespace the store holds.
+ * @return true when @p ns counts toward the share.
+ */
+typedef bool (*khal_nvs_share_fn)(const char *ns);
+
+/**
+ * @brief Write a string and commit it, unless @p ns and every namespace
+ *        @p in_share takes in would then take more than @p share bytes of
+ *        the store together.
  *
- * Counted as the store counts its space, in whole entries: a key's header
- * and its string, NUL included. What @p key held before counts as freed, so
- * a value no longer than the one it replaces always fits. The count and the
- * write are two steps: two writers at once may each pass by one value.
+ * Counted as the store counts its space, in whole entries: a string key's
+ * header and its string, NUL included; a key of another type counts one
+ * entry. What @p key held before counts as freed, so a value no longer than
+ * the one it replaces always fits, and such a write counts nothing. The count
+ * is one walk over the store. The count and the write are two steps: two
+ * writers at once may each pass by one value.
  *
- * @param ns    Namespace, at most 15 characters.
- * @param key   Key, at most 15 characters.
- * @param value The string; NULL is refused.
- * @param share The most bytes @p ns may take once @p value is in.
- * @return KODE_OK; KODE_NO_RESOURCES when @p ns would pass @p share, with
+ * @param ns       Namespace, at most 15 characters.
+ * @param key      Key, at most 15 characters.
+ * @param value    The string; NULL is refused.
+ * @param share    The most bytes the counted namespaces may take once
+ *                 @p value is in.
+ * @param in_share The namespaces counted beside @p ns; NULL is refused.
+ * @return KODE_OK; KODE_NO_RESOURCES when the share would be passed, with
  *         nothing written; KODE_DENIED when the caller's stack is in PSRAM;
- *         KODE_ERROR when the store refused.
+ *         KODE_ERROR when an argument is NULL or the store refused.
  */
 kode_status_t khal_nvs_set_str_within(const char *ns, const char *key,
-                                      const char *value, size_t share);
+                                      const char *value, size_t share,
+                                      khal_nvs_share_fn in_share);
 
 /**
  * @brief Read one byte - the scalar a settings record is made of.
@@ -205,8 +218,11 @@ kode_status_t khal_nvs_namespace(uint16_t idx, char *out, size_t cap);
 /**
  * @brief Forget every key of @p ns and commit.
  *
+ * A namespace never written is left unmade: the store keeps a namespace's
+ * name for good once it is made.
+ *
  * @param ns  Namespace, at most 15 characters.
- * @return KODE_OK, also when @p ns holds no keys; KODE_DENIED when the
+ * @return KODE_OK, also when @p ns holds no keys or was never written; KODE_DENIED when the
  *         caller's stack is in PSRAM; KODE_ERROR when @p ns is NULL or the
  *         store refused.
  */

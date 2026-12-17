@@ -3,6 +3,7 @@
  * @file test_boot_ao.c
  * @brief AO_Boot: which of three mechanisms owns the next reset.
  */
+#include <inttypes.h>
 #include <setjmp.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -3267,6 +3268,7 @@ TEST_CASE("a home grace an app asked for refuses the round until it runs out",
 #define OFF_PAST_REGION  0xFF000000U
 /** @brief Namespaces the keep case seeds and the walk must leave. */
 #define KEPT_LEFT     2U
+#define RESET_APP_NS  80U   /**< Apps' namespaces a reset case seeds: more than any table held. */
 
 /** @brief The next event in @p ao's queue, or NULL. The caller QF_gc()s it. */
 static const QEvt *mailbox_event(QActive *ao)
@@ -4190,6 +4192,49 @@ TEST_CASE("a store holding only the kept namespaces is done", "[boot_ao][reset]"
 
     expect_reply(KBOOT_RESET_STEP_DONE, KODE_OK);
     TEST_ASSERT_EQUAL_UINT(2U, fake_nvs_count());
+    reset_down();
+}
+
+/* Every app keeps a namespace of its own: the step erases them all, however
+ * many there are. */
+TEST_CASE("every app's namespace goes, kodeOS's own beside them", "[boot_ao][reset]")
+{
+    static const char *const seeded[] = {
+        "kset", "kgui", KODE_NVS_NAMESPACE, KHAL_IDENTITY_NVS_NS, KODE_STATION_NVS_NS
+    };
+    static const uint8_t one = 1U;
+    char ns[KHAL_NVS_NS_SIZE];
+
+    reset_up();
+    nvs_seed_all(seeded, 5U);
+    for ( uint32_t i = 0U; RESET_APP_NS > i; ++i )
+    {
+        (void)snprintf(ns, sizeof(ns), "kapp.%08" PRIx32, i);
+        fake_nvs_seed(ns, "k", &one, sizeof(one));
+    }
+    reset_to_wipe(KBOOT_RESET_SHIP);
+
+    wipe_then_apps();
+
+    expect_reply(KBOOT_RESET_STEP_DONE, KODE_OK);
+    TEST_ASSERT_EQUAL_UINT(KEPT_LEFT, fake_nvs_count());
+    reset_down();
+}
+
+/* An erase that leaves its namespace would make the step loop: the second
+ * meeting stops the reset instead. */
+TEST_CASE("a namespace still there after its erase stops the reset", "[boot_ao][reset]")
+{
+    static const char *const seeded[] = { "kset", "kgui" };
+
+    reset_up();
+    nvs_seed_all(seeded, 2U);
+    fake_nvs_erase_stuck("kset");
+    reset_to_wipe(KBOOT_RESET_SHIP);
+
+    wipe_then_apps();
+
+    expect_reply(KBOOT_RESET_STEP_NVS, KODE_ERROR);
     reset_down();
 }
 

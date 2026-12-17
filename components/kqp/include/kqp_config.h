@@ -758,9 +758,9 @@ _Static_assert(KODE_NET_CHECK_DWELL_MS < KODE_LOWPOWER_REQUEST_RETRY_WINDOW_MS,
  * own it gets one; until then naming them individually would be guessing at
  * a shape nobody has yet.
  *
- * It lives here, beside the console's own ceilings, because both `kaos` (the
- * verbs) and `kode` (the facade an app calls) have to spell it identically
- * and neither may include the other's headers.
+ * This is the common namespace: kodeOS's console writes it, and an app reads
+ * it under a key it never kept itself. An app writes a namespace of its own
+ * (kaos_store.h).
  */
 #define KODE_NVS_NAMESPACE     "kapp"
 /* Buffer sizes, NUL included. The key ceiling is NVS's own - 15 characters -
@@ -773,7 +773,8 @@ _Static_assert(KODE_NET_CHECK_DWELL_MS < KODE_LOWPOWER_REQUEST_RETRY_WINDOW_MS,
 #define KODE_SYS_NVS_VALUE_MAX     192U
 /* The most bytes of the store every app's keys may take together: a quarter
  * of the 64 KB nvs partition, so kodeOS's own keys and the bonds keep their
- * room. Every write into KODE_NVS_NAMESPACE is held to it. */
+ * room. Every write is held to it, counted over KODE_NVS_NAMESPACE and every
+ * app's own namespace. */
 #define KODE_NVS_SHARE_MAX     (16U * 1024U)
 /* How many keys one `nvs_list` may answer with. The whole burst is in flight
  * at once - AO_Log's queue is what absorbs it - and unlike `ps`, whose record
@@ -1922,16 +1923,12 @@ _Static_assert(KODE_APPFILES_RM_PASS_MS <= KODE_RESET_FILES_STEP_MS,
                                          *   again, inside the wipe's budget:
                                          *   a link just up has its own vault
                                          *   request in flight.               */
-#define KODE_RESET_NS_MAX       32U     /**< NVS namespaces erased at most; a
-                                         *   store that still holds one after
-                                         *   this many has a namespace that
-                                         *   will not go, and the reset says
-                                         *   so instead of looping.           */
 #define KODE_RESET_NVS_MS       5000U   /**< The console's margin for the
-                                         *   steps AO_Boot does not time: up
-                                         *   to KODE_RESET_NS_MAX namespace
-                                         *   erases and the boot request's
-                                         *   write.                           */
+                                         *   steps AO_Boot does not time:
+                                         *   every namespace's erase (a walk
+                                         *   of the store and the erase each,
+                                         *   80 in about a second) and the
+                                         *   boot request's write.            */
 #define KODE_RESET_CONSOLE_MS   (KODE_RESET_FIND_MS + KODE_RESET_INSTALL_MS \
                                  + KODE_RESET_FIND_MS + KODE_RESET_APPS_MS \
                                  + KODE_RESET_FILES_MS \

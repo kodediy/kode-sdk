@@ -12,6 +12,7 @@
 
 #include "kqp.h"
 #include "kaos_claim.h"
+#include "kaos_store.h"
 #include "kapp_cat.h"
 #include "kdrv_apps.h"
 #include "appmgr_backup.h"
@@ -3064,10 +3065,39 @@ static bool tidy_ask_own(AppMgr * const me)
 }
 
 /**
+ * @brief Erase the settings of the app named @p project, and say so.
+ *
+ * An evicted app's are asked again with its folders after a busy refusal:
+ * the second ask finds nothing and says nothing.
+ *
+ * @param project The app's project name.
+ * @return true when it kept settings and they are gone.
+ */
+static bool settings_forget(const char *project)
+{
+    kode_status_t const rc = kaos_store_forget(project);
+
+    if ( KODE_OK == rc )
+    {
+        KLOG_N(TAG, "the settings of '%s' are erased", project);
+    }
+    else if ( KODE_DENIED != rc )
+    {
+        KLOG_W(TAG, "the settings of '%s' would not erase; they stay", project);
+    }
+    else
+    {
+        /* It kept none. */
+    }
+    return KODE_OK == rc;
+}
+
+/**
  * @brief Ask AO_Storage to delete an evicted app's folders, under their
  *        deadline.
  *
- * An install's victim loses its data folder and its files folders (APPMGR_RM_MS).
+ * An install's victim loses its data folder, its files folders (APPMGR_RM_MS)
+ * and its settings.
  * A keep-only's, the factory reset's apps step, loses its data folder alone
  * (APPMGR_TIDY_MS): the clear AO_Boot asks for next takes every files folder
  * but the kept app's, under the one pass budget the reset's files step has.
@@ -3088,6 +3118,7 @@ static bool tidy_rm_victim(AppMgr * const me, const char *victim)
     }
     else
     {
+        (void)settings_forget(victim);
         rc = app_folders_rm_request(victim, &me->super);
     }
     if ( KODE_OK != rc )
@@ -4893,6 +4924,11 @@ static QState erase_begin(AppMgr * const me, AppFlashEvt const * const req)
     if ( kapp_cat_resolve(req->file, cats, sizeof(cats)) )
     {
         (void)kapp_cat_clear(req->file);
+        me->erase_extra = true;
+    }
+    /* Its settings go with it. */
+    if ( settings_forget(req->file) )
+    {
         me->erase_extra = true;
     }
     /* A mailbox that still holds the app would bring it back at the next

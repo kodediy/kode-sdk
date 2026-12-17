@@ -22,6 +22,7 @@
 #include "esp_partition.h"
 
 #include "kaos.h"
+#include "kaos_store.h"
 #include "kapp_cat.h"
 #include "kapp_desc.h"
 #include "kapps_fmt.h"
@@ -8192,11 +8193,41 @@ TEST_CASE("a folder request that cannot be posted ends the install at once",
     tidy_end_case();
 }
 
+/** @brief Keep one setting in the store of the app named @p project. */
+static void settings_seed(const char *project)
+{
+    char ns[KAOS_STORE_NS_SIZE];
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kaos_store_ns(project, ns, sizeof(ns)));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, khal_nvs_set_str(ns, "best", "10"));
+}
+
+/** @brief Whether the app named @p project still keeps its setting. */
+static bool settings_held(const char *project)
+{
+    char ns[KAOS_STORE_NS_SIZE];
+    char out[KODE_SYS_NVS_VALUE_MAX];
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kaos_store_ns(project, ns, sizeof(ns)));
+    return khal_nvs_get_str(ns, "best", out, sizeof(out)) == KODE_OK;
+}
+
+/** @brief Leave no setting of the app named @p project for the next case. */
+static void settings_drop(const char *project)
+{
+    char ns[KAOS_STORE_NS_SIZE];
+
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kaos_store_ns(project, ns, sizeof(ns)));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, khal_nvs_erase_namespace(ns));
+}
+
 TEST_CASE("an evicted app that was not kept loses its folder",
           "[appmgr_ao][tidy]")
 {
     tidy_begin_case();
     region_full_of_old();
+    settings_seed("old");
+    settings_seed("fresh");
     uint32_t const len = container_named("fresh", true, false);
 
     install_container(len, false);
@@ -8209,6 +8240,9 @@ TEST_CASE("an evicted app that was not kept loses its folder",
     put_rsp("fresh", KODE_OK);
     TEST_ASSERT_TRUE_MESSAGE(storage_has_for(APPDATA_RM_REQ_SIG, "old"),
         "the evicted app's folder was not deleted");
+    TEST_ASSERT_FALSE_MESSAGE(settings_held("old"), "the evicted app kept its settings");
+    TEST_ASSERT_TRUE_MESSAGE(settings_held("fresh"), "the installed app lost its settings");
+    settings_drop("fresh");
     ends_seen_t const mid = spy_ends();
     TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, mid.flash_done,
         "the install ended before the evicted app's folder was deleted");
@@ -8554,6 +8588,7 @@ TEST_CASE("an evicted app with the installed app's name keeps the new folder",
 {
     tidy_begin_case();
     region_full_of_old();
+    settings_seed("old");
     uint32_t const len = container_named("old", true, false);
 
     install_container(len, false);
@@ -8565,6 +8600,8 @@ TEST_CASE("an evicted app with the installed app's name keeps the new folder",
 
     TEST_ASSERT_FALSE_MESSAGE(storage_has_for(APPDATA_RM_REQ_SIG, "old"),
         "the folder just written was deleted with the app it replaced");
+    TEST_ASSERT_TRUE_MESSAGE(settings_held("old"), "an update lost the app's settings");
+    settings_drop("old");
     TEST_ASSERT_EQUAL_UINT(1U, spy_ends().flash_done);
     tidy_end_case();
 }
@@ -8578,9 +8615,14 @@ TEST_CASE("app_erase takes the image, then every file of the app, then says so",
 
     tidy_begin_case();
     one_demo_installed();
+    settings_seed("demo");
+    settings_seed("other");
 
     ask_erase("demo");
 
+    TEST_ASSERT_FALSE_MESSAGE(settings_held("demo"), "the erased app kept its settings");
+    TEST_ASSERT_TRUE_MESSAGE(settings_held("other"), "another app lost its settings");
+    settings_drop("other");
     TEST_ASSERT_EQUAL_UINT32(0U, kdrv_apps_dir()->count);
     TEST_ASSERT_TRUE_MESSAGE(storage_has_for(STORAGE_APP_WIPE_REQ_SIG, "demo"),
         "the app's files went with nothing asked of AO_Storage");
@@ -8640,6 +8682,25 @@ TEST_CASE("app_erase of a name with nothing anywhere ends as an error",
     TEST_ASSERT_EQUAL_UINT8(KODE_ERROR, done.status);
     TEST_ASSERT_FALSE(done.image);
     TEST_ASSERT_FALSE(klog_has("'nobody' removed"));
+    tidy_end_case();
+}
+
+/* An app whose settings are all that is left of it is still something. */
+TEST_CASE("app_erase of a name with only settings left ends well",
+          "[appmgr_ao][tidy][erase]")
+{
+    AppEraseDoneEvt done;
+
+    tidy_begin_case();
+    settings_seed("leftover");
+
+    ask_erase("leftover");
+    wipe_rsp("leftover", KODE_OK, 0U, 0U, 0U);
+
+    TEST_ASSERT_TRUE(erase_done(&done));
+    TEST_ASSERT_EQUAL_UINT8(KODE_OK, done.status);
+    TEST_ASSERT_FALSE(settings_held("leftover"));
+    TEST_ASSERT_TRUE(klog_has("the settings of 'leftover' are erased"));
     tidy_end_case();
 }
 
@@ -13964,6 +14025,7 @@ TEST_CASE("an evicted app with its copy on the card keeps its folder",
 {
     tidy_begin_case();
     region_full_of_old();
+    settings_seed("old");
     (void)storage_tally();
     card_event(true);
     backup_wait();
@@ -13992,6 +14054,8 @@ TEST_CASE("an evicted app with its copy on the card keeps its folder",
     put_rsp("fresh", KODE_OK);
     TEST_ASSERT_FALSE_MESSAGE(storage_has_for(APPDATA_RM_REQ_SIG, "old"),
         "an app with its copy lost its folder");
+    TEST_ASSERT_TRUE_MESSAGE(settings_held("old"), "an app with its copy lost its settings");
+    settings_drop("old");
     TEST_ASSERT_EQUAL_UINT(1U, spy_ends().flash_done);
     card_event(false);
     tidy_end_case();

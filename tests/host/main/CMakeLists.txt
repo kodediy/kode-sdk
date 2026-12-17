@@ -218,6 +218,7 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kaos/core/src/kaos_claim.c"
     "${SDK_DIR}/components/kaos/core/src/kaos_park.c"
     "${SDK_DIR}/components/kaos/core/src/kaos_ask.c"
+    "${SDK_DIR}/components/kaos/core/src/kaos_store.c"
     "${SDK_DIR}/components/kbsp/owners/src/kbsp_owners.c"
     "${SDK_DIR}/components/kbsp/exp/src/kbsp_exp.c"
     "${SDK_DIR}/components/kbsp/exp/src/kbsp_station.c"
