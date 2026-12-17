@@ -11,6 +11,7 @@ The repository holds the work of these owners:
 | `components/kdrv/rfal/rfal/` and `components/kdrv/rfal/chip/` | STMicroelectronics | SLA0051, which is not an open source licence |
 | `components/kui/fonts/assets/` and `components/kui/fonts/` | the authors of the fonts | SIL Open Font License 1.1 |
 | `components/kui/kody/assets/`, `components/kui/kody/pack/` and the files `components/kui/kody/src/kody_*.c` | Kode | Creative Commons Attribution-ShareAlike 4.0 |
+| `arduino/libraries/Kode/examples/Catch/data/` | Kode | Creative Commons Attribution-ShareAlike 4.0 |
 
 ## The code of Kode
 
@@ -37,6 +38,8 @@ This licence gives no right to use the names Kode, Kode Dot, kodeOS and Kody, or
 ## Kody
 
 The drawings and animations of Kody are art of Kode. Their licence is Creative Commons Attribution-ShareAlike 4.0 (<https://creativecommons.org/licenses/by-sa/4.0/>): `components/kui/kody/assets/` holds the animations, `components/kui/kody/pack/` the pack that a Kode Dot stores, and the files `components/kui/kody/src/kody_*.c` the same animations in the form of C code. The player that shows them, `components/kui/kody/src/kui_kody.c` and `kui_kody_anchor.c`, is code of Kode under the GNU General Public License.
+
+The pictures of the example Catch, `arduino/libraries/Kode/examples/Catch/data/kody.png` and `coin.png`, come from Kode's art pack of games and have the same licence. The sketch `Catch.ino` beside them is code of Kode under the GNU General Public License.
 
 ## QP/C
 
