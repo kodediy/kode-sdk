@@ -1672,7 +1672,7 @@ kode_widget_t kode_screen_add_image(const char *path)
         ok = false;
     }
     /* The file is read and decoded before the screen's lock is taken. */
-    ok = ok && kode_png_load("kode_screen_add_image", path, &png);
+    ok = ok && kode_png_load("kode_screen_add_image", path, KODE_PNG_ROOM_GLASS, &png);
     if ( ok )
     {
         image = kode_screen_image_add(path, &png);
@@ -1747,7 +1747,7 @@ bool kode_screen_set_background_image(const char *path)
     /* The file is read and decoded before the screen's lock is taken. */
     if ( ok )
     {
-        ok = kode_png_load(BG_IMAGE_WHO, path, &png);
+        ok = kode_png_load(BG_IMAGE_WHO, path, KODE_PNG_ROOM_GLASS, &png);
     }
     if ( ok )
     {

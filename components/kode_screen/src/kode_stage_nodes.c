@@ -343,8 +343,7 @@ static bool sprite_tex(const char *path, kode_png_t *png, kode_stage_tex_in_t *t
     tex->fmt    = KSTAGE_FMT_BGRA8888;
     if ( !ok )
     {
-        kode_err_set("%s is %" PRIu32 " x %" PRIu32 ": a sprite is 1 to %" PRIu32 " pixels a side", path, png->w,
-                     png->h, (uint32_t)KDRV_COMPOSE_SIDE_MAX);
+        kode_png_say(path, KODE_PNG_TOO_BIG, KODE_PNG_ROOM_SHEET, png->w, png->h);
         kode_png_free(png);
     }
     else if ( png_opaque(png) )
@@ -420,7 +419,7 @@ kode_sprite_t kode_screen_add_sprite(const char *path)
         kode_png_t png = { 0U, 0U, NULL };
 
         /* The file is read and decoded before the screen's lock is taken. */
-        if ( kode_png_load(SPRITE_WHO, path, &png) )
+        if ( kode_png_load(SPRITE_WHO, path, KODE_PNG_ROOM_SHEET, &png) )
         {
             node = kode_stage_sprite_add(path, &png);
         }
@@ -497,7 +496,7 @@ bool kode_sprite_set_image(kode_sprite_t s, const char *path)
         kode_png_t png = { 0U, 0U, NULL };
 
         /* The file is read and decoded before the screen's lock is taken. */
-        ok = kode_png_load(IMAGE_WHO, path, &png);
+        ok = kode_png_load(IMAGE_WHO, path, KODE_PNG_ROOM_SHEET, &png);
         if ( ok )
         {
             ok = kode_stage_sprite_image(s, path, &png);
@@ -867,7 +866,7 @@ kode_crowd_t kode_screen_add_crowd(const char *path, uint32_t most)
         kode_png_t          png = { 0U, 0U, NULL };
         kode_stage_tex_in_t tex;
 
-        ok = kode_png_load(who, path, &png);
+        ok = kode_png_load(who, path, KODE_PNG_ROOM_SHEET, &png);
         if ( ok )
         {
             ok = sprite_tex(path, &png, &tex);

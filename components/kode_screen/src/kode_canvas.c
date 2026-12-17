@@ -1496,7 +1496,7 @@ bool kode_draw_png(kode_canvas_t c, int32_t x, int32_t y, const char *path)
     /* A canvas that is gone is found before a file is read for it. */
     ok = ok && canvas_check(c);
     /* The file is read and decoded outside the lock; only the blend is inside. */
-    ok = ok && kode_png_load("kode_draw_png", path, &png);
+    ok = ok && kode_png_load("kode_draw_png", path, KODE_PNG_ROOM_GLASS, &png);
     if ( ok )
     {
         const shape_t s = { x, y, 0, 0, 0U, true, &png, NULL };

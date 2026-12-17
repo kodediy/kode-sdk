@@ -458,24 +458,31 @@ typedef struct {
 typedef enum {
     KODE_PNG_OK = 0,       /**< Decoded.                                            */
     KODE_PNG_NOT_PNG,      /**< Does not start with the PNG signature.              */
-    KODE_PNG_TOO_BIG,      /**< Wider or taller than the glass.                     */
+    KODE_PNG_TOO_BIG,      /**< Wider or taller than its room.                      */
     KODE_PNG_DAMAGED,      /**< Cut short, or its data does not add up.             */
     KODE_PNG_UNSUPPORTED,  /**< Valid, but interlaced.                              */
     KODE_PNG_NO_MEMORY     /**< PSRAM has no room for it.                           */
 } kode_png_result_t;
+
+/** @brief The room a PNG is read for: its largest sides, and the words that refuse a larger one. */
+typedef enum {
+    KODE_PNG_ROOM_GLASS = 0, /**< An image, a background or a canvas: up to the glass, 410 x 502. */
+    KODE_PNG_ROOM_SHEET      /**< A sprite's or a crowd's sheet: up to KDRV_COMPOSE_SIDE_MAX a side. */
+} kode_png_room_t;
 
 /**
  * @brief Read a PNG's signature and header and nothing else.
  *
  * @param data The file.
  * @param len  Its size.
+ * @param room The room it is read for.
  * @param w    Out: the width, also for KODE_PNG_TOO_BIG; 0 otherwise.
  * @param h    Out: the height, likewise.
- * @return KODE_PNG_OK when it is a PNG no bigger than the glass;
+ * @return KODE_PNG_OK when it is a PNG that fits its room;
  *         KODE_PNG_NOT_PNG, KODE_PNG_TOO_BIG, or KODE_PNG_DAMAGED when the
  *         header is cut short or has a zero side.
  */
-kode_png_result_t kode_png_size(const uint8_t *data, uint32_t len, uint32_t *w, uint32_t *h);
+kode_png_result_t kode_png_size(const uint8_t *data, uint32_t len, kode_png_room_t room, uint32_t *w, uint32_t *h);
 
 /**
  * @brief Decode a PNG into RGBA.
@@ -488,30 +495,33 @@ kode_png_result_t kode_png_size(const uint8_t *data, uint32_t len, uint32_t *w, 
  *
  * @param data The file.
  * @param len  Its size.
+ * @param room The room it is read for.
  * @param out  Out: the picture on KODE_PNG_OK; on KODE_PNG_TOO_BIG and
  *             KODE_PNG_NO_MEMORY only the size; zeroed at entry, so empty otherwise.
  * @return The result.
  */
-kode_png_result_t kode_png_decode(const uint8_t *data, uint32_t len, kode_png_t *out);
+kode_png_result_t kode_png_decode(const uint8_t *data, uint32_t len, kode_png_room_t room, kode_png_t *out);
 
 /**
  * @brief Set the task's error for a PNG that did not decode.
  * @param path The file's path, as the caller typed it.
  * @param r    The result, not KODE_PNG_OK.
+ * @param room The room it was read for: KODE_PNG_TOO_BIG's words name it.
  * @param w    The PNG's width, for KODE_PNG_TOO_BIG and KODE_PNG_NO_MEMORY,
  *             whose words name the bytes of its pixels.
  * @param h    Its height.
  */
-void kode_png_say(const char *path, kode_png_result_t r, uint32_t w, uint32_t h);
+void kode_png_say(const char *path, kode_png_result_t r, kode_png_room_t room, uint32_t w, uint32_t h);
 
 /**
  * @brief Read a PNG file and decode it.
  * @param name The public call that reads, for its errors.
  * @param path "sd/..." or "flash/...".
+ * @param room The room it is read for.
  * @param out  Out: the picture.
  * @return true on success; false with the task's error set.
  */
-bool kode_png_load(const char *name, const char *path, kode_png_t *out);
+bool kode_png_load(const char *name, const char *path, kode_png_room_t room, kode_png_t *out);
 
 /**
  * @brief Give back a picture's pixels.

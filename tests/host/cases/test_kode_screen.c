@@ -7730,3 +7730,50 @@ TEST_CASE("a burst and a shake are posted for the screen being built", "[kode_ga
     TEST_ASSERT_EQUAL_STRING("a point is a finite number", kode_error());
     screen_drop(s);
 }
+
+#define SHEET_W 496U /**< A walk sheet wider than the glass: four frames of 124 across. */
+#define SHEET_H 276U /**< Its height: two rows of 138. */
+
+TEST_CASE("a sheet wider than the glass is a sprite, cut, held on the glass by a frame, and changed for another",
+          "[kode_stage]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Sheet");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    kode_png_t          png = picture(SHEET_W, SHEET_H);
+    const kode_sprite_t k   = kode_stage_sprite_add("data/kody_walk.png", &png);
+
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, k);
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT32(kode_stage_tex_word(SHEET_W, SHEET_H, KSTAGE_FMT_BGRA8888), (uint32_t)s_last.num[3]);
+
+    /* The sketch's order: cut, animate, place, pad, glass; then steps with no key down. */
+    TEST_ASSERT_TRUE(kode_sprite_set_frames(k, 4U, 2U));
+    TEST_ASSERT_TRUE(kode_sprite_animate(k, 10.0f));
+    TEST_ASSERT_TRUE(kode_node_set_position(k, 143.0f, 340.0f));
+    TEST_ASSERT_TRUE(kode_node_move_with_pad(k, 260.0f, 0.0f));
+    TEST_ASSERT_TRUE(kode_node_stay_on_screen(k));
+
+    uint32_t slot  = 0U;
+    uint32_t gen   = 0U;
+    uint32_t place = 0U;
+
+    TEST_ASSERT_TRUE(kode_stage_node_split(k, &slot, &gen, &place));
+    const kstage_pad_t still = { 0, 0 };
+
+    for ( uint32_t i = 0U; i < 30U; i++ )
+    {
+        (void)kode_motion_step(slot, 0.016f, still, NULL);
+    }
+    TEST_ASSERT_EQUAL_FLOAT(143.0f, kode_node_get_x(k));
+    TEST_ASSERT_EQUAL_FLOAT(340.0f, kode_node_get_y(k));
+
+    /* Another sheet of that size, changed later: taken. */
+    kode_png_t other = picture(SHEET_W, SHEET_H);
+
+    TEST_ASSERT_TRUE(kode_stage_sprite_image(k, "data/kody_side_walk.png", &other));
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    TEST_ASSERT_TRUE(kode_node_remove(k));
+    screen_drop(s);
+}

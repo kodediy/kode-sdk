@@ -12,6 +12,8 @@
 
 #include "unity.h"
 
+#include "kdrv_compose.h"
+
 #include "fakes.h"
 #include "kode.h"
 #include "miniz.h"
@@ -442,7 +444,7 @@ TEST_CASE("every colour type and depth decodes to its exact pixels through every
         const uint32_t raw_n = colour_png(&COMBOS[i]);
 
         fake_tinfl_set_payload(s_raw, raw_n);
-        TEST_ASSERT_EQUAL_INT_MESSAGE(KODE_PNG_OK, kode_png_decode(s_png, s_png_n, &png), msg);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(KODE_PNG_OK, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png), msg);
         TEST_ASSERT_EQUAL_UINT32_MESSAGE(SIDE, png.w, msg);
         TEST_ASSERT_EQUAL_UINT32_MESSAGE(SIDE, png.h, msg);
         TEST_ASSERT_NOT_NULL_MESSAGE(png.rgba, msg);
@@ -460,12 +462,12 @@ TEST_CASE("a real PNG's header is read and its data chunks walked", "[kode_png]"
     uint32_t   h   = 7U;
 
     fake_tinfl_reset();
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_size(REAL_PNG, sizeof(REAL_PNG), &w, &h));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_size(REAL_PNG, sizeof(REAL_PNG), KODE_PNG_ROOM_GLASS, &w, &h));
     TEST_ASSERT_EQUAL_UINT32(2U, w);
     TEST_ASSERT_EQUAL_UINT32(2U, h);
 
     fake_tinfl_set_payload(REAL_RAW, sizeof(REAL_RAW));
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_decode(REAL_PNG, sizeof(REAL_PNG), &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_decode(REAL_PNG, sizeof(REAL_PNG), KODE_PNG_ROOM_GLASS, &png));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(REAL_RGBA, png.rgba, sizeof(REAL_RGBA));
     /* The reader hands the inflater the one data chunk's bytes, zlib header first. */
     TEST_ASSERT_EQUAL_UINT32(0x13U, (uint32_t)fake_tinfl_in_len());
@@ -485,7 +487,7 @@ TEST_CASE("several data chunks reach the inflater as one stream", "[kode_png]")
     s_raw[0] = 0U;
     s_raw[1] = 0x40U;
     fake_tinfl_set_payload(s_raw, 2U);
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     TEST_ASSERT_EQUAL_UINT32(6U, (uint32_t)fake_tinfl_in_len());
     TEST_ASSERT_EQUAL_MEMORY("abcdef", fake_tinfl_in(), 6U);
     TEST_ASSERT_EQUAL_HEX8(0x40U, png.rgba[0]);
@@ -502,14 +504,14 @@ TEST_CASE("bytes that are not a PNG are refused by name", "[kode_png]")
     static const uint8_t WORDS[] = "this is a text file, not a picture, at all.";
     kode_png_t           png = { 0U, 0U, NULL };
 
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_NOT_PNG, kode_png_decode(NULL, 0U, &png));
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_NOT_PNG, kode_png_decode(JPEG, sizeof(JPEG), &png));
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_NOT_PNG, kode_png_decode(WORDS, sizeof(WORDS), &png));
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_NOT_PNG, kode_png_decode(SIGNATURE, SIG_BYTES - 1U, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_NOT_PNG, kode_png_decode(NULL, 0U, KODE_PNG_ROOM_GLASS, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_NOT_PNG, kode_png_decode(JPEG, sizeof(JPEG), KODE_PNG_ROOM_GLASS, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_NOT_PNG, kode_png_decode(WORDS, sizeof(WORDS), KODE_PNG_ROOM_GLASS, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_NOT_PNG, kode_png_decode(SIGNATURE, SIG_BYTES - 1U, KODE_PNG_ROOM_GLASS, &png));
     /* One byte off the signature. */
     (void)memcpy(s_png, REAL_PNG, sizeof(REAL_PNG));
     s_png[1] = (uint8_t)'Q';
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_NOT_PNG, kode_png_decode(s_png, sizeof(REAL_PNG), &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_NOT_PNG, kode_png_decode(s_png, sizeof(REAL_PNG), KODE_PNG_ROOM_GLASS, &png));
     TEST_ASSERT_NULL(png.rgba);
 }
 
@@ -529,10 +531,10 @@ TEST_CASE("a picture wider or taller than the glass is refused before anything i
 
         png_start(SIDES[i][0], SIDES[i][1], 8U, 6U, 0U);
         png_end();
-        TEST_ASSERT_EQUAL_INT(KODE_PNG_TOO_BIG, kode_png_size(s_png, s_png_n, &w, &h));
+        TEST_ASSERT_EQUAL_INT(KODE_PNG_TOO_BIG, kode_png_size(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &w, &h));
         TEST_ASSERT_EQUAL_UINT32(SIDES[i][0], w);
         TEST_ASSERT_EQUAL_UINT32(SIDES[i][1], h);
-        TEST_ASSERT_EQUAL_INT(KODE_PNG_TOO_BIG, kode_png_decode(s_png, s_png_n, &png));
+        TEST_ASSERT_EQUAL_INT(KODE_PNG_TOO_BIG, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
         TEST_ASSERT_EQUAL_UINT32(SIDES[i][0], png.w);
         TEST_ASSERT_EQUAL_UINT32(SIDES[i][1], png.h);
         TEST_ASSERT_NULL(png.rgba);
@@ -542,7 +544,7 @@ TEST_CASE("a picture wider or taller than the glass is refused before anything i
     png_start(2000U, 40U, 8U, 6U, 0U);
     kode_png_t png = { 0U, 0U, NULL };
 
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_TOO_BIG, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_TOO_BIG, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
 }
 
 TEST_CASE("the glass itself is not too big", "[kode_png]")
@@ -552,9 +554,52 @@ TEST_CASE("the glass itself is not too big", "[kode_png]")
 
     png_start(KODE_CANVAS_WIDTH_MAX, KODE_CANVAS_HEIGHT_MAX, 8U, 6U, 0U);
     png_end();
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_size(s_png, s_png_n, &w, &h));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_size(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &w, &h));
     TEST_ASSERT_EQUAL_UINT32(KODE_CANVAS_WIDTH_MAX, w);
     TEST_ASSERT_EQUAL_UINT32(KODE_CANVAS_HEIGHT_MAX, h);
+}
+
+TEST_CASE("a sheet's room is the accelerator's side: 496 x 276 and 502 a side fit, 503 does not", "[kode_png]")
+{
+    static const uint32_t FITS[][2] = { { 496U, 276U }, { KDRV_COMPOSE_SIDE_MAX, KDRV_COMPOSE_SIDE_MAX } };
+    static const uint32_t PAST[][2] = { { KDRV_COMPOSE_SIDE_MAX + 1U, 1U }, { 1U, KDRV_COMPOSE_SIDE_MAX + 1U } };
+
+    for ( uint32_t i = 0U; (uint32_t)(sizeof(FITS) / sizeof(FITS[0])) > i; i++ )
+    {
+        uint32_t w = 0U;
+        uint32_t h = 0U;
+
+        png_start(FITS[i][0], FITS[i][1], 8U, 6U, 0U);
+        png_end();
+        TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_size(s_png, s_png_n, KODE_PNG_ROOM_SHEET, &w, &h));
+        TEST_ASSERT_EQUAL_UINT32(FITS[i][0], w);
+        TEST_ASSERT_EQUAL_UINT32(FITS[i][1], h);
+    }
+    for ( uint32_t i = 0U; (uint32_t)(sizeof(PAST) / sizeof(PAST[0])) > i; i++ )
+    {
+        kode_png_t     png    = { 0U, 0U, NULL };
+        const uint32_t allocs = fake_psram_alloc_count();
+
+        png_start(PAST[i][0], PAST[i][1], 8U, 6U, 0U);
+        png_end();
+        TEST_ASSERT_EQUAL_INT(KODE_PNG_TOO_BIG, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_SHEET, &png));
+        TEST_ASSERT_NULL(png.rgba);
+        TEST_ASSERT_EQUAL_UINT32(allocs, fake_psram_alloc_count());
+    }
+
+    /* The glass's room still refuses the sheet that is wider than the glass. */
+    uint32_t w = 0U;
+    uint32_t h = 0U;
+
+    png_start(496U, 276U, 8U, 6U, 0U);
+    png_end();
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_TOO_BIG, kode_png_size(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &w, &h));
+}
+
+TEST_CASE("a sheet too large is refused in the sprite's own words", "[kode_png]")
+{
+    kode_png_say("data/k.png", KODE_PNG_TOO_BIG, KODE_PNG_ROOM_SHEET, 503U, 10U);
+    TEST_ASSERT_EQUAL_STRING("data/k.png is 503 x 10: a sprite is 1 to 502 pixels a side", kode_error());
 }
 
 /* ---- What is damaged -------------------------------------------------------- */
@@ -566,7 +611,7 @@ static kode_png_result_t decode_prefix(uint32_t n, kode_png_t *png)
 
     if ( 0U == n )
     {
-        r = kode_png_decode(NULL, 0U, png);
+        r = kode_png_decode(NULL, 0U, KODE_PNG_ROOM_GLASS, png);
     }
     else
     {
@@ -575,7 +620,7 @@ static kode_png_result_t decode_prefix(uint32_t n, kode_png_t *png)
 
         TEST_ASSERT_NOT_NULL(exact);
         (void)memcpy(exact, s_png, n);
-        r = kode_png_decode(exact, n, png);
+        r = kode_png_decode(exact, n, KODE_PNG_ROOM_GLASS, png);
         free(exact);
     }
     return r;
@@ -612,9 +657,9 @@ TEST_CASE("a chunk that claims more than the file holds is damage", "[kode_png]"
     /* The data chunk's length field says four gigabytes. */
     be32(&s_png[SIG_BYTES + CHUNK_FRAME + IHDR_BYTES], 0xFFFFFFFFU);
     chunk_put("IEND", NULL, 0U);
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     be32(&s_png[SIG_BYTES + CHUNK_FRAME + IHDR_BYTES], 0xFFFFFFF8U);
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     TEST_ASSERT_NULL(png.rgba);
 }
 
@@ -626,37 +671,37 @@ TEST_CASE("a PNG with no data, no end or a bad header is damage", "[kode_png]")
     /* No data chunk. */
     png_start(2U, 2U, 8U, 6U, 0U);
     chunk_put("IEND", NULL, 0U);
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     /* No end. */
     png_start(2U, 2U, 8U, 6U, 0U);
     chunk_put("IDAT", (const uint8_t *)"abcd", 4U);
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     /* A side of zero. */
     png_start(0U, 2U, 8U, 6U, 0U);
     png_end();
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     png_start(2U, 0U, 8U, 6U, 0U);
     png_end();
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     /* A depth the colour type does not allow, and one nobody does. */
     png_start(2U, 2U, 4U, 6U, 0U);
     png_end();
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     png_start(2U, 2U, 3U, 0U, 0U);
     png_end();
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     png_start(2U, 2U, 16U, 3U, 0U);
     png_end();
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     /* A colour type that does not exist. */
     png_start(2U, 2U, 8U, 5U, 0U);
     png_end();
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     /* A header chunk of the wrong length. */
     png_start(2U, 2U, 8U, 6U, 0U);
     be32(&s_png[SIG_BYTES], IHDR_BYTES - 1U);
     png_end();
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     TEST_ASSERT_NULL(png.rgba);
 }
 
@@ -671,7 +716,7 @@ TEST_CASE("a palette picture without its palette, or with an index past it, is d
     s_raw[1] = 0U;
     s_raw[2] = 0U;
     fake_tinfl_set_payload(s_raw, 3U);
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
 
     /* Two colours in the palette, and a pixel that names the third. */
     png_start(2U, 1U, 8U, 3U, 0U);
@@ -679,9 +724,9 @@ TEST_CASE("a palette picture without its palette, or with an index past it, is d
     png_end();
     s_raw[1] = 1U;
     s_raw[2] = 2U;
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     s_raw[2] = 1U;
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     TEST_ASSERT_EQUAL_HEX8(0x04U, png.rgba[0]);
     TEST_ASSERT_EQUAL_HEX8(0x04U, png.rgba[4]);
     kode_png_free(&png);
@@ -690,7 +735,7 @@ TEST_CASE("a palette picture without its palette, or with an index past it, is d
     png_start(2U, 1U, 8U, 3U, 0U);
     chunk_put("PLTE", (const uint8_t *)"\x01\x02\x03\x04", 4U);
     png_end();
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     fake_tinfl_reset();
 }
 
@@ -731,12 +776,12 @@ TEST_CASE("data longer than a picture can need is refused before a copy is made"
     chunk_put("IEND", NULL, 0U);
     const uint32_t allocs = fake_psram_alloc_count();
 
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     TEST_ASSERT_EQUAL_UINT32(allocs, fake_psram_alloc_count());
     png_start(2U, 2U, 8U, 6U, 0U);
     chunk_put("IDAT", s_zeros, CAP_2X2);
     chunk_put("IEND", NULL, 0U);
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     kode_png_free(&png);
     fake_tinfl_reset();
 }
@@ -751,12 +796,12 @@ TEST_CASE("a stream flushed after every row is within the cap", "[kode_png]")
     png_start(1U, FLUSH_ROWS, 8U, 0U, 0U);
     chunk_put("IDAT", s_zeros, FLUSH_STREAM);
     chunk_put("IEND", NULL, 0U);
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     kode_png_free(&png);
     png_start(1U, FLUSH_ROWS, 8U, 0U, 0U);
     chunk_put("IDAT", s_zeros, FLUSH_CAP + 1U);
     chunk_put("IEND", NULL, 0U);
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     fake_tinfl_reset();
 }
 
@@ -764,7 +809,7 @@ TEST_CASE("a decode starts from an empty picture whatever it was handed", "[kode
 {
     kode_png_t png = { 9U, 9U, NULL };
 
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_NOT_PNG, kode_png_decode(SIGNATURE, SIG_BYTES - 1U, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_NOT_PNG, kode_png_decode(SIGNATURE, SIG_BYTES - 1U, KODE_PNG_ROOM_GLASS, &png));
     TEST_ASSERT_EQUAL_UINT32(0U, png.w);
     TEST_ASSERT_EQUAL_UINT32(0U, png.h);
     TEST_ASSERT_NULL(png.rgba);
@@ -781,19 +826,19 @@ TEST_CASE("data that inflates to the wrong size, or not at all, is damage", "[ko
     fake_tinfl_reset();
     (void)memset(s_raw, 0, sizeof(s_raw));
     fake_tinfl_set_payload(s_raw, 17U);
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     fake_tinfl_set_payload(s_raw, 19U);
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     fake_tinfl_set_payload(s_raw, 18U);
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_OK, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     kode_png_free(&png);
 
     /* The decoder says it is broken, or that the stream ends early. */
     fake_tinfl_reset();
     fake_tinfl_set(TINFL_STATUS_FAILED, 0U, 0U);
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     fake_tinfl_set(TINFL_STATUS_NEEDS_MORE_INPUT, 0U, 0U);
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     TEST_ASSERT_NULL(png.rgba);
     TEST_ASSERT_EQUAL_INT(before, held_now());
     fake_tinfl_reset();
@@ -811,9 +856,9 @@ TEST_CASE("a row with a filter that does not exist is damage", "[kode_png]")
     s_raw[2] = F_PAETH + 1U;
     s_raw[3] = 9U;
     fake_tinfl_set_payload(s_raw, 4U);
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     s_raw[2] = 0xFFU;
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     fake_tinfl_reset();
 }
 
@@ -823,10 +868,10 @@ TEST_CASE("an interlaced PNG is valid and not supported", "[kode_png]")
 
     png_start(2U, 2U, 8U, 6U, 1U);
     png_end();
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_UNSUPPORTED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_UNSUPPORTED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     png_start(2U, 2U, 8U, 6U, 2U);
     png_end();
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
 }
 
 TEST_CASE("no PSRAM at any step is a refusal that leaks nothing", "[kode_png]")
@@ -844,7 +889,7 @@ TEST_CASE("no PSRAM at any step is a refusal that leaks nothing", "[kode_png]")
         kode_png_t png = { 0U, 0U, NULL };
 
         fake_psram_refuse_after(ok, 1U);
-        TEST_ASSERT_EQUAL_INT(KODE_PNG_NO_MEMORY, kode_png_decode(s_png, s_png_n, &png));
+        TEST_ASSERT_EQUAL_INT(KODE_PNG_NO_MEMORY, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
         TEST_ASSERT_NULL(png.rgba);
         TEST_ASSERT_EQUAL_UINT32(2U, png.w);  /* the size, for the refusal's words */
         TEST_ASSERT_EQUAL_UINT32(2U, png.h);
@@ -864,7 +909,7 @@ TEST_CASE("a zip bomb is stopped at the size the header gives", "[kode_png]")
     (void)memset(s_raw, 0, sizeof(s_raw));
     /* More than the buffer holds: the inflater is stopped by its room. */
     fake_tinfl_set_payload(s_raw, sizeof(s_raw));
-    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, &png));
+    TEST_ASSERT_EQUAL_INT(KODE_PNG_DAMAGED, kode_png_decode(s_png, s_png_n, KODE_PNG_ROOM_GLASS, &png));
     TEST_ASSERT_NULL(png.rgba);
     fake_tinfl_reset();
 }
@@ -873,15 +918,15 @@ TEST_CASE("a zip bomb is stopped at the size the header gives", "[kode_png]")
 
 TEST_CASE("each outcome has its words, with the path in front", "[kode_png]")
 {
-    kode_png_say("sd/a.png", KODE_PNG_NOT_PNG, 0U, 0U);
+    kode_png_say("sd/a.png", KODE_PNG_NOT_PNG, KODE_PNG_ROOM_GLASS, 0U, 0U);
     TEST_ASSERT_EQUAL_STRING("sd/a.png: not a PNG", kode_error());
-    kode_png_say("sd/a.png", KODE_PNG_TOO_BIG, 2000U, 40U);
+    kode_png_say("sd/a.png", KODE_PNG_TOO_BIG, KODE_PNG_ROOM_GLASS, 2000U, 40U);
     TEST_ASSERT_EQUAL_STRING("sd/a.png: too big for the glass (2000x40)", kode_error());
-    kode_png_say("sd/a.png", KODE_PNG_DAMAGED, 0U, 0U);
+    kode_png_say("sd/a.png", KODE_PNG_DAMAGED, KODE_PNG_ROOM_GLASS, 0U, 0U);
     TEST_ASSERT_EQUAL_STRING("sd/a.png: damaged PNG", kode_error());
-    kode_png_say("sd/a.png", KODE_PNG_UNSUPPORTED, 0U, 0U);
+    kode_png_say("sd/a.png", KODE_PNG_UNSUPPORTED, KODE_PNG_ROOM_GLASS, 0U, 0U);
     TEST_ASSERT_EQUAL_STRING("sd/a.png: interlaced PNGs are not supported", kode_error());
-    kode_png_say("sd/a.png", KODE_PNG_NO_MEMORY, 10U, 3U);
+    kode_png_say("sd/a.png", KODE_PNG_NO_MEMORY, KODE_PNG_ROOM_GLASS, 10U, 3U);
     TEST_ASSERT_EQUAL_STRING("sd/a.png: out of memory (120 bytes)", kode_error());
 }
 

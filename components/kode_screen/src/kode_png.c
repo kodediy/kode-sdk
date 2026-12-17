@@ -8,6 +8,7 @@
 #include <inttypes.h>
 #include <string.h>
 
+#include "kdrv_compose.h"
 #include "khal_system.h"
 #include "khal_zlib.h"
 #include "kode_screen_priv.h"
@@ -200,9 +201,31 @@ static uint32_t samples_of(uint32_t colour)
     return n;
 }
 
-kode_png_result_t kode_png_size(const uint8_t *data, uint32_t len, uint32_t *w, uint32_t *h)
+/**
+ * @brief The largest sides of a room.
+ * @param room The room.
+ * @param w    Out: its width.
+ * @param h    Out: its height.
+ */
+static void room_sides(kode_png_room_t room, uint32_t *w, uint32_t *h)
 {
-    kode_png_result_t r = KODE_PNG_OK;
+    if ( KODE_PNG_ROOM_SHEET == room )
+    {
+        *w = KDRV_COMPOSE_SIDE_MAX;
+        *h = KDRV_COMPOSE_SIDE_MAX;
+    }
+    else
+    {
+        *w = KODE_CANVAS_WIDTH_MAX;
+        *h = KODE_CANVAS_HEIGHT_MAX;
+    }
+}
+
+kode_png_result_t kode_png_size(const uint8_t *data, uint32_t len, kode_png_room_t room, uint32_t *w, uint32_t *h)
+{
+    kode_png_result_t r     = KODE_PNG_OK;
+    uint32_t          w_max = 0U;
+    uint32_t          h_max = 0U;
 
     *w = 0U;
     *h = 0U;
@@ -222,7 +245,8 @@ kode_png_result_t kode_png_size(const uint8_t *data, uint32_t len, uint32_t *w, 
 
         *w = be32(&ihdr[PNG_IHDR_WIDTH]);
         *h = be32(&ihdr[PNG_IHDR_HEIGHT]);
-        if ( (KODE_CANVAS_WIDTH_MAX < *w) || (KODE_CANVAS_HEIGHT_MAX < *h) )
+        room_sides(room, &w_max, &h_max);
+        if ( (w_max < *w) || (h_max < *h) )
         {
             r = KODE_PNG_TOO_BIG;
         }
@@ -232,7 +256,7 @@ kode_png_result_t kode_png_size(const uint8_t *data, uint32_t len, uint32_t *w, 
         }
         else
         {
-            /* a PNG no bigger than the glass */
+            /* a PNG that fits its room */
         }
     }
     return r;
@@ -652,11 +676,11 @@ static uint32_t zlib_cap(uint32_t raw_n, uint32_t rows)
     return (raw_n << PNG_STREAM_DOUBLE_SHIFT) + (rows * PNG_ROW_FLUSH_ALLOWANCE) + PNG_STREAM_SLACK;
 }
 
-kode_png_result_t kode_png_decode(const uint8_t *data, uint32_t len, kode_png_t *out)
+kode_png_result_t kode_png_decode(const uint8_t *data, uint32_t len, kode_png_room_t room, kode_png_t *out)
 {
     uint32_t          w = 0U;
     uint32_t          h = 0U;
-    kode_png_result_t r = kode_png_size(data, len, &w, &h);
+    kode_png_result_t r = kode_png_size(data, len, room, &w, &h);
     png_info_t        in;
     png_colors_t      colors;
     uint32_t          zlen = 0U;
@@ -712,11 +736,16 @@ kode_png_result_t kode_png_decode(const uint8_t *data, uint32_t len, kode_png_t 
     return r;
 }
 
-void kode_png_say(const char *path, kode_png_result_t r, uint32_t w, uint32_t h)
+void kode_png_say(const char *path, kode_png_result_t r, kode_png_room_t room, uint32_t w, uint32_t h)
 {
     if ( KODE_PNG_NOT_PNG == r )
     {
         kode_err_set("%s: not a PNG", path);
+    }
+    else if ( (KODE_PNG_TOO_BIG == r) && (KODE_PNG_ROOM_SHEET == room) )
+    {
+        kode_err_set("%s is %" PRIu32 " x %" PRIu32 ": a sprite is 1 to %" PRIu32 " pixels a side", path, w, h,
+                     (uint32_t)KDRV_COMPOSE_SIDE_MAX);
     }
     else if ( KODE_PNG_TOO_BIG == r )
     {
@@ -736,7 +765,7 @@ void kode_png_say(const char *path, kode_png_result_t r, uint32_t w, uint32_t h)
     }
 }
 
-bool kode_png_load(const char *name, const char *path, kode_png_t *out)
+bool kode_png_load(const char *name, const char *path, kode_png_room_t room, kode_png_t *out)
 {
     uint8_t *file = NULL;
     uint32_t len  = 0U;
@@ -747,12 +776,12 @@ bool kode_png_load(const char *name, const char *path, kode_png_t *out)
     out->rgba = NULL;
     if ( ok )
     {
-        const kode_png_result_t r = kode_png_decode(file, len, out);
+        const kode_png_result_t r = kode_png_decode(file, len, room, out);
 
         ok = (KODE_PNG_OK == r);
         if ( !ok )
         {
-            kode_png_say(path, r, out->w, out->h);
+            kode_png_say(path, r, room, out->w, out->h);
         }
         khal_free(file);
     }
