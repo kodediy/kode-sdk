@@ -124,6 +124,18 @@ typedef struct {
     float h; /**< Height; 0 for a node that covers nothing. */
 } kstage_box_t;
 
+/** @brief What a node's box is made of, apart from its kind and where it is. */
+typedef struct {
+    float   w;    /**< Width: a rectangle's, a line's run across (either sign), a frame's, a mask's or a canvas's. */
+    float   h;    /**< Height, likewise. */
+    float   r;    /**< A circle's radius. */
+    float   sx;   /**< Scale across. */
+    float   sy;   /**< Scale down. */
+    float   turn; /**< Degrees clockwise; the nearest quarter counts. */
+    int32_t ox;   /**< A sprite's or a label's picture offset across from its position. */
+    int32_t oy;   /**< Its offset down. */
+} kstage_shape_t;
+
 /** @brief A line's two ends on the stage, in stage pixels. */
 typedef struct {
     float x0; /**< First end's column. */
@@ -176,6 +188,8 @@ typedef struct {
                                                 KSTAGE_TEX_NONE for none. */
     bool          bg_shown;                /**< The background, colour and texture, is painted; true when made. */
     bool          changed;                 /**< Something drawn changed since kstage_changed_clear(). */
+    float         shift_x;                 /**< Every node is drawn this far across from its position: a shake. */
+    float         shift_y;                 /**< And this far down. */
     uint32_t      count;                   /**< Nodes held. */
     uint32_t      made;                    /**< The next node's order of making. */
     uint16_t      order[KSTAGE_NODES_MAX]; /**< Places of the held nodes, back to front; the first @c count count. */
@@ -248,6 +262,20 @@ kode_status_t kstage_set_bg_tex(kstage_t *s, kstage_tex_table_t *tex, uint32_t i
  * @return KODE_OK; KODE_DENIED for a NULL stage.
  */
 kode_status_t kstage_set_bg_shown(kstage_t *s, bool shown);
+
+/**
+ * @brief Shift every node of the stage by an offset, the background aside:
+ *        a shake. Boxes, line ends, clips and the hit all count it. A new
+ *        stage has none.
+ *
+ * Raises the changed flag when it differs.
+ *
+ * @param s  The stage.
+ * @param dx Across, pixels.
+ * @param dy Down, pixels.
+ * @return KODE_OK; KODE_DENIED for a NULL stage or an offset that is no number.
+ */
+kode_status_t kstage_set_shift(kstage_t *s, float dx, float dy);
 
 /**
  * @brief Whether anything drawn changed since the flag was cleared.
@@ -600,6 +628,22 @@ uint8_t kstage_quarters(float deg);
  * @return KODE_OK; KODE_DENIED for a NULL argument or a handle that names no node.
  */
 kode_status_t kstage_node_box(const kstage_t *s, uint32_t node, kstage_box_t *box);
+
+/**
+ * @brief The box of a shape at a place on the stage: the arithmetic of
+ *        kstage_node_box(), for a node that is not on a stage.
+ *
+ * A circle's place is its centre; a line's its first end, its box the one
+ * its two ends span; every other kind's place is its top-left corner, a
+ * picture's offset added. A group covers nothing and sits at its place.
+ *
+ * @param kind  What the shape is.
+ * @param shape Its size, radius, offset, scales and turn.
+ * @param x     Its place across on the stage, its parents' positions summed.
+ * @param y     Its place down.
+ * @param box   Receives the box.
+ */
+void kstage_shape_box(kstage_kind_t kind, const kstage_shape_t *shape, float x, float y, kstage_box_t *box);
 
 /**
  * @brief A line's two ends on the stage, after its parents' positions, its

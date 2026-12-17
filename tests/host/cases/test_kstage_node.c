@@ -1316,3 +1316,21 @@ TEST_CASE("the hit test finds a sprite in its frame's box, not its texture's", "
     TEST_ASSERT_EQUAL_UINT32(KSTAGE_NODE_NONE, kstage_hit(s, &s_tex, 35.5f, 25.0f));
     kstage_delete(s, &s_tex);
 }
+
+TEST_CASE("a stage's shift moves every node, its hit and its clip with it, and raises the flag", "[kstage_node]")
+{
+    kstage_t *const s = stage_fresh();
+    const uint32_t  r = rect(s, 10.0f, 20.0f, 30.0f, 10.0f);
+
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_set_shift(s, 5.0f, -3.0f));
+    TEST_ASSERT_TRUE(kstage_changed(s));
+    box_is(s, r, 15.0f, 17.0f, 30.0f, 10.0f);
+    TEST_ASSERT_EQUAL_UINT32(r, kstage_hit(s, &s_tex, 44.0f, 18.0f));
+    kstage_changed_clear(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_set_shift(s, 5.0f, -3.0f));
+    TEST_ASSERT_FALSE(kstage_changed(s));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_set_shift(s, NAN, 0.0f));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kstage_set_shift(NULL, 0.0f, 0.0f));
+    kstage_delete(s, &s_tex);
+}

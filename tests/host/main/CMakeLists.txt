@@ -28,6 +28,8 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kstage/src/kstage_node.c"
     "${SDK_DIR}/components/kstage/src/kstage_item.c"
     "${SDK_DIR}/components/kstage/src/kstage_fit.c"
+    "${SDK_DIR}/components/kstage/src/kstage_body.c"
+    "${SDK_DIR}/components/kstage/src/kstage_spark.c"
     "${SDK_DIR}/components/kdrv/jpeg/src/kdrv_jpeg_head.c"
     "${SDK_DIR}/components/kdrv/led/src/kdrv_led.c"
     "${SDK_DIR}/components/kdrv/power/src/kdrv_bq25896.c"

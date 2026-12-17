@@ -1,6 +1,7 @@
 # kstage: the stage of the graphics engine - its textures, its nodes, the walk
 # that turns them into draw items, the pixel loops that bake masks and turned
-# pictures, the hit test and the fit on the glass -
+# pictures, the hit test, the fit on the glass, and a game's bodies, sparks
+# and shake -
 # pure C over blocks of PSRAM, with
 # no LVGL, no ESP-IDF and no Active Object, so the host suite runs all of it.
 #
@@ -9,6 +10,7 @@
 idf_component_register(
     SRCS "src/kstage_num.c" "src/kstage_tex.c" "src/kstage_px.c"
          "src/kstage_node.c" "src/kstage_item.c" "src/kstage_fit.c"
+         "src/kstage_body.c" "src/kstage_spark.c"
     INCLUDE_DIRS "include"
     REQUIRES kdefs
     PRIV_REQUIRES khal

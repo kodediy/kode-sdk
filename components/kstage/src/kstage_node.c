@@ -335,6 +335,23 @@ kode_status_t kstage_set_bg_shown(kstage_t *s, bool shown)
     return st;
 }
 
+kode_status_t kstage_set_shift(kstage_t *s, float dx, float dy)
+{
+    kode_status_t st = KODE_DENIED;
+
+    if ( (NULL != s) && kstage_is_number(dx) && kstage_is_number(dy) )
+    {
+        if ( (s->shift_x != dx) || (s->shift_y != dy) )
+        {
+            s->shift_x = dx;
+            s->shift_y = dy;
+            s->changed = true;
+        }
+        st = KODE_OK;
+    }
+    return st;
+}
+
 bool kstage_changed(const kstage_t *s)
 {
     return (NULL != s) && s->changed;
@@ -963,7 +980,7 @@ kode_status_t kstage_node_redraw(kstage_t *s, uint32_t node)
 /* ---- Where a node is ---- */
 
 /**
- * @brief A node's position on the stage: its own plus every parent's.
+ * @brief A node's position on the stage: its own plus every parent's, and the stage's shift.
  * @param s The stage.
  * @param n The node, held.
  * @param x Receives the column.
@@ -971,8 +988,8 @@ kode_status_t kstage_node_redraw(kstage_t *s, uint32_t node)
  */
 static void world(const kstage_t *s, const kstage_node_t *n, float *x, float *y)
 {
-    float    wx   = n->x;
-    float    wy   = n->y;
+    float    wx   = n->x + s->shift_x;
+    float    wy   = n->y + s->shift_y;
     uint32_t p    = n->parent;
     uint32_t step = 0U;
 
@@ -1135,54 +1152,47 @@ kode_status_t kstage_node_ends(const kstage_t *s, uint32_t node, kstage_ends_t *
     return st;
 }
 
-/**
- * @brief The box of a node that is not a line.
- * @param s   The stage.
- * @param n   The node, held.
- * @param box Receives the box.
- */
-static void box_of(const kstage_t *s, const kstage_node_t *n, kstage_box_t *box)
+void kstage_shape_box(kstage_kind_t kind, const kstage_shape_t *shape, float x, float y, kstage_box_t *box)
 {
-    float wx = 0.0f;
-    float wy = 0.0f;
-    float w  = n->w;
-    float h  = n->h;
-    float cx = 0.0f;
-    float cy = 0.0f;
+    float w  = shape->w;
+    float h  = shape->h;
+    float cx = x;
+    float cy = y;
 
-    world(s, n, &wx, &wy);
-    if ( KSTAGE_NODE_CIRCLE == n->kind )
+    if ( KSTAGE_NODE_CIRCLE == kind )
     {
-        cx = wx;
-        cy = wy;
-        w  = n->r * TWICE;
-        h  = w;
+        w = shape->r * TWICE;
+        h = w;
     }
-    else if ( KSTAGE_NODE_GROUP == n->kind )
+    else if ( KSTAGE_NODE_GROUP == kind )
     {
-        cx = wx;
-        cy = wy;
-        w  = 0.0f;
-        h  = 0.0f;
+        w = 0.0f;
+        h = 0.0f;
+    }
+    else if ( KSTAGE_NODE_LINE == kind )
+    {
+        /* Its centre is half its run on from its first end. */
+        cx = x + (w * KSTAGE_HALF);
+        cy = y + (h * KSTAGE_HALF);
     }
     else
     {
         /* A texture's offset moves its picture alone; the children count from the position. */
-        cx = wx + (float)n->ox + (w * KSTAGE_HALF);
-        cy = wy + (float)n->oy + (h * KSTAGE_HALF);
+        cx = x + (float)shape->ox + (w * KSTAGE_HALF);
+        cy = y + (float)shape->oy + (h * KSTAGE_HALF);
     }
     /* Scaled in its own axes, then turned: an odd quarter turn swaps the sides. */
-    if ( scaled(n) )
+    if ( (0.0f < shape->sx) && (0.0f < shape->sy) )
     {
-        w *= n->sx;
-        h *= n->sy;
+        w = fabsf(w * shape->sx);
+        h = fabsf(h * shape->sy);
     }
     else
     {
         w = 0.0f;
         h = 0.0f;
     }
-    if ( 0U != (kstage_quarters(n->turn) & 1U) )
+    if ( 0U != (kstage_quarters(shape->turn) & 1U) )
     {
         float const t = w;
 
@@ -1202,20 +1212,20 @@ kode_status_t kstage_node_box(const kstage_t *s, uint32_t node, kstage_box_t *bo
 
     if ( (NULL != n) && (NULL != box) )
     {
-        if ( KSTAGE_NODE_LINE == n->kind )
-        {
-            kstage_ends_t e;
+        kstage_shape_t shape;
+        float          wx = 0.0f;
+        float          wy = 0.0f;
 
-            ends_of(s, n, &e);
-            box->x = fminf(e.x0, e.x1);
-            box->y = fminf(e.y0, e.y1);
-            box->w = fabsf(e.x1 - e.x0);
-            box->h = fabsf(e.y1 - e.y0);
-        }
-        else
-        {
-            box_of(s, n, box);
-        }
+        shape.w    = n->w;
+        shape.h    = n->h;
+        shape.r    = n->r;
+        shape.sx   = n->sx;
+        shape.sy   = n->sy;
+        shape.turn = n->turn;
+        shape.ox   = n->ox;
+        shape.oy   = n->oy;
+        world(s, n, &wx, &wy);
+        kstage_shape_box(n->kind, &shape, wx, wy, box);
         st = KODE_OK;
     }
     return st;
