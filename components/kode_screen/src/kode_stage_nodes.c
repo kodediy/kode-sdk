@@ -839,6 +839,27 @@ bool kode_sprite_animate(kode_sprite_t s, float per_second)
 }
 
 /* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_node_set_centre(kode_node_t n, float x, float y)
+{
+    bool ok = kode_screen_enter("kode_node_set_centre");
+
+    if ( ok )
+    {
+        ok = stage_handle(n, "centre");
+    }
+    if ( ok && ((0 == isfinite(x)) || (0 == isfinite(y))) )
+    {
+        kode_err_set("a centre is a finite number");
+        ok = false;
+    }
+    if ( ok )
+    {
+        ok = kode_stage_centre("kode_node_set_centre", n, x, y);
+    }
+    return ok;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
 bool kode_sprite_set_hit_box(kode_sprite_t s, float x, float y, float w, float h)
 {
     bool ok = kode_screen_enter("kode_sprite_set_hit_box");

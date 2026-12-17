@@ -8168,3 +8168,62 @@ TEST_CASE("a background picture with no transparency is kept as RGB565, as a spr
     TEST_ASSERT_EQUAL_HEX16(0xF800U, s_stage_px0);  /* red */
     screen_drop(s);
 }
+
+TEST_CASE("a node centred at a point stays centred when its box changes, until a position", "[kode_games]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const kode_shape_t r = kode_screen_add_rect(20.0f, 10.0f, KODE_RED);
+
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    TEST_ASSERT_TRUE(kode_node_set_centre(r, 100.0f, 50.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    stage_set_is(r, KODE_NODE_PROP_CENTRE, 0, 0);
+    TEST_ASSERT_EQUAL_FLOAT(90.0f, kode_node_get_x(r));
+    TEST_ASSERT_EQUAL_FLOAT(45.0f, kode_node_get_y(r));
+
+    /* A new size: the size, then where the body went. */
+    TEST_ASSERT_TRUE(kode_node_set_size(r, 40.0f, 10.0f));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    stage_set_is(r, KODE_NODE_PROP_CENTRE, 0, 0);
+    TEST_ASSERT_EQUAL_FLOAT(80.0f, kode_node_get_x(r));
+
+    /* A label: its box comes with its drawn text, and the screen moves it. */
+    const kode_label_t l = kode_screen_add_label("Level 1");
+
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_TRUE(kode_node_set_centre(l, 205.0f, 40.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    uint32_t slot  = 0U;
+    uint32_t place = 0U;
+
+    TEST_ASSERT_TRUE(kode_stage_node_split(l, &slot, NULL, &place));
+    TEST_ASSERT_TRUE(kode_motion_label(slot, place, 90U, 30U, 2, -4));
+    TEST_ASSERT_EQUAL_FLOAT(158.0f, kode_node_get_x(l));
+    TEST_ASSERT_EQUAL_FLOAT(29.0f, kode_node_get_y(l));
+    TEST_ASSERT_TRUE(kode_motion_label(slot, place, 30U, 30U, 2, -4));
+    TEST_ASSERT_EQUAL_FLOAT(188.0f, kode_node_get_x(l));
+
+    /* A position ends it. */
+    TEST_ASSERT_TRUE(kode_node_set_position(l, 10.0f, 10.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_FALSE(kode_motion_label(slot, place, 90U, 30U, 2, -4));
+    TEST_ASSERT_EQUAL_FLOAT(10.0f, kode_node_get_x(l));
+
+    /* Refused, nothing posted. */
+    const kode_node_t g = kode_screen_add_group();
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_FALSE(kode_node_set_centre(g, 1.0f, 1.0f));
+    TEST_ASSERT_EQUAL_STRING("a group has no box to centre", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_centre(r, NAN, 1.0f));
+    TEST_ASSERT_EQUAL_STRING("a centre is a finite number", kode_error());
+    TEST_ASSERT_FALSE(kode_node_set_centre(0U, 1.0f, 1.0f));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+    screen_drop(s);
+}

@@ -95,10 +95,26 @@ void kstage_body_place(kstage_bodies_t *t, uint32_t at, float x, float y)
     {
         kstage_body_t *const b = &t->body[at];
 
-        b->x  = x;
-        b->y  = y;
-        b->x0 = x;
-        b->y0 = y;
+        b->x       = x;
+        b->y       = y;
+        b->x0      = x;
+        b->y0      = y;
+        b->centred = false;
+    }
+}
+
+void kstage_body_centre(kstage_bodies_t *t, uint32_t at)
+{
+    if ( body_held(t, at) && t->body[at].centred )
+    {
+        kstage_body_t *const b = &t->body[at];
+        kstage_box_t         box;
+
+        kstage_body_box(t, at, &box);
+        b->x += b->cx - (box.x + (box.w * KSTAGE_HALF));
+        b->y += b->cy - (box.y + (box.h * KSTAGE_HALF));
+        b->x0 = b->x;
+        b->y0 = b->y;
     }
 }
 
@@ -117,6 +133,7 @@ void kstage_body_clean(kstage_bodies_t *t, uint32_t at)
         b->once       = false;
         b->across     = false;
         b->down       = false;
+        b->centred    = false;
         b->frame      = 0U;
         b->edge       = (uint8_t)KSTAGE_EDGE_NONE;
         b->shape.sx   = BODY_SCALE_ONE;
@@ -829,6 +846,8 @@ bool kstage_bodies_step(kstage_bodies_t *t, float s, kstage_pad_t pad)
             if ( (b->x != b->x0) || (b->y != b->y0) )
             {
                 b->dirty |= (uint8_t)KSTAGE_BODY_MOVED;
+                b->cx    += b->x - b->x0;
+                b->cy    += b->y - b->y0;
                 any       = true;
             }
             if ( animates(b) )

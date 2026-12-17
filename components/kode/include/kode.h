@@ -4049,6 +4049,26 @@ bool kode_node_set_parent(kode_node_t n, kode_node_t parent);
 bool kode_node_set_scale(kode_node_t n, float sx, float sy);
 
 /**
+ * @brief Put a stage node with the centre of its box at a point, and keep it
+ *        there: a label's new text or a new size moves it so the centre
+ *        stays (a scale or a turn keeps the centre by itself), and its speed
+ *        carries the centre with it.
+ *
+ * kode_node_set_position() ends it. A label's box is its ink's, known once
+ * its text is drawn: a text set just before is centred all the same. A
+ * circle's position is its centre already.
+ *
+ * @param n A stage node with a box: any but a group.
+ * @param x The centre across, in stage pixels.
+ * @param y The centre down.
+ * @return true when the change is on its way; false with kode_error() saying
+ *         why ("no such stage node", "a widget has no centre", "a screen has
+ *         no centre", "a group has no box to centre" or "a centre is a finite
+ *         number").
+ */
+bool kode_node_set_centre(kode_node_t n, float x, float y);
+
+/**
  * @brief Flip a stage node about its centre.
  * @param n      A stage node.
  * @param across true to flip it left for right.

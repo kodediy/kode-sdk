@@ -475,6 +475,28 @@ public:
     }
 
     /**
+     * @brief kode_node_set_centre(): Put a stage node with the centre of its box at a point, and keep it
+     *                                there: a label's new text or a new size moves it so the centre
+     *                                stays (a scale or a turn keeps the centre by itself), and its speed
+     *                                carries the centre with it.
+     *
+     * node.setPosition() ends it. A label's box is its ink's, known once
+     * its text is drawn: a text set just before is centred all the same. A
+     * circle's position is its centre already.
+     *
+     * @param x The centre across, in stage pixels.
+     * @param y The centre down.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no centre", "a screen has
+     *         no centre", "a group has no box to centre" or "a centre is a finite
+     *         number").
+     */
+    bool setCentre(float x, float y) const
+    {
+        return kode_node_set_centre(handle, x, y);
+    }
+
+    /**
      * @brief kode_node_set_mirror(): Flip a stage node about its centre.
      * @param across true to flip it left for right.
      * @param down   true to flip it top for bottom.
@@ -1200,6 +1222,28 @@ public:
     }
 
     /**
+     * @brief kode_node_set_centre(): Put a stage node with the centre of its box at a point, and keep it
+     *                                there: a label's new text or a new size moves it so the centre
+     *                                stays (a scale or a turn keeps the centre by itself), and its speed
+     *                                carries the centre with it.
+     *
+     * node.setPosition() ends it. A label's box is its ink's, known once
+     * its text is drawn: a text set just before is centred all the same. A
+     * circle's position is its centre already.
+     *
+     * @param x The centre across, in stage pixels.
+     * @param y The centre down.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no centre", "a screen has
+     *         no centre", "a group has no box to centre" or "a centre is a finite
+     *         number").
+     */
+    bool setCentre(float x, float y) const
+    {
+        return kode_node_set_centre(handle, x, y);
+    }
+
+    /**
      * @brief kode_node_set_mirror(): Flip a stage node about its centre.
      * @param across true to flip it left for right.
      * @param down   true to flip it top for bottom.
@@ -1832,6 +1876,28 @@ public:
     }
 
     /**
+     * @brief kode_node_set_centre(): Put a stage node with the centre of its box at a point, and keep it
+     *                                there: a label's new text or a new size moves it so the centre
+     *                                stays (a scale or a turn keeps the centre by itself), and its speed
+     *                                carries the centre with it.
+     *
+     * node.setPosition() ends it. A label's box is its ink's, known once
+     * its text is drawn: a text set just before is centred all the same. A
+     * circle's position is its centre already.
+     *
+     * @param x The centre across, in stage pixels.
+     * @param y The centre down.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no centre", "a screen has
+     *         no centre", "a group has no box to centre" or "a centre is a finite
+     *         number").
+     */
+    bool setCentre(float x, float y) const
+    {
+        return kode_node_set_centre(handle, x, y);
+    }
+
+    /**
      * @brief kode_node_set_mirror(): Flip a stage node about its centre.
      * @param across true to flip it left for right.
      * @param down   true to flip it top for bottom.
@@ -2391,6 +2457,28 @@ public:
     }
 
     /**
+     * @brief kode_node_set_centre(): Put a stage node with the centre of its box at a point, and keep it
+     *                                there: a label's new text or a new size moves it so the centre
+     *                                stays (a scale or a turn keeps the centre by itself), and its speed
+     *                                carries the centre with it.
+     *
+     * node.setPosition() ends it. A label's box is its ink's, known once
+     * its text is drawn: a text set just before is centred all the same. A
+     * circle's position is its centre already.
+     *
+     * @param x The centre across, in stage pixels.
+     * @param y The centre down.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no centre", "a screen has
+     *         no centre", "a group has no box to centre" or "a centre is a finite
+     *         number").
+     */
+    bool setCentre(float x, float y) const
+    {
+        return kode_node_set_centre(handle, x, y);
+    }
+
+    /**
      * @brief kode_node_set_mirror(): Flip a stage node about its centre.
      * @param across true to flip it left for right.
      * @param down   true to flip it top for bottom.
@@ -2820,6 +2908,28 @@ public:
     bool setScale(float sx, float sy) const
     {
         return kode_node_set_scale(handle, sx, sy);
+    }
+
+    /**
+     * @brief kode_node_set_centre(): Put a stage node with the centre of its box at a point, and keep it
+     *                                there: a label's new text or a new size moves it so the centre
+     *                                stays (a scale or a turn keeps the centre by itself), and its speed
+     *                                carries the centre with it.
+     *
+     * node.setPosition() ends it. A label's box is its ink's, known once
+     * its text is drawn: a text set just before is centred all the same. A
+     * circle's position is its centre already.
+     *
+     * @param x The centre across, in stage pixels.
+     * @param y The centre down.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no centre", "a screen has
+     *         no centre", "a group has no box to centre" or "a centre is a finite
+     *         number").
+     */
+    bool setCentre(float x, float y) const
+    {
+        return kode_node_set_centre(handle, x, y);
     }
 
     /**
@@ -3340,6 +3450,28 @@ public:
     }
 
     /**
+     * @brief kode_node_set_centre(): Put a stage node with the centre of its box at a point, and keep it
+     *                                there: a label's new text or a new size moves it so the centre
+     *                                stays (a scale or a turn keeps the centre by itself), and its speed
+     *                                carries the centre with it.
+     *
+     * node.setPosition() ends it. A label's box is its ink's, known once
+     * its text is drawn: a text set just before is centred all the same. A
+     * circle's position is its centre already.
+     *
+     * @param x The centre across, in stage pixels.
+     * @param y The centre down.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no centre", "a screen has
+     *         no centre", "a group has no box to centre" or "a centre is a finite
+     *         number").
+     */
+    bool setCentre(float x, float y) const
+    {
+        return kode_node_set_centre(handle, x, y);
+    }
+
+    /**
      * @brief kode_node_set_mirror(): Flip a stage node about its centre.
      * @param across true to flip it left for right.
      * @param down   true to flip it top for bottom.
@@ -3769,6 +3901,28 @@ public:
     bool setScale(float sx, float sy) const
     {
         return kode_node_set_scale(handle, sx, sy);
+    }
+
+    /**
+     * @brief kode_node_set_centre(): Put a stage node with the centre of its box at a point, and keep it
+     *                                there: a label's new text or a new size moves it so the centre
+     *                                stays (a scale or a turn keeps the centre by itself), and its speed
+     *                                carries the centre with it.
+     *
+     * node.setPosition() ends it. A label's box is its ink's, known once
+     * its text is drawn: a text set just before is centred all the same. A
+     * circle's position is its centre already.
+     *
+     * @param x The centre across, in stage pixels.
+     * @param y The centre down.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no centre", "a screen has
+     *         no centre", "a group has no box to centre" or "a centre is a finite
+     *         number").
+     */
+    bool setCentre(float x, float y) const
+    {
+        return kode_node_set_centre(handle, x, y);
     }
 
     /**
@@ -4258,6 +4412,28 @@ public:
     bool setScale(float sx, float sy) const
     {
         return kode_node_set_scale(handle, sx, sy);
+    }
+
+    /**
+     * @brief kode_node_set_centre(): Put a stage node with the centre of its box at a point, and keep it
+     *                                there: a label's new text or a new size moves it so the centre
+     *                                stays (a scale or a turn keeps the centre by itself), and its speed
+     *                                carries the centre with it.
+     *
+     * node.setPosition() ends it. A label's box is its ink's, known once
+     * its text is drawn: a text set just before is centred all the same. A
+     * circle's position is its centre already.
+     *
+     * @param x The centre across, in stage pixels.
+     * @param y The centre down.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no centre", "a screen has
+     *         no centre", "a group has no box to centre" or "a centre is a finite
+     *         number").
+     */
+    bool setCentre(float x, float y) const
+    {
+        return kode_node_set_centre(handle, x, y);
     }
 
     /**

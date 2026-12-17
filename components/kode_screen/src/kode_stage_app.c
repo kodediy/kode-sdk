@@ -1014,6 +1014,33 @@ bool kode_stage_play_once(const char *who, kode_node_t n, float per_second)
     return ok;
 }
 
+bool kode_stage_centre(const char *who, kode_node_t n, float x, float y)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t                 slot  = KODE_SLOT_NONE;
+        uint32_t                 place = 0U;
+        const app_stage_t *const t     = node_find(n, &slot, &place);
+
+        ok = (NULL != t);
+        if ( ok && ((uint8_t)KSTAGE_NODE_GROUP == t->kind[place]) )
+        {
+            kode_err_set("a group has no box to centre");
+            ok = false;
+        }
+        if ( ok )
+        {
+            /* The body first, then the post: the screen puts the node where the body is when it reads it. */
+            kode_motion_centre(slot, place, x, y);
+            ok = change_post(slot, n, KODE_NODE_PROP_CENTRE, 0, 0);
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
 bool kode_stage_hit_box(const char *who, kode_node_t n, const kstage_box_t *box)
 {
     bool ok = kode_screen_lock_enter(who);
@@ -1405,11 +1432,19 @@ bool kode_stage_node_setf(const char *who, kode_node_t n, uint32_t prop, float a
 
             /* The body first, then the post (kode_motion.c): a step between reads the new one. */
             (void)kode_motion_get(slot, place, prop, &was_a, &was_b);
+            float centred = 0.0f;
+
             kode_motion_prop(slot, place, prop, a, b);
             ok = change_post(slot, n, prop, kode_f32_bits(a), kode_f32_bits(b));
             if ( !ok )
             {
                 kode_motion_prop(slot, place, prop, was_a, was_b);
+            }
+            /* A new size moves a node kept centred: its body has moved, the glass follows. */
+            if ( ok && (KODE_NODE_PROP_SIZE == prop)
+                 && kode_motion_get(slot, place, KODE_NODE_PROP_CENTRE, &centred, &was_b) && (0.0f != centred) )
+            {
+                ok = change_post(slot, n, KODE_NODE_PROP_CENTRE, 0, 0);
             }
         }
         kode_screen_lock_leave();

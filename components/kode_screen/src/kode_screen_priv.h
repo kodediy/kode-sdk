@@ -1148,7 +1148,8 @@ bool kode_motion_at(uint32_t slot, uint32_t place, float *x, float *y);
  * @param slot  The kept screen.
  * @param place Its place.
  * @param prop  KODE_NODE_PROP_POSITION, _SIZE, _SCALE, _TURN, _RADIUS,
- *              _VISIBLE, _MIRROR (1 or 0 each way), _MOTION for its speed
+ *              _VISIBLE, _MIRROR (1 or 0 each way), _CENTRE (1 when kept
+ *              centred), _MOTION for its speed
  *              across and down, or _FRAME for the frame it shows and the
  *              frames it is cut into.
  * @param a     Receives its first value.
@@ -1210,8 +1211,18 @@ uint32_t kode_motion_ask(uint32_t slot, kode_ask_t ask, uint32_t a, uint32_t b);
  * @param h     Its height.
  * @param ox    Its left edge from the label's position.
  * @param oy    Its top edge from it.
+ * @return true when the label is kept centred and moved for its new box.
  */
-void kode_motion_label(uint32_t slot, uint32_t place, uint32_t w, uint32_t h, int32_t ox, int32_t oy);
+bool kode_motion_label(uint32_t slot, uint32_t place, uint32_t w, uint32_t h, int32_t ox, int32_t oy);
+
+/**
+ * @brief Keep a body's box centred at a point, and put it there now.
+ * @param slot  The kept screen.
+ * @param place Its place.
+ * @param x     The centre across, on the stage.
+ * @param y     Down.
+ */
+void kode_motion_centre(uint32_t slot, uint32_t place, float x, float y);
 
 /**
  * @brief Whether a slot's next step can move anything (kstage_bodies_live()).
@@ -1322,6 +1333,16 @@ bool kode_stage_play_once(const char *who, kode_node_t n, float per_second);
  * @return true; false with kode_error() saying why.
  */
 bool kode_stage_hit_box(const char *who, kode_node_t n, const kstage_box_t *box);
+
+/**
+ * @brief Keep a stage node's box centred at a point.
+ * @param who The public call, for its errors.
+ * @param n   The node.
+ * @param x   The centre across, checked.
+ * @param y   Down.
+ * @return true when posted; false with kode_error() saying why.
+ */
+bool kode_stage_centre(const char *who, kode_node_t n, float x, float y);
 
 /**
  * @brief Write a body's hit box.

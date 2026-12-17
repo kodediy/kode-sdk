@@ -802,9 +802,24 @@ kode_status_t kode_stage_screen_set(kode_stage_screen_t *s, uint32_t node, uint3
     {
         n = s->place[place].node;
     }
-    if ( KSTAGE_NODE_NONE != n )
+    if ( (KSTAGE_NODE_NONE != n) && (KODE_NODE_PROP_CENTRE == prop) )
+    {
+        float x = 0.0f;
+        float y = 0.0f;
+
+        /* Where its body is now: the box it is centred by may have changed since the post. */
+        if ( kode_motion_at(s->slot, place, &x, &y) )
+        {
+            st = kode_stage_set_pos(s->stage, n, x, y);
+        }
+    }
+    else if ( KSTAGE_NODE_NONE != n )
     {
         st = prop_apply(s, n, prop, a, b);
+    }
+    else
+    {
+        /* no node to change */
     }
     return st;
 }

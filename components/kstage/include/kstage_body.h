@@ -78,6 +78,9 @@ typedef struct {
     bool           across;  /**< It is mirrored left for right. */
     bool           down;    /**< It is mirrored top for bottom. */
     kstage_box_t   hit;     /**< A sprite's hit box in one frame's pixels, from the frame's top-left; w or h 0 for the whole frame. */
+    bool           centred; /**< Kept with its box's centre at (@c cx, @c cy): a box that changes moves it. */
+    float          cx;      /**< The centre kept across, on the stage; its steps carry it. */
+    float          cy;      /**< The centre kept down. */
 } kstage_body_t;
 
 /** @brief Every body of one stage, and the stage's size. */
@@ -111,8 +114,16 @@ void kstage_bodies_init(kstage_bodies_t *t, float w, float h);
 void kstage_body_add(kstage_bodies_t *t, uint32_t at, kstage_kind_t kind, uint32_t parent);
 
 /**
+ * @brief Put a centred body (its @c centred set) where its box's centre is
+ *        at (@c cx, @c cy), with no step behind it.
+ * @param t  The table.
+ * @param at The place.
+ */
+void kstage_body_centre(kstage_bodies_t *t, uint32_t at);
+
+/**
  * @brief Put a body somewhere: its position, with no step behind it, so no
- *        sweep reaches back to where it was.
+ *        sweep reaches back to where it was. It is no longer kept centred.
  * @param t  The table.
  * @param at The place.
  * @param x  Across.
@@ -122,7 +133,8 @@ void kstage_body_place(kstage_bodies_t *t, uint32_t at, float x, float y);
 
 /**
  * @brief A body still and plain again: no speed, no pad, no edges, no
- *        animation, frame 0, its own scale, no turn and no mirror. Its hit
+ *        animation, frame 0, its own scale, no turn, no mirror and not
+ *        centred. Its hit
  *        box stays: it describes its picture.
  * @param t  The table.
  * @param at The place.

@@ -720,9 +720,14 @@ static void label_text(glass_t *g, kode_stage_screen_t *h, uint32_t node, const 
             uint32_t place = 0U;
 
             /* The label meets as the box its ink covers. */
-            if ( kode_stage_node_split(node, &slot, NULL, &place) )
+            float    x     = 0.0f;
+            float    y     = 0.0f;
+
+            /* A label kept centred moves for its new box, on the glass as in its body. */
+            if ( kode_stage_node_split(node, &slot, NULL, &place)
+                 && kode_motion_label(slot, place, w, tall, box.ink_x, box.ink_y) && kode_motion_at(slot, place, &x, &y) )
             {
-                kode_motion_label(slot, place, w, tall, box.ink_x, box.ink_y);
+                (void)kode_stage_screen_set(h, node, KODE_NODE_PROP_POSITION, kode_f32_bits(x), kode_f32_bits(y));
             }
         }
         if ( (KODE_OK != st) && (KODE_ERROR != st) )

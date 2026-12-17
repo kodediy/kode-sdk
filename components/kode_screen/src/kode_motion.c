@@ -180,6 +180,7 @@ void kode_motion_prop(uint32_t slot, uint32_t place, uint32_t prop, float a, flo
                 case KODE_NODE_PROP_SIZE: {
                     body->shape.w = a;
                     body->shape.h = b;
+                    kstage_body_centre(t, place);
                     break;
                 }
                 case KODE_NODE_PROP_SCALE: {
@@ -355,6 +356,14 @@ bool kode_motion_get(uint32_t slot, uint32_t place, uint32_t prop, float *a, flo
                 case KODE_NODE_PROP_VISIBLE: {
                     *a = 0.0f;
                     if ( body->visible )
+                    {
+                        *a = 1.0f;
+                    }
+                    break;
+                }
+                case KODE_NODE_PROP_CENTRE: {
+                    *a = 0.0f;
+                    if ( body->centred )
                     {
                         *a = 1.0f;
                     }
@@ -548,9 +557,10 @@ uint32_t kode_motion_ask(uint32_t slot, kode_ask_t ask, uint32_t a, uint32_t b)
 
 /* ---- The Active Object's side ---- */
 
-void kode_motion_label(uint32_t slot, uint32_t place, uint32_t w, uint32_t h, int32_t ox, int32_t oy)
+bool kode_motion_label(uint32_t slot, uint32_t place, uint32_t w, uint32_t h, int32_t ox, int32_t oy)
 {
-    kstage_bodies_t *const t = body_enter(slot);
+    kstage_bodies_t *const t     = body_enter(slot);
+    bool                   moved = false;
 
     if ( NULL != t )
     {
@@ -560,6 +570,26 @@ void kode_motion_label(uint32_t slot, uint32_t place, uint32_t w, uint32_t h, in
             t->body[place].shape.h  = (float)h;
             t->body[place].shape.ox = ox;
             t->body[place].shape.oy = oy;
+            moved                   = t->body[place].centred;
+            kstage_body_centre(t, place);
+        }
+        body_leave();
+    }
+    return moved;
+}
+
+void kode_motion_centre(uint32_t slot, uint32_t place, float x, float y)
+{
+    kstage_bodies_t *const t = body_enter(slot);
+
+    if ( NULL != t )
+    {
+        if ( KSTAGE_NODES_MAX > place )
+        {
+            t->body[place].centred = true;
+            t->body[place].cx      = x;
+            t->body[place].cy      = y;
+            kstage_body_centre(t, place);
         }
         body_leave();
     }

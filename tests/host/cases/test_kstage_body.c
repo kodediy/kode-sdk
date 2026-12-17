@@ -422,6 +422,45 @@ TEST_CASE("a hit box decides a meeting; the stage's edges and leaving it go by t
     TEST_ASSERT_FLOAT_WITHIN(EPS, 10.0f, s_t.body[0].hit.w);
 }
 
+TEST_CASE("a centred body keeps its box's centre when the box changes, moves it with its steps, and a place ends it", "[kstage_body]")
+{
+    fresh();
+    rect(0U, 0.0f, 0.0f, 40.0f, 20.0f);
+    s_t.body[0].centred = true;
+    s_t.body[0].cx      = 200.0f;
+    s_t.body[0].cy      = 100.0f;
+    kstage_body_centre(&s_t, 0U);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, 180.0f, s_t.body[0].x);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, 90.0f, s_t.body[0].y);
+
+    /* A wider box, scaled: still about the same centre. */
+    s_t.body[0].shape.w  = 100.0f;
+    s_t.body[0].shape.sx = 2.0f;
+    kstage_body_centre(&s_t, 0U);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, 150.0f, s_t.body[0].x);
+
+    /* Moving, the centre goes with it. */
+    s_t.body[0].vx = 60.0f;
+    steps(1U, 0.05f, NO_PAD);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, 203.0f, s_t.body[0].cx);
+    s_t.body[0].vx = 0.0f;
+
+    /* A circle's place is its centre. */
+    circle(1U, 0.0f, 0.0f, 10.0f);
+    s_t.body[1].centred = true;
+    s_t.body[1].cx      = 50.0f;
+    s_t.body[1].cy      = 60.0f;
+    kstage_body_centre(&s_t, 1U);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, 50.0f, s_t.body[1].x);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, 60.0f, s_t.body[1].y);
+
+    /* A place, or a clean, ends it. */
+    kstage_body_place(&s_t, 0U, 5.0f, 5.0f);
+    TEST_ASSERT_FALSE(s_t.body[0].centred);
+    kstage_body_clean(&s_t, 1U);
+    TEST_ASSERT_FALSE(s_t.body[1].centred);
+}
+
 /** @brief A crowd at place 0 with copies at places 1 to n. */
 static void crowd(uint32_t n)
 {
