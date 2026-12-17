@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-// Kody runs left and right with the pad and catches the coins that fall.
+// Kody walks left and right with the pad and catches the coins that fall.
 
 KodeSprite kody;
 KodeCrowd coins;
@@ -9,18 +9,24 @@ int points = 0;
 
 void setup() {
   Kode.screen.show();
-  kody = Kode.screen.addSprite("data/kody.png");
-  kody.setPosition(160, 380);
+  Kode.screen.setBackgroundImage("data/sky_day.png");
+  kody = Kode.screen.addSprite("data/kody_walk.png");
+  kody.setFrames(4, 2);  // The sheet holds 4 by 2 pictures of Kody walking.
+  kody.animate(10);      // Ten pictures a second.
+  kody.setPosition(143, 340);
   kody.moveWithPad(260, 0);  // Left and right only, in pixels a second.
   kody.stayOnScreen();
   coins = Kode.screen.addCrowd("data/coin.png", 10);  // Ten at most at once.
   score = Kode.screen.addLabel("0");
-  score.setPosition(195, 40);
+  score.setScale(2, 2);
+  score.setPosition(195, 30);
 }
 
 void loop() {
   if (nextCoin.passed()) {
-    KodeSprite coin = coins.spawn(random(60, 310), 0);
+    KodeSprite coin = coins.spawn(random(60, 310), -46);  // Just above the top.
+    coin.setFrames(2, 4);  // A coin turning, in 8 pictures.
+    coin.animate(12);
     coin.setSpeed(0, 200);
   }
 
