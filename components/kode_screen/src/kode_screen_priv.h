@@ -1138,8 +1138,9 @@ bool kode_motion_at(uint32_t slot, uint32_t place, float *x, float *y);
  * @param slot  The kept screen.
  * @param place Its place.
  * @param prop  KODE_NODE_PROP_POSITION, _SIZE, _SCALE, _TURN, _RADIUS,
- *              _VISIBLE, _MOTION for its speed across and down, or _FRAME
- *              for the frame it shows and the frames it is cut into.
+ *              _VISIBLE, _MIRROR (1 or 0 each way), _MOTION for its speed
+ *              across and down, or _FRAME for the frame it shows and the
+ *              frames it is cut into.
  * @param a     Receives its first value.
  * @param b     Receives its second; 0 for one that has none.
  * @return true; false when the slot has no bodies or the body has no such property.
@@ -1302,6 +1303,23 @@ bool kode_stage_crowd_clear(const char *who, kode_node_t c);
  * @return true when posted; false with kode_error() saying why.
  */
 bool kode_stage_play_once(const char *who, kode_node_t n, float per_second);
+
+/**
+ * @brief Give a sprite's body its hit box.
+ * @param who The public call, for its errors.
+ * @param n   The sprite.
+ * @param box The box in one frame's pixels, checked; w or h 0 for the whole picture.
+ * @return true; false with kode_error() saying why.
+ */
+bool kode_stage_hit_box(const char *who, kode_node_t n, const kstage_box_t *box);
+
+/**
+ * @brief Write a body's hit box.
+ * @param slot  The kept screen.
+ * @param place Its place.
+ * @param box   The box in one frame's pixels.
+ */
+void kode_motion_hit(uint32_t slot, uint32_t place, const kstage_box_t *box);
 
 /**
  * @brief Post sparks or a shake for the stage of the screen being built. Takes the screen lock.

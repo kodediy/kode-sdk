@@ -8090,3 +8090,60 @@ TEST_CASE("a sprite played once shows from frame 0 to its last, then hides; agai
     TEST_ASSERT_EQUAL_UINT32(first, atomic_load(&s_req_n));
     screen_drop(s);
 }
+
+TEST_CASE("a sprite meets with its hit box, mirrored with it, and the whole picture again with none", "[kode_games]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    kode_png_t          png = picture(8U, 4U);
+    const kode_sprite_t a   = kode_stage_sprite_add("flash/hand.png", &png);
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const kode_shape_t r = kode_screen_add_rect(2.0f, 4.0f, KODE_RED);
+
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    TEST_ASSERT_TRUE(kode_node_set_position(a, 100.0f, 100.0f));
+    TEST_ASSERT_TRUE(kode_node_set_position(r, 105.0f, 100.0f));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_TRUE(kode_node_touches(a, r));
+
+    /* Its left quarter alone; nothing goes to the glass. */
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_TRUE(kode_sprite_set_hit_box(a, 0.0f, 0.0f, 2.0f, 4.0f));
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+    TEST_ASSERT_FALSE(kode_node_touches(a, r));
+    TEST_ASSERT_FALSE(kode_node_touches(r, a));
+
+    /* Mirrored, the quarter is on the right, under the rectangle. */
+    TEST_ASSERT_TRUE(kode_node_set_mirror(a, true, false));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_node_touches(a, r));
+    TEST_ASSERT_TRUE(kode_node_set_mirror(a, false, false));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_FALSE(kode_node_touches(a, r));
+
+    /* Off the stage by its picture, not its hit box. */
+    TEST_ASSERT_TRUE(kode_node_set_position(a, -5.0f, 100.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_FALSE(kode_node_is_off_screen(a));
+
+    /* None: the whole picture. */
+    TEST_ASSERT_TRUE(kode_node_set_position(a, 100.0f, 100.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_sprite_set_hit_box(a, 0.0f, 0.0f, 0.0f, 0.0f));
+    TEST_ASSERT_TRUE(kode_node_touches(a, r));
+
+    /* Checked. */
+    TEST_ASSERT_FALSE(kode_sprite_set_hit_box(a, 0.0f, 0.0f, -1.0f, 4.0f));
+    TEST_ASSERT_EQUAL_STRING("a hit box is finite, its width and height 0 or more", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_set_hit_box(a, NAN, 0.0f, 1.0f, 4.0f));
+    TEST_ASSERT_EQUAL_STRING("a hit box is finite, its width and height 0 or more", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_set_hit_box(r, 0.0f, 0.0f, 1.0f, 1.0f));
+    TEST_ASSERT_EQUAL_STRING("this stage node is not a sprite", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_set_hit_box(0U, 0.0f, 0.0f, 1.0f, 1.0f));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+    screen_drop(s);
+}

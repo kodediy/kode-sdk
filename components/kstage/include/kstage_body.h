@@ -75,6 +75,9 @@ typedef struct {
     bool           out;     /**< A crowd's copy that is out. */
     bool           seen;    /**< A copy out that has been on the stage since it came out. */
     bool           once;    /**< Its animation hides it at the end of its last frame, and stops there. */
+    bool           across;  /**< It is mirrored left for right. */
+    bool           down;    /**< It is mirrored top for bottom. */
+    kstage_box_t   hit;     /**< A sprite's hit box in one frame's pixels, from the frame's top-left; w or h 0 for the whole frame. */
 } kstage_body_t;
 
 /** @brief Every body of one stage, and the stage's size. */
@@ -119,7 +122,8 @@ void kstage_body_place(kstage_bodies_t *t, uint32_t at, float x, float y);
 
 /**
  * @brief A body still and plain again: no speed, no pad, no edges, no
- *        animation, frame 0, its own scale and no turn.
+ *        animation, frame 0, its own scale, no turn and no mirror. Its hit
+ *        box stays: it describes its picture.
  * @param t  The table.
  * @param at The place.
  */
@@ -132,6 +136,16 @@ void kstage_body_clean(kstage_bodies_t *t, uint32_t at);
  * @param box Receives the box.
  */
 void kstage_body_box(const kstage_bodies_t *t, uint32_t at, kstage_box_t *box);
+
+/**
+ * @brief The box a body meets others with: a sprite's hit box, mirrored,
+ *        scaled and turned about its picture's centre as the picture is;
+ *        kstage_body_box() for a body with none.
+ * @param t   The table.
+ * @param at  The place.
+ * @param box Receives the box.
+ */
+void kstage_body_hit(const kstage_bodies_t *t, uint32_t at, kstage_box_t *box);
 
 /**
  * @brief Whether a body is shown: it and every parent visible.

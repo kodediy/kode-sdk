@@ -195,6 +195,11 @@ void kode_motion_prop(uint32_t slot, uint32_t place, uint32_t prop, float a, flo
                     body->shape.r = a;
                     break;
                 }
+                case KODE_NODE_PROP_MIRROR: {
+                    body->across = (0.0f != a);
+                    body->down   = (0.0f != b);
+                    break;
+                }
                 default: {
                     /* no other property shapes a body */
                     break;
@@ -248,6 +253,20 @@ void kode_motion_cut(uint32_t slot, uint32_t place, float w, float h, uint32_t f
             body->frames  = frames;
             body->frame   = frame;
             body->phase   = 0.0f;
+        }
+        body_leave();
+    }
+}
+
+void kode_motion_hit(uint32_t slot, uint32_t place, const kstage_box_t *box)
+{
+    kstage_bodies_t *const t = body_enter(slot);
+
+    if ( NULL != t )
+    {
+        if ( KSTAGE_NODES_MAX > place )
+        {
+            t->body[place].hit = *box;
         }
         body_leave();
     }
@@ -338,6 +357,19 @@ bool kode_motion_get(uint32_t slot, uint32_t place, uint32_t prop, float *a, flo
                     if ( body->visible )
                     {
                         *a = 1.0f;
+                    }
+                    break;
+                }
+                case KODE_NODE_PROP_MIRROR: {
+                    *a = 0.0f;
+                    *b = 0.0f;
+                    if ( body->across )
+                    {
+                        *a = 1.0f;
+                    }
+                    if ( body->down )
+                    {
+                        *b = 1.0f;
                     }
                     break;
                 }

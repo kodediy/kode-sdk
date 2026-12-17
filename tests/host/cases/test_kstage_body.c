@@ -342,6 +342,86 @@ TEST_CASE("an animation played once shows each frame its time, then hides and st
     TEST_ASSERT_FALSE(s_t.body[0].once);
 }
 
+/** @brief A sprite of one 40 x 20 frame at (100, 100), its hit box its left 10 x 20. */
+static void hit_sprite(void)
+{
+    fresh();
+    kstage_body_add(&s_t, 0U, KSTAGE_NODE_SPRITE, KSTAGE_BODY_NONE);
+    s_t.body[0].shape.w = 40.0f;
+    s_t.body[0].shape.h = 20.0f;
+    kstage_body_place(&s_t, 0U, 100.0f, 100.0f);
+    s_t.body[0].hit.x = 0.0f;
+    s_t.body[0].hit.y = 0.0f;
+    s_t.body[0].hit.w = 10.0f;
+    s_t.body[0].hit.h = 20.0f;
+}
+
+/** @brief Whether a body's hit box is the box given. */
+static void hit_is(float x, float y, float w, float h)
+{
+    kstage_box_t b;
+
+    kstage_body_hit(&s_t, 0U, &b);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, x, b.x);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, y, b.y);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, w, b.w);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, h, b.h);
+}
+
+TEST_CASE("a sprite's hit box follows its mirror, scale and turn as its picture does", "[kstage_body]")
+{
+    hit_sprite();
+    hit_is(100.0f, 100.0f, 10.0f, 20.0f);
+    s_t.body[0].across = true;
+    hit_is(130.0f, 100.0f, 10.0f, 20.0f);
+    s_t.body[0].across   = false;
+    s_t.body[0].shape.sx = 2.0f;
+    s_t.body[0].shape.sy = 2.0f;
+    hit_is(80.0f, 90.0f, 20.0f, 40.0f);
+    s_t.body[0].shape.sx   = 1.0f;
+    s_t.body[0].shape.sy   = 1.0f;
+    s_t.body[0].shape.turn = 90.0f;
+    hit_is(110.0f, 90.0f, 20.0f, 10.0f);
+    s_t.body[0].shape.turn = 0.0f;
+    s_t.body[0].shape.ox   = 5;
+    hit_is(105.0f, 100.0f, 10.0f, 20.0f);
+
+    /* None set: the picture's box. */
+    s_t.body[0].shape.ox = 0;
+    s_t.body[0].hit.w    = 0.0f;
+    hit_is(100.0f, 100.0f, 40.0f, 20.0f);
+}
+
+TEST_CASE("a hit box decides a meeting; the stage's edges and leaving it go by the picture", "[kstage_body]")
+{
+    hit_sprite();
+    rect(1U, 125.0f, 100.0f, 10.0f, 10.0f);
+    TEST_ASSERT_FALSE(kstage_body_touch(&s_t, 0U, 1U));
+    kstage_body_place(&s_t, 1U, 105.0f, 100.0f);
+    TEST_ASSERT_TRUE(kstage_body_touch(&s_t, 0U, 1U));
+
+    /* At the right edge the picture stops, not the hit box. */
+    s_t.body[0].edge = (uint8_t)KSTAGE_EDGE_STAY;
+    kstage_body_place(&s_t, 0U, 395.0f, 100.0f);
+    s_t.body[0].vx = 100.0f;
+    steps(1U, FPS_60, NO_PAD);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, 370.0f, s_t.body[0].x);
+
+    /* Off the stage when the picture is, though the hit box left first. */
+    s_t.body[0].edge = (uint8_t)KSTAGE_EDGE_NONE;
+    s_t.body[0].vx   = 0.0f;
+    kstage_body_place(&s_t, 0U, -20.0f, 100.0f);
+    TEST_ASSERT_FALSE(kstage_body_off(&s_t, 0U));
+
+    /* A clean body keeps its hit box and loses its mirror. */
+    s_t.body[0].across = true;
+    s_t.body[0].down   = true;
+    kstage_body_clean(&s_t, 0U);
+    TEST_ASSERT_FALSE(s_t.body[0].across);
+    TEST_ASSERT_FALSE(s_t.body[0].down);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, 10.0f, s_t.body[0].hit.w);
+}
+
 /** @brief A crowd at place 0 with copies at places 1 to n. */
 static void crowd(uint32_t n)
 {

@@ -4110,8 +4110,10 @@ bool kode_node_set_color(kode_node_t n, kode_color_t c);
  * nodes' last steps, so a fast node never passes through a thin one between
  * two frames. A circle scaled the same both ways meets as a circle; every
  * other node as its box after its scale, turned to the nearest quarter. A
- * label's box is its ink's, known once its text is drawn. A group covers
- * nothing.
+ * sprite given a hit box (kode_sprite_set_hit_box()) meets with that box
+ * alone; the edges, kode_node_is_off_screen() and a crowd's copy leaving the
+ * stage still go by its whole picture. A label's box is its ink's, known once
+ * its text is drawn. A group covers nothing.
  *
  * With kode_screen_wait_frame() in use, the motion is stepped with the frame
  * that carries the loop's own changes, so a frame never shows one without
@@ -4204,6 +4206,29 @@ bool kode_node_is_off_screen(kode_node_t n);
  *         nodes are on different stages").
  */
 bool kode_node_touches(kode_node_t a, kode_node_t b);
+
+/**
+ * @brief Give a sprite a smaller (or larger) box to meet others with than its
+ *        picture: what kode_node_touches(), kode_crowd_touched_by() and
+ *        kode_node_bounce_off() use for it.
+ *
+ * It is in the picture's own pixels, one frame's, from the frame's top-left,
+ * and follows the sprite's mirror, scale and turn as the drawing does. The
+ * stage's edges (kode_node_stay_on_screen(), kode_node_bounce_on_edges()),
+ * kode_node_is_off_screen() and a crowd's copy leaving the stage go by the
+ * whole picture still, so what stays on the glass is what is drawn. A crowd's
+ * copy keeps its hit box when it goes back and comes out again.
+ *
+ * @param s A sprite.
+ * @param x The box's left, in the frame's pixels.
+ * @param y Its top.
+ * @param w Its width; 0 with @p h 0 gives the whole picture back.
+ * @param h Its height.
+ * @return true; false with kode_error() saying why ("no such stage node",
+ *         "this stage node is not a sprite" or "a hit box is finite, its
+ *         width and height 0 or more").
+ */
+bool kode_sprite_set_hit_box(kode_sprite_t s, float x, float y, float w, float h);
 
 /**
  * @brief Bounce a stage node off another it reached: its speed turns back

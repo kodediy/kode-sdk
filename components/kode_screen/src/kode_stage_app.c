@@ -1014,6 +1014,27 @@ bool kode_stage_play_once(const char *who, kode_node_t n, float per_second)
     return ok;
 }
 
+bool kode_stage_hit_box(const char *who, kode_node_t n, const kstage_box_t *box)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t                 slot  = KODE_SLOT_NONE;
+        uint32_t                 place = 0U;
+        const app_stage_t *const t     = sprite_find(n, &slot, &place);
+
+        ok = (NULL != t);
+        if ( ok )
+        {
+            /* Read by the questions on this side alone: nothing goes to the glass. */
+            kode_motion_hit(slot, place, box);
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
 /**
  * @brief Whether a sprite shows the texture held under a key.
  * @param t     The slot's table.
@@ -1318,11 +1339,23 @@ bool kode_stage_node_set(const char *who, kode_node_t n, uint32_t prop, int32_t 
                 t->parent[place] = (uint16_t)up;
                 kode_motion_parent(slot, place, up);
             }
+            float was_b = 0.0f;
+            float was_d = 0.0f;
+
             if ( KODE_NODE_PROP_VISIBLE == prop )
             {
                 kode_motion_shown(slot, place, 0 != a);
             }
+            if ( KODE_NODE_PROP_MIRROR == prop )
+            {
+                (void)kode_motion_get(slot, place, KODE_NODE_PROP_MIRROR, &was_b, &was_d);
+                kode_motion_prop(slot, place, prop, (float)a, (float)b);
+            }
             ok = change_post(slot, n, prop, a, b);
+            if ( (!ok) && (KODE_NODE_PROP_MIRROR == prop) )
+            {
+                kode_motion_prop(slot, place, prop, was_b, was_d);
+            }
             if ( (!ok) && (KODE_NODE_PROP_PARENT == prop) )
             {
                 t->parent[place] = (uint16_t)was_up;

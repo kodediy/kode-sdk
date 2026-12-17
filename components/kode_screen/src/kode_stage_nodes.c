@@ -824,6 +824,29 @@ bool kode_sprite_animate(kode_sprite_t s, float per_second)
 }
 
 /* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_sprite_set_hit_box(kode_sprite_t s, float x, float y, float w, float h)
+{
+    bool ok = kode_screen_enter("kode_sprite_set_hit_box");
+
+    if ( ok )
+    {
+        ok = sprite_handle(s);
+    }
+    if ( ok && ((0 == isfinite(x)) || (0 == isfinite(y)) || (!node_extent_ok(w)) || (!node_extent_ok(h))) )
+    {
+        kode_err_set("a hit box is finite, its width and height 0 or more");
+        ok = false;
+    }
+    if ( ok )
+    {
+        const kstage_box_t box = { x, y, w, h };
+
+        ok = kode_stage_hit_box("kode_sprite_set_hit_box", s, &box);
+    }
+    return ok;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
 bool kode_sprite_play_once(kode_sprite_t s, float per_second)
 {
     bool ok = kode_screen_enter("kode_sprite_play_once");

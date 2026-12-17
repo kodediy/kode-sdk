@@ -209,6 +209,7 @@ setCharging	KEYWORD2
 setColor	KEYWORD2
 setFrame	KEYWORD2
 setFrames	KEYWORD2
+setHitBox	KEYWORD2
 setImage	KEYWORD2
 setLayer	KEYWORD2
 setManufacturerData	KEYWORD2

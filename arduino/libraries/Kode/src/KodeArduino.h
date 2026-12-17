@@ -2125,6 +2125,31 @@ public:
     }
 
     /**
+     * @brief kode_sprite_set_hit_box(): Give a sprite a smaller (or larger) box to meet others with than its
+     *                                   picture: what node.touches(), crowd.touchedBy() and
+     *                                   node.bounceOff() use for it.
+     *
+     * It is in the picture's own pixels, one frame's, from the frame's top-left,
+     * and follows the sprite's mirror, scale and turn as the drawing does. The
+     * stage's edges (node.stayOnScreen(), node.bounceOnEdges()),
+     * node.isOffScreen() and a crowd's copy leaving the stage go by the
+     * whole picture still, so what stays on the glass is what is drawn. A crowd's
+     * copy keeps its hit box when it goes back and comes out again.
+     *
+     * @param x The box's left, in the frame's pixels.
+     * @param y Its top.
+     * @param w Its width; 0 with @p h 0 gives the whole picture back.
+     * @param h Its height.
+     * @return true; false with Kode.error() saying why ("no such stage node",
+     *         "this stage node is not a sprite" or "a hit box is finite, its
+     *         width and height 0 or more").
+     */
+    bool setHitBox(float x, float y, float w, float h) const
+    {
+        return kode_sprite_set_hit_box(handle, x, y, w, h);
+    }
+
+    /**
      * @brief kode_sprite_animate(): Go round a sprite's frames (sprite.setFrames()) by itself,
      *                               from the one it shows, back to frame 0 after the last.
      * @param per_second Frames a second, 0 to KODE_ANIMATE_MAX; 0 stops it at the frame it shows.

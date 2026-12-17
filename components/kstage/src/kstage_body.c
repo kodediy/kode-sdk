@@ -115,6 +115,8 @@ void kstage_body_clean(kstage_bodies_t *t, uint32_t at)
         b->fps        = 0.0f;
         b->phase      = 0.0f;
         b->once       = false;
+        b->across     = false;
+        b->down       = false;
         b->frame      = 0U;
         b->edge       = (uint8_t)KSTAGE_EDGE_NONE;
         b->shape.sx   = BODY_SCALE_ONE;
@@ -132,6 +134,60 @@ void kstage_body_box(const kstage_bodies_t *t, uint32_t at, kstage_box_t *box)
 
     body_world(t, at, &wx, &wy);
     kstage_shape_box((kstage_kind_t)t->body[at].kind, &t->body[at].shape, wx, wy, box);
+}
+
+void kstage_body_hit(const kstage_bodies_t *t, uint32_t at, kstage_box_t *box)
+{
+    const kstage_body_t *const b = &t->body[at];
+
+    kstage_body_box(t, at, box);
+    if ( ((uint8_t)KSTAGE_NODE_SPRITE == b->kind) && (0.0f < b->hit.w) && (0.0f < b->hit.h) && (0.0f < box->w)
+         && (0.0f < box->h) )
+    {
+        /* From the picture's centre, in one frame's pixels; a box with sides means both scales are above 0. */
+        const float cx = box->x + (box->w * KSTAGE_HALF);
+        const float cy = box->y + (box->h * KSTAGE_HALF);
+        float       x0 = b->hit.x - (b->shape.w * KSTAGE_HALF);
+        float       x1 = x0 + b->hit.w;
+        float       y0 = b->hit.y - (b->shape.h * KSTAGE_HALF);
+        float       y1 = y0 + b->hit.h;
+        uint8_t     q  = kstage_quarters(b->shape.turn);
+
+        if ( b->across )
+        {
+            const float l = -x1;
+
+            x1 = -x0;
+            x0 = l;
+        }
+        if ( b->down )
+        {
+            const float u = -y1;
+
+            y1 = -y0;
+            y0 = u;
+        }
+        x0 *= b->shape.sx;
+        x1 *= b->shape.sx;
+        y0 *= b->shape.sy;
+        y1 *= b->shape.sy;
+        /* Clockwise on a picture whose rows grow down: right becomes down. */
+        while ( 0U < q )
+        {
+            const float l = -y1;
+            const float r = -y0;
+
+            y0 = x0;
+            y1 = x1;
+            x0 = l;
+            x1 = r;
+            q--;
+        }
+        box->x = cx + x0;
+        box->y = cy + y0;
+        box->w = x1 - x0;
+        box->h = y1 - y0;
+    }
 }
 
 bool kstage_body_shown(const kstage_bodies_t *t, uint32_t at)
@@ -184,7 +240,7 @@ static void solid_of(const kstage_bodies_t *t, uint32_t at, solid_t *s)
 {
     const kstage_body_t *const b = &t->body[at];
 
-    kstage_body_box(t, at, &s->box);
+    kstage_body_hit(t, at, &s->box);
     s->round = ((uint8_t)KSTAGE_NODE_CIRCLE == b->kind) && (b->shape.sx == b->shape.sy);
     s->r     = s->box.w * KSTAGE_HALF;
 }
