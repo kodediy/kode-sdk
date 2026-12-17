@@ -34,6 +34,16 @@ after the handle, as kode_node_set_parent()'s parent, is a KodeNode, which
 every other node's class turns into, so sprite.setParent(group) builds; any
 other handle there stops the run.
 
+A method shares its name with another's only as an overload of OVERLOADED,
+told apart by the type it takes (ball.bounceOff(bat), ball.bounceOff(bricks)),
+or as the second method of BOTH_WAYS, which takes one value for two of the
+call's parameters (moveWithPad(260)). A handle of PASSED_HANDLES may follow a
+method's own, its class befriending the classes that take it; such a method is
+defined after every class, which are all declared ahead of the first.
+
+KodeTimer is the layer's own, from no call: passed() is true once each time
+its seconds have gone by, on kode_uptime_ms().
+
 A function that takes a format is three methods: the format with arguments,
 where an argument that holds a text (a String) is passed as its characters;
 a text alone, shown as it is, so "50%" shows 50%; and an object that holds a
@@ -91,7 +101,13 @@ HANDLES = {
     "kode_shape_t": "KodeShape",
     "kode_label_t": "KodeLabel",
     "kode_group_t": "KodeGroup",
+    "kode_crowd_t": "KodeCrowd",
 }
+
+# The handles a method may take after its own, as a crowd in ball.bounceOff(bricks): the class hands its
+# value to the call and names as friends the classes whose methods take it. Any other handle there stops
+# the run.
+PASSED_HANDLES = ("kode_crowd_t",)
 
 # What a handle's class says it is, for its @brief.
 HANDLE_BRIEFS = {
@@ -103,6 +119,7 @@ HANDLE_BRIEFS = {
     "kode_shape_t": "A rectangle, a circle or a line of the screen's stage",
     "kode_label_t": "A label of the screen's stage",
     "kode_group_t": "A group of the screen's stage",
+    "kode_crowd_t": "A crowd of the screen's stage: hidden copies of one picture",
 }
 
 # A node is a screen, a widget, a canvas or a stage node, and the calls that take a kode_node_t are methods
@@ -120,6 +137,7 @@ NODE_CALLS = {
     "kode_shape_t":  None,
     "kode_label_t":  None,
     "kode_group_t":  None,
+    "kode_crowd_t":  None,
 }
 
 # The node calls a class leaves to a method of its own by the same name, as class -> names: a widget's
@@ -158,6 +176,21 @@ RENAMED = {
     "kode_file_delete":   ("file", "remove"),
     "kode_pin_power_3v3": ("header", "power3v3"),
     "kode_pin_power_5v":  ("header", "power5v"),
+    "kode_crowd_bounce_off": ("kode_node_t", "bounceOff"),
+}
+
+# The functions whose method shares its name with another's, an overload told
+# apart by the type it takes: ball.bounceOff(bat) is kode_node_bounce_off() and
+# ball.bounceOff(bricks) kode_crowd_bounce_off(). Two methods of one name that
+# take the same types, or a line that names no function, stop the run.
+OVERLOADED = ("kode_crowd_bounce_off",)
+
+# The functions with a second method that takes one value for two of their
+# parameters, as function -> (the value's name, the parameters it is passed
+# as): moveWithPad(260) is moveWithPad(260, 260). A line that names no
+# function or a parameter it lacks stops the run.
+BOTH_WAYS = {
+    "kode_node_move_with_pad": ("speed", ("x", "y")),
 }
 
 # The functions with no method, as function -> what a sketch uses instead.
@@ -267,7 +300,7 @@ INLINE_TAGS = frozenset(("brief", "param", "return", "p", "c"))
 
 Param = namedtuple("Param", "type name text")
 Function = namedtuple("Function", "ret name params variadic doc", defaults=(None,))
-Method = namedtuple("Method", "name fn signal", defaults=(None,))
+Method = namedtuple("Method", "name fn signal both", defaults=(None, None))
 
 OBJECT = "Kode"            # The object a sketch names.
 OBJECT_CLASS = "Kode_Sdk"  # Its class: a capital after the underscore, where a group's class has kode.h's lower case.
@@ -459,10 +492,16 @@ def check_defaults(fns, out):
 
 def check_renamed(fns):
     """Stop the run on a line of RENAMED that names no function of the header."""
-    names = {fn.name for fn in fns}
-    for name in RENAMED:
-        if name not in names:
-            fail(f"{name}() is in RENAMED but is no function of the header: drop the line")
+    by_name = {fn.name: fn for fn in fns}
+    for table, lines in (("RENAMED", RENAMED), ("OVERLOADED", OVERLOADED), ("BOTH_WAYS", BOTH_WAYS)):
+        for name in lines:
+            if name not in by_name:
+                fail(f"{name}() is in {table} but is no function of the header: drop the line")
+    for name, (_, given) in BOTH_WAYS.items():
+        params = [param.name for param in by_name[name].params]
+        for param in given:
+            if param not in params:
+                fail(f"{name}() has no parameter '{param}' for BOTH_WAYS")
 
 
 def layer_functions(text):
@@ -543,11 +582,36 @@ def expand(owners):
                         methods.append(Method(name, method.fn, constant))
             else:
                 methods.append(method)
-        names = [method.name for method in methods]
-        for name in names:
-            if names.count(name) > 1:
-                fail(f"two calls of kode.h would both be '{name}' of {HANDLES[handle]}: take one out of NODE_CALLS")
+        for index, method in enumerate(methods):
+            for other in methods[:index]:
+                if other.name == method.name and not overloads(other, method, handle):
+                    fail(f"two calls of kode.h would both be '{method.name}' of {HANDLES[handle]}: "
+                         f"take one out of NODE_CALLS")
     return out
+
+
+def taken_types(method, owner):
+    """The types a method declares its parameters with, the handle's aside: what tells overloads apart."""
+    params = method.fn.params
+    if owner in HANDLES:
+        params = params[1:]
+    if method.both is not None:
+        params = [param for param in params if param.name not in method.both[1]] + [both_param(method)]
+    return tuple(declared_type(param) for param in params)
+
+
+def overloads(one, other, owner):
+    """Whether two methods of one name may stand side by side: one of OVERLOADED or BOTH_WAYS, and other types taken."""
+    tabled = (one.fn.name in OVERLOADED or other.fn.name in OVERLOADED
+              or one.both is not None or other.both is not None)
+    return tabled and taken_types(one, owner) != taken_types(other, owner)
+
+
+def both_param(method):
+    """The one parameter a BOTH_WAYS method takes for two: the first of the two's type, under the value's name."""
+    name, given = method.both
+    first = [param for param in method.fn.params if param.name == given[0]][0]
+    return Param(first.type, name, f"{first.type} {name}")
 
 
 def layout(fns):
@@ -558,14 +622,18 @@ def layout(fns):
         if method in CPP_KEYWORDS:
             fail(f"{fn.name}() would be the method '{method}', a C++ keyword: name it in RENAMED")
         for param in fn.params[1:]:
-            if param.type in HANDLES and param.type != NODE_HANDLE:
+            if param.type in HANDLES and param.type != NODE_HANDLE and param.type not in PASSED_HANDLES:
                 fail(f"{fn.name}() takes the {param.type} '{param.name}' after its first parameter, "
                      f"and {HANDLES[param.type]} hands its value to no call: give the class a raw()")
         methods = owners.setdefault(owner, [])
-        for other in methods:
-            if other.name == method:
-                fail(f"{fn.name}() and {other.fn.name}() would both be '{method}': name one in RENAMED")
-        methods.append(Method(method, fn))
+        added = [Method(method, fn)]
+        if fn.name in BOTH_WAYS:
+            added.append(Method(method, fn, None, BOTH_WAYS[fn.name]))
+        for new in added:
+            for other in methods:
+                if other.name == method and not overloads(other, new, owner):
+                    fail(f"{fn.name}() and {other.fn.name}() would both be '{method}': name one in RENAMED")
+            methods.append(new)
     for method in owners.get("", []):
         if method.name in owners:
             fail(f"{method.fn.name}() would be {OBJECT}.{method.name}, which is a group: name it in RENAMED")
@@ -573,27 +641,28 @@ def layout(fns):
 
 
 def declared_type(param):
-    """The type a method declares a parameter with: a narrow integer's is int32_t, a node's KodeNode, any other kode.h's own."""
+    """The type a method declares a parameter with: a narrow integer's is int32_t, a handle's its class, any
+    other kode.h's own."""
     if param.type in NARROW:
         return WIDE
-    if param.type == NODE_HANDLE:
-        return HANDLES[NODE_HANDLE]
+    if param.type in HANDLES:
+        return HANDLES[param.type]
     return param.type
 
 
 def declared(param):
     """A parameter as a method declares it: uint8_t pct as int32_t pct, kode_node_t parent as KodeNode parent,
     any other as kode.h writes it."""
-    if param.type in NARROW or param.type == NODE_HANDLE:
+    if param.type in NARROW or param.type in HANDLES:
         return f"{declared_type(param)} {param.name}"
     return param.text
 
 
 def passed(param):
-    """A parameter as a method hands it to kode.h: a narrow integer fitted into its type's range, a node's handle."""
+    """A parameter as a method hands it to kode.h: a narrow integer fitted into its type's range, a handle's value."""
     if param.type in NARROW:
         return f"{NARROW[param.type][0]}({param.name})"
-    if param.type == NODE_HANDLE:
+    if param.type in HANDLES:
         return f"{param.name}.handle"
     return param.name
 
@@ -853,15 +922,55 @@ def signal_lines(method, handle, names):
     return lines
 
 
-def method_lines(method, handle, names=None):
+def both_lines(method, handle, names):
+    """A BOTH_WAYS method: the call with its one value passed for each of its two parameters."""
+    fn = method.fn
+    value, given = method.both
+    params = fn.params
+    if handle:
+        params = params[1:]
+    args = []
+    for index, param in enumerate(fn.params):
+        if handle and index == 0:
+            args.append("handle")
+        elif param.name in given:
+            args.append(value)
+        else:
+            args.append(passed(param))
+    listed = [param for param in params if param.name not in given] + [both_param(method)]
+    lines = comment_lines(fn, handle, names, {value}, own=f"@param {value} What it takes as {' and as '.join(given)}.",
+                          brief=f"The same with @p {value} both ways.", kinds=("return",))
+    lines += signature(fn.ret, method.name, listed, False, {})
+    lines += ["    {", f"        return {fn.name}({', '.join(args)});", "    }"]
+    return lines
+
+
+def takes_passed(method):
+    """Whether a method takes a handle of PASSED_HANDLES after its own: its body waits for that class."""
+    return any(param.type in PASSED_HANDLES for param in method.fn.params[1:])
+
+
+def method_lines(method, handle, names=None, later=None):
     """One method: the call's Doxygen and a body that is the call alone; a format function's two more after it.
 
-    `names` is spellings() of the layer, for the calls a comment names; none maps no call.
+    `names` is spellings() of the layer, for the calls a comment names; none maps no call. A method that takes
+    a handle of PASSED_HANDLES is declared here and defined in `later`, after every class: the class it takes
+    may stand below this one.
     """
     if names is None:
         names = {}
     if method.signal is not None:
         return signal_lines(method, handle, names)
+    if method.both is not None:
+        return both_lines(method, handle, names)
+    if later is not None and handle and takes_passed(method):
+        lines = method_lines(method, handle, names)
+        opening = [index for index, line in enumerate(lines) if line.endswith(") const")][0]
+        head = lines[opening].strip()
+        cut = head.index(f"{method.name}(")
+        later += ["", f"inline {head[:cut]}{HANDLES[handle]}::{head[cut:]}"] + [
+            line[len("    "):] for line in lines[opening + 1:]]
+        return lines[:opening] + [lines[opening] + ";"]
     fn = method.fn
     params = fn.params
     given = [passed(param) for param in params]
@@ -918,15 +1027,30 @@ def node_lines(handle, owners):
     ]
 
 
-def handle_class(handle, methods, names, owners=None):
-    """The class of one handle type; `owners` is the layer's layout, for what makes its node a KodeNode."""
+def passed_lines(handle, owners):
+    """The friends of a class of PASSED_HANDLES: every other class whose methods take it after their own."""
+    if handle not in PASSED_HANDLES:
+        return []
+    friends = [f"friend class {HANDLES[other]};" for other in HANDLES
+               if other != handle and any(param.type == handle for method in owners.get(other, [])
+                                          for param in method.fn.params[1:])]
+    width = max((len(friend) for friend in friends), default=0)
+    return [f"    {friend.ljust(width)} /**< Its methods hand a {HANDLES[handle]}'s handle to kode.h. */"
+            for friend in friends]
+
+
+def handle_class(handle, methods, names, owners=None, later=None):
+    """The class of one handle type; `owners` is the layer's layout, for what makes its node a KodeNode.
+
+    `later` takes the definitions that wait for a class below (method_lines()).
+    """
     if owners is None:
         owners = {}
     name = HANDLES[handle]
     public = node_lines(handle, owners)
-    private = []
+    private = passed_lines(handle, owners)
     if handle == NODE_HANDLE:
-        public, private = private, public
+        public, private = private, public + private
     lines = [
         f"/** @brief {HANDLE_BRIEFS[handle]}: the calls of kode.h that take a {handle}. */",
         f"class {name}",
@@ -951,7 +1075,7 @@ def handle_class(handle, methods, names, owners=None):
     lines += public
     for method in methods:
         lines.append("")
-        lines += method_lines(method, handle, names)
+        lines += method_lines(method, handle, names, later)
     lines += ["", "private:", f"    {handle} handle; /**< What kode.h knows it by. */"] + private + ["};"]
     return lines
 
@@ -1031,6 +1155,73 @@ def texts(owners):
     ]
 
 
+TIMER_CLASS = "KodeTimer"  # Arduino's own: a sketch's beat, which kode.h leaves to the loop.
+TIMER_METHOD = "passed"
+
+
+def timer_lines():
+    """KodeTimer: true once each time its seconds have gone by, on kode.h's clock (the core's is declared later)."""
+    return [
+        "/**",
+        " * @brief A beat for a sketch's loop: passed() is true once each time its seconds have gone by.",
+        " *",
+        " * It counts from its first passed(), on kode_uptime_ms(). A period missed whole is",
+        " * dropped: a late loop sees one true, never a burst of them. The layer's own; kode.h has",
+        " * no timer, its loop has kode_uptime_ms().",
+        " */",
+        f"class {TIMER_CLASS}",
+        "{",
+        "public:",
+        "    /**",
+        "     * @brief A timer of a period.",
+        "     * @param seconds The period, in seconds; 0 or less is true at every passed() after the first.",
+        "     */",
+        f"    explicit {TIMER_CLASS}(float seconds) : period(0U), start(0U), started(false)",
+        "    {",
+        "        if ( 0.0f < seconds )",
+        "        {",
+        "            period = static_cast<uint32_t>((seconds * 1000.0f) + 0.5f);",
+        "        }",
+        "    }",
+        "",
+        "    /**",
+        "     * @brief Whether the period has gone by since it was last true, or since the first call.",
+        "     * @return true once for each period gone by; false at the first call.",
+        "     */",
+        f"    bool {TIMER_METHOD}(void)",
+        "    {",
+        "        const uint32_t now = kode_uptime_ms();",
+        "        bool           due = false;",
+        "",
+        "        if ( !started )",
+        "        {",
+        "            started = true;",
+        "            start   = now;",
+        "        }",
+        "        else if ( (now - start) >= period )",
+        "        {",
+        "            due = true;",
+        "            start += period;",
+        "            if ( (now - start) >= period )",
+        "            {",
+        "                start = now;",
+        "            }",
+        "        }",
+        "        else",
+        "        {",
+        "            /* Not yet. */",
+        "        }",
+        "        return due;",
+        "    }",
+        "",
+        "private:",
+        "    uint32_t period;  /**< Milliseconds between two trues. */",
+        "    uint32_t start;   /**< When the period running began, kode_uptime_ms(). */",
+        "    bool     started; /**< passed() was called once: start holds. */",
+        "};",
+    ]
+
+
 def group_class_name(group):
     """The class behind Kode.<group>: Kode_led. An underscore no alias of a type can hold."""
     return f"Kode_{group}"
@@ -1047,6 +1238,7 @@ def check_names(groups, c_types):
     named += [(group_class_name(group), f"the class of {OBJECT}.{group}") for group in groups]
     named += [(name, f"the class of {handle}") for handle, name in HANDLES.items()]
     named += [(alias_name(c_type), f"the alias of {c_type}") for c_type in c_types]
+    named += [(TIMER_CLASS, "the timer")]
     seen = {}
     for name, what in named:
         if name in seen:
@@ -1167,11 +1359,17 @@ def header():
     lines = PREAMBLE.rstrip("\n").split("\n") + fitting(owners) + texts(owners) + [""]
     lines += left_out_lines() + [""]
     lines += ["/* ---- Types ---- */", ""] + aliases(text, sdk_functions()) + [""]
-    lines += ["/* ---- Handles ---- */"]
+    lines += ["/* ---- Handles ---- */", ""]
+    lines += [f"class {HANDLES[handle]}; /**< Declared ahead: a method may take or answer one defined below. */"
+              for handle in HANDLES]
+    later = []
     for handle in HANDLES:
         if handle not in owners:
             fail(f"no function of kode.h takes a {handle}: drop it from HANDLES")
-        lines += [""] + handle_class(handle, owners[handle], names, owners)
+        lines += [""] + handle_class(handle, owners[handle], names, owners, later)
+    if later:
+        lines += ["", "/* The methods that take a handle of a class defined after their own. */"] + later
+    lines += ["", "/* ---- Arduino's own ---- */", ""] + timer_lines()
     lines += ["", "/* ---- Groups ---- */"]
     for group in groups:
         lines += [""] + group_class(group, owners[group], names)
@@ -1199,7 +1397,7 @@ def keywords():
     colors = read(COLORS_HEADER)
     owners = owners_of_the_sdk()
     bare = COMMENT.sub("", text)
-    types = {OBJECT} | set(HANDLES.values())
+    types = {OBJECT, TIMER_CLASS} | set(HANDLES.values())
     for c_type in alias_types(text, sdk_functions()):
         types.add(alias_name(c_type))
     methods = set()
@@ -1207,6 +1405,7 @@ def keywords():
         if owner and owner not in HANDLES:
             methods.add(owner)
         methods.update(method.name for method in listed)
+    methods.add(TIMER_METHOD)
     literals = set(LITERAL.findall(bare)) | set(LITERAL.findall(COMMENT.sub("", colors))) | enum_members(text)
     lines = []
     for kind, names in (("KEYWORD1", types), ("KEYWORD2", methods), ("LITERAL1", literals)):
@@ -1223,6 +1422,8 @@ def call_lines(owner, method):
         params = params[1:]
     if method.signal is not None:
         params = [param for param in params if param.name == "fn"]
+    if method.both is not None:
+        params = [param for param in params if param.name not in method.both[1]] + [both_param(method)]
     zeros = ", ".join(f"zero<{declared_type(param)}>()" for param in params)
     cast = ""
     if fn.ret != "void":
@@ -1260,11 +1461,13 @@ def all_calls(name):
     ]
     for handle in HANDLES:
         lines.append(f"    {HANDLES[handle]} {handle_variable(handle)};")
+    lines.append(f"    {TIMER_CLASS} timer(1.0f);")
     lines.append("")
     ordered = list(HANDLES) + [owner for owner in owners if owner and owner not in HANDLES] + [""]
     for owner in ordered:
         for method in owners.get(owner, []):
             lines += call_lines(owner, method)
+    lines.append(f"    (void)timer.{TIMER_METHOD}();")
     # zero() is defined below all_calls(): Arduino writes its prototypes above the first function a
     # sketch defines, and there they would cut a template header from its function.
     lines += [

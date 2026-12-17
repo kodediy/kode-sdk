@@ -428,20 +428,73 @@ TABLED_DEFAULTS = {"kode_touch_read": {"x": "nullptr", "y": "nullptr"}}
 
 
 @contextlib.contextmanager
-def tables(left_out=TABLED_LEFT_OUT, groups=TABLED_GROUPS, defaults=TABLED_DEFAULTS, renamed=None):
-    """LEFT_OUT, LEFT_OUT_GROUPS, DEFAULTS and RENAMED as a synthetic header needs them: TABLED's unless a case says."""
+def tables(left_out=TABLED_LEFT_OUT, groups=TABLED_GROUPS, defaults=TABLED_DEFAULTS, renamed=None,
+           overloaded=(), both=None):
+    """LEFT_OUT, LEFT_OUT_GROUPS, DEFAULTS, RENAMED, OVERLOADED and BOTH_WAYS as a synthetic header needs
+    them: TABLED's unless a case says."""
     if renamed is None:
         renamed = {}
+    if both is None:
+        both = {}
     with mock.patch.dict(gen_layer.LEFT_OUT, left_out, clear=True), \
             mock.patch.dict(gen_layer.LEFT_OUT_GROUPS, groups, clear=True), \
             mock.patch.dict(gen_layer.DEFAULTS, defaults, clear=True), \
-            mock.patch.dict(gen_layer.RENAMED, renamed, clear=True):
+            mock.patch.dict(gen_layer.RENAMED, renamed, clear=True), \
+            mock.patch.object(gen_layer, "OVERLOADED", overloaded), \
+            mock.patch.dict(gen_layer.BOTH_WAYS, both, clear=True):
         yield
 
 
 def code(text):
     """A layer's text with its methods' comments taken out."""
     return METHOD_DOC.sub("", text)
+
+
+# The games' calls as the examples Catch and Breakout make them; random() is the core's, which the host lacks.
+GAMES_SKETCH = """static long random(long low, long high)
+{
+    return low + (high - low) / 2;
+}
+
+KodeSprite kody;
+KodeCrowd coins;
+KodeShape bat;
+KodeShape ball;
+KodeTimer nextCoin(0.8);
+
+void setup(void)
+{
+    kody = Kode.screen.addSprite("data/kody.png");
+    (void)kody.moveWithPad(260);
+    (void)kody.moveWithPad(260, 0);
+    (void)kody.stayOnScreen();
+    coins = Kode.screen.addCrowd("data/coin.png", 10);
+    bat = Kode.screen.addRect(90, 14, KODE_WHITE);
+    ball = Kode.screen.addCircle(9, KODE_YELLOW);
+    (void)ball.bounceOnEdges();
+    (void)ball.setSpeed(120, 240);
+}
+
+void loop(void)
+{
+    if (nextCoin.passed()) {
+        KodeSprite coin = coins.spawn(random(60, 310), 0);
+        (void)coin.setSpeed(0, 200);
+        (void)coin.animate(12);
+    }
+    KodeSprite caught = coins.touchedBy(kody);
+    if (caught && caught.isOffScreen() && caught.touches(bat)) {
+        (void)Kode.screen.burst(caught.getX(), caught.getY(), KODE_YELLOW);
+        (void)Kode.screen.shake();
+        (void)caught.remove();
+    }
+    (void)ball.bounceOff(bat);
+    KodeSprite brick = ball.bounceOff(coins);
+    if (brick) {
+        (void)brick.remove();
+    }
+}
+"""
 
 
 class Rule(unittest.TestCase):
@@ -766,6 +819,87 @@ class Node(unittest.TestCase):
             self.assertNotIn(name, screen)
         self.assertNotIn("class Kode_node", text)
         self.assertNotIn("Kode.node.", gen_layer.all_calls("AllCalls.ino"))
+
+
+GAMES_HEADER = briefed("""
+bool kode_node_set_speed(kode_node_t n, float x, float y);
+bool kode_node_move_with_pad(kode_node_t n, float x, float y);
+bool kode_node_bounce_off(kode_node_t a, kode_node_t b);
+kode_sprite_t kode_crowd_spawn(kode_crowd_t c, float x, float y);
+kode_sprite_t kode_crowd_bounce_off(kode_node_t a, kode_crowd_t c);
+""")
+GAMES_RENAMED = {"kode_crowd_bounce_off": ("kode_node_t", "bounceOff")}
+GAMES_BOTH = {"kode_node_move_with_pad": ("speed", ("x", "y"))}
+
+
+def games_owners(text=GAMES_HEADER, renamed=None, overloaded=("kode_crowd_bounce_off",), both=None):
+    """The layout of a header with the games' calls, the tables as the layer's unless a case says."""
+    if renamed is None:
+        renamed = GAMES_RENAMED
+    if both is None:
+        both = GAMES_BOTH
+    # The header has no kode_node_connect() and no colour: a screen takes no node call, a widget none of its own.
+    with tables(left_out={}, groups={}, defaults={}, renamed=renamed, overloaded=overloaded, both=both), \
+            mock.patch.dict(gen_layer.NODE_CALLS, {"kode_screen_t": ()}), \
+            mock.patch.dict(gen_layer.NODE_OWN, {}, clear=True):
+        return gen_layer.expand(gen_layer.layout(gen_layer.layer_functions(text)))
+
+
+class Games(unittest.TestCase):
+    """An overload told apart by its type, a value passed both ways, and a handle passed after the first."""
+
+    def refusal(self, **given):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as stopped:
+                games_owners(**given)
+        return str(stopped.exception.code)
+
+    def test_bounce_off_is_two_methods_of_every_node_class(self):
+        owners = games_owners()
+        for handle in ("kode_node_t", "kode_sprite_t", "kode_crowd_t"):
+            bounces = [method for method in owners[handle] if method.name == "bounceOff"]
+            self.assertEqual(sorted(method.fn.name for method in bounces),
+                             ["kode_crowd_bounce_off", "kode_node_bounce_off"])
+            self.assertEqual(sorted(gen_layer.taken_types(method, handle) for method in bounces),
+                             [("KodeCrowd",), ("KodeNode",)])
+
+    def test_move_with_pad_takes_one_speed_or_two(self):
+        owners = games_owners()
+        pads = [method for method in owners["kode_shape_t"] if method.name == "moveWithPad"]
+        self.assertEqual(sorted(gen_layer.taken_types(method, "kode_shape_t") for method in pads),
+                         [("float",), ("float", "float")])
+        lines = "\n".join(gen_layer.method_lines([m for m in pads if m.both][0], "kode_shape_t"))
+        self.assertIn("bool moveWithPad(float speed) const", lines)
+        self.assertIn("return kode_node_move_with_pad(handle, speed, speed);", lines)
+
+    def test_a_method_that_takes_a_crowd_is_defined_after_the_classes(self):
+        owners = games_owners()
+        method = [m for m in owners["kode_sprite_t"] if m.fn.name == "kode_crowd_bounce_off"][0]
+        later = []
+        lines = gen_layer.method_lines(method, "kode_sprite_t", {}, later)
+        self.assertEqual(lines[-1], "    KodeSprite bounceOff(KodeCrowd c) const;")
+        self.assertIn("inline KodeSprite KodeSprite::bounceOff(KodeCrowd c) const", later)
+        self.assertIn("    return KodeSprite(kode_crowd_bounce_off(handle, c.handle));", later)
+
+    def test_an_overload_not_tabled_is_refused(self):
+        said = self.refusal(overloaded=())
+        self.assertIn("would both be 'bounceOff'", said)
+
+    def test_two_overloads_of_one_type_are_refused(self):
+        text = GAMES_HEADER + briefed("\nbool kode_node_hop(kode_node_t a, kode_node_t b);\n")
+        renamed = dict(GAMES_RENAMED, kode_node_hop=("kode_node_t", "bounceOff"))
+        said = self.refusal(text=text, renamed=renamed, overloaded=("kode_crowd_bounce_off", "kode_node_hop"))
+        self.assertIn("would both be 'bounceOff'", said)
+
+    def test_a_both_ways_line_with_no_such_parameter_is_refused(self):
+        said = self.refusal(both={"kode_node_move_with_pad": ("speed", ("x", "z"))})
+        self.assertIn("no parameter 'z'", said)
+
+    def test_a_table_line_that_names_no_function_is_refused(self):
+        said = self.refusal(overloaded=("kode_crowd_bounce_off", "kode_node_fly"))
+        self.assertIn("OVERLOADED", said)
+        said = self.refusal(both={"kode_node_fly": ("speed", ("x", "y"))})
+        self.assertIn("BOTH_WAYS", said)
 
 
 class Refused(unittest.TestCase):
@@ -1229,6 +1363,43 @@ class Generated(unittest.TestCase):
             sketch = Path(tmp) / "Handles.ino"
             sketch.write_text(HANDLES_SKETCH, encoding="utf-8")
             compile_sketch(self, sketch)
+
+    def test_the_games_build_as_a_sketch_uses_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sketch = Path(tmp) / "Games.ino"
+            sketch.write_text(GAMES_SKETCH, encoding="utf-8")
+            compile_sketch(self, sketch)
+
+    def test_a_timer_is_true_once_a_period_and_drops_the_periods_it_missed(self):
+        lines = [
+            "#include <iostream>",
+            "",
+            "static uint32_t s_now = 1000U;",
+            "",
+            'extern "C" uint32_t kode_uptime_ms(void)',
+            "{",
+            "    return s_now;",
+            "}",
+            "",
+            "int main(void)",
+            "{",
+            "    KodeTimer t(0.5f);",
+            "    const uint32_t at[] = { 1000U, 1499U, 1500U, 1500U, 1999U, 2000U, 4000U, 4100U, 4499U, 4500U };",
+            "    for ( uint32_t now : at )",
+            "    {",
+            "        s_now = now;",
+            "        std::cout << t.passed() << \"\\n\";",
+            "    }",
+            "    return 0;",
+            "}",
+            "",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "Timer.cpp"
+            source.write_text("\n".join(lines), encoding="utf-8")
+            printed = run_program(self, source)
+        # The first call starts it; 4000 is late by three periods and is one true, from which it counts again.
+        self.assertEqual(printed.split(), ["0", "0", "1", "0", "0", "1", "1", "0", "0", "1"])
 
     def test_the_stage_builds_as_a_sketch_uses_it(self):
         with tempfile.TemporaryDirectory() as tmp:

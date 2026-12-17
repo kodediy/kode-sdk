@@ -158,6 +158,16 @@ using KodeWifiNetwork = kode_wifi_network_t;              /**< kode_wifi_network
 
 /* ---- Handles ---- */
 
+class KodeNode; /**< Declared ahead: a method may take or answer one defined below. */
+class KodeScreen; /**< Declared ahead: a method may take or answer one defined below. */
+class KodeWidget; /**< Declared ahead: a method may take or answer one defined below. */
+class KodeCanvas; /**< Declared ahead: a method may take or answer one defined below. */
+class KodeSprite; /**< Declared ahead: a method may take or answer one defined below. */
+class KodeShape; /**< Declared ahead: a method may take or answer one defined below. */
+class KodeLabel; /**< Declared ahead: a method may take or answer one defined below. */
+class KodeGroup; /**< Declared ahead: a method may take or answer one defined below. */
+class KodeCrowd; /**< Declared ahead: a method may take or answer one defined below. */
+
 /** @brief Any node of a kept screen: the calls of kode.h that take a kode_node_t. */
 class KodeNode
 {
@@ -518,6 +528,122 @@ public:
         return kode_node_set_color(handle, c);
     }
 
+    /**
+     * @brief kode_node_set_speed(): Set a stage node moving: it goes on by itself, a frame at a time.
+     * @param x Speed across, stage pixels a second; negative to the left.
+     * @param y Speed down, likewise; negative up. (0, 0) stops it.
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a speed
+     *         is a finite number").
+     */
+    bool setSpeed(float x, float y) const
+    {
+        return kode_node_set_speed(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move_with_pad(): Let the pad move a stage node while it is held, on top of its own speed.
+     *
+     * Left and right move it across at @p x, up and down at @p y; both held at
+     * once on one axis cancel. Held on a diagonal with @p x and @p y equal, it
+     * goes as fast as along a straight line.
+     *
+     * @param x Speed across while left or right is held, stage pixels a second, 0 or more; 0 ignores them.
+     * @param y Speed down while up or down is held, likewise. (0, 0) ends it.
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a pad's
+     *         speed is a finite number, 0 or more").
+     */
+    bool moveWithPad(float x, float y) const
+    {
+        return kode_node_move_with_pad(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move_with_pad(): The same with @p speed both ways.
+     *
+     * @param speed What it takes as x and as y.
+     *
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a pad's
+     *         speed is a finite number, 0 or more").
+     */
+    bool moveWithPad(float speed) const
+    {
+        return kode_node_move_with_pad(handle, speed, speed);
+    }
+
+    /**
+     * @brief kode_node_stay_on_screen(): Keep a stage node's box on the stage: it stops at the edges and
+     *                                    keeps its speed. Takes the place of node.bounceOnEdges().
+     * @return true; false with Kode.error() saying why ("no such stage node" or
+     *         "a widget does not move by itself").
+     */
+    bool stayOnScreen(void) const
+    {
+        return kode_node_stay_on_screen(handle);
+    }
+
+    /**
+     * @brief kode_node_bounce_on_edges(): Bounce a stage node on the stage's edges: its box stops at them and
+     *                                     its speed turns back inward. Takes the place of node.stayOnScreen().
+     * @return true; false with Kode.error() saying why, as node.stayOnScreen().
+     */
+    bool bounceOnEdges(void) const
+    {
+        return kode_node_bounce_on_edges(handle);
+    }
+
+    /**
+     * @brief kode_node_is_off_screen(): Whether no part of a stage node's box is on the stage.
+     * @return true when none is, and with Kode.error() saying why for a handle
+     *         that names no stage node ("no such stage node").
+     */
+    bool isOffScreen(void) const
+    {
+        return kode_node_is_off_screen(handle);
+    }
+
+    /**
+     * @brief kode_node_touches(): Whether two stage nodes of one screen touch: both shown, and
+     *                             overlapping now or anywhere along their last steps.
+     * @param b Another of the same stage.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when they touch; false, with Kode.error() saying why for a
+     *         handle that names no stage node ("no such stage node", "the two
+     *         nodes are on different stages").
+     */
+    bool touches(KodeNode b) const
+    {
+        return kode_node_touches(handle, b.handle);
+    }
+
+    /**
+     * @brief kode_node_bounce_off(): Bounce a stage node off another it reached: its speed turns back
+     *                                on the side it met, and it is put clear of the other, which stays
+     *                                as it is. The same meeting answers true once.
+     *
+     * Two circles turn back along the line between their centres.
+     *
+     * @param b The one it bounces off.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when this node reached @p b and bounced; false, with Kode.error()
+     *         saying why, as node.touches().
+     */
+    bool bounceOff(KodeNode b) const
+    {
+        return kode_node_bounce_off(handle, b.handle);
+    }
+
+    /**
+     * @brief kode_crowd_bounce_off(): Bounce a node off the first copy out of a crowd it reached (node.bounceOff()).
+     * @param c A crowd of the same stage.
+     * @return The copy it bounced off; 0 for none, and with Kode.error() saying
+     *         why for a handle that names no crowd or no stage node.
+     *         A KodeSprite here, which tests false for 0.
+     */
+    KodeSprite bounceOff(KodeCrowd c) const;
+
 private:
     kode_node_t handle; /**< What kode.h knows it by. */
     friend class KodeWidget; /**< Its methods hand a KodeNode's handle to kode.h. */
@@ -526,6 +652,7 @@ private:
     friend class KodeShape;  /**< Its methods hand a KodeNode's handle to kode.h. */
     friend class KodeLabel;  /**< Its methods hand a KodeNode's handle to kode.h. */
     friend class KodeGroup;  /**< Its methods hand a KodeNode's handle to kode.h. */
+    friend class KodeCrowd;  /**< Its methods hand a KodeNode's handle to kode.h. */
 };
 
 /** @brief A kept screen: the calls of kode.h that take a kode_screen_t. */
@@ -1091,6 +1218,122 @@ public:
         return kode_node_set_opacity(handle, kode_arduino_fit_u8(opacity));
     }
 
+    /**
+     * @brief kode_node_set_speed(): Set a stage node moving: it goes on by itself, a frame at a time.
+     * @param x Speed across, stage pixels a second; negative to the left.
+     * @param y Speed down, likewise; negative up. (0, 0) stops it.
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a speed
+     *         is a finite number").
+     */
+    bool setSpeed(float x, float y) const
+    {
+        return kode_node_set_speed(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move_with_pad(): Let the pad move a stage node while it is held, on top of its own speed.
+     *
+     * Left and right move it across at @p x, up and down at @p y; both held at
+     * once on one axis cancel. Held on a diagonal with @p x and @p y equal, it
+     * goes as fast as along a straight line.
+     *
+     * @param x Speed across while left or right is held, stage pixels a second, 0 or more; 0 ignores them.
+     * @param y Speed down while up or down is held, likewise. (0, 0) ends it.
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a pad's
+     *         speed is a finite number, 0 or more").
+     */
+    bool moveWithPad(float x, float y) const
+    {
+        return kode_node_move_with_pad(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move_with_pad(): The same with @p speed both ways.
+     *
+     * @param speed What it takes as x and as y.
+     *
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a pad's
+     *         speed is a finite number, 0 or more").
+     */
+    bool moveWithPad(float speed) const
+    {
+        return kode_node_move_with_pad(handle, speed, speed);
+    }
+
+    /**
+     * @brief kode_node_stay_on_screen(): Keep a stage node's box on the stage: it stops at the edges and
+     *                                    keeps its speed. Takes the place of node.bounceOnEdges().
+     * @return true; false with Kode.error() saying why ("no such stage node" or
+     *         "a widget does not move by itself").
+     */
+    bool stayOnScreen(void) const
+    {
+        return kode_node_stay_on_screen(handle);
+    }
+
+    /**
+     * @brief kode_node_bounce_on_edges(): Bounce a stage node on the stage's edges: its box stops at them and
+     *                                     its speed turns back inward. Takes the place of node.stayOnScreen().
+     * @return true; false with Kode.error() saying why, as node.stayOnScreen().
+     */
+    bool bounceOnEdges(void) const
+    {
+        return kode_node_bounce_on_edges(handle);
+    }
+
+    /**
+     * @brief kode_node_is_off_screen(): Whether no part of a stage node's box is on the stage.
+     * @return true when none is, and with Kode.error() saying why for a handle
+     *         that names no stage node ("no such stage node").
+     */
+    bool isOffScreen(void) const
+    {
+        return kode_node_is_off_screen(handle);
+    }
+
+    /**
+     * @brief kode_node_touches(): Whether two stage nodes of one screen touch: both shown, and
+     *                             overlapping now or anywhere along their last steps.
+     * @param b Another of the same stage.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when they touch; false, with Kode.error() saying why for a
+     *         handle that names no stage node ("no such stage node", "the two
+     *         nodes are on different stages").
+     */
+    bool touches(KodeNode b) const
+    {
+        return kode_node_touches(handle, b.handle);
+    }
+
+    /**
+     * @brief kode_node_bounce_off(): Bounce a stage node off another it reached: its speed turns back
+     *                                on the side it met, and it is put clear of the other, which stays
+     *                                as it is. The same meeting answers true once.
+     *
+     * Two circles turn back along the line between their centres.
+     *
+     * @param b The one it bounces off.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when this widget reached @p b and bounced; false, with Kode.error()
+     *         saying why, as node.touches().
+     */
+    bool bounceOff(KodeNode b) const
+    {
+        return kode_node_bounce_off(handle, b.handle);
+    }
+
+    /**
+     * @brief kode_crowd_bounce_off(): Bounce a node off the first copy out of a crowd it reached (node.bounceOff()).
+     * @param c A crowd of the same stage.
+     * @return The copy it bounced off; 0 for none, and with Kode.error() saying
+     *         why for a handle that names no crowd or no stage node.
+     *         A KodeSprite here, which tests false for 0.
+     */
+    KodeSprite bounceOff(KodeCrowd c) const;
+
 private:
     kode_widget_t handle; /**< What kode.h knows it by. */
 };
@@ -1599,6 +1842,122 @@ public:
         return kode_node_set_color(handle, c);
     }
 
+    /**
+     * @brief kode_node_set_speed(): Set a stage node moving: it goes on by itself, a frame at a time.
+     * @param x Speed across, stage pixels a second; negative to the left.
+     * @param y Speed down, likewise; negative up. (0, 0) stops it.
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a speed
+     *         is a finite number").
+     */
+    bool setSpeed(float x, float y) const
+    {
+        return kode_node_set_speed(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move_with_pad(): Let the pad move a stage node while it is held, on top of its own speed.
+     *
+     * Left and right move it across at @p x, up and down at @p y; both held at
+     * once on one axis cancel. Held on a diagonal with @p x and @p y equal, it
+     * goes as fast as along a straight line.
+     *
+     * @param x Speed across while left or right is held, stage pixels a second, 0 or more; 0 ignores them.
+     * @param y Speed down while up or down is held, likewise. (0, 0) ends it.
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a pad's
+     *         speed is a finite number, 0 or more").
+     */
+    bool moveWithPad(float x, float y) const
+    {
+        return kode_node_move_with_pad(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move_with_pad(): The same with @p speed both ways.
+     *
+     * @param speed What it takes as x and as y.
+     *
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a pad's
+     *         speed is a finite number, 0 or more").
+     */
+    bool moveWithPad(float speed) const
+    {
+        return kode_node_move_with_pad(handle, speed, speed);
+    }
+
+    /**
+     * @brief kode_node_stay_on_screen(): Keep a stage node's box on the stage: it stops at the edges and
+     *                                    keeps its speed. Takes the place of node.bounceOnEdges().
+     * @return true; false with Kode.error() saying why ("no such stage node" or
+     *         "a widget does not move by itself").
+     */
+    bool stayOnScreen(void) const
+    {
+        return kode_node_stay_on_screen(handle);
+    }
+
+    /**
+     * @brief kode_node_bounce_on_edges(): Bounce a stage node on the stage's edges: its box stops at them and
+     *                                     its speed turns back inward. Takes the place of node.stayOnScreen().
+     * @return true; false with Kode.error() saying why, as node.stayOnScreen().
+     */
+    bool bounceOnEdges(void) const
+    {
+        return kode_node_bounce_on_edges(handle);
+    }
+
+    /**
+     * @brief kode_node_is_off_screen(): Whether no part of a stage node's box is on the stage.
+     * @return true when none is, and with Kode.error() saying why for a handle
+     *         that names no stage node ("no such stage node").
+     */
+    bool isOffScreen(void) const
+    {
+        return kode_node_is_off_screen(handle);
+    }
+
+    /**
+     * @brief kode_node_touches(): Whether two stage nodes of one screen touch: both shown, and
+     *                             overlapping now or anywhere along their last steps.
+     * @param b Another of the same stage.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when they touch; false, with Kode.error() saying why for a
+     *         handle that names no stage node ("no such stage node", "the two
+     *         nodes are on different stages").
+     */
+    bool touches(KodeNode b) const
+    {
+        return kode_node_touches(handle, b.handle);
+    }
+
+    /**
+     * @brief kode_node_bounce_off(): Bounce a stage node off another it reached: its speed turns back
+     *                                on the side it met, and it is put clear of the other, which stays
+     *                                as it is. The same meeting answers true once.
+     *
+     * Two circles turn back along the line between their centres.
+     *
+     * @param b The one it bounces off.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when this canvas reached @p b and bounced; false, with Kode.error()
+     *         saying why, as node.touches().
+     */
+    bool bounceOff(KodeNode b) const
+    {
+        return kode_node_bounce_off(handle, b.handle);
+    }
+
+    /**
+     * @brief kode_crowd_bounce_off(): Bounce a node off the first copy out of a crowd it reached (node.bounceOff()).
+     * @param c A crowd of the same stage.
+     * @return The copy it bounced off; 0 for none, and with Kode.error() saying
+     *         why for a handle that names no crowd or no stage node.
+     *         A KodeSprite here, which tests false for 0.
+     */
+    KodeSprite bounceOff(KodeCrowd c) const;
+
 private:
     kode_canvas_t handle; /**< What kode.h knows it by. */
 };
@@ -1699,6 +2058,18 @@ public:
     bool setFrame(uint32_t frame) const
     {
         return kode_sprite_set_frame(handle, frame);
+    }
+
+    /**
+     * @brief kode_sprite_animate(): Go round a sprite's frames (sprite.setFrames()) by itself,
+     *                               from the one it shows, back to frame 0 after the last.
+     * @param per_second Frames a second, 0 to KODE_ANIMATE_MAX; 0 stops it at the frame it shows.
+     * @return true; false with Kode.error() saying why ("no such stage node",
+     *         "this stage node is not a sprite" or "a rate is 0 to 1000 frames a second").
+     */
+    bool animate(float per_second) const
+    {
+        return kode_sprite_animate(handle, per_second);
     }
 
     /**
@@ -1965,6 +2336,122 @@ public:
     {
         return kode_node_set_color(handle, c);
     }
+
+    /**
+     * @brief kode_node_set_speed(): Set a stage node moving: it goes on by itself, a frame at a time.
+     * @param x Speed across, stage pixels a second; negative to the left.
+     * @param y Speed down, likewise; negative up. (0, 0) stops it.
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a speed
+     *         is a finite number").
+     */
+    bool setSpeed(float x, float y) const
+    {
+        return kode_node_set_speed(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move_with_pad(): Let the pad move a stage node while it is held, on top of its own speed.
+     *
+     * Left and right move it across at @p x, up and down at @p y; both held at
+     * once on one axis cancel. Held on a diagonal with @p x and @p y equal, it
+     * goes as fast as along a straight line.
+     *
+     * @param x Speed across while left or right is held, stage pixels a second, 0 or more; 0 ignores them.
+     * @param y Speed down while up or down is held, likewise. (0, 0) ends it.
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a pad's
+     *         speed is a finite number, 0 or more").
+     */
+    bool moveWithPad(float x, float y) const
+    {
+        return kode_node_move_with_pad(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move_with_pad(): The same with @p speed both ways.
+     *
+     * @param speed What it takes as x and as y.
+     *
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a pad's
+     *         speed is a finite number, 0 or more").
+     */
+    bool moveWithPad(float speed) const
+    {
+        return kode_node_move_with_pad(handle, speed, speed);
+    }
+
+    /**
+     * @brief kode_node_stay_on_screen(): Keep a stage node's box on the stage: it stops at the edges and
+     *                                    keeps its speed. Takes the place of node.bounceOnEdges().
+     * @return true; false with Kode.error() saying why ("no such stage node" or
+     *         "a widget does not move by itself").
+     */
+    bool stayOnScreen(void) const
+    {
+        return kode_node_stay_on_screen(handle);
+    }
+
+    /**
+     * @brief kode_node_bounce_on_edges(): Bounce a stage node on the stage's edges: its box stops at them and
+     *                                     its speed turns back inward. Takes the place of node.stayOnScreen().
+     * @return true; false with Kode.error() saying why, as node.stayOnScreen().
+     */
+    bool bounceOnEdges(void) const
+    {
+        return kode_node_bounce_on_edges(handle);
+    }
+
+    /**
+     * @brief kode_node_is_off_screen(): Whether no part of a stage node's box is on the stage.
+     * @return true when none is, and with Kode.error() saying why for a handle
+     *         that names no stage node ("no such stage node").
+     */
+    bool isOffScreen(void) const
+    {
+        return kode_node_is_off_screen(handle);
+    }
+
+    /**
+     * @brief kode_node_touches(): Whether two stage nodes of one screen touch: both shown, and
+     *                             overlapping now or anywhere along their last steps.
+     * @param b Another of the same stage.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when they touch; false, with Kode.error() saying why for a
+     *         handle that names no stage node ("no such stage node", "the two
+     *         nodes are on different stages").
+     */
+    bool touches(KodeNode b) const
+    {
+        return kode_node_touches(handle, b.handle);
+    }
+
+    /**
+     * @brief kode_node_bounce_off(): Bounce a stage node off another it reached: its speed turns back
+     *                                on the side it met, and it is put clear of the other, which stays
+     *                                as it is. The same meeting answers true once.
+     *
+     * Two circles turn back along the line between their centres.
+     *
+     * @param b The one it bounces off.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when this sprite reached @p b and bounced; false, with Kode.error()
+     *         saying why, as node.touches().
+     */
+    bool bounceOff(KodeNode b) const
+    {
+        return kode_node_bounce_off(handle, b.handle);
+    }
+
+    /**
+     * @brief kode_crowd_bounce_off(): Bounce a node off the first copy out of a crowd it reached (node.bounceOff()).
+     * @param c A crowd of the same stage.
+     * @return The copy it bounced off; 0 for none, and with Kode.error() saying
+     *         why for a handle that names no crowd or no stage node.
+     *         A KodeSprite here, which tests false for 0.
+     */
+    KodeSprite bounceOff(KodeCrowd c) const;
 
 private:
     kode_sprite_t handle; /**< What kode.h knows it by. */
@@ -2260,6 +2747,122 @@ public:
     {
         return kode_node_set_color(handle, c);
     }
+
+    /**
+     * @brief kode_node_set_speed(): Set a stage node moving: it goes on by itself, a frame at a time.
+     * @param x Speed across, stage pixels a second; negative to the left.
+     * @param y Speed down, likewise; negative up. (0, 0) stops it.
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a speed
+     *         is a finite number").
+     */
+    bool setSpeed(float x, float y) const
+    {
+        return kode_node_set_speed(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move_with_pad(): Let the pad move a stage node while it is held, on top of its own speed.
+     *
+     * Left and right move it across at @p x, up and down at @p y; both held at
+     * once on one axis cancel. Held on a diagonal with @p x and @p y equal, it
+     * goes as fast as along a straight line.
+     *
+     * @param x Speed across while left or right is held, stage pixels a second, 0 or more; 0 ignores them.
+     * @param y Speed down while up or down is held, likewise. (0, 0) ends it.
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a pad's
+     *         speed is a finite number, 0 or more").
+     */
+    bool moveWithPad(float x, float y) const
+    {
+        return kode_node_move_with_pad(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move_with_pad(): The same with @p speed both ways.
+     *
+     * @param speed What it takes as x and as y.
+     *
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a pad's
+     *         speed is a finite number, 0 or more").
+     */
+    bool moveWithPad(float speed) const
+    {
+        return kode_node_move_with_pad(handle, speed, speed);
+    }
+
+    /**
+     * @brief kode_node_stay_on_screen(): Keep a stage node's box on the stage: it stops at the edges and
+     *                                    keeps its speed. Takes the place of node.bounceOnEdges().
+     * @return true; false with Kode.error() saying why ("no such stage node" or
+     *         "a widget does not move by itself").
+     */
+    bool stayOnScreen(void) const
+    {
+        return kode_node_stay_on_screen(handle);
+    }
+
+    /**
+     * @brief kode_node_bounce_on_edges(): Bounce a stage node on the stage's edges: its box stops at them and
+     *                                     its speed turns back inward. Takes the place of node.stayOnScreen().
+     * @return true; false with Kode.error() saying why, as node.stayOnScreen().
+     */
+    bool bounceOnEdges(void) const
+    {
+        return kode_node_bounce_on_edges(handle);
+    }
+
+    /**
+     * @brief kode_node_is_off_screen(): Whether no part of a stage node's box is on the stage.
+     * @return true when none is, and with Kode.error() saying why for a handle
+     *         that names no stage node ("no such stage node").
+     */
+    bool isOffScreen(void) const
+    {
+        return kode_node_is_off_screen(handle);
+    }
+
+    /**
+     * @brief kode_node_touches(): Whether two stage nodes of one screen touch: both shown, and
+     *                             overlapping now or anywhere along their last steps.
+     * @param b Another of the same stage.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when they touch; false, with Kode.error() saying why for a
+     *         handle that names no stage node ("no such stage node", "the two
+     *         nodes are on different stages").
+     */
+    bool touches(KodeNode b) const
+    {
+        return kode_node_touches(handle, b.handle);
+    }
+
+    /**
+     * @brief kode_node_bounce_off(): Bounce a stage node off another it reached: its speed turns back
+     *                                on the side it met, and it is put clear of the other, which stays
+     *                                as it is. The same meeting answers true once.
+     *
+     * Two circles turn back along the line between their centres.
+     *
+     * @param b The one it bounces off.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when this shape reached @p b and bounced; false, with Kode.error()
+     *         saying why, as node.touches().
+     */
+    bool bounceOff(KodeNode b) const
+    {
+        return kode_node_bounce_off(handle, b.handle);
+    }
+
+    /**
+     * @brief kode_crowd_bounce_off(): Bounce a node off the first copy out of a crowd it reached (node.bounceOff()).
+     * @param c A crowd of the same stage.
+     * @return The copy it bounced off; 0 for none, and with Kode.error() saying
+     *         why for a handle that names no crowd or no stage node.
+     *         A KodeSprite here, which tests false for 0.
+     */
+    KodeSprite bounceOff(KodeCrowd c) const;
 
 private:
     kode_shape_t handle; /**< What kode.h knows it by. */
@@ -2641,6 +3244,122 @@ public:
         return kode_node_set_color(handle, c);
     }
 
+    /**
+     * @brief kode_node_set_speed(): Set a stage node moving: it goes on by itself, a frame at a time.
+     * @param x Speed across, stage pixels a second; negative to the left.
+     * @param y Speed down, likewise; negative up. (0, 0) stops it.
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a speed
+     *         is a finite number").
+     */
+    bool setSpeed(float x, float y) const
+    {
+        return kode_node_set_speed(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move_with_pad(): Let the pad move a stage node while it is held, on top of its own speed.
+     *
+     * Left and right move it across at @p x, up and down at @p y; both held at
+     * once on one axis cancel. Held on a diagonal with @p x and @p y equal, it
+     * goes as fast as along a straight line.
+     *
+     * @param x Speed across while left or right is held, stage pixels a second, 0 or more; 0 ignores them.
+     * @param y Speed down while up or down is held, likewise. (0, 0) ends it.
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a pad's
+     *         speed is a finite number, 0 or more").
+     */
+    bool moveWithPad(float x, float y) const
+    {
+        return kode_node_move_with_pad(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move_with_pad(): The same with @p speed both ways.
+     *
+     * @param speed What it takes as x and as y.
+     *
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a pad's
+     *         speed is a finite number, 0 or more").
+     */
+    bool moveWithPad(float speed) const
+    {
+        return kode_node_move_with_pad(handle, speed, speed);
+    }
+
+    /**
+     * @brief kode_node_stay_on_screen(): Keep a stage node's box on the stage: it stops at the edges and
+     *                                    keeps its speed. Takes the place of node.bounceOnEdges().
+     * @return true; false with Kode.error() saying why ("no such stage node" or
+     *         "a widget does not move by itself").
+     */
+    bool stayOnScreen(void) const
+    {
+        return kode_node_stay_on_screen(handle);
+    }
+
+    /**
+     * @brief kode_node_bounce_on_edges(): Bounce a stage node on the stage's edges: its box stops at them and
+     *                                     its speed turns back inward. Takes the place of node.stayOnScreen().
+     * @return true; false with Kode.error() saying why, as node.stayOnScreen().
+     */
+    bool bounceOnEdges(void) const
+    {
+        return kode_node_bounce_on_edges(handle);
+    }
+
+    /**
+     * @brief kode_node_is_off_screen(): Whether no part of a stage node's box is on the stage.
+     * @return true when none is, and with Kode.error() saying why for a handle
+     *         that names no stage node ("no such stage node").
+     */
+    bool isOffScreen(void) const
+    {
+        return kode_node_is_off_screen(handle);
+    }
+
+    /**
+     * @brief kode_node_touches(): Whether two stage nodes of one screen touch: both shown, and
+     *                             overlapping now or anywhere along their last steps.
+     * @param b Another of the same stage.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when they touch; false, with Kode.error() saying why for a
+     *         handle that names no stage node ("no such stage node", "the two
+     *         nodes are on different stages").
+     */
+    bool touches(KodeNode b) const
+    {
+        return kode_node_touches(handle, b.handle);
+    }
+
+    /**
+     * @brief kode_node_bounce_off(): Bounce a stage node off another it reached: its speed turns back
+     *                                on the side it met, and it is put clear of the other, which stays
+     *                                as it is. The same meeting answers true once.
+     *
+     * Two circles turn back along the line between their centres.
+     *
+     * @param b The one it bounces off.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when this label reached @p b and bounced; false, with Kode.error()
+     *         saying why, as node.touches().
+     */
+    bool bounceOff(KodeNode b) const
+    {
+        return kode_node_bounce_off(handle, b.handle);
+    }
+
+    /**
+     * @brief kode_crowd_bounce_off(): Bounce a node off the first copy out of a crowd it reached (node.bounceOff()).
+     * @param c A crowd of the same stage.
+     * @return The copy it bounced off; 0 for none, and with Kode.error() saying
+     *         why for a handle that names no crowd or no stage node.
+     *         A KodeSprite here, which tests false for 0.
+     */
+    KodeSprite bounceOff(KodeCrowd c) const;
+
 private:
     kode_label_t handle; /**< What kode.h knows it by. */
 };
@@ -2936,8 +3655,658 @@ public:
         return kode_node_set_color(handle, c);
     }
 
+    /**
+     * @brief kode_node_set_speed(): Set a stage node moving: it goes on by itself, a frame at a time.
+     * @param x Speed across, stage pixels a second; negative to the left.
+     * @param y Speed down, likewise; negative up. (0, 0) stops it.
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a speed
+     *         is a finite number").
+     */
+    bool setSpeed(float x, float y) const
+    {
+        return kode_node_set_speed(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move_with_pad(): Let the pad move a stage node while it is held, on top of its own speed.
+     *
+     * Left and right move it across at @p x, up and down at @p y; both held at
+     * once on one axis cancel. Held on a diagonal with @p x and @p y equal, it
+     * goes as fast as along a straight line.
+     *
+     * @param x Speed across while left or right is held, stage pixels a second, 0 or more; 0 ignores them.
+     * @param y Speed down while up or down is held, likewise. (0, 0) ends it.
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a pad's
+     *         speed is a finite number, 0 or more").
+     */
+    bool moveWithPad(float x, float y) const
+    {
+        return kode_node_move_with_pad(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move_with_pad(): The same with @p speed both ways.
+     *
+     * @param speed What it takes as x and as y.
+     *
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a pad's
+     *         speed is a finite number, 0 or more").
+     */
+    bool moveWithPad(float speed) const
+    {
+        return kode_node_move_with_pad(handle, speed, speed);
+    }
+
+    /**
+     * @brief kode_node_stay_on_screen(): Keep a stage node's box on the stage: it stops at the edges and
+     *                                    keeps its speed. Takes the place of node.bounceOnEdges().
+     * @return true; false with Kode.error() saying why ("no such stage node" or
+     *         "a widget does not move by itself").
+     */
+    bool stayOnScreen(void) const
+    {
+        return kode_node_stay_on_screen(handle);
+    }
+
+    /**
+     * @brief kode_node_bounce_on_edges(): Bounce a stage node on the stage's edges: its box stops at them and
+     *                                     its speed turns back inward. Takes the place of node.stayOnScreen().
+     * @return true; false with Kode.error() saying why, as node.stayOnScreen().
+     */
+    bool bounceOnEdges(void) const
+    {
+        return kode_node_bounce_on_edges(handle);
+    }
+
+    /**
+     * @brief kode_node_is_off_screen(): Whether no part of a stage node's box is on the stage.
+     * @return true when none is, and with Kode.error() saying why for a handle
+     *         that names no stage node ("no such stage node").
+     */
+    bool isOffScreen(void) const
+    {
+        return kode_node_is_off_screen(handle);
+    }
+
+    /**
+     * @brief kode_node_touches(): Whether two stage nodes of one screen touch: both shown, and
+     *                             overlapping now or anywhere along their last steps.
+     * @param b Another of the same stage.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when they touch; false, with Kode.error() saying why for a
+     *         handle that names no stage node ("no such stage node", "the two
+     *         nodes are on different stages").
+     */
+    bool touches(KodeNode b) const
+    {
+        return kode_node_touches(handle, b.handle);
+    }
+
+    /**
+     * @brief kode_node_bounce_off(): Bounce a stage node off another it reached: its speed turns back
+     *                                on the side it met, and it is put clear of the other, which stays
+     *                                as it is. The same meeting answers true once.
+     *
+     * Two circles turn back along the line between their centres.
+     *
+     * @param b The one it bounces off.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when this group reached @p b and bounced; false, with Kode.error()
+     *         saying why, as node.touches().
+     */
+    bool bounceOff(KodeNode b) const
+    {
+        return kode_node_bounce_off(handle, b.handle);
+    }
+
+    /**
+     * @brief kode_crowd_bounce_off(): Bounce a node off the first copy out of a crowd it reached (node.bounceOff()).
+     * @param c A crowd of the same stage.
+     * @return The copy it bounced off; 0 for none, and with Kode.error() saying
+     *         why for a handle that names no crowd or no stage node.
+     *         A KodeSprite here, which tests false for 0.
+     */
+    KodeSprite bounceOff(KodeCrowd c) const;
+
 private:
     kode_group_t handle; /**< What kode.h knows it by. */
+};
+
+/** @brief A crowd of the screen's stage: hidden copies of one picture: the calls of kode.h that take a kode_crowd_t. */
+class KodeCrowd
+{
+public:
+    /** @brief None yet. */
+    KodeCrowd(void) : handle(KODE_ARDUINO_NO_HANDLE)
+    {
+    }
+
+    /** @brief The one kode.h answered, by name: a number is no handle. */
+    explicit KodeCrowd(kode_crowd_t from) : handle(from)
+    {
+    }
+
+    /** @brief Whether kode.h made it: false for none yet and for one it could not make. */
+    explicit operator bool(void) const
+    {
+        return KODE_ARDUINO_NO_HANDLE != handle;
+    }
+
+    /** @brief This crowd as a KodeNode, for a call that takes any node. */
+    operator KodeNode(void) const
+    {
+        return KodeNode(handle);
+    }
+
+    /**
+     * @brief kode_crowd_spawn(): Bring a copy out of a crowd: still, shown, at a place, clean of
+     *                            what it did before (no speed, no pad, no edges, no animation, frame
+     *                            0, its own scale, no turn, no mirror, whole).
+     * @param x Where across, from the crowd's position.
+     * @param y Where down.
+     * @return The copy; 0 with Kode.error() saying why ("every copy of the crowd
+     *         is out", "no such stage node", "this stage node is not a crowd" or
+     *         "the screen is busy").
+     *         A KodeSprite here, which tests false for 0.
+     */
+    KodeSprite spawn(float x, float y) const
+    {
+        return KodeSprite(kode_crowd_spawn(handle, x, y));
+    }
+
+    /**
+     * @brief kode_crowd_touched_by(): The first copy out of a crowd that touches a node (node.touches()).
+     * @param n A stage node of the same stage.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return The copy; 0 for none, and with Kode.error() saying why for a
+     *         handle that names no crowd or no stage node.
+     *         A KodeSprite here, which tests false for 0.
+     */
+    KodeSprite touchedBy(KodeNode n) const
+    {
+        return KodeSprite(kode_crowd_touched_by(handle, n.handle));
+    }
+
+    /**
+     * @brief kode_node_set_visible(): Show or hide a widget or a stage node.
+     *
+     * A hidden widget takes no room and is not drawn; the screen is laid out
+     * again with the widgets that are seen. It keeps what it says and its
+     * handle, and a hidden button cannot be tapped. A hidden stage node is not
+     * drawn, nor are the nodes under it.
+     *
+     * @param visible true to show it, false to hide it.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "no such stage node", or "a screen
+     *         has no visibility").
+     */
+    bool setVisible(bool visible) const
+    {
+        return kode_node_set_visible(handle, visible);
+    }
+
+    /**
+     * @brief kode_node_set_layer(): Put a widget in front of or behind the others.
+     *
+     * A higher layer is in front; widgets of one layer stand in the order they
+     * were added. The first layer of every widget is 0. A layer orders the placed
+     * widgets among themselves and the laid-out widgets among themselves: a placed
+     * widget (see node.setPosition()) draws over the laid-out ones. Stage
+     * nodes are ordered among themselves, all under the widgets.
+     *
+     * @param layer Its layer, any value.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "no such stage node", or "a screen
+     *         has no layer").
+     */
+    bool setLayer(int32_t layer) const
+    {
+        return kode_node_set_layer(handle, layer);
+    }
+
+    /**
+     * @brief kode_node_remove(): Take a node off its screen for good.
+     *
+     * A widget's handle names nothing afterwards and its place is not used
+     * again on that screen; the other widgets keep theirs. A canvas's or an
+     * image's pixels go with it. A stage node takes the nodes under it along, and
+     * a sprite's pixels go with the last node that shows them. Given a screen,
+     * this is screen.remove(). It never waits for a frame (see
+     * Kode.screen.waitFrame()).
+     *
+     * @return true when it is on its way out; false with Kode.error() saying why
+     *         ("no such widget", "no such stage node", "no such screen" or "the
+     *         screen is on the glass").
+     */
+    bool remove(void) const
+    {
+        return kode_node_remove(handle);
+    }
+
+    /**
+     * @brief kode_node_disconnect(): Stop calling the listener connected to @p signal of the node; a call already running finishes.
+     *
+     * @param signal The signal's event name, as connected.
+     * @return true when it was connected; false with Kode.error() saying why
+     *         ("no listener is connected to '<signal>' of this node", or a
+     *         refusal of node.on<Signal>()).
+     */
+    bool disconnect(const char *signal) const
+    {
+        return kode_node_disconnect(handle, signal);
+    }
+
+    /**
+     * @brief kode_node_set_position(): Place a widget by hand.
+     *
+     * The widget leaves the layout and stays where it is put: its top-left
+     * corner at (@p x, @p y) in glass pixels, the glass being 410 by 502. The
+     * others are laid out as if it were not there and it does not count when the
+     * look picks their size. It is drawn at one size, the face a screen with a
+     * canvas or an image gives (see node.setSize()). The position is kept
+     * as a float and drawn rounded to the nearest pixel. A placed widget draws
+     * over the laid-out ones; node.setLayer() orders it among the placed ones.
+     *
+     * A stage node's position is in stage pixels, any finite number, kept as
+     * given: its top-left corner, a circle's centre, a line's first end; under a
+     * parent, counted from the parent's. With a stage smaller than the glass
+     * (Kode.screen.setStageSize()) the two grids differ.
+     *
+     * @param x Left edge, glass pixels, within plus or minus KODE_NODE_POSITION_MAX;
+     *          a stage node's, stage pixels.
+     * @param y Top edge, likewise.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("no such widget", "no such stage node", "a screen has
+     *         no position", "a position is a number" or "a position is within
+     *         KODE_NODE_POSITION_MAX pixels of the corner", which a stage node
+     *         never is told).
+     */
+    bool setPosition(float x, float y) const
+    {
+        return kode_node_set_position(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move(): Move a placed widget or a stage node by a distance, so a speed times a step adds up.
+     *
+     * @param dx Pixels to the right; negative to the left.
+     * @param dy Pixels down; negative up.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out" before its first
+     *         node.setPosition(), or the reasons of that call).
+     */
+    bool move(float dx, float dy) const
+    {
+        return kode_node_move(handle, dx, dy);
+    }
+
+    /**
+     * @brief kode_node_get_x(): Where a placed widget or a stage node stands: its left edge, a circle's centre, a line's first end.
+     * @return The x last set, fractions included, a stage node's 0 until it is
+     *         placed; 0 with Kode.error() saying why when the widget is laid out
+     *         or the handle names no node.
+     */
+    float getX(void) const
+    {
+        return kode_node_get_x(handle);
+    }
+
+    /**
+     * @brief kode_node_get_y(): Where a placed widget or a stage node stands: its top edge, a circle's centre, a line's first end.
+     * @return The y last set, as node.getX().
+     */
+    float getY(void) const
+    {
+        return kode_node_get_y(handle);
+    }
+
+    /**
+     * @brief kode_node_set_size(): Give a placed widget a width and a height, in glass pixels, rounded.
+     *
+     * Without a call a placed widget takes the room its content needs. On the
+     * stage, a rectangle's size is in stage pixels, 0 or more, not rounded, and a
+     * line's is where its other end lies from its first, either sign; a sprite,
+     * a circle and a group have no size to set.
+     *
+     * @param w Width, 1 to KODE_NODE_POSITION_MAX; a rectangle's, stage pixels,
+     *          0 or more; a line's run across, any finite number.
+     * @param h Height, likewise; a rectangle's 0 or more; a line's run down, any finite number.
+     * @return true when the screen has it on its way; false with Kode.error()
+     *         saying why ("this widget is laid out", "no such widget",
+     *         "a screen has no size", "a size is a number from 1 to
+     *         KODE_NODE_POSITION_MAX", "a size is a finite number", "a
+     *         rectangle's size is 0 or more" or "a circle has no size of its own").
+     */
+    bool setSize(float w, float h) const
+    {
+        return kode_node_set_size(handle, w, h);
+    }
+
+    /**
+     * @brief kode_node_set_parent(): Put a stage node under another, or back on the stage.
+     *
+     * A child's position counts from its parent's, and it is hidden while its
+     * parent is; it does not take its parent's scale, turn or opacity. Removing a
+     * parent removes the nodes under it.
+     *
+     * A node set under a refused part of the screen (the wait said "the screen
+     * refused part of what it shows: ...") is a refused part with it, with every
+     * node under it, and stays one wherever it is set afterwards; removing it,
+     * or the refused part it was set under, frees it.
+     *
+     * @param parent A stage node of the same screen, not this crowd or one under it; 0 for the stage.
+     *               A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no parent", "the parent is
+     *         no node of this screen's stage" or "a node cannot go under itself").
+     */
+    bool setParent(KodeNode parent) const
+    {
+        return kode_node_set_parent(handle, parent.handle);
+    }
+
+    /**
+     * @brief kode_node_set_scale(): Scale a stage node about its centre, across and down by themselves.
+     *
+     * A scale of 0 on either axis draws nothing; the node is still there. A
+     * scale under one sixteenth draws nothing either. The mirror flips a node,
+     * not a negative scale.
+     *
+     * @param sx Scale across, 0 to 16; 1 for its own size.
+     * @param sy Scale down, likewise.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no scale" or "a scale is
+     *         a finite number from 0 to 16").
+     */
+    bool setScale(float sx, float sy) const
+    {
+        return kode_node_set_scale(handle, sx, sy);
+    }
+
+    /**
+     * @brief kode_node_set_mirror(): Flip a stage node about its centre.
+     * @param across true to flip it left for right.
+     * @param down   true to flip it top for bottom.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", or "a widget has no mirror").
+     */
+    bool setMirror(bool across, bool down) const
+    {
+        return kode_node_set_mirror(handle, across, down);
+    }
+
+    /**
+     * @brief kode_node_set_turn(): Turn a stage node about its centre, clockwise.
+     *
+     * A sprite or a label turns by any angle. A rectangle, a circle, a line or a
+     * stage canvas turns by the nearest quarter turn. A group draws nothing, and its children do not turn
+     * with it.
+     *
+     * @param degrees The angle, any finite number; 360 is a whole turn.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a widget has no turn" or "a turn is a
+     *         finite number of degrees").
+     */
+    bool setTurn(float degrees) const
+    {
+        return kode_node_set_turn(handle, degrees);
+    }
+
+    /**
+     * @brief kode_node_set_opacity(): Make a stage node see-through.
+     * @param opacity 0, which draws nothing yet still takes a touch where the node would be drawn (an invisible touch area), to 255, whole.
+     *                An int32_t here, brought into uint8_t's range, 0 to UINT8_MAX.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", or "a widget has no opacity").
+     */
+    bool setOpacity(int32_t opacity) const
+    {
+        return kode_node_set_opacity(handle, kode_arduino_fit_u8(opacity));
+    }
+
+    /**
+     * @brief kode_node_set_color(): Paint a rectangle, a circle, a line or a label.
+     * @param c The colour, such as KODE_BLUE or Kode.rgb(r, g, b); the top byte is ignored.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "a sprite has no colour", "a group has
+     *         no colour", "a canvas has no colour", or "widget.setColor()
+     *         paints a widget").
+     */
+    bool setColor(kode_color_t c) const
+    {
+        return kode_node_set_color(handle, c);
+    }
+
+    /**
+     * @brief kode_node_set_speed(): Set a stage node moving: it goes on by itself, a frame at a time.
+     * @param x Speed across, stage pixels a second; negative to the left.
+     * @param y Speed down, likewise; negative up. (0, 0) stops it.
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a speed
+     *         is a finite number").
+     */
+    bool setSpeed(float x, float y) const
+    {
+        return kode_node_set_speed(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move_with_pad(): Let the pad move a stage node while it is held, on top of its own speed.
+     *
+     * Left and right move it across at @p x, up and down at @p y; both held at
+     * once on one axis cancel. Held on a diagonal with @p x and @p y equal, it
+     * goes as fast as along a straight line.
+     *
+     * @param x Speed across while left or right is held, stage pixels a second, 0 or more; 0 ignores them.
+     * @param y Speed down while up or down is held, likewise. (0, 0) ends it.
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a pad's
+     *         speed is a finite number, 0 or more").
+     */
+    bool moveWithPad(float x, float y) const
+    {
+        return kode_node_move_with_pad(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_move_with_pad(): The same with @p speed both ways.
+     *
+     * @param speed What it takes as x and as y.
+     *
+     * @return true when it moves so; false with Kode.error() saying why ("no
+     *         such stage node", "a widget does not move by itself" or "a pad's
+     *         speed is a finite number, 0 or more").
+     */
+    bool moveWithPad(float speed) const
+    {
+        return kode_node_move_with_pad(handle, speed, speed);
+    }
+
+    /**
+     * @brief kode_node_stay_on_screen(): Keep a stage node's box on the stage: it stops at the edges and
+     *                                    keeps its speed. Takes the place of node.bounceOnEdges().
+     * @return true; false with Kode.error() saying why ("no such stage node" or
+     *         "a widget does not move by itself").
+     */
+    bool stayOnScreen(void) const
+    {
+        return kode_node_stay_on_screen(handle);
+    }
+
+    /**
+     * @brief kode_node_bounce_on_edges(): Bounce a stage node on the stage's edges: its box stops at them and
+     *                                     its speed turns back inward. Takes the place of node.stayOnScreen().
+     * @return true; false with Kode.error() saying why, as node.stayOnScreen().
+     */
+    bool bounceOnEdges(void) const
+    {
+        return kode_node_bounce_on_edges(handle);
+    }
+
+    /**
+     * @brief kode_node_is_off_screen(): Whether no part of a stage node's box is on the stage.
+     * @return true when none is, and with Kode.error() saying why for a handle
+     *         that names no stage node ("no such stage node").
+     */
+    bool isOffScreen(void) const
+    {
+        return kode_node_is_off_screen(handle);
+    }
+
+    /**
+     * @brief kode_node_touches(): Whether two stage nodes of one screen touch: both shown, and
+     *                             overlapping now or anywhere along their last steps.
+     * @param b Another of the same stage.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when they touch; false, with Kode.error() saying why for a
+     *         handle that names no stage node ("no such stage node", "the two
+     *         nodes are on different stages").
+     */
+    bool touches(KodeNode b) const
+    {
+        return kode_node_touches(handle, b.handle);
+    }
+
+    /**
+     * @brief kode_node_bounce_off(): Bounce a stage node off another it reached: its speed turns back
+     *                                on the side it met, and it is put clear of the other, which stays
+     *                                as it is. The same meeting answers true once.
+     *
+     * Two circles turn back along the line between their centres.
+     *
+     * @param b The one it bounces off.
+     *          A KodeNode here: a node of any class passes as one, and KodeNode() is 0.
+     * @return true when this crowd reached @p b and bounced; false, with Kode.error()
+     *         saying why, as node.touches().
+     */
+    bool bounceOff(KodeNode b) const
+    {
+        return kode_node_bounce_off(handle, b.handle);
+    }
+
+    /**
+     * @brief kode_crowd_bounce_off(): Bounce a node off the first copy out of a crowd it reached (node.bounceOff()).
+     * @param c A crowd of the same stage.
+     * @return The copy it bounced off; 0 for none, and with Kode.error() saying
+     *         why for a handle that names no crowd or no stage node.
+     *         A KodeSprite here, which tests false for 0.
+     */
+    KodeSprite bounceOff(KodeCrowd c) const;
+
+private:
+    kode_crowd_t handle; /**< What kode.h knows it by. */
+    friend class KodeNode;   /**< Its methods hand a KodeCrowd's handle to kode.h. */
+    friend class KodeWidget; /**< Its methods hand a KodeCrowd's handle to kode.h. */
+    friend class KodeCanvas; /**< Its methods hand a KodeCrowd's handle to kode.h. */
+    friend class KodeSprite; /**< Its methods hand a KodeCrowd's handle to kode.h. */
+    friend class KodeShape;  /**< Its methods hand a KodeCrowd's handle to kode.h. */
+    friend class KodeLabel;  /**< Its methods hand a KodeCrowd's handle to kode.h. */
+    friend class KodeGroup;  /**< Its methods hand a KodeCrowd's handle to kode.h. */
+};
+
+/* The methods that take a handle of a class defined after their own. */
+
+inline KodeSprite KodeNode::bounceOff(KodeCrowd c) const
+{
+    return KodeSprite(kode_crowd_bounce_off(handle, c.handle));
+}
+
+inline KodeSprite KodeWidget::bounceOff(KodeCrowd c) const
+{
+    return KodeSprite(kode_crowd_bounce_off(handle, c.handle));
+}
+
+inline KodeSprite KodeCanvas::bounceOff(KodeCrowd c) const
+{
+    return KodeSprite(kode_crowd_bounce_off(handle, c.handle));
+}
+
+inline KodeSprite KodeSprite::bounceOff(KodeCrowd c) const
+{
+    return KodeSprite(kode_crowd_bounce_off(handle, c.handle));
+}
+
+inline KodeSprite KodeShape::bounceOff(KodeCrowd c) const
+{
+    return KodeSprite(kode_crowd_bounce_off(handle, c.handle));
+}
+
+inline KodeSprite KodeLabel::bounceOff(KodeCrowd c) const
+{
+    return KodeSprite(kode_crowd_bounce_off(handle, c.handle));
+}
+
+inline KodeSprite KodeGroup::bounceOff(KodeCrowd c) const
+{
+    return KodeSprite(kode_crowd_bounce_off(handle, c.handle));
+}
+
+inline KodeSprite KodeCrowd::bounceOff(KodeCrowd c) const
+{
+    return KodeSprite(kode_crowd_bounce_off(handle, c.handle));
+}
+
+/* ---- Arduino's own ---- */
+
+/**
+ * @brief A beat for a sketch's loop: passed() is true once each time its seconds have gone by.
+ *
+ * It counts from its first passed(), on kode_uptime_ms(). A period missed whole is
+ * dropped: a late loop sees one true, never a burst of them. The layer's own; kode.h has
+ * no timer, its loop has kode_uptime_ms().
+ */
+class KodeTimer
+{
+public:
+    /**
+     * @brief A timer of a period.
+     * @param seconds The period, in seconds; 0 or less is true at every passed() after the first.
+     */
+    explicit KodeTimer(float seconds) : period(0U), start(0U), started(false)
+    {
+        if ( 0.0f < seconds )
+        {
+            period = static_cast<uint32_t>((seconds * 1000.0f) + 0.5f);
+        }
+    }
+
+    /**
+     * @brief Whether the period has gone by since it was last true, or since the first call.
+     * @return true once for each period gone by; false at the first call.
+     */
+    bool passed(void)
+    {
+        const uint32_t now = kode_uptime_ms();
+        bool           due = false;
+
+        if ( !started )
+        {
+            started = true;
+            start   = now;
+        }
+        else if ( (now - start) >= period )
+        {
+            due = true;
+            start += period;
+            if ( (now - start) >= period )
+            {
+                start = now;
+            }
+        }
+        else
+        {
+            /* Not yet. */
+        }
+        return due;
+    }
+
+private:
+    uint32_t period;  /**< Milliseconds between two trues. */
+    uint32_t start;   /**< When the period running began, kode_uptime_ms(). */
+    bool     started; /**< passed() was called once: start holds. */
 };
 
 /* ---- Groups ---- */
@@ -5620,6 +6989,57 @@ public:
     bool setStageSize(uint32_t w, uint32_t h) const
     {
         return kode_screen_set_stage_size(w, h);
+    }
+
+    /**
+     * @brief kode_screen_add_crowd(): Add a crowd to the stage: a group of copies of one PNG file,
+     *                                 hidden until crowd.spawn() brings one out.
+     *
+     * The file is read once, as Kode.screen.addSprite() reads it, and every
+     * copy shares its pixels. A copy is a sprite: every sprite and node call
+     * takes it, node.remove() puts it back in the crowd, and a copy that has
+     * been on the stage and leaves it goes back by itself. Removing the crowd
+     * removes its copies. The crowd and its copies count against the stage's
+     * nodes.
+     *
+     * @param path "sd/..." or "flash/...".
+     * @param most How many copies, 1 or more.
+     * @return The crowd; 0 with Kode.error() saying why, as
+     *         Kode.screen.addSprite() does, also "a crowd holds 1 copy or more"
+     *         or "a stage holds 240 nodes at most".
+     *         A KodeCrowd here, which tests false for 0.
+     */
+    KodeCrowd addCrowd(const char *path, uint32_t most) const
+    {
+        return KodeCrowd(kode_screen_add_crowd(path, most));
+    }
+
+    /**
+     * @brief kode_screen_burst(): Throw KODE_BURST_SPARKS sparks out of a point of the stage of the
+     *                             screen being built; they fly out, shrink, fade and go in under half
+     *                             a second, in front of every node. With KODE_STAGE_SPARKS_MAX in the
+     *                             air already, the newest are dropped.
+     * @param x     The point across, stage pixels.
+     * @param y     The point down.
+     * @param color Their colour, such as KODE_YELLOW; the top byte is ignored.
+     * @return true when they are on their way; false with Kode.error() saying why
+     *         ("a point is a finite number", "no screen is being built" or "the
+     *         screen is busy").
+     */
+    bool burst(float x, float y, kode_color_t color) const
+    {
+        return kode_screen_burst(x, y, color);
+    }
+
+    /**
+     * @brief kode_screen_shake(): Knock the stage of the screen being built: every node shakes to and
+     *                             fro for a fifth of a second, the background still.
+     * @return true when it is on its way; false with Kode.error() saying why
+     *         ("no screen is being built" or "the screen is busy").
+     */
+    bool shake(void) const
+    {
+        return kode_screen_shake();
     }
 
     /**
