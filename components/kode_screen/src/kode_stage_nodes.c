@@ -945,6 +945,12 @@ bool kode_screen_burst(float x, float y, kode_color_t color)
 }
 
 /* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_screen_burst_from(kode_node_t n, kode_color_t color)
+{
+    return kode_stage_burst_from("kode_screen_burst_from", n, color & KODE_TEXT_RGB_MASK);
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
 bool kode_screen_shake(void)
 {
     bool ok = kode_screen_enter("kode_screen_shake");

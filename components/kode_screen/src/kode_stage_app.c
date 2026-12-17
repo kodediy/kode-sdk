@@ -1788,3 +1788,35 @@ bool kode_stage_flourish(const char *who, uint8_t op, float x, float y, uint32_t
     }
     return ok;
 }
+
+bool kode_stage_burst_from(const char *who, kode_node_t n, uint32_t rgb)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t                 slot  = KODE_SLOT_NONE;
+        uint32_t                 place = 0U;
+        const app_stage_t *const t     = node_find(n, &slot, &place);
+        float                    x     = 0.0f;
+        float                    y     = 0.0f;
+
+        /* Read once, now: the node may be removed or come out again on the next line. */
+        ok = (NULL != t) && kode_motion_middle(slot, place, &x, &y);
+        if ( ok )
+        {
+            kode_send_t s;
+
+            (void)memset(&s, 0, sizeof(s));
+            s.op     = KODE_SCREEN_OP_STAGE_BURST;
+            s.slot   = slot;
+            s.num[0] = kode_f32_bits(x);
+            s.num[1] = kode_f32_bits(y);
+            s.num[2] = (int32_t)rgb;
+            s.text   = "";
+            ok       = kode_screen_send(&s);
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}

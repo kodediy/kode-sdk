@@ -7664,6 +7664,53 @@ TEST_CASE("a node's body is written before its change is posted", "[kode_games]"
     screen_drop(s);
 }
 
+TEST_CASE("a burst out of a node is posted at its middle as drawn, read once", "[kode_games]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const kode_shape_t r = kode_screen_add_rect(20.0f, 10.0f, KODE_RED);
+
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    TEST_ASSERT_TRUE(kode_node_set_position(r, 100.0f, 40.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_screen_burst_from(r, 0xAB123456U));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_UINT8(KODE_SCREEN_OP_STAGE_BURST, s_last.op);
+    TEST_ASSERT_EQUAL_INT32(kode_f32_bits(110.0f), s_last.num[0]);
+    TEST_ASSERT_EQUAL_INT32(kode_f32_bits(45.0f), s_last.num[1]);
+    TEST_ASSERT_EQUAL_INT32(0x123456, s_last.num[2]);
+    /* Scaled about its middle: the middle stays. */
+    TEST_ASSERT_TRUE(kode_node_set_scale(r, 2.0f, 2.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_screen_burst_from(r, KODE_YELLOW));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_INT32(kode_f32_bits(110.0f), s_last.num[0]);
+    /* A circle's place is its centre. */
+    const kode_shape_t c = kode_screen_add_circle(8.0f, KODE_RED);
+
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    TEST_ASSERT_TRUE(kode_node_set_position(c, 30.0f, 70.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_screen_burst_from(c, KODE_YELLOW));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_EQUAL_INT32(kode_f32_bits(30.0f), s_last.num[0]);
+    TEST_ASSERT_EQUAL_INT32(kode_f32_bits(70.0f), s_last.num[1]);
+    /* Removed on the next line: the sparks are on their way already; a stale or empty node throws none. */
+    TEST_ASSERT_TRUE(kode_screen_burst_from(r, KODE_YELLOW));
+    TEST_ASSERT_TRUE(kode_node_remove(r));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_FALSE(kode_screen_burst_from(r, KODE_YELLOW));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+    TEST_ASSERT_FALSE(kode_screen_burst_from(0U, KODE_YELLOW));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+    screen_drop(s);
+}
+
 TEST_CASE("a burst and a shake are posted for the screen being built", "[kode_games]")
 {
     screens_case();

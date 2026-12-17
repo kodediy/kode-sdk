@@ -4277,6 +4277,20 @@ kode_sprite_t kode_crowd_bounce_off(kode_node_t a, kode_crowd_t c);
 bool kode_screen_burst(float x, float y, kode_color_t color);
 
 /**
+ * @brief Throw KODE_BURST_SPARKS sparks out of the middle of a stage node as
+ *        it is drawn (a sprite, a shape, a label, a crowd's copy), its
+ *        parents, scales and turn counted, as kode_screen_burst() throws
+ *        them out of a point. The middle is read once, when called: the node
+ *        may be removed or come out again on the next line.
+ * @param n     A stage node of any kept screen; its own stage gets the sparks.
+ * @param color Their colour, such as KODE_YELLOW; the top byte is ignored.
+ * @return true when they are on their way; false with kode_error() saying why,
+ *         and no spark thrown ("no such stage node" for 0, a widget, a
+ *         removed node or a copy back in its crowd, or "the screen is busy").
+ */
+bool kode_screen_burst_from(kode_node_t n, kode_color_t color);
+
+/**
  * @brief Knock the stage of the screen being built: every node shakes to and
  *        fro for a fifth of a second, the background still.
  * @return true when it is on its way; false with kode_error() saying why

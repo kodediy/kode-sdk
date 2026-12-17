@@ -28,7 +28,8 @@
 #include "kode_stage_screen.h"
 #include "kstage_body.h"
 
-#define MOTION_ALIGN 8U /**< Alignment asked for a table's block. */
+#define MOTION_ALIGN 8U    /**< Alignment asked for a table's block. */
+#define MOTION_HALF  0.5f  /**< Half a box's side: from its edge to its middle. */
 
 /** @brief The bodies' lock; made by kode_motion_start(). */
 static khal_mutex_t s_body_lock;
@@ -336,6 +337,27 @@ bool kode_motion_get(uint32_t slot, uint32_t place, uint32_t prop, float *a, flo
                     break;
                 }
             }
+        }
+        body_leave();
+    }
+    return ok;
+}
+
+bool kode_motion_middle(uint32_t slot, uint32_t place, float *x, float *y)
+{
+    const kstage_bodies_t *const t  = body_enter(slot);
+    bool                         ok = false;
+
+    if ( NULL != t )
+    {
+        if ( KSTAGE_NODES_MAX > place )
+        {
+            kstage_box_t box;
+
+            kstage_body_box(t, place, &box);
+            *x = box.x + (box.w * MOTION_HALF);
+            *y = box.y + (box.h * MOTION_HALF);
+            ok = true;
         }
         body_leave();
     }

@@ -1132,6 +1132,17 @@ bool kode_motion_at(uint32_t slot, uint32_t place, float *x, float *y);
 bool kode_motion_get(uint32_t slot, uint32_t place, uint32_t prop, float *a, float *b);
 
 /**
+ * @brief The middle of a body's box on the stage, as it is drawn: its
+ *        parents' positions, its offset, scales and turn counted.
+ * @param slot  The kept screen.
+ * @param place Its place.
+ * @param x     Receives across.
+ * @param y     Receives down.
+ * @return true; false when the slot has no bodies.
+ */
+bool kode_motion_middle(uint32_t slot, uint32_t place, float *x, float *y);
+
+/**
  * @brief Take a crowd's copy out at a place, in one hold of the lock, so no
  *        step sees it anywhere else (kstage_crowd_take()); its marks are
  *        cleared, as the caller posts the copy itself.
@@ -1249,6 +1260,16 @@ kode_node_t kode_stage_spawn(const char *who, kode_node_t crowd, float x, float 
  * @return true when posted; false with kode_error() saying why.
  */
 bool kode_stage_flourish(const char *who, uint8_t op, float x, float y, uint32_t rgb);
+
+/**
+ * @brief Post sparks out of the middle of a stage node as it is drawn, read
+ *        once now, for the node's own stage. Takes the screen lock.
+ * @param who The public call, for its errors.
+ * @param n   The node.
+ * @param rgb Their colour.
+ * @return true when posted; false with kode_error() saying why.
+ */
+bool kode_stage_burst_from(const char *who, kode_node_t n, uint32_t rgb);
 
 /**
  * @brief Add a decoded picture to the screen as an image widget.
