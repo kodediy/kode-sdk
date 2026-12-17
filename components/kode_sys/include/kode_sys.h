@@ -790,7 +790,8 @@ kode_status_t kode_sys_home_now(void);
 /**
  * @brief Store @p value under @p key, for kode_sys_nvs_get() to read back.
  *
- * The call waits on no flash, so an Active Object and a kode_worker job may
+ * An app stores in its own part of the store; kodeOS in the common one. The
+ * call waits on no flash, so an Active Object and a kode_worker job may
  * make it. Both strings are copied before it returns. Nobody is answered: a
  * pair the store refuses is a warning in the log, and so is one that would
  * take the apps' keys past their share of the store, KODE_NVS_SHARE_MAX
@@ -2148,7 +2149,8 @@ bool kode_sys_console_congested(void);
 #endif
 
 /**
- * @brief Read back what is stored under @p key.
+ * @brief Read back what is stored under @p key: an app's own value, else the
+ *        common one kodeOS's console sets with `nvs_set`.
  * @note Waits on the store's lock while another task writes or erases flash.
  *       Not from a kode_worker job. The command kode_sys_nvs_set() stores a
  *       value from an Active Object, kode.h's kode_setting_set() from a task.

@@ -24,6 +24,8 @@
  * pairing names how it ended rather than passing a number. This header is
  * also where CONFIG_KODEOS_BLE_PAIRING_PASSKEY arrives from, via sdkconfig.h. */
 #include "kdrv_ble.h"
+/* The share's rule type, for fake_nvs_last_in_share(). */
+#include "khal_nvs.h"
 /* The semaphore handle type, for fake_sem_watch(). */
 #include "khal_sync.h"
 /* The low-power answer, for fake_lowpower_ready_take(). */
@@ -880,6 +882,13 @@ void fake_nvs_full(bool full);
 
 /** @brief The share the last khal_nvs_set_str_within() was given; 0 if none. */
 size_t fake_nvs_last_share(void);
+
+/** @brief The share's rule the last khal_nvs_set_str_within() was given; NULL if none. */
+khal_nvs_share_fn fake_nvs_last_in_share(void);
+
+/** @brief Make khal_nvs_erase_namespace() answer KODE_OK for @p ns and leave
+ *         its keys, until the next fake_nvs_reset(). */
+void fake_nvs_erase_stuck(const char *ns);
 
 /** @brief What khal_nvs_erased() answers until the next fake_nvs_reset(). */
 void fake_nvs_erased_set(bool erased);

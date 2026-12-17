@@ -5,6 +5,7 @@
  */
 #include "kaos.h"
 #include "kaos_start.h"
+#include "kaos_store.h"
 #include "kdrv_bq25896.h"
 #include "kdrv_cw2217.h"
 #include "kdrv_tca6408a.h"
@@ -3787,10 +3788,12 @@ static void h_boot_info(Console *me, const kcmd_t *c, const karg_val_t *v)
 }
 
 /* ---- Handlers: the store -------------------------------------------------
- * The provisioning store: an operator sets a key and a value; apps read them
- * with kode_sys_nvs_get() (KODE_NVS_NAMESPACE, kqp_config.h). Synchronous: one
- * key is one NVS record written whole, so no owner AO is needed. Values are
- * not secret: `nvs_get` prints them on any port; they sit in plain flash.
+ * The store the running firmware calls its own (kaos_store.h): in kodeOS the
+ * common one, which every app reads under a key it never kept itself, so an
+ * operator provisions any app with `nvs_set`; in an app, the app's own, and
+ * `nvs_get` reads the common one after it. Synchronous: one key is one NVS
+ * record written whole, so no owner AO is needed. Values are not secret:
+ * `nvs_get` prints them on any port; they sit in plain flash.
  */
 
 /**
@@ -3834,8 +3837,7 @@ static void h_nvs_set(Console *me, const kcmd_t *c, const karg_val_t *v)
         console_reply_err(KCLI_ERR_VALUE, "value");
         return;
     }
-    kode_status_t const rc = khal_nvs_set_str_within(KODE_NVS_NAMESPACE, v[0].s,
-                                                     v[1].s, KODE_NVS_SHARE_MAX);
+    kode_status_t const rc = kaos_store_set(v[0].s, v[1].s);
     if ( KODE_NO_RESOURCES == rc )
     {
         console_reply_err(KCLI_ERR_REJECT, "full");
@@ -3871,8 +3873,7 @@ static void h_nvs_get(Console *me, const kcmd_t *c, const karg_val_t *v)
         return;
     }
 
-    kode_status_t const rc = khal_nvs_get_str(KODE_NVS_NAMESPACE, v[0].s,
-                                              val, sizeof(val));
+    kode_status_t const rc = kaos_store_get(v[0].s, val, sizeof(val));
     if ( KODE_DENIED == rc )
     {
         console_reply(">|key=%s state=unset", console_quote(qk, sizeof(qk), v[0].s));
@@ -3890,7 +3891,7 @@ static void h_nvs_get(Console *me, const kcmd_t *c, const karg_val_t *v)
     console_reply(">ok");
 }
 
-/** @brief nvs_del key=<k>: forget it. Missing is success. */
+/** @brief nvs_del key=<k>: forget it in the firmware's own store. Missing is success. */
 static void h_nvs_del(Console *me, const kcmd_t *c, const karg_val_t *v)
 {
     (void)me;
@@ -3899,7 +3900,7 @@ static void h_nvs_del(Console *me, const kcmd_t *c, const karg_val_t *v)
     {
         return;
     }
-    if ( khal_nvs_erase(KODE_NVS_NAMESPACE, v[0].s) != KODE_OK )
+    if ( kaos_store_del(v[0].s) != KODE_OK )
     {
         console_reply_err(KCLI_ERR_REJECT, c->verb);
         return;
@@ -3908,9 +3909,9 @@ static void h_nvs_del(Console *me, const kcmd_t *c, const karg_val_t *v)
 }
 
 /**
- * @brief nvs_list: the names in the store, one record each.
+ * @brief nvs_list: the names in the firmware's own store, one record each.
  *
- * Names only, and no order: khal_nvs_key() promises none, so a host that
+ * Names only, and no order: kaos_store_key() promises none, so a host that
  * wants them sorted sorts them.
  */
 static void h_nvs_list(Console *me, const kcmd_t *c, const karg_val_t *v)
@@ -3922,8 +3923,7 @@ static void h_nvs_list(Console *me, const kcmd_t *c, const karg_val_t *v)
     (void)me; (void)c; (void)v;
 
     while ( (KODE_NVS_LIST_MAX > idx)
-           && (khal_nvs_key(KODE_NVS_NAMESPACE, idx, key, sizeof(key))
-               == KODE_OK) )
+           && (kaos_store_key(idx, key, sizeof(key)) == KODE_OK) )
     {
         console_reply(">|key=%s", console_quote(qk, sizeof(qk), key));
         ++idx;
@@ -3932,8 +3932,7 @@ static void h_nvs_list(Console *me, const kcmd_t *c, const karg_val_t *v)
     /* Probed rather than inferred from the count: stopping exactly at the
      * ceiling with nothing left is a complete listing, not a capped one. */
     if ( (KODE_NVS_LIST_MAX == idx)
-        && (khal_nvs_key(KODE_NVS_NAMESPACE, idx, key, sizeof(key))
-            == KODE_OK) )
+        && (kaos_store_key(idx, key, sizeof(key)) == KODE_OK) )
     {
         KLOG_W(TAG, "store listing stopped at %u keys (the ceiling)",
                (unsigned)KODE_NVS_LIST_MAX);

@@ -4937,6 +4937,10 @@ const uint8_t *net_stream_buf(uint8_t idx);
  * when short of room), lists, launches and removes apps by name. An install that
  * fails gives back every app it evicted whose flash its write never reached, and
  * so does the next boot after a reset in the middle of one (the table below).
+ * An app's settings (kaos_store.h) go with its folders: an erase and an
+ * eviction with no copy on the card take them, an update and an eviction
+ * with a copy keep them, and a copy later deleted from the card leaves them
+ * until a factory reset.
  * Which firmware boots is AO_Boot's; the two write different flash regions.
  */
 extern QActive * const AO_AppMgr;   /**< The apps-region AO. */
@@ -4984,8 +4988,8 @@ void appmgr_cancel_request(void);
  * @brief Ask AO_AppMgr to take everything of the app named @p name off the
  *        board.
  *
- * The installed image and its directory entry, its category override, a
- * mailbox image of that project, and through AO_Storage every image file of
+ * The installed image and its directory entry, its category override, its
+ * settings, a mailbox image of that project, and through AO_Storage every image file of
  * the project and its data folder on both media. The app need not be
  * installed: its files alone are removed the same way. The end is published
  * as APP_ERASE_DONE_SIG (AppEraseDoneEvt), a refusal included.

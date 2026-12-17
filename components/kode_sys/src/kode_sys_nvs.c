@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_sys_nvs.c
- * @brief The store, straight onto khal_nvs with the ceilings enforced here: the
+ * @brief The store, onto kaos_store with the ceilings enforced here: the
  *        read, the private set (kode_sys_internal.h) and the set an Active
  *        Object asks AO_Boot for.
  */
@@ -10,7 +10,7 @@
 #include "kode_sys_priv.h"
 
 #include "kaos.h"
-#include "khal_nvs.h"
+#include "kaos_store.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -53,7 +53,7 @@ kode_status_t kode_block_nvs_set(const char *key, const char *value)
     {
         return KODE_ERROR;
     }
-    return khal_nvs_set_str_within(KODE_NVS_NAMESPACE, key, value, KODE_NVS_SHARE_MAX);
+    return kaos_store_set(key, value);
 }
 
 kode_status_t kode_sys_nvs_get(const char *key, char *out, size_t cap)
@@ -62,7 +62,7 @@ kode_status_t kode_sys_nvs_get(const char *key, char *out, size_t cap)
     {
         return KODE_DENIED;
     }
-    return khal_nvs_get_str(KODE_NVS_NAMESPACE, key, out, cap);
+    return kaos_store_get(key, out, cap);
 }
 
 /* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */

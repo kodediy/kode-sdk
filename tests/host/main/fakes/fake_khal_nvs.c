@@ -9,7 +9,7 @@
 #include "fakes.h"
 #include "khal_nvs.h"
 
-#define FAKE_NVS_RECORDS  8U
+#define FAKE_NVS_RECORDS  96U   /**< Room for a store with every app's namespace and kodeOS's. */
 #define FAKE_NVS_NAME_MAX 32U
 #define FAKE_NVS_BLOB_MAX 8192U
 
@@ -28,7 +28,9 @@ static void         (*s_set_hook)(void); /**< Run inside every write, or NULL. *
 static const char    *s_set_key = "";      /**< The key of the write in progress. */
 static bool           s_full;       /**< khal_nvs_set_str_within() finds no room. */
 static size_t         s_last_share; /**< The share its last call was given.        */
+static khal_nvs_share_fn s_last_in_share; /**< The rule its last call was given. */
 static bool           s_erased;     /**< What khal_nvs_erased() answers.            */
+static char           s_stuck[FAKE_NVS_NAME_MAX]; /**< A namespace an erase leaves; "" none. */
 
 /**
  * @brief Find a record by namespace and key.
@@ -78,6 +80,8 @@ void fake_nvs_reset(void)
     s_set_hook      = NULL;
     s_full          = false;
     s_last_share    = 0U;
+    s_last_in_share = NULL;
+    s_stuck[0]      = '\0';
     s_erased        = false;
 }
 
@@ -89,6 +93,16 @@ void fake_nvs_full(bool full)
 size_t fake_nvs_last_share(void)
 {
     return s_last_share;
+}
+
+khal_nvs_share_fn fake_nvs_last_in_share(void)
+{
+    return s_last_in_share;
+}
+
+void fake_nvs_erase_stuck(const char *ns)
+{
+    (void)snprintf(s_stuck, sizeof(s_stuck), "%s", ns);
 }
 
 void fake_nvs_erased_set(bool erased)
@@ -236,9 +250,15 @@ kode_status_t khal_nvs_set_str(const char *ns, const char *key,
 /* The share's arithmetic is the real store's, tested over it in host_nvs;
  * here a case says whether there is room. */
 kode_status_t khal_nvs_set_str_within(const char *ns, const char *key,
-                                      const char *value, size_t share)
+                                      const char *value, size_t share,
+                                      khal_nvs_share_fn in_share)
 {
-    s_last_share = share;
+    s_last_share    = share;
+    s_last_in_share = in_share;
+    if ( NULL == in_share )
+    {
+        return KODE_ERROR;
+    }
     if ( s_full )
     {
         return KODE_NO_RESOURCES;
@@ -382,6 +402,10 @@ kode_status_t khal_nvs_erase_namespace(const char *ns)
     if ( NULL == ns )
     {
         return KODE_ERROR;
+    }
+    if ( strcmp(ns, s_stuck) == 0 )
+    {
+        return KODE_OK;   /* the erase said yes and left the keys */
     }
     for ( unsigned i = 0U; FAKE_NVS_RECORDS > i; ++i )
     {

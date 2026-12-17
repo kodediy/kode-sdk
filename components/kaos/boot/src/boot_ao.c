@@ -11,6 +11,7 @@
 
 #include "kqp.h"
 #include "kaos_claim.h"
+#include "kaos_store.h"
 #include "kdrv_clocks.h"
 #include "kdrv_slot.h"
 #include "kdrv_apps.h"
@@ -93,6 +94,8 @@ typedef struct {
     bool     welcome_written; /**< The install step has written the app; the
                                *   find that follows learns its extent.       */
     bool     link_up;       /**< The last RADIO_STATE_SIG said the link is up.  */
+    char     reset_last[KHAL_NVS_NS_SIZE]; /**< The namespace the NVS step erased
+                                             *   last; "" before its first.    */
 #endif
 #if CONFIG_KODEOS_HOME_HOLD
     QTimeEvt home;          /**< The grace first, then the cap: one timer,
@@ -991,8 +994,7 @@ static void leave_drop(void)
  */
 static void store_set(BootNvsSetEvt const * const e)
 {
-    kode_status_t const rc = khal_nvs_set_str_within(KODE_NVS_NAMESPACE, e->key,
-                                                     e->value, KODE_NVS_SHARE_MAX);
+    kode_status_t const rc = kaos_store_set(e->key, e->value);
 
     if ( KODE_NO_RESOURCES == rc )
     {
@@ -1308,9 +1310,9 @@ static bool reset_ns_kept(const char *ns)
  * @brief The NVS step: erase one namespace, or finish.
  *
  * Walks the store from index 0 every time: an erase renumbers what follows.
- * Only kept namespaces left ends the step; one still there after
- * KODE_RESET_NS_MAX erases will not go. KODE_DENIED from the listing is the
- * end of the store (AO_Boot's stack is internal, not PSRAM).
+ * Only kept namespaces left ends the step; the namespace just erased met
+ * again first will not go. KODE_DENIED from the listing is the end of the
+ * store (AO_Boot's stack is internal, not PSRAM).
  *
  * @param me AO_Boot.
  * @return KODE_OK to go on (the step is KBOOT_RESET_STEP_DONE when nothing
@@ -1353,13 +1355,14 @@ static kode_status_t reset_nvs_pass(Boot * const me)
     }
     if ( !found )
     {
+        KLOG_N(TAG, "factory reset: %u settings namespace(s) erased",
+               (unsigned)me->reset_passes);
         me->reset_step = (uint8_t)KBOOT_RESET_STEP_DONE;
         return KODE_OK;
     }
-    if ( KODE_RESET_NS_MAX <= me->reset_passes )
+    if ( strcmp(ns, me->reset_last) == 0 )
     {
-        KLOG_W(TAG, "factory reset: '%s' is still there after %u erases", ns,
-               (unsigned)me->reset_passes);
+        KLOG_W(TAG, "factory reset: '%s' is still there after its erase", ns);
         return KODE_ERROR;
     }
     st = khal_nvs_erase_namespace(ns);
@@ -1368,7 +1371,11 @@ static kode_status_t reset_nvs_pass(Boot * const me)
         KLOG_W(TAG, "factory reset: '%s' would not erase", ns);
         return st;
     }
-    ++me->reset_passes;
+    (void)memcpy(me->reset_last, ns, sizeof(me->reset_last));
+    if ( UINT8_MAX > me->reset_passes )
+    {
+        ++me->reset_passes;
+    }
     KLOG_I(TAG, "factory reset: erased '%s'", ns);
     QACTIVE_POST(&me->super, &next, me);
     return KODE_OK;
@@ -1378,8 +1385,9 @@ static kode_status_t reset_nvs_pass(Boot * const me)
 static kode_status_t reset_start_nvs(Boot * const me)
 {
     (void)QTimeEvt_disarm(&me->reset);
-    me->reset_step   = (uint8_t)KBOOT_RESET_STEP_NVS;
-    me->reset_passes = 0U;
+    me->reset_step    = (uint8_t)KBOOT_RESET_STEP_NVS;
+    me->reset_passes  = 0U;
+    me->reset_last[0] = '\0';
     KLOG_N(TAG, "factory reset: %s", boot_reset_step_name(me->reset_step));
     return reset_nvs_pass(me);
 }
@@ -2563,8 +2571,9 @@ static QState Boot_shipping(Boot * const me, QEvt const * const e)
             {
                 KLOG_N(TAG, "factory reset: the cable is out; erasing what "
                             "was written meanwhile");
-                me->reset_step   = (uint8_t)KBOOT_RESET_STEP_NVS;
-                me->reset_passes = 0U;
+                me->reset_step    = (uint8_t)KBOOT_RESET_STEP_NVS;
+                me->reset_passes  = 0U;
+                me->reset_last[0] = '\0';
                 ship_walk(me);
             }
             else

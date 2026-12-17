@@ -19,6 +19,8 @@ set(srcs
     "core/src/kaos_linked.c"
     # The doors every owner keeps for kode_sys's requests.
     "core/src/kaos_ask.c"
+    # The apps' store: each app's own namespace and the share they count toward.
+    "core/src/kaos_store.c"
     "log/src/log_ao.c"
     "storage/src/storage_ao.c"
     "boot/src/boot_ao.c"

@@ -2211,16 +2211,21 @@ bool kode_power_set_charge_current(uint16_t ma);
 /* A few strings the board keeps by name across resets and visits to kodeOS.
  * Names are exact: "Name" and "name" are two settings. The calls block, one
  * task at a time, and fail on a task whose stack is in PSRAM: use app_main or
- * a task of your own. Every app's settings share one part of the store, so
- * kodeOS keeps room for its own: a set past it fails, and kode_error() says
- * how big it is. Anyone who can read this board can read them: keep no
- * secrets here. */
+ * a task of your own. Each app keeps its own settings, which an update keeps
+ * and erasing the app takes; a name the app never set reads what kodeOS's
+ * console set with `nvs_set`. Every app's settings share one part of the
+ * store, so kodeOS keeps room for its own: a set past it fails, and
+ * kode_error() says how big it is. Anyone who can read this board can read
+ * them: keep no secrets here. */
 
 #define KODE_SETTING_KEY_MAX   16U   /**< Bytes of a name, NUL included.  */
 #define KODE_SETTING_VALUE_MAX 192U  /**< Bytes of a value, NUL included. */
 
 /**
  * @brief Keep @p value under @p key, replacing what was there.
+ *
+ * The value is this app's own: another app's setting of the same name is
+ * another setting.
  *
  * @param key   1 to KODE_SETTING_KEY_MAX - 1 bytes.
  * @param value Up to KODE_SETTING_VALUE_MAX - 1 bytes; "" is a value.
@@ -2230,6 +2235,9 @@ bool kode_setting_set(const char *key, const char *value);
 
 /**
  * @brief The value kept under @p key.
+ *
+ * This app's own value; when it never set @p key, the one kodeOS's console
+ * set with `nvs_set`.
  *
  * @param key As for kode_setting_set().
  * @return The value, valid until this task's next kode_setting_get(); ""

@@ -4606,6 +4606,9 @@ public:
     /**
      * @brief kode_setting_set(): Keep @p value under @p key, replacing what was there.
      *
+     * The value is this app's own: another app's setting of the same name is
+     * another setting.
+     *
      * @param key   1 to KODE_SETTING_KEY_MAX - 1 bytes.
      * @param value Up to KODE_SETTING_VALUE_MAX - 1 bytes; "" is a value.
      * @return true when it is kept; false with Kode.error() saying why.
@@ -4617,6 +4620,9 @@ public:
 
     /**
      * @brief kode_setting_get(): The value kept under @p key.
+     *
+     * This app's own value; when it never set @p key, the one kodeOS's console
+     * set with `nvs_set`.
      *
      * @param key As for Kode.setting.set().
      * @return The value, valid until this task's next Kode.setting.get(); ""

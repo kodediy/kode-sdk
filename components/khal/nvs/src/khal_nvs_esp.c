@@ -165,38 +165,120 @@ static size_t str_entries(size_t size)
 }
 
 /**
- * @brief How many bytes @p ns would take once @p value is under @p key.
+ * @brief Whether @p value takes no more entries than what @p key holds now.
  *
  * @param ns    Namespace.
  * @param key   Key.
  * @param value The string to be written.
- * @param after Where the bytes go on KODE_OK.
- * @return KODE_OK; KODE_ERROR when the store could not count @p ns.
+ * @return true when @p key holds a string at least as many entries long.
  */
-static kode_status_t str_bytes_after(const char *ns, const char *key,
-                                     const char *value, size_t *after)
+static bool str_fits_held(const char *ns, const char *key, const char *value)
 {
     nvs_handle_t h;
-    size_t       used = 0U;   /* entries @p ns takes now */
-    esp_err_t    err  = ESP_OK;
+    bool         fits = false;
 
-    /* No namespace yet: it takes nothing. */
     if ( nvs_open(ns, NVS_READONLY, &h) == ESP_OK )
     {
-        size_t held = 0U;     /* the string @p key holds now, NUL included */
+        size_t held = 0U;   /* the string @p key holds now, NUL included */
 
-        err = nvs_get_used_entry_count(h, &used);
-        if ( (ESP_OK == err) && (nvs_get_str(h, key, NULL, &held) == ESP_OK)
-            && (str_entries(held) <= used) )
+        if ( nvs_get_str(h, key, NULL, &held) == ESP_OK )
         {
-            /* The write frees what the key held. */
-            used -= str_entries(held);
+            fits = (str_entries(strlen(value) + 1U) <= str_entries(held));
         }
         nvs_close(h);
     }
-    if ( ESP_OK != err )
+    return fits;
+}
+
+/** @brief A handle the share's walk keeps open on the namespace it last read. */
+typedef struct {
+    nvs_handle_t h;                     /**< The handle, when open.          */
+    char         ns[KHAL_NVS_NS_SIZE];  /**< Its namespace; "" when closed.  */
+} share_walk_t;
+
+/**
+ * @brief Entries one key of the walk takes: a string's header and its bytes,
+ *        one for any other type.
+ *
+ * @param w    The walk's handle, opened on the key's namespace if need be.
+ * @param info The key.
+ * @return How many entries.
+ */
+static size_t key_entries(share_walk_t *w, const nvs_entry_info_t *info)
+{
+    size_t n = 1U;
+
+    if ( NVS_TYPE_STR == info->type )
     {
-        KLOG_W(TAG, "count %s: %s", ns, esp_err_to_name(err));
+        size_t size = 0U;   /* the string, NUL included */
+
+        if ( strcmp(w->ns, info->namespace_name) != 0 )
+        {
+            if ( '\0' != w->ns[0] )
+            {
+                nvs_close(w->h);
+                w->ns[0] = '\0';
+            }
+            if ( nvs_open(info->namespace_name, NVS_READONLY, &w->h) == ESP_OK )
+            {
+                (void)memcpy(w->ns, info->namespace_name, sizeof(w->ns));
+            }
+        }
+        if ( ('\0' != w->ns[0]) && (nvs_get_str(w->h, info->key, NULL, &size) == ESP_OK) )
+        {
+            n = str_entries(size);
+        }
+    }
+    return n;
+}
+
+/**
+ * @brief How many bytes @p ns and the namespaces @p in_share takes in would
+ *        take once @p value is under @p key: one walk over the store.
+ *
+ * @param ns       Namespace.
+ * @param key      Key.
+ * @param value    The string to be written.
+ * @param in_share The namespaces counted beside @p ns.
+ * @param after    Where the bytes go on KODE_OK.
+ * @return KODE_OK; KODE_ERROR when the store could not be walked.
+ */
+static kode_status_t share_bytes_after(const char *ns, const char *key,
+                                       const char *value,
+                                       khal_nvs_share_fn in_share, size_t *after)
+{
+    nvs_iterator_t it   = NULL;
+    share_walk_t   w    = { .h = 0U, .ns = "" };
+    size_t         used = 0U;   /* entries the counted namespaces take now */
+    esp_err_t      err  = nvs_entry_find(NVS_DEFAULT_PART_NAME, NULL,
+                                         NVS_TYPE_ANY, &it);
+
+    while ( ESP_OK == err )
+    {
+        nvs_entry_info_t info;
+
+        err = nvs_entry_info(it, &info);
+        if ( ESP_OK == err )
+        {
+            bool const own = (strcmp(info.namespace_name, ns) == 0);
+
+            /* What @p key holds now is freed by the write: not counted. */
+            if ( (own || in_share(info.namespace_name))
+                && !(own && (strcmp(info.key, key) == 0)) )
+            {
+                used += key_entries(&w, &info);
+            }
+            err = nvs_entry_next(&it);
+        }
+    }
+    nvs_release_iterator(it);
+    if ( '\0' != w.ns[0] )
+    {
+        nvs_close(w.h);
+    }
+    if ( ESP_ERR_NVS_NOT_FOUND != err )
+    {
+        KLOG_W(TAG, "count the share of %s: %s", ns, esp_err_to_name(err));
         return KODE_ERROR;
     }
     *after = (used + str_entries(strlen(value) + 1U)) * NVS_ENTRY_BYTES;
@@ -204,7 +286,8 @@ static kode_status_t str_bytes_after(const char *ns, const char *key,
 }
 
 kode_status_t khal_nvs_set_str_within(const char *ns, const char *key,
-                                      const char *value, size_t share)
+                                      const char *value, size_t share,
+                                      khal_nvs_share_fn in_share)
 {
     size_t after = 0U;
 
@@ -213,18 +296,22 @@ kode_status_t khal_nvs_set_str_within(const char *ns, const char *key,
         return KODE_DENIED;
     }
 
-    if ( (khal_nvs_init() != KODE_OK) || (NULL == value) )
+    if ( (khal_nvs_init() != KODE_OK) || (NULL == value) || (NULL == in_share) )
     {
         return KODE_ERROR;
     }
 
-    if ( str_bytes_after(ns, key, value, &after) != KODE_OK )
+    /* A value no longer than the one it replaces always fits. */
+    if ( !str_fits_held(ns, key, value) )
     {
-        return KODE_ERROR;
-    }
-    if ( after > share )
-    {
-        return KODE_NO_RESOURCES;
+        if ( share_bytes_after(ns, key, value, in_share, &after) != KODE_OK )
+        {
+            return KODE_ERROR;
+        }
+        if ( after > share )
+        {
+            return KODE_NO_RESOURCES;
+        }
     }
     return khal_nvs_set_str(ns, key, value);
 }
@@ -611,12 +698,24 @@ kode_status_t khal_nvs_erase_namespace(const char *ns)
     }
 
     nvs_handle_t h;
-    if ( nvs_open(ns, NVS_READWRITE, &h) != ESP_OK )
+    esp_err_t    err = nvs_open(ns, NVS_READONLY, &h);
+
+    /* A namespace never written is not made only to be emptied. */
+    if ( ESP_ERR_NVS_NOT_FOUND == err )
+    {
+        return KODE_OK;
+    }
+    if ( ESP_OK == err )
+    {
+        nvs_close(h);
+        err = nvs_open(ns, NVS_READWRITE, &h);
+    }
+    if ( ESP_OK != err )
     {
         return KODE_ERROR;
     }
 
-    esp_err_t err = nvs_erase_all(h);
+    err = nvs_erase_all(h);
     if ( ESP_OK == err )
     {
         err = nvs_commit(h);
