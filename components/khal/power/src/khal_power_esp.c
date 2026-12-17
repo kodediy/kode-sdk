@@ -14,9 +14,12 @@
 #include "esp_attr.h"
 #include "esp_err.h"
 #include "esp_pm.h"
+#include "esp_private/periph_ctrl.h"
+#include "esp_private/startup_internal.h"
 #include "esp_sleep.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "hal/uart_ll.h"
 
 #include "kbsp_pins.h"
 #include "khal_gpio.h"
@@ -28,6 +31,9 @@
 #define PM_CPU_MHZ  400   /**< The clock, fixed: light sleep is the saving, not scaling. */
 /* cppcheck-suppress misra-c2012-2.5 ; used below, in a region cppcheck reads under CONFIG_KODE_LOWPOWER, whose macro uses it does not record */
 #define LOCK_COUNT  (KHAL_POWER_LOCKS)   /**< The pool of locks khal_power_lock_new() hands out. */
+
+/* cppcheck-suppress misra-c2012-2.5 ; used below, in a region cppcheck reads under CONFIG_KODE_LOWPOWER, whose macro uses it does not record */
+#define UART1_GATE_PRIO  199   /**< Its turn among ESP-IDF's CORE startup functions: the last ones. */
 
 /* ---- Locks ---- */
 
@@ -189,6 +195,28 @@ static void pads_keep(void)
             (void)gpio_sleep_sel_dis((gpio_num_t)pin);
         }
     }
+}
+#endif
+
+#if !defined(CONFIG_ESP_CONSOLE_UART_NUM) || (CONFIG_ESP_CONSOLE_UART_NUM != 1)
+/**
+ * @brief Gate UART1's bus clock at startup, before any code can open the port.
+ *
+ * ESP-IDF's startup gates every UART the console does not use but UART1, and
+ * each light sleep suspends every UART whose bus clock is on, waiting for the
+ * port to take the order. The UART's clock source outlives a software restart:
+ * an image that ran before with UART1 on the 80 MHz clock leaves it there, and
+ * with that clock off the wait never ends and the watchdog restarts the board.
+ * A driver that opens the port turns its bus clock on again.
+ */
+ESP_SYSTEM_INIT_FN(khal_power_uart1_gate, CORE, BIT(0), UART1_GATE_PRIO)
+{
+    /* cppcheck-suppress [misra-c2012-12.3,misra-c2012-14.2] ; IDF's PERIPH_RCC_ATOMIC() is a for loop that holds the RCC lock around its body: the comma and the loop's counter are its header's */
+    PERIPH_RCC_ATOMIC()
+    {
+        uart_ll_enable_bus_clock(UART_NUM_1, false);
+    }
+    return ESP_OK;
 }
 #endif
 
