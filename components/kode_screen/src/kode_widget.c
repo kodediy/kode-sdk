@@ -3107,7 +3107,7 @@ static float stage_coord(const char *who, kode_node_t n, uint32_t which)
     float y = 0.0f;
     float v = 0.0f;
 
-    if ( kode_stage_node_at(who, n, &x, &y) )
+    if ( kode_stage_node_get(who, n, KODE_NODE_PROP_POSITION, &x, &y) )
     {
         v = x;
         if ( 0U != which )

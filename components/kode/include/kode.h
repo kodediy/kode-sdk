@@ -4137,6 +4137,23 @@ typedef uint32_t kode_crowd_t;
 bool kode_node_set_speed(kode_node_t n, float x, float y);
 
 /**
+ * @brief A stage node's speed across now: the one kode_node_set_speed() gave
+ *        it, turned back by any bounce since; the pad's is not counted.
+ * @param n A stage node.
+ * @return Stage pixels a second, negative to the left; 0 for a node given
+ *         none, and 0 with kode_error() saying why ("no such stage node" or
+ *         "a widget does not move by itself").
+ */
+float kode_node_get_speed_x(kode_node_t n);
+
+/**
+ * @brief A stage node's speed down now, as kode_node_get_speed_x().
+ * @param n A stage node.
+ * @return Stage pixels a second, negative up; 0 as kode_node_get_speed_x().
+ */
+float kode_node_get_speed_y(kode_node_t n);
+
+/**
  * @brief Let the pad move a stage node while it is held, on top of its own speed.
  *
  * Left and right move it across at @p x, up and down at @p y; both held at

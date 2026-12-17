@@ -1384,7 +1384,7 @@ bool kode_stage_node_move(const char *who, kode_node_t n, float dx, float dy)
     return ok;
 }
 
-bool kode_stage_node_at(const char *who, kode_node_t n, float *x, float *y)
+bool kode_stage_node_get(const char *who, kode_node_t n, uint32_t prop, float *a, float *b)
 {
     bool ok = kode_screen_lock_enter(who);
 
@@ -1394,7 +1394,7 @@ bool kode_stage_node_at(const char *who, kode_node_t n, float *x, float *y)
         uint32_t                 place = 0U;
         const app_stage_t *const t     = node_find(n, &slot, &place);
 
-        ok = (NULL != t) && kode_motion_at(slot, place, x, y);
+        ok = (NULL != t) && kode_motion_get(slot, place, prop, a, b);
         kode_screen_lock_leave();
     }
     return ok;

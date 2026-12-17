@@ -686,6 +686,31 @@ bool kode_node_set_color(kode_node_t n, kode_color_t c)
 /* ---- Games ---- */
 
 /**
+ * @brief Whether a handle names a stage node, the only node that moves.
+ * @param n The handle.
+ * @return true when it does; false with kode_error() saying why ("a widget
+ *         does not move by itself" or "no such stage node").
+ */
+static bool mover(kode_node_t n)
+{
+    bool const ok = kode_stage_node_split(n, NULL, NULL, NULL);
+
+    if ( ok )
+    {
+        /* a stage node's handle */
+    }
+    else if ( kode_node_split(n, NULL, NULL, NULL) )
+    {
+        kode_err_set("a widget does not move by itself");
+    }
+    else
+    {
+        kode_err_set("no such stage node");
+    }
+    return ok;
+}
+
+/**
  * @brief Set a stage node's motion: the prologue, the handle and the values checked.
  * @param who   The public call.
  * @param n     The node.
@@ -698,18 +723,9 @@ static bool motion_set(const char *who, kode_node_t n, kode_motion_t what, float
 {
     bool ok = kode_screen_enter(who);
 
-    if ( ok && (!kode_stage_node_split(n, NULL, NULL, NULL)) )
+    if ( ok )
     {
-        /* A screen's or a widget's handle: only a stage node moves. */
-        if ( kode_node_split(n, NULL, NULL, NULL) )
-        {
-            kode_err_set("a widget does not move by itself");
-        }
-        else
-        {
-            kode_err_set("no such stage node");
-        }
-        ok = false;
+        ok = mover(n);
     }
     if ( ok && (KODE_MOTION_SPEED == what) && ((0 == isfinite(a)) || (0 == isfinite(b))) )
     {
@@ -737,6 +753,50 @@ static bool motion_set(const char *who, kode_node_t n, kode_motion_t what, float
 bool kode_node_set_speed(kode_node_t n, float x, float y)
 {
     return motion_set("kode_node_set_speed", n, KODE_MOTION_SPEED, x, y);
+}
+
+/**
+ * @brief Read a stage node's speed: the prologue and the handle checked.
+ * @param who   The public call.
+ * @param n     The node.
+ * @param which 0 across, 1 down.
+ * @return The speed; 0 with kode_error() saying why for a handle that names no stage node.
+ */
+static float speed_get(const char *who, kode_node_t n, uint32_t which)
+{
+    float x = 0.0f;
+    float y = 0.0f;
+    float v = 0.0f;
+
+    if ( !kode_screen_enter(who) || !mover(n) )
+    {
+        /* the prologue or the handle said why */
+    }
+    else if ( kode_stage_node_get(who, n, KODE_NODE_PROP_MOTION, &x, &y) )
+    {
+        v = x;
+        if ( 0U != which )
+        {
+            v = y;
+        }
+    }
+    else
+    {
+        /* kode_stage_node_get() said why */
+    }
+    return v;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+float kode_node_get_speed_x(kode_node_t n)
+{
+    return speed_get("kode_node_get_speed_x", n, 0U);
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+float kode_node_get_speed_y(kode_node_t n)
+{
+    return speed_get("kode_node_get_speed_y", n, 1U);
 }
 
 /* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */

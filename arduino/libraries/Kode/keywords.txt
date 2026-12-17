@@ -101,6 +101,8 @@ fillRect	KEYWORD2
 get	KEYWORD2
 getPresses	KEYWORD2
 getRange	KEYWORD2
+getSpeedX	KEYWORD2
+getSpeedY	KEYWORD2
 getValue	KEYWORD2
 getX	KEYWORD2
 getY	KEYWORD2

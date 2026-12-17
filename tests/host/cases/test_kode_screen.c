@@ -7777,3 +7777,55 @@ TEST_CASE("a sheet wider than the glass is a sprite, cut, held on the glass by a
     TEST_ASSERT_TRUE(kode_node_remove(k));
     screen_drop(s);
 }
+
+/* ---- Games: the second wave ---- */
+
+/** @brief The pad at rest: no key down. */
+static const kstage_pad_t s_still = { 0, 0 };
+
+/** @brief Step the bodies of a node's screen once by a frame's seconds, as the screen does. */
+static void step_once(kode_node_t n)
+{
+    uint32_t slot  = 0U;
+    uint32_t gen   = 0U;
+    uint32_t place = 0U;
+
+    TEST_ASSERT_TRUE(kode_stage_node_split(n, &slot, &gen, &place));
+    (void)kode_motion_step(slot, 0.016f, s_still, NULL);
+}
+
+TEST_CASE("a node's speed reads back as set, turned by a bounce, and 0 for none", "[kode_games]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    const kode_shape_t  r = kode_screen_add_rect(10.0f, 10.0f, KODE_RED);
+    const kode_widget_t w = kode_screen_add_text("w");
+
+    TEST_ASSERT_TRUE(seen_wait(4U));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_node_get_speed_x(r));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_node_get_speed_y(r));
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    TEST_ASSERT_TRUE(kode_node_set_position(r, 395.0f, 100.0f));
+    TEST_ASSERT_TRUE(kode_node_set_speed(r, 1000.0f, -50.0f));
+    TEST_ASSERT_TRUE(kode_node_bounce_on_edges(r));
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    TEST_ASSERT_EQUAL_FLOAT(1000.0f, kode_node_get_speed_x(r));
+    TEST_ASSERT_EQUAL_FLOAT(-50.0f, kode_node_get_speed_y(r));
+
+    /* Over the right edge in one step: it turns back, and the speed read says so. */
+    step_once(r);
+    TEST_ASSERT_EQUAL_FLOAT(-1000.0f, kode_node_get_speed_x(r));
+    TEST_ASSERT_EQUAL_FLOAT(-50.0f, kode_node_get_speed_y(r));
+
+    /* A read posts nothing; a widget and no node answer 0 and say why. */
+    const uint32_t before = atomic_load(&s_req_n);
+
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_node_get_speed_x(w));
+    TEST_ASSERT_EQUAL_STRING("a widget does not move by itself", kode_error());
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, kode_node_get_speed_y(0U));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
+    screen_drop(s);
+}

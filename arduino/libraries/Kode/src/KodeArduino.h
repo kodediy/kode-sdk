@@ -542,6 +542,27 @@ public:
     }
 
     /**
+     * @brief kode_node_get_speed_x(): A stage node's speed across now: the one node.setSpeed() gave
+     *                                 it, turned back by any bounce since; the pad's is not counted.
+     * @return Stage pixels a second, negative to the left; 0 for a node given
+     *         none, and 0 with Kode.error() saying why ("no such stage node" or
+     *         "a widget does not move by itself").
+     */
+    float getSpeedX(void) const
+    {
+        return kode_node_get_speed_x(handle);
+    }
+
+    /**
+     * @brief kode_node_get_speed_y(): A stage node's speed down now, as node.getSpeedX().
+     * @return Stage pixels a second, negative up; 0 as node.getSpeedX().
+     */
+    float getSpeedY(void) const
+    {
+        return kode_node_get_speed_y(handle);
+    }
+
+    /**
      * @brief kode_node_move_with_pad(): Let the pad move a stage node while it is held, on top of its own speed.
      *
      * Left and right move it across at @p x, up and down at @p y; both held at
@@ -1233,6 +1254,27 @@ public:
     }
 
     /**
+     * @brief kode_node_get_speed_x(): A stage node's speed across now: the one node.setSpeed() gave
+     *                                 it, turned back by any bounce since; the pad's is not counted.
+     * @return Stage pixels a second, negative to the left; 0 for a node given
+     *         none, and 0 with Kode.error() saying why ("no such stage node" or
+     *         "a widget does not move by itself").
+     */
+    float getSpeedX(void) const
+    {
+        return kode_node_get_speed_x(handle);
+    }
+
+    /**
+     * @brief kode_node_get_speed_y(): A stage node's speed down now, as node.getSpeedX().
+     * @return Stage pixels a second, negative up; 0 as node.getSpeedX().
+     */
+    float getSpeedY(void) const
+    {
+        return kode_node_get_speed_y(handle);
+    }
+
+    /**
      * @brief kode_node_move_with_pad(): Let the pad move a stage node while it is held, on top of its own speed.
      *
      * Left and right move it across at @p x, up and down at @p y; both held at
@@ -1857,6 +1899,27 @@ public:
     }
 
     /**
+     * @brief kode_node_get_speed_x(): A stage node's speed across now: the one node.setSpeed() gave
+     *                                 it, turned back by any bounce since; the pad's is not counted.
+     * @return Stage pixels a second, negative to the left; 0 for a node given
+     *         none, and 0 with Kode.error() saying why ("no such stage node" or
+     *         "a widget does not move by itself").
+     */
+    float getSpeedX(void) const
+    {
+        return kode_node_get_speed_x(handle);
+    }
+
+    /**
+     * @brief kode_node_get_speed_y(): A stage node's speed down now, as node.getSpeedX().
+     * @return Stage pixels a second, negative up; 0 as node.getSpeedX().
+     */
+    float getSpeedY(void) const
+    {
+        return kode_node_get_speed_y(handle);
+    }
+
+    /**
      * @brief kode_node_move_with_pad(): Let the pad move a stage node while it is held, on top of its own speed.
      *
      * Left and right move it across at @p x, up and down at @p y; both held at
@@ -2352,6 +2415,27 @@ public:
     }
 
     /**
+     * @brief kode_node_get_speed_x(): A stage node's speed across now: the one node.setSpeed() gave
+     *                                 it, turned back by any bounce since; the pad's is not counted.
+     * @return Stage pixels a second, negative to the left; 0 for a node given
+     *         none, and 0 with Kode.error() saying why ("no such stage node" or
+     *         "a widget does not move by itself").
+     */
+    float getSpeedX(void) const
+    {
+        return kode_node_get_speed_x(handle);
+    }
+
+    /**
+     * @brief kode_node_get_speed_y(): A stage node's speed down now, as node.getSpeedX().
+     * @return Stage pixels a second, negative up; 0 as node.getSpeedX().
+     */
+    float getSpeedY(void) const
+    {
+        return kode_node_get_speed_y(handle);
+    }
+
+    /**
      * @brief kode_node_move_with_pad(): Let the pad move a stage node while it is held, on top of its own speed.
      *
      * Left and right move it across at @p x, up and down at @p y; both held at
@@ -2760,6 +2844,27 @@ public:
     bool setSpeed(float x, float y) const
     {
         return kode_node_set_speed(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_get_speed_x(): A stage node's speed across now: the one node.setSpeed() gave
+     *                                 it, turned back by any bounce since; the pad's is not counted.
+     * @return Stage pixels a second, negative to the left; 0 for a node given
+     *         none, and 0 with Kode.error() saying why ("no such stage node" or
+     *         "a widget does not move by itself").
+     */
+    float getSpeedX(void) const
+    {
+        return kode_node_get_speed_x(handle);
+    }
+
+    /**
+     * @brief kode_node_get_speed_y(): A stage node's speed down now, as node.getSpeedX().
+     * @return Stage pixels a second, negative up; 0 as node.getSpeedX().
+     */
+    float getSpeedY(void) const
+    {
+        return kode_node_get_speed_y(handle);
     }
 
     /**
@@ -3259,6 +3364,27 @@ public:
     }
 
     /**
+     * @brief kode_node_get_speed_x(): A stage node's speed across now: the one node.setSpeed() gave
+     *                                 it, turned back by any bounce since; the pad's is not counted.
+     * @return Stage pixels a second, negative to the left; 0 for a node given
+     *         none, and 0 with Kode.error() saying why ("no such stage node" or
+     *         "a widget does not move by itself").
+     */
+    float getSpeedX(void) const
+    {
+        return kode_node_get_speed_x(handle);
+    }
+
+    /**
+     * @brief kode_node_get_speed_y(): A stage node's speed down now, as node.getSpeedX().
+     * @return Stage pixels a second, negative up; 0 as node.getSpeedX().
+     */
+    float getSpeedY(void) const
+    {
+        return kode_node_get_speed_y(handle);
+    }
+
+    /**
      * @brief kode_node_move_with_pad(): Let the pad move a stage node while it is held, on top of its own speed.
      *
      * Left and right move it across at @p x, up and down at @p y; both held at
@@ -3667,6 +3793,27 @@ public:
     bool setSpeed(float x, float y) const
     {
         return kode_node_set_speed(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_get_speed_x(): A stage node's speed across now: the one node.setSpeed() gave
+     *                                 it, turned back by any bounce since; the pad's is not counted.
+     * @return Stage pixels a second, negative to the left; 0 for a node given
+     *         none, and 0 with Kode.error() saying why ("no such stage node" or
+     *         "a widget does not move by itself").
+     */
+    float getSpeedX(void) const
+    {
+        return kode_node_get_speed_x(handle);
+    }
+
+    /**
+     * @brief kode_node_get_speed_y(): A stage node's speed down now, as node.getSpeedX().
+     * @return Stage pixels a second, negative up; 0 as node.getSpeedX().
+     */
+    float getSpeedY(void) const
+    {
+        return kode_node_get_speed_y(handle);
     }
 
     /**
@@ -4092,6 +4239,27 @@ public:
     bool setSpeed(float x, float y) const
     {
         return kode_node_set_speed(handle, x, y);
+    }
+
+    /**
+     * @brief kode_node_get_speed_x(): A stage node's speed across now: the one node.setSpeed() gave
+     *                                 it, turned back by any bounce since; the pad's is not counted.
+     * @return Stage pixels a second, negative to the left; 0 for a node given
+     *         none, and 0 with Kode.error() saying why ("no such stage node" or
+     *         "a widget does not move by itself").
+     */
+    float getSpeedX(void) const
+    {
+        return kode_node_get_speed_x(handle);
+    }
+
+    /**
+     * @brief kode_node_get_speed_y(): A stage node's speed down now, as node.getSpeedX().
+     * @return Stage pixels a second, negative up; 0 as node.getSpeedX().
+     */
+    float getSpeedY(void) const
+    {
+        return kode_node_get_speed_y(handle);
     }
 
     /**

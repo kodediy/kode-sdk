@@ -848,7 +848,7 @@ bool kode_stage_node_set(const char *who, kode_node_t n, uint32_t prop, int32_t 
  * As kode_stage_node_set(). The values are finite; a rectangle's size and a
  * circle's radius are 0 or more, a line's run takes either sign, and the
  * other kinds have neither. A position is kept for kode_stage_node_move()
- * and kode_stage_node_at(); any other check is the caller's.
+ * and kode_stage_node_get(); any other check is the caller's.
  *
  * @param who  The public call, for its errors.
  * @param n    The node.
@@ -871,14 +871,16 @@ bool kode_stage_node_setf(const char *who, kode_node_t n, uint32_t prop, float a
 bool kode_stage_node_move(const char *who, kode_node_t n, float dx, float dy);
 
 /**
- * @brief The position kept for a stage node.
- * @param who The public call, for its errors.
- * @param n   The node.
- * @param x   Out: across, stage pixels; untouched on a refusal.
- * @param y   Out: down, likewise.
+ * @brief What a stage node's body holds of a property now (kode_motion_get()):
+ *        its position, its speed, its size...
+ * @param who  The public call, for its errors.
+ * @param n    The node.
+ * @param prop A property kode_motion_get() reads.
+ * @param a    Out: its first value; untouched on a refusal.
+ * @param b    Out: its second, likewise.
  * @return true when it names a node; false with kode_error() saying why.
  */
-bool kode_stage_node_at(const char *who, kode_node_t n, float *x, float *y);
+bool kode_stage_node_get(const char *who, kode_node_t n, uint32_t prop, float *a, float *b);
 
 /**
  * @brief Add a decoded PNG to the stage of the screen being built as a sprite.
@@ -1130,11 +1132,12 @@ void kode_motion_crowd(uint32_t slot, uint32_t place, uint32_t crowd);
 bool kode_motion_at(uint32_t slot, uint32_t place, float *x, float *y);
 
 /**
- * @brief What a body holds of a property, to set it back: a position, a
- *        size, scales, a turn, a radius, or whether it is shown (1 or 0).
+ * @brief What a body holds of a property: a position, a size, scales, a
+ *        turn, a radius, whether it is shown (1 or 0), or its speed.
  * @param slot  The kept screen.
  * @param place Its place.
- * @param prop  KODE_NODE_PROP_POSITION, _SIZE, _SCALE, _TURN, _RADIUS or _VISIBLE.
+ * @param prop  KODE_NODE_PROP_POSITION, _SIZE, _SCALE, _TURN, _RADIUS,
+ *              _VISIBLE, or _MOTION for its speed across and down.
  * @param a     Receives its first value.
  * @param b     Receives its second; 0 for one that has none.
  * @return true; false when the slot has no bodies or the body has no such property.
