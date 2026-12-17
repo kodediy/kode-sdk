@@ -114,6 +114,7 @@ void kstage_body_clean(kstage_bodies_t *t, uint32_t at)
         b->pad_y      = 0.0f;
         b->fps        = 0.0f;
         b->phase      = 0.0f;
+        b->once       = false;
         b->frame      = 0U;
         b->edge       = (uint8_t)KSTAGE_EDGE_NONE;
         b->shape.sx   = BODY_SCALE_ONE;
@@ -598,13 +599,13 @@ static float pad_speed(int32_t held, float speed)
 }
 
 /**
- * @brief Whether a body animates: a rate and more than one frame.
+ * @brief Whether a body animates: a rate, and more than one frame or one played once.
  * @param b The body.
  * @return true when it does.
  */
 static bool animates(const kstage_body_t *b)
 {
-    return (0.0f < b->fps) && (KSTAGE_FRAMES_ONE < b->frames);
+    return (0.0f < b->fps) && ((KSTAGE_FRAMES_ONE < b->frames) || b->once);
 }
 
 bool kstage_bodies_live(const kstage_bodies_t *t, kstage_pad_t pad)
@@ -671,7 +672,8 @@ static void edges(kstage_bodies_t *t, uint32_t at)
 }
 
 /**
- * @brief Move an animation on by some seconds.
+ * @brief Move an animation on by some seconds; one played once that goes past
+ *        its last frame stops on it, hidden.
  * @param b The body, animating.
  * @param s The seconds.
  * @return true when its frame changed.
@@ -687,10 +689,24 @@ static bool animate(kstage_body_t *b, float s)
     b->phase = gone;
     if ( 1.0f <= whole )
     {
-        const uint32_t on = (uint32_t)whole;
+        /* A step is at most KSTAGE_STEP_MAX_S and a rate at most KSTAGE_ANIMATE_MAX: the sum fits. */
+        const uint32_t next = b->frame + (uint32_t)whole;
 
-        b->frame = (b->frame + on) % b->frames;
-        turned   = true;
+        if ( b->once && (next >= b->frames) )
+        {
+            turned     = ((b->frames - 1U) != b->frame);
+            b->frame   = b->frames - 1U;
+            b->fps     = 0.0f;
+            b->phase   = 0.0f;
+            b->once    = false;
+            b->visible = false;
+            b->dirty  |= (uint8_t)KSTAGE_BODY_SHOWN;
+        }
+        else
+        {
+            b->frame = next % b->frames;
+            turned   = true;
+        }
     }
     return turned;
 }

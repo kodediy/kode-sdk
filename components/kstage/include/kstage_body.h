@@ -74,6 +74,7 @@ typedef struct {
     bool           visible; /**< It is shown, its parents aside. */
     bool           out;     /**< A crowd's copy that is out. */
     bool           seen;    /**< A copy out that has been on the stage since it came out. */
+    bool           once;    /**< Its animation hides it at the end of its last frame, and stops there. */
 } kstage_body_t;
 
 /** @brief Every body of one stage, and the stage's size. */

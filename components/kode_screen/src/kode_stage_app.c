@@ -988,6 +988,32 @@ bool kode_stage_frame_show(const char *who, kode_node_t n, uint32_t frame)
     return ok;
 }
 
+bool kode_stage_play_once(const char *who, kode_node_t n, float per_second)
+{
+    bool ok = kode_screen_lock_enter(who);
+
+    if ( ok )
+    {
+        uint32_t           slot  = KODE_SLOT_NONE;
+        uint32_t           place = 0U;
+        app_stage_t *const t     = sprite_find(n, &slot, &place);
+
+        ok = (NULL != t);
+        if ( ok )
+        {
+            ok = frame_post(t, slot, place, n, t->cols[place], t->rows[place], 0U);
+        }
+        if ( ok )
+        {
+            /* The body first, then the post: a step between plays it from frame 0, shown. */
+            ok = kode_motion_set(slot, place, KODE_MOTION_ONCE, per_second, 0.0f)
+                 && change_post(slot, n, KODE_NODE_PROP_VISIBLE, 1, 0);
+        }
+        kode_screen_lock_leave();
+    }
+    return ok;
+}
+
 /**
  * @brief Whether a sprite shows the texture held under a key.
  * @param t     The slot's table.

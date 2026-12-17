@@ -422,10 +422,19 @@ bool kode_motion_set(uint32_t slot, uint32_t place, kode_motion_t what, float a,
             {
                 body->edge = (uint8_t)KSTAGE_EDGE_BOUNCE;
             }
-            else
+            else if ( KODE_MOTION_ANIMATE == what )
             {
                 body->fps   = a;
                 body->phase = 0.0f;
+                body->once  = false;
+            }
+            else
+            {
+                body->fps     = a;
+                body->phase   = 0.0f;
+                body->frame   = 0U;
+                body->once    = true;
+                body->visible = true;
             }
         }
         body_leave();

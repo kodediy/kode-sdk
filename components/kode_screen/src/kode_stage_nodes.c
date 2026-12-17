@@ -823,6 +823,28 @@ bool kode_sprite_animate(kode_sprite_t s, float per_second)
     return motion_set("kode_sprite_animate", s, KODE_MOTION_ANIMATE, per_second, 0.0f);
 }
 
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_sprite_play_once(kode_sprite_t s, float per_second)
+{
+    bool ok = kode_screen_enter("kode_sprite_play_once");
+
+    if ( ok )
+    {
+        ok = sprite_handle(s);
+    }
+    if ( ok && ((!(0.0f < per_second)) || (KODE_ANIMATE_MAX < per_second)) )
+    {
+        kode_err_set("a rate to play once is more than 0 and %" PRIu32 " at most frames a second",
+                     (uint32_t)KSTAGE_ANIMATE_MAX);
+        ok = false;
+    }
+    if ( ok )
+    {
+        ok = kode_stage_play_once("kode_sprite_play_once", s, per_second);
+    }
+    return ok;
+}
+
 /**
  * @brief Ask a question of stage nodes: the prologue and the handles checked.
  * @param who The public call.

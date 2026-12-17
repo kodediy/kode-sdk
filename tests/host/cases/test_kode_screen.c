@@ -8013,3 +8013,80 @@ TEST_CASE("a crowd's remove all puts every copy back, and each comes out again",
     TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
     screen_drop(s);
 }
+
+/** @brief Whether a node's body is shown now. */
+static bool shown_of(kode_node_t n)
+{
+    uint32_t slot  = 0U;
+    uint32_t gen   = 0U;
+    uint32_t place = 0U;
+    float    v     = 0.0f;
+    float    none  = 0.0f;
+
+    TEST_ASSERT_TRUE(kode_stage_node_split(n, &slot, &gen, &place));
+    TEST_ASSERT_TRUE(kode_motion_get(slot, place, KODE_NODE_PROP_VISIBLE, &v, &none));
+    return 0.0f != v;
+}
+
+TEST_CASE("a sprite played once shows from frame 0 to its last, then hides; again starts over", "[kode_games]")
+{
+    screens_case();
+    const kode_screen_t s = kode_screen_make("Stage");
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    kode_png_t          png = picture(8U, 4U);
+    const kode_sprite_t b   = kode_stage_sprite_add("flash/blast.png", &png);
+
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    TEST_ASSERT_TRUE(kode_sprite_set_frames(b, 4U, 1U));
+    TEST_ASSERT_TRUE(kode_sprite_set_frame(b, 2U));
+    TEST_ASSERT_TRUE(kode_node_set_visible(b, false));
+    TEST_ASSERT_TRUE(seen_wait(3U));
+
+    uint32_t first = atomic_load(&s_req_n);
+
+    TEST_ASSERT_TRUE(kode_sprite_play_once(b, 10.0f));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_EQUAL_INT32((int32_t)KODE_NODE_PROP_FRAME, s_nums[first % OPS_LOG_MAX][0]);
+    TEST_ASSERT_EQUAL_INT32(0, s_nums[first % OPS_LOG_MAX][1]);
+    stage_set_is(b, KODE_NODE_PROP_VISIBLE, 1, 0);
+    TEST_ASSERT_EQUAL_UINT32(0U, frame_of(b));
+    TEST_ASSERT_TRUE(shown_of(b));
+    steps_of(b, 5U);
+    TEST_ASSERT_EQUAL_UINT32(2U, frame_of(b));
+    TEST_ASSERT_TRUE(shown_of(b));
+    steps_of(b, 4U);
+    TEST_ASSERT_FALSE(shown_of(b));
+    TEST_ASSERT_EQUAL_UINT32(3U, frame_of(b));
+
+    /* Again, half way through: from frame 0 once more. */
+    TEST_ASSERT_TRUE(kode_sprite_play_once(b, 10.0f));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    steps_of(b, 3U);
+    TEST_ASSERT_TRUE(kode_sprite_play_once(b, 10.0f));
+    TEST_ASSERT_TRUE(seen_wait(2U));
+    TEST_ASSERT_EQUAL_UINT32(0U, frame_of(b));
+    TEST_ASSERT_TRUE(shown_of(b));
+
+    /* Set going round instead: it no longer ends. */
+    TEST_ASSERT_TRUE(kode_sprite_animate(b, 10.0f));
+    TEST_ASSERT_TRUE(seen_wait(1U));
+    steps_of(b, 20U);
+    TEST_ASSERT_TRUE(shown_of(b));
+
+    /* The rate and the node are checked, and nothing is posted for a refusal. */
+    const kode_shape_t r = kode_screen_add_rect(4.0f, 4.0f, KODE_RED);
+
+    TEST_ASSERT_TRUE(seen_wait(3U));
+    first = atomic_load(&s_req_n);
+    TEST_ASSERT_FALSE(kode_sprite_play_once(b, 0.0f));
+    TEST_ASSERT_EQUAL_STRING("a rate to play once is more than 0 and 1000 at most frames a second", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_play_once(b, 1001.0f));
+    TEST_ASSERT_EQUAL_STRING("a rate to play once is more than 0 and 1000 at most frames a second", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_play_once(r, 10.0f));
+    TEST_ASSERT_EQUAL_STRING("this stage node is not a sprite", kode_error());
+    TEST_ASSERT_FALSE(kode_sprite_play_once(0U, 10.0f));
+    TEST_ASSERT_EQUAL_STRING("no such stage node", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(first, atomic_load(&s_req_n));
+    screen_drop(s);
+}

@@ -4230,6 +4230,22 @@ bool kode_node_bounce_off(kode_node_t a, kode_node_t b);
 bool kode_sprite_animate(kode_sprite_t s, float per_second);
 
 /**
+ * @brief Play a sprite's frames once: shown at frame 0, each frame shown for
+ *        its time, then hidden at the end of the last, where it stops.
+ *
+ * Called again, even half way, it starts over from frame 0. A
+ * kode_sprite_animate() after it goes round instead, with no end; a
+ * kode_node_set_visible() or kode_sprite_set_frame() leaves it playing.
+ *
+ * @param s          A sprite.
+ * @param per_second Frames a second, more than 0 and KODE_ANIMATE_MAX at most.
+ * @return true when the change is on its way; false with kode_error() saying
+ *         why ("no such stage node", "this stage node is not a sprite" or "a
+ *         rate to play once is more than 0 and 1000 at most frames a second").
+ */
+bool kode_sprite_play_once(kode_sprite_t s, float per_second);
+
+/**
  * @brief Add a crowd to the stage: a group of copies of one PNG file,
  *        hidden until kode_crowd_spawn() brings one out.
  *

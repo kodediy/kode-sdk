@@ -2137,6 +2137,24 @@ public:
     }
 
     /**
+     * @brief kode_sprite_play_once(): Play a sprite's frames once: shown at frame 0, each frame shown for
+     *                                 its time, then hidden at the end of the last, where it stops.
+     *
+     * Called again, even half way, it starts over from frame 0. A
+     * sprite.animate() after it goes round instead, with no end; a
+     * node.setVisible() or sprite.setFrame() leaves it playing.
+     *
+     * @param per_second Frames a second, more than 0 and KODE_ANIMATE_MAX at most.
+     * @return true when the change is on its way; false with Kode.error() saying
+     *         why ("no such stage node", "this stage node is not a sprite" or "a
+     *         rate to play once is more than 0 and 1000 at most frames a second").
+     */
+    bool playOnce(float per_second) const
+    {
+        return kode_sprite_play_once(handle, per_second);
+    }
+
+    /**
      * @brief kode_node_set_visible(): Show or hide a widget or a stage node.
      *
      * A hidden widget takes no room and is not drawn; the screen is laid out

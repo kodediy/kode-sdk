@@ -1012,7 +1012,8 @@ typedef enum {
     KODE_MOTION_PAD,       /**< Its speeds under the pad: @c a across, @c b down. */
     KODE_MOTION_STAY,      /**< It stays on the stage. */
     KODE_MOTION_BOUNCE,    /**< It bounces on the stage's edges. */
-    KODE_MOTION_ANIMATE    /**< Its frames a second: @c a. */
+    KODE_MOTION_ANIMATE,   /**< Its frames a second: @c a; it goes round with no end. */
+    KODE_MOTION_ONCE       /**< Its frames once at @c a a second, from frame 0, shown, hidden at the end. */
 } kode_motion_t;
 
 /** @brief What kode_motion_ask() asks or does. */
@@ -1292,6 +1293,15 @@ bool kode_stage_crowd_animate(const char *who, kode_node_t c, float per_second);
  * @return true when every one is on its way back; false with kode_error() saying why.
  */
 bool kode_stage_crowd_clear(const char *who, kode_node_t c);
+
+/**
+ * @brief Play a sprite's frames once, shown from frame 0, hidden at the end.
+ * @param who        The public call, for its errors.
+ * @param n          The sprite.
+ * @param per_second Frames a second, checked.
+ * @return true when posted; false with kode_error() saying why.
+ */
+bool kode_stage_play_once(const char *who, kode_node_t n, float per_second);
 
 /**
  * @brief Post sparks or a shake for the stage of the screen being built. Takes the screen lock.

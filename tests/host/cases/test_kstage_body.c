@@ -293,6 +293,55 @@ TEST_CASE("an animation goes round its frames at its rate, and 0 stops it", "[ks
     TEST_ASSERT_FALSE(kstage_bodies_live(&s_t, NO_PAD));
 }
 
+TEST_CASE("an animation played once shows each frame its time, then hides and stops on the last", "[kstage_body]")
+{
+    fresh();
+    kstage_body_add(&s_t, 0U, KSTAGE_NODE_SPRITE, KSTAGE_BODY_NONE);
+    s_t.body[0].frames = 4U;
+    s_t.body[0].fps    = 10.0f;
+    s_t.body[0].once   = true;
+    steps(17U, FPS_60, NO_PAD);
+    TEST_ASSERT_EQUAL_UINT32(2U, s_t.body[0].frame);
+    TEST_ASSERT_TRUE(s_t.body[0].visible);
+    s_t.body[0].dirty = 0U;
+    /* The last frame's time ends at 0.4 s. */
+    steps(6U, FPS_60, NO_PAD);
+    TEST_ASSERT_EQUAL_UINT32(3U, s_t.body[0].frame);
+    TEST_ASSERT_TRUE(s_t.body[0].visible);
+    steps(2U, FPS_60, NO_PAD);
+    TEST_ASSERT_FALSE(s_t.body[0].visible);
+    TEST_ASSERT_EQUAL_UINT32(3U, s_t.body[0].frame);
+    TEST_ASSERT_EQUAL_HEX8(KSTAGE_BODY_SHOWN, s_t.body[0].dirty & KSTAGE_BODY_SHOWN);
+    TEST_ASSERT_FALSE(s_t.body[0].once);
+    TEST_ASSERT_FALSE(kstage_bodies_live(&s_t, NO_PAD));
+
+    /* A late step past the end hides it all the same. */
+    s_t.body[0].frame   = 0U;
+    s_t.body[0].visible = true;
+    s_t.body[0].fps     = 100.0f;
+    s_t.body[0].once    = true;
+    steps(1U, KSTAGE_STEP_MAX_S, NO_PAD);
+    TEST_ASSERT_FALSE(s_t.body[0].visible);
+    TEST_ASSERT_EQUAL_UINT32(3U, s_t.body[0].frame);
+
+    /* One frame alone, played once: shown its time, then hidden. */
+    s_t.body[0].frames  = 1U;
+    s_t.body[0].frame   = 0U;
+    s_t.body[0].visible = true;
+    s_t.body[0].fps     = 10.0f;
+    s_t.body[0].once    = true;
+    TEST_ASSERT_TRUE(kstage_bodies_live(&s_t, NO_PAD));
+    steps(4U, FPS_60, NO_PAD);
+    TEST_ASSERT_TRUE(s_t.body[0].visible);
+    steps(3U, FPS_60, NO_PAD);
+    TEST_ASSERT_FALSE(s_t.body[0].visible);
+
+    /* A clean body plays nothing once. */
+    s_t.body[0].once = true;
+    kstage_body_clean(&s_t, 0U);
+    TEST_ASSERT_FALSE(s_t.body[0].once);
+}
+
 /** @brief A crowd at place 0 with copies at places 1 to n. */
 static void crowd(uint32_t n)
 {
