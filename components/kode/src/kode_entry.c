@@ -1,12 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_entry.c
- * @brief kode_enter(), kode_err_set(), kode_error(), kode_retry(), the shared name comparison
- *        and the warning of an unknown name.
+ * @brief kode_enter(), kode_err_set(), kode_err_quiet(), kode_error(), kode_retry(), the shared
+ *        name comparison and the log of errors.
  */
 #include "kode_entry.h"
 
-#include <limits.h>
 /* cppcheck-suppress misra-c2012-17.1 ; a printf-style error text needs a variable argument list, bounded by vsnprintf() */
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -56,11 +55,20 @@ KAOS_WEAK void kode_tag_state_free(struct kode_tag_state *s);
 /** @brief What kode_error() answers when the task has no text. */
 static const char s_no_error[] = "";
 
-_Static_assert((size_t)KODE_NAME_KINDS <= (sizeof(uint32_t) * (size_t)CHAR_BIT),
-               "one bit per kind of name fits kode_name_warned");
+/** @brief A free entry of the table of texts said. */
+#define KODE_SAID_FREE 0U
+
+/** @brief The hash a text whose hash is KODE_SAID_FREE takes instead. */
+#define KODE_SAID_FREE_STANDIN 1U
+
+/** @brief FNV-1a's 32-bit offset basis: the hash of no text. */
+#define KODE_FNV_OFFSET 2166136261U
+
+/** @brief FNV-1a's 32-bit prime. */
+#define KODE_FNV_PRIME 16777619U
 
 /* cppcheck-suppress misra-c2012-8.7 ; external so a host case can clear it, as kode_sys_init_once is */
-_Atomic uint32_t kode_name_warned;
+kode_err_said_t kode_err_said;
 
 /**
  * @brief Free a task's state when the task ends.
@@ -168,54 +176,136 @@ static void error_cut(char *buf)
     buf[at + KODE_ELLIPSIS_LEN] = '\0';
 }
 
-void kode_err_set(const char *fmt, ...)
+/**
+ * @brief Format @p fmt into the calling task's error, as its last failure.
+ * @param fmt printf-style format.
+ * @param ap  Its arguments.
+ * @return The task, its error set; NULL when there is no task state to keep it in.
+ */
+/* cppcheck-suppress misra-c2012-17.1 ; the list is handed straight to vsnprintf() */
+static kode_task_t *err_keep(const char *fmt, va_list ap)
 {
     kode_task_t *const task = kode_task_ensure();
 
-    if ( NULL == task )
+    if ( NULL != task )
     {
-        return;
-    }
-    char *const buf = task->error;
+        char *const   buf = task->error;
+        const int32_t n   = (int32_t)vsnprintf(buf, KODE_ERROR_MAX, fmt, ap);
 
-    task->failed = true;
+        task->failed = true;
+        if ( 0 > n )
+        {
+            buf[0] = '\0';
+        }
+        else if ( (size_t)n >= KODE_ERROR_MAX )
+        {
+            error_cut(buf);
+        }
+        else
+        {
+            /* It fit whole. */
+        }
+    }
+    return task;
+}
+
+/**
+ * @brief The FNV-1a hash of @p text, never KODE_SAID_FREE.
+ * @param text A NUL-terminated text.
+ * @return Its hash.
+ */
+static uint32_t said_hash(const char *text)
+{
+    uint32_t h = KODE_FNV_OFFSET;
+
+    for ( size_t i = 0U; '\0' != text[i]; i++ )
+    {
+        h ^= (uint32_t)(uint8_t)text[i];
+        h *= KODE_FNV_PRIME;
+    }
+    if ( KODE_SAID_FREE == h )
+    {
+        h = KODE_SAID_FREE_STANDIN;
+    }
+    return h;
+}
+
+/**
+ * @brief Whether @p text is said for the first time since boot; it is
+ *        remembered then. A full table says so once, and no text is first after.
+ *
+ * Entries are taken in order and never freed, so a text is found before any
+ * free entry: two tasks with one new text race for the same entry, and the
+ * loser reads the winner's hash there.
+ *
+ * @param text The error.
+ * @return true when the caller is to say it.
+ */
+static bool said_first(const char *text)
+{
+    const uint32_t h     = said_hash(text);
+    bool           first = false;
+    bool           known = false;
+
+    for ( uint32_t i = 0U; (!first) && (!known) && (KODE_ERR_SAID_MAX > i); i++ )
+    {
+        /* cppcheck-suppress misra-c2012-17.3 ; <stdatomic.h>'s generic: the compiler sees it declared, cppcheck does not */
+        uint32_t seen = atomic_load(&kode_err_said.hash[i]);
+
+        if ( KODE_SAID_FREE == seen )
+        {
+            /* cppcheck-suppress misra-c2012-17.3 ; <stdatomic.h>'s generic, as above */
+            first = atomic_compare_exchange_strong(&kode_err_said.hash[i], &seen, h);
+        }
+        known = (h == seen);
+    }
+    if ( (!first) && (!known) )
+    {
+        /* cppcheck-suppress misra-c2012-17.3 ; <stdatomic.h>'s generic, as above */
+        if ( !atomic_exchange(&kode_err_said.full_said, true) )
+        {
+            KLOG_W(TAG, "%u errors logged since boot: no more are logged", (unsigned)KODE_ERR_SAID_MAX);
+        }
+    }
+    return first;
+}
+
+void kode_err_set(const char *fmt, ...)
+{
     /* cppcheck-suppress misra-c2012-17.1 ; the list is handed straight to vsnprintf() */
     va_list ap;
     /* cppcheck-suppress misra-c2012-17.1 ; the same list */
     va_start(ap, fmt);
-    const int32_t n = (int32_t)vsnprintf(buf, KODE_ERROR_MAX, fmt, ap);
+    const kode_task_t *const task = err_keep(fmt, ap);
     /* cppcheck-suppress misra-c2012-17.1 ; the same list */
     va_end(ap);
 
-    if ( 0 > n )
+    /* A task that never entered a call is a worker of the SDK's own: its owner says why. */
+    if ( (NULL != task) && (NULL != task->name) && ('\0' != task->error[0]) )
     {
-        buf[0] = '\0';
-    }
-    else if ( (size_t)n >= KODE_ERROR_MAX )
-    {
-        error_cut(buf);
-    }
-    else
-    {
-        /* It fit whole. */
+        if ( said_first(task->error) )
+        {
+            if ( strstr(task->error, task->name) != NULL )
+            {
+                KLOG_W(TAG, "%s", task->error);
+            }
+            else
+            {
+                KLOG_W(TAG, "%s: %s", task->name, task->error);
+            }
+        }
     }
 }
 
-void kode_name_unknown_warn(kode_name_kind_t kind)
+void kode_err_quiet(const char *fmt, ...)
 {
-    const uint32_t first_bit = 1U;
-
-    if ( KODE_NAME_KINDS > kind )
-    {
-        const uint32_t bit = first_bit << (uint32_t)kind;
-        /* cppcheck-suppress misra-c2012-17.3 ; <stdatomic.h>'s generic: the compiler sees it declared, cppcheck does not */
-        const uint32_t was = atomic_fetch_or(&kode_name_warned, bit);
-
-        if ( 0U == (was & bit) )
-        {
-            KLOG_W(TAG, "%s", kode_error());
-        }
-    }
+    /* cppcheck-suppress misra-c2012-17.1 ; the list is handed straight to vsnprintf() */
+    va_list ap;
+    /* cppcheck-suppress misra-c2012-17.1 ; the same list */
+    va_start(ap, fmt);
+    (void)err_keep(fmt, ap);
+    /* cppcheck-suppress misra-c2012-17.1 ; the same list */
+    va_end(ap);
 }
 
 bool kode_enter(const char *name)
@@ -256,20 +346,22 @@ bool kode_enter(const char *name)
     }
     else if ( kqp_current_is_ao(&ao) )
     {
-        kode_err_set("%s was called from an Active Object (%s); kode.h calls "
-                     "block - call kode_sys_* instead", who, ao);
+        /* Quiet: the line below says it, as an error. */
+        kode_err_quiet("%s was called from an Active Object (%s); kode.h calls "
+                       "block - call kode_sys_* instead", who, ao);
         KLOG_E(TAG, "%s", kode_error());
     }
     else
     {
         kode_init();
 
-        kode_task_t *const task = kode_task_get();
+        kode_task_t *const task = kode_task_ensure();
 
         if ( NULL != task )
         {
             /* The text stays: the call may be reading it as an argument. */
             task->failed = false;
+            task->name   = name;
         }
         entered = true;
     }

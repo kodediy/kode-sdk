@@ -1191,7 +1191,6 @@ static uint32_t setting_find(const char *setting)
         if ( (uint32_t)AUDIO_SET_COUNT == found )
         {
             kode_err_set("unknown setting '%s'", setting);
-            kode_name_unknown_warn(KODE_NAME_AUDIO_SETTING);
         }
     }
     return found;
@@ -2124,8 +2123,8 @@ bool kode_audio_stream_write(const int16_t *frames, uint32_t count, uint32_t ms,
             }
             else if ( KODE_TIMEOUT == rc )
             {
-                kode_err_set("the stream is full: %" PRIu32 " of %" PRIu32 " frames written",
-                             (uint32_t)got, count);
+                kode_err_quiet("the stream is full: %" PRIu32 " of %" PRIu32 " frames written",
+                               (uint32_t)got, count);
             }
             else
             {
@@ -2244,7 +2243,7 @@ bool kode_audio_mic_read(int16_t *frames, uint32_t count, uint32_t ms, uint32_t 
             }
             else if ( KODE_TIMEOUT == rc )
             {
-                kode_err_set("%" PRIu32 " of %" PRIu32 " frames have arrived", (uint32_t)some, count);
+                kode_err_quiet("%" PRIu32 " of %" PRIu32 " frames have arrived", (uint32_t)some, count);
             }
             else
             {

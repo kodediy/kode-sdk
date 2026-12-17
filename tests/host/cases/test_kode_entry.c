@@ -642,3 +642,149 @@ TEST_CASE("kode_has_prefix matches the start of a text in any case", "[kode_entr
     TEST_ASSERT_FALSE(kode_has_prefix("mqtts://broker", "mqtt://"));
     TEST_ASSERT_FALSE(kode_has_prefix("xmqtt://broker", "mqtt://"));
 }
+
+/* ---- The log of errors ---------------------------------------------------- */
+
+/** @brief How many warnings the log holds that say @p text; NULL counts every warning. */
+static uint32_t warnings_saying(const char *text)
+{
+    uint32_t n = 0U;
+
+    for ( uint32_t i = 0U; fake_klog_count() > i; i++ )
+    {
+        const char *const line = fake_klog_line(i);
+
+        if ( (NULL != line) && (strncmp(line, "!W ", 3U) == 0)
+             && ((NULL == text) || (strstr(line, text) != NULL)) )
+        {
+            n++;
+        }
+    }
+    return n;
+}
+
+/** @brief The job of a task that enters a call and sets one error. */
+static void said_job_task(void *arg)
+{
+    job_t *const j = (job_t *)arg;
+
+    (void)kode_enter("kode_probe");
+    kode_err_set("%s", j->set);
+    (void)xSemaphoreGive(j->done);
+}
+
+/** @brief Run said_job_task() in a fresh task with @p text and wait for it. */
+static bool said_job_run(job_t *j, const char *text)
+{
+    j->done = xSemaphoreCreateBinary();
+    j->set  = text;
+
+    bool ok = (khal_task_start(&said_job_task, "t_said", TEST_STACK_BYTES, TEST_PRIO, j) == KODE_OK);
+    if ( ok )
+    {
+        ok = (xSemaphoreTake(j->done, pdMS_TO_TICKS(TEST_WAIT_MS)) == pdTRUE);
+    }
+    vSemaphoreDelete(j->done);
+    return ok;
+}
+
+TEST_CASE("an error is said once, with the call's name in front", "[kode_entry]")
+{
+    system_is_up();
+    TEST_ASSERT_TRUE(kode_enter("kode_probe"));
+    kode_err_set("the picture is %d pixels too wide", 3);
+    TEST_ASSERT_EQUAL_STRING("the picture is 3 pixels too wide", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(1U, warnings_saying(NULL));
+    TEST_ASSERT_EQUAL_UINT32(1U, warnings_saying("kode_probe: the picture is 3 pixels too wide"));
+
+    /* The same text again, from this call or another, says nothing. */
+    kode_err_set("the picture is %d pixels too wide", 3);
+    TEST_ASSERT_TRUE(kode_enter("kode_other"));
+    kode_err_set("the picture is 3 pixels too wide");
+    TEST_ASSERT_EQUAL_UINT32(1U, warnings_saying(NULL));
+}
+
+TEST_CASE("another text is said on its own line", "[kode_entry]")
+{
+    system_is_up();
+    TEST_ASSERT_TRUE(kode_enter("kode_probe"));
+    kode_err_set("first");
+    kode_err_set("second");
+    kode_err_set("first");
+    TEST_ASSERT_EQUAL_UINT32(2U, warnings_saying(NULL));
+    TEST_ASSERT_EQUAL_UINT32(1U, warnings_saying("kode_probe: first"));
+    TEST_ASSERT_EQUAL_UINT32(1U, warnings_saying("kode_probe: second"));
+}
+
+TEST_CASE("a text that names its call is said as it is", "[kode_entry]")
+{
+    system_is_up();
+    TEST_ASSERT_TRUE(kode_enter("kode_wifi_scan"));
+    kode_err_set("kode_wifi_scan: no room for the networks");
+    TEST_ASSERT_EQUAL_UINT32(1U, warnings_saying(" kode kode_wifi_scan: no room for the networks"));
+    TEST_ASSERT_EQUAL_UINT32(0U, warnings_saying("kode_wifi_scan: kode_wifi_scan"));
+}
+
+TEST_CASE("an unknown name is said with the call that refused it", "[kode_entry]")
+{
+    system_is_up();
+    TEST_ASSERT_FALSE(kode_button_is_pressed("middle"));
+    TEST_ASSERT_EQUAL_STRING("unknown button 'middle'", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(1U, warnings_saying("kode_button_is_pressed: unknown button 'middle'"));
+}
+
+TEST_CASE("the same text from two tasks is said once", "[kode_entry]")
+{
+    job_t a;
+    job_t b;
+
+    system_is_up();
+    TEST_ASSERT_TRUE(said_job_run(&a, "shared trouble"));
+    TEST_ASSERT_TRUE(said_job_run(&b, "shared trouble"));
+    TEST_ASSERT_EQUAL_UINT32(1U, warnings_saying(NULL));
+    TEST_ASSERT_EQUAL_UINT32(1U, warnings_saying("kode_probe: shared trouble"));
+}
+
+TEST_CASE("a full table says so once, then nothing more", "[kode_entry]")
+{
+    system_is_up();
+    TEST_ASSERT_TRUE(kode_enter("kode_probe"));
+    for ( uint32_t i = 0U; KODE_ERR_SAID_MAX > i; i++ )
+    {
+        kode_err_set("trouble %u", (unsigned)i);
+    }
+    TEST_ASSERT_EQUAL_UINT32(KODE_ERR_SAID_MAX, warnings_saying(NULL));
+
+    /* Each text past the table: one last line, then silence. */
+    kode_err_set("trouble past");
+    kode_err_set("trouble further");
+    TEST_ASSERT_EQUAL_UINT32(KODE_ERR_SAID_MAX + 1U, warnings_saying(NULL));
+    TEST_ASSERT_EQUAL_UINT32(1U, warnings_saying("no more are logged"));
+    TEST_ASSERT_EQUAL_UINT32(0U, warnings_saying("trouble past"));
+
+    /* A text the table holds is still known: it says nothing either. */
+    kode_err_set("trouble 0");
+    TEST_ASSERT_EQUAL_UINT32(KODE_ERR_SAID_MAX + 1U, warnings_saying(NULL));
+    TEST_ASSERT_EQUAL_STRING("trouble 0", kode_error());
+}
+
+TEST_CASE("an ordinary outcome is kept and not said", "[kode_entry]")
+{
+    system_is_up();
+    TEST_ASSERT_TRUE(kode_enter("kode_probe"));
+    kode_err_quiet("no '%s' event within %u ms", "button_up_pressed", 5U);
+    TEST_ASSERT_EQUAL_STRING("no 'button_up_pressed' event within 5 ms", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, warnings_saying(NULL));
+
+    /* Kept quietly, the text is not remembered: set as a fault, it is said. */
+    kode_err_set("no 'button_up_pressed' event within 5 ms");
+    TEST_ASSERT_EQUAL_UINT32(1U, warnings_saying(NULL));
+}
+
+TEST_CASE("a wait that times out is not said", "[kode_entry]")
+{
+    system_is_up();
+    TEST_ASSERT_FALSE(kode_event_wait(KODE_EVENT_BUTTON_UP_PRESSED, 1U, NULL));
+    TEST_ASSERT_EQUAL_STRING("no 'button_up_pressed' event within 1 ms", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, warnings_saying(NULL));
+}

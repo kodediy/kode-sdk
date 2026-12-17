@@ -54,6 +54,7 @@ void kode_delay(uint32_t ms)
     }
 }
 
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
 uint32_t kode_uptime_ms(void)
 {
     uint32_t ms = 0U;
@@ -79,7 +80,7 @@ int64_t kode_time_unix(void)
         }
         else
         {
-            kode_err_set("the clock is not set");
+            kode_err_quiet("the clock is not set");
         }
     }
     return unix_s;
@@ -111,7 +112,7 @@ bool kode_time_local(kode_time_t *out)
         }
         else
         {
-            kode_err_set("the clock is not set");
+            kode_err_quiet("the clock is not set");
         }
     }
     return ok;

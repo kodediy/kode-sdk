@@ -258,7 +258,7 @@ static bool capture_finish(void)
         }
         else
         {
-            kode_err_set("no infrared signal arrived");
+            kode_err_quiet("no infrared signal arrived");
         }
     }
     else

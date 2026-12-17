@@ -250,7 +250,7 @@ TEST_CASE("a get that fails after one that worked is empty text, not the old one
 typedef struct {
     SemaphoreHandle_t done;      /**< Given when the task has noted what it holds. */
     void             *slot;      /**< The task's khal slot (its kode_task_t).      */
-    bool              refuse;    /**< PSRAM refuses the settings state after the task's own struct. */
+    bool              refuse;    /**< PSRAM refuses the settings state; the task's own struct came with its first call. */
     char              text[8];   /**< The value read, copied.                      */
     char              error[KODE_ERROR_MAX];  /**< The error after the read.       */
     uint32_t          allocs;    /**< PSRAM blocks the task took.                  */
@@ -266,7 +266,7 @@ static void setting_task_ends(void *arg)
     (void)kode_setting_set("task", "seen");
     if ( e->refuse )
     {
-        fake_psram_refuse_after(1U, 1U);
+        fake_psram_refuse(1U);
     }
     text = kode_setting_get("task");
     fake_psram_refuse(0U);

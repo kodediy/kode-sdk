@@ -208,7 +208,7 @@ static void rfid_explain(const rfid_try_t *t)
     }
     else if ( KODE_TIMEOUT == t->rc )
     {
-        kode_err_set("no RFID tag in %" PRIu32 " ms", t->ms);
+        kode_err_quiet("no RFID tag in %" PRIu32 " ms", t->ms);
     }
     else
     {

@@ -5687,8 +5687,11 @@ public:
      * next kode.h call, which may take it as an argument:
      * `Kode.printf("no file: %s", Kode.error())` prints the reason.
      *
-     * The first unknown name of each kind (a button, an axis, a vibration, an
-     * event...) is also written to the log as a warning, once per boot.
+     * A failure is also a warning in the log, `<call>: <why>`, the first time its
+     * text comes up since boot, from any task; the same text again writes
+     * nothing, and after 32 texts one line says no more are logged. An ordinary
+     * outcome is no warning: a wait that timed out, nothing heard or read yet, a
+     * setting or the clock not set, a stream full or short of frames.
      *
      * kode.h is for tasks. A call from an interrupt returns its failure value at
      * once and does nothing, and the log says so once per boot; a call made
