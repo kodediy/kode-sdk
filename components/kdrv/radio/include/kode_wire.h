@@ -6,11 +6,11 @@
  * One message id each way over esp-hosted's peer data, with the service and
  * the operation in a header, because esp-hosted's table of peer-data handlers
  * is three entries long and the infrared service already holds one of them:
- * the services share the other entry, and a new service takes none. Four
- * services ride it: the Wi-Fi vault, the unit's identity, the BLE bond keys
- * and the Wi-Fi frames. The first three each hold a secret on the C5 and
- * perform the one operation that needs it; no operation hands a secret back.
- * The fourth holds no secret: it listens on one channel when asked and sends
+ * the services share the other entry, and a new service takes none. Five
+ * services ride it: the Wi-Fi vault, the unit's identity, the BLE bond keys,
+ * the Wi-Fi frames and the channel state. The first three each hold a secret
+ * on the C5 and perform the one operation that needs it; no operation hands a
+ * secret back. The last two hold no secret: each listens when asked and sends
  * what it hears as events, unasked, in batches.
  *
  * Every multi-byte field is little-endian, which is what both chips are; the
@@ -56,7 +56,8 @@
 #define KODE_SVC_ID          2U  /**< The unit's identity.                   */
 #define KODE_SVC_BTKEYS      3U  /**< BLE bond keys behind tokens.           */
 #define KODE_SVC_SNIFF       4U  /**< Wi-Fi frames heard, on request.        */
-#define KODE_SVC_COUNT       5U  /**< One past the last service.             */
+#define KODE_SVC_CSI         5U  /**< Channel state of the network's frames, on request. */
+#define KODE_SVC_COUNT       6U  /**< One past the last service.             */
 
 /** @brief An op with this bit is an event: sent by the C5 unasked, seq 0. */
 #define KODE_OP_EVENT        0x80U
@@ -93,6 +94,11 @@
 #define KODE_SNIFF_STOP      2U  /**< -> kode_sniff_state_t.                 */
 #define KODE_SNIFF_STATE     3U  /**< -> kode_sniff_state_t.                 */
 #define KODE_SNIFF_EVT_BATCH 0x81U /**< kode_sniff_batch_t, then its records. */
+
+#define KODE_CSI_START       1U  /**< kode_csi_start_t -> kode_csi_state_t.  */
+#define KODE_CSI_STOP        2U  /**< -> kode_csi_state_t.                   */
+#define KODE_CSI_STATE       3U  /**< -> kode_csi_state_t.                   */
+#define KODE_CSI_EVT_BATCH   0x81U /**< kode_csi_batch_t, then its records.  */
 
 /* ---- Status bytes --------------------------------------------------------- */
 #define KODE_ST_OK           0U  /**< Done.                                  */
@@ -305,6 +311,74 @@ _Static_assert(sizeof(kode_sniff_batch_t) == 12U, "kode_sniff_batch_t layout");
 _Static_assert((sizeof(kode_sniff_batch_t)
                 + (KODE_SNIFF_BATCH_MAX * sizeof(kode_sniff_rec_t))) <= KODE_MAX_PAYLOAD,
                "a full kode_sniff_batch_t fits KODE_MAX_PAYLOAD");
+
+/* ---- Channel state (CSI) --------------------------------------------------- */
+#define KODE_CSI_WHY_NONE       0U  /**< Measuring, or stopped as asked.     */
+#define KODE_CSI_WHY_WIFI_OFF   1U  /**< Wi-Fi is not started on the C5.     */
+#define KODE_CSI_WHY_NOT_JOINED 2U  /**< No network: nothing to measure.     */
+#define KODE_CSI_WHY_MEMORY     3U  /**< No room for the queue or the task.  */
+#define KODE_CSI_WHY_RADIO      4U  /**< The radio refused the CSI setup.    */
+
+#define KODE_CSI_SC          64U   /**< Subcarriers in a record: the L-LTF, -32..31. */
+#define KODE_CSI_BATCH_MAX   16U   /**< Records in one batch, at most.       */
+#define KODE_CSI_RATE_MAX    100U  /**< Records a second, at most.           */
+#define KODE_CSI_RATE_DEF    50U   /**< CSI_START with rate_hz 0.            */
+#define KODE_CSI_F_ACKS      0x01U /**< CSI_START: also the ACKs to the station's own frames. */
+#define KODE_CSI_KIND_NET    0U    /**< A frame the network's AP sent.       */
+#define KODE_CSI_KIND_ACK    1U    /**< An ACK, which carries no sender.     */
+#define KODE_CSI_FMT_MASK      0x0FU /**< The format's bits in kode_csi_rec_t.fmt.     */
+#define KODE_CSI_FMT_RX_ERROR  0x40U /**< The frame was received with an error.        */
+#define KODE_CSI_FMT_NOT_VALID 0x80U /**< The radio does not vouch for this estimate.  */
+
+/** @brief CSI_START's request. */
+typedef struct __attribute__((packed)) {
+    uint8_t  rate_hz;   /**< 1..KODE_CSI_RATE_MAX, or 0 for KODE_CSI_RATE_DEF. */
+    uint8_t  flags;     /**< KODE_CSI_F_*; other bits 0.                       */
+    uint16_t reserved;  /**< 0.                                                */
+} kode_csi_start_t;
+_Static_assert(sizeof(kode_csi_start_t) == 4U, "kode_csi_start_t layout");
+
+/** @brief The answer to every CSI operation. */
+typedef struct __attribute__((packed)) {
+    uint8_t  on;        /**< 1: measuring.                                     */
+    uint8_t  joined;    /**< 1: the station holds an association.              */
+    uint8_t  channel;   /**< The network's channel, or 0.                      */
+    uint8_t  why;       /**< KODE_CSI_WHY_*.                                   */
+    uint32_t heard;     /**< CSI reports since START, kept or not.             */
+} kode_csi_state_t;
+_Static_assert(sizeof(kode_csi_state_t) == 8U, "kode_csi_state_t layout");
+
+/** @brief One measured frame: the amplitude of each subcarrier. */
+typedef struct __attribute__((packed)) {
+    uint32_t ms;        /**< The C5's clock when the frame arrived.            */
+    int8_t   rssi;      /**< dBm.                                              */
+    int8_t   noise;     /**< Noise floor, dBm.                                 */
+    uint8_t  kind;      /**< KODE_CSI_KIND_*.                                  */
+    uint8_t  fmt;       /**< KODE_CSI_FMT_*: the frame's format, as the radio
+                         *   names it (0 11b, 1 11g, 2 HT, 3 VHT, 4 HE-SU...),
+                         *   and what the radio said of the measurement.       */
+    uint8_t  amp[KODE_CSI_SC]; /**< |H| per subcarrier, -32..31; 0 for the
+                                *   null ones (guards and DC).                 */
+} kode_csi_rec_t;
+_Static_assert(sizeof(kode_csi_rec_t) == 72U, "kode_csi_rec_t layout");
+
+/** @brief KODE_CSI_EVT_BATCH's payload: this header, then count records. */
+typedef struct __attribute__((packed)) {
+    uint8_t  count;     /**< Records after this header, 0..KODE_CSI_BATCH_MAX. */
+    uint8_t  channel;   /**< The network's channel.                            */
+    uint8_t  sc;        /**< KODE_CSI_SC.                                      */
+    uint8_t  reserved;  /**< 0.                                                */
+    uint32_t heard;     /**< CSI reports since START, kept or not.             */
+    uint32_t kept;      /**< Records sent since START.                         */
+    uint32_t other;     /**< Reports from another sender, dropped, since START. */
+    uint16_t last_len;  /**< Bytes of the last report kept (128 = L-LTF, 8 bits). */
+    uint8_t  zero_mac;  /**< 1: the last report kept had no sender (an ACK).   */
+    uint8_t  pad;       /**< 0.                                                */
+} kode_csi_batch_t;
+_Static_assert(sizeof(kode_csi_batch_t) == 20U, "kode_csi_batch_t layout");
+_Static_assert((sizeof(kode_csi_batch_t)
+                + (KODE_CSI_BATCH_MAX * sizeof(kode_csi_rec_t))) <= KODE_MAX_PAYLOAD,
+               "a full kode_csi_batch_t fits KODE_MAX_PAYLOAD");
 
 /* ---- The image's mark ----------------------------------------------------- */
 #define KODE_MARK_OFF       0x120U      /**< Where an image holds its kode_mark_t: after IDF's descriptor. */
