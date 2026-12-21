@@ -77,6 +77,9 @@ _Static_assert(KDRV_ST25R3916_IC_REV_MASK == ST25R3916_REG_IC_IDENTITY_ic_rev_ma
 #define KDRV_ST25_PARK_CMD_BITS  8U
 /** @brief The SPI mode bits of a register read (st25r3916_com.c's READ_MODE). */
 #define ST25_SPI_READ            0x40U
+/** @brief The chip's interrupt registers, MAIN to TARGET, read as one run
+ *         (st25r3916_irq.c's ST25R3916_INT_REGS_LEN, which it keeps private). */
+#define KDRV_ST25_IRQ_REGS_LEN   ((ST25R3916_REG_IRQ_TARGET - ST25R3916_REG_IRQ_MAIN) + 1U)
 /** @brief How long a reselect waits for the card to answer again. */
 #define KDRV_ST25_RESELECT_MS  50U
 
@@ -304,6 +307,20 @@ static void irq_isr(void *arg)
 }
 
 /**
+ * @brief Read the chip's four interrupt registers and throw them away.
+ *
+ * Reading them is what clears them, and with them the line. For the time
+ * RFAL has not yet said who serves the chip: nobody waits on these then.
+ */
+static void irq_drain(void)
+{
+    uint8_t regs[KDRV_ST25_IRQ_REGS_LEN];
+
+    (void)st25r3916ReadMultipleRegisters(ST25R3916_REG_IRQ_MAIN, regs,
+                                         (uint8_t)KDRV_ST25_IRQ_REGS_LEN);
+}
+
+/**
  * @brief Read the chip's interrupt registers, then let the line fire again.
  *
  * @param arg Unused.
@@ -320,6 +337,14 @@ static void irq_service(void *arg)
         if ( NULL != s_chip_isr )
         {
             s_chip_isr();
+        }
+        else
+        {
+            /* RFAL has not given its handler yet. The line is a level: left
+             * unread it fires again the moment it is armed, and this task,
+             * which outranks the one bringing the chip up, never lets it reach
+             * the handler. */
+            irq_drain();
         }
         (void)xSemaphoreGive(s_emu_sem);
         khal_gpio_irq_enable(KBSP_PIN_NFC_IRQ);
@@ -479,6 +504,14 @@ kode_status_t kdrv_st25r3916_init(void)
     {
         return KODE_ERROR;
     }
+
+    /* The reader does not reset with the P4: after a restart in the middle
+     * of a read it still holds the masks of the life before and an interrupt
+     * nobody read, its line high. Set Default is what RFAL sends first as
+     * well; here it comes before the line is armed, and the read clears what
+     * was pending. Without a chip both go to nothing. */
+    (void)st25r3916ExecuteCommand(ST25R3916_CMD_SET_DEFAULT);
+    irq_drain();
 
     /* The servicer exists before the chip can raise a line. */
     if ( xTaskCreate(&irq_service, "nfc_irq", KDRV_ST25_IRQ_STACK, NULL,
