@@ -2039,8 +2039,9 @@ void ioexp_field_request(QActive *who, uint8_t op, uint16_t field, int32_t value
 void ioexp_test_request(void);
 
 /* ---- AO_Buttons: owner of the six push-buttons --------------------------
- * Five are bits of AO_IoExp's publish, the sixth is GPIO35. Two equal samples
- * KODE_SYS_BUTTON_SETTLE_MS apart move a button; BUTTON_EVT_SIG goes out on change.
+ * Five are bits of AO_IoExp's publish, the sixth is GPIO35. A contact closed for
+ * KODE_SYS_BUTTON_PRESS_MS is a press and one open for KODE_SYS_BUTTON_RELEASE_MS
+ * a release; BUTTON_EVT_SIG goes out on change.
  * Top and bottom publish BUTTON_HOLD_SIG after KODE_BUTTON_HOLD_MS, and bottom,
  * held on, BUTTON_HOME_HOLD_SIG after KODE_HOME_HOLD_MS; top publishes
  * BUTTON_DOUBLE_SIG for a second press within KODE_BUTTON_DOUBLE_MS of the first's

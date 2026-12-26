@@ -2034,7 +2034,7 @@ kode_status_t kode_sys_clock_local(kode_sys_time_t *out);
  * @brief Which buttons are down: bit (1U << KODE_SYS_BUTTON_x) set = pressed.
  *
  * Bits 0 to 5 are UP, DOWN, LEFT, RIGHT, TOP and BOT; the rest are clear. A
- * press shows after KODE_SYS_BUTTON_SETTLE_MS and a shorter tap shows nowhere,
+ * press shows after KODE_SYS_BUTTON_PRESS_MS and a shorter tap shows nowhere,
  * so find an edge by comparing with the previous call. A press injected with
  * `btn` reads as down until the next word about that button.
  * @note Touches no bus.

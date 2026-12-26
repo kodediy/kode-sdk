@@ -974,10 +974,15 @@ _Static_assert(KODE_NET_CHECK_DWELL_MS < KODE_LOWPOWER_REQUEST_RETRY_WINDOW_MS,
                                        *   period it has always run at: this
                                        *   said 15, and the 10 ms tick
                                        *   truncated it.                    */
-#define KODE_SYS_BUTTON_SETTLE_MS  30U   /**< A change arms this one-shot; the
-                                       *   confirming sample is asked for
-                                       *   when it fires. Two equal samples
-                                       *   this far apart is the debounce. */
+#define KODE_SYS_BUTTON_PRESS_MS    3U   /**< A contact closed this long without a
+                                       *   break is a press. Short, because a
+                                       *   quick tap on a worn dome closes for
+                                       *   5 to 30 ms.                      */
+#define KODE_SYS_BUTTON_RELEASE_MS 35U  /**< A contact open this long without a
+                                       *   break is a release. Bounces under a
+                                       *   thumb measured 25 ms at most, and
+                                       *   the gap of a fast double tap 46 ms
+                                       *   at least.                        */
 /**
  * @brief How long the top or the bottom button must stay pressed to be a
  * hold rather than a press.
