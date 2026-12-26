@@ -39,7 +39,10 @@ typedef struct {
                             *   count: the bottom button's, up to
                             *   KODE_HOME_HOLD_MS.                           */
     uint8_t  stable;       /**< What the world currently believes.            */
-    uint8_t  candidate;    /**< The sample before last, waiting to be confirmed. */
+    uint8_t  candidate;    /**< The last sample, whoever asked for it.        */
+    uint32_t since[KDRV_BTN_COUNT]; /**< khal_time_ms() when each button's
+                            *   contact last changed in a sample.           */
+    uint32_t due;          /**< khal_time_ms() the armed settle runs to.      */
     uint8_t  exp_levels;   /**< The expander's byte as last published.        */
     bool     top_off;      /**< GPIO35's interrupt is off since its edge,
                             *   waiting for the settle to re-arm it.         */
@@ -414,6 +417,11 @@ void Buttons_ctor(void)
     }
     me->stable       = 0U;
     me->candidate    = 0U;
+    me->due          = 0U;
+    for ( uint8_t b = 0U; (uint8_t)KDRV_BTN_COUNT > b; ++b )
+    {
+        me->since[b] = 0U;
+    }
     me->exp_levels   = 0xFFU;   /* every pin at rest until the owner says otherwise */
     me->settling     = false;
     me->top_off      = false;
@@ -781,8 +789,9 @@ static QState Buttons_initial(Buttons * const me, void const * const par)
     }
     else
     {
-        KLOG_I(TAG, "up; waiting for edges, settle %ums",
-               (unsigned)KODE_SYS_BUTTON_SETTLE_MS);
+        KLOG_I(TAG, "up; waiting for edges, press %ums, release %ums",
+               (unsigned)KODE_SYS_BUTTON_PRESS_MS,
+               (unsigned)KODE_SYS_BUTTON_RELEASE_MS);
     }
     return Q_TRAN(&Buttons_watching);
 }
@@ -1065,12 +1074,16 @@ static void publish_change(Buttons * const me, kdrv_button_t b, bool pressed,
 /**
  * @brief One sample of the six into the debounce.
  *
- * A change moves only when the settle's own sample, taken
- * KODE_SYS_BUTTON_SETTLE_MS after it, agrees with the sample before: other
- * samples (each expander publish, GPIO35's edges) can be microseconds apart and
- * would confirm a transient, and BOT rings on release. The settle is armed once
- * per change, not restarted per sample, or a touched glass publishing every few
- * milliseconds would keep it from ever firing.
+ * Each button moves on its own clock, and unevenly: down once its contact has
+ * been closed for KODE_SYS_BUTTON_PRESS_MS, up once it has been open for
+ * KODE_SYS_BUTTON_RELEASE_MS, both without a break. A short tap is a press, and
+ * a contact that opens for a moment under a held thumb is not a release.
+ *
+ * Only the settle's own sample moves a button: other samples (each expander
+ * publish, GPIO35's edges) can be microseconds apart and would confirm a
+ * transient, and BOT rings on release. The settle runs to the nearest deadline;
+ * a sample that changes nothing does not push it back, or a touched glass
+ * publishing every few milliseconds would keep it from ever firing.
  *
  * @param source  SAMPLE_EXPANDER or SAMPLE_GPIO35: where @p sample came from,
  *                for the log line of an edge it confirms.
@@ -1079,15 +1092,45 @@ static void publish_change(Buttons * const me, kdrv_button_t b, bool pressed,
 static void feed(Buttons * const me, uint8_t sample, const char *source,
                  bool settled)
 {
-    uint8_t confirmed = 0U;
-    uint8_t released  = 0U;
-    if ( settled )
-    {
-        confirmed = (uint8_t)(sample & me->candidate);
-        released  = (uint8_t)(~sample & ~me->candidate);
-    }
-    uint8_t const next = (uint8_t)((me->stable | confirmed) & ~released);
+    uint32_t const now   = khal_time_ms();
+    uint8_t  const moved = (uint8_t)(sample ^ me->candidate);
+    uint8_t        next  = me->stable;
+    uint32_t       wait  = 0U;   /* to the nearest deadline; 0 = none */
+
     me->candidate = sample;
+    for ( uint8_t b = 0U; (uint8_t)KDRV_BTN_COUNT > b; ++b )
+    {
+        uint8_t const bit = (uint8_t)(1U << b);
+        if ( (moved & bit) != 0U )
+        {
+            me->since[b] = now;
+        }
+        if ( ((sample ^ me->stable) & bit) != 0U )
+        {
+            uint32_t const age  = now - me->since[b];
+            uint32_t       need = KODE_SYS_BUTTON_RELEASE_MS;
+            if ( (sample & bit) != 0U )
+            {
+                need = KODE_SYS_BUTTON_PRESS_MS;
+            }
+            if ( settled && (age >= need) )
+            {
+                next ^= bit;
+            }
+            else
+            {
+                uint32_t left = 1U;   /* due: the settle's own sample is all it lacks */
+                if ( need > age )
+                {
+                    left = need - age;
+                }
+                if ( (0U == wait) || (left < wait) )
+                {
+                    wait = left;
+                }
+            }
+        }
+    }
 
     uint8_t const changed = (uint8_t)(next ^ me->stable);
     me->stable = next;
@@ -1104,30 +1147,38 @@ static void feed(Buttons * const me, uint8_t sample, const char *source,
         test_judge(me, next);
     }
 
-    if ( (me->candidate == me->stable) && !me->top_off )
+    if ( me->top_off && ((0U == wait) || (KODE_SYS_BUTTON_PRESS_MS < wait)) )
+    {
+        /* GPIO35's interrupt is off since its edge and only the settle re-arms
+         * it, whether or not anything is waiting: soon, so that the edges of
+         * its release are seen, and always, or the button is dead until a
+         * reset. */
+        wait = KODE_SYS_BUTTON_PRESS_MS;
+    }
+    if ( 0U == wait )
     {
         /* Everything agrees: whatever change was waiting was a glitch. */
         (void)QTimeEvt_disarm(&me->settle);
         me->settling = false;
     }
-    else if ( (me->candidate == me->stable) && !me->settling )
-    {
-        /* Everything agrees, but GPIO35's interrupt is off since its edge and
-         * only the settle re-arms it. Disarming here after a bounce at the old
-         * level would leave the top button dead until a reset, so the settle
-         * runs anyway: it changes nothing and re-arms the pin. */
-        QTimeEvt_armX(&me->settle, KQP_TICKS_PER_MS(KODE_SYS_BUTTON_SETTLE_MS), 0U);
-        me->settling = true;
-    }
     else if ( !me->settling )
     {
-        QTimeEvt_armX(&me->settle, KQP_TICKS_PER_MS(KODE_SYS_BUTTON_SETTLE_MS), 0U);
+        /* Rearm, not arm: a settle already in the queue when its clock was
+         * brought forward leaves that clock running, and arming a running
+         * one is an assertion. */
+        (void)QTimeEvt_rearm(&me->settle, KQP_TICKS_PER_MS(wait));
         me->settling = true;
+        me->due      = now + wait;
+    }
+    else if ( (int32_t)((now + wait) - me->due) < 0 )
+    {
+        /* A press while a release waits: its deadline is the nearer one. */
+        (void)QTimeEvt_rearm(&me->settle, KQP_TICKS_PER_MS(wait));
+        me->due = now + wait;
     }
     else
     {
-        /* Already waiting for the settle's sample; this one does not restart
-         * the clock. */
+        /* Already waiting for a settle that is due no later. */
     }
 }
 

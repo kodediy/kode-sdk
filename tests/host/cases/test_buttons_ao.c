@@ -111,7 +111,7 @@ static void feed(uint8_t levels, bool top_high)
 }
 
 /** @brief The settle: re-arms GPIO35 and asks the expander for a second look. */
-static void settle_fires(void)
+static void settle_due(void)
 {
     unsigned const asked = fake_neighbour_ioexp_posts();
     khal_gpio_irq_enable_Expect(KBSP_PIN_BUTTON_TOP);
@@ -122,6 +122,13 @@ static void settle_fires(void)
      * guided run settles more than sixteen times, so the ask is taken out
      * once it has been counted. */
     fake_neighbours_reset();
+}
+
+/** @brief The settle, late enough for a press and for a release alike. */
+static void settle_fires(void)
+{
+    fake_time_advance_ms(KODE_SYS_BUTTON_RELEASE_MS);
+    settle_due();
 }
 
 /**
@@ -276,26 +283,26 @@ TEST_CASE("a confirmed press carries the time it was confirmed", "[buttons_ao]")
     fake_time_advance_ms(FIRST_LOOK_MS);
     feed(LEFT_DOWN, true);
     TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, ao_spy_count(), "one sample is not a press");
-    fake_time_advance_ms(KODE_SYS_BUTTON_SETTLE_MS);
-    settle_fires();
+    fake_time_advance_ms(KODE_SYS_BUTTON_PRESS_MS);
+    settle_due();
     feed(LEFT_DOWN, true);
     TEST_ASSERT_EQUAL_UINT(1U, ao_spy_count());
     const ButtonEvt *b = (const ButtonEvt *)ao_spy_take();
     TEST_ASSERT_TRUE(b->pressed);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(FIRST_LOOK_MS + KODE_SYS_BUTTON_SETTLE_MS, b->t_ms,
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(FIRST_LOOK_MS + KODE_SYS_BUTTON_PRESS_MS, b->t_ms,
         "the press is stamped by the sample that confirmed it");
     ao_spy_drain();
 
     fake_time_advance_ms(RELEASE_GAP_MS);
     feed(ALL_UP, true);
-    fake_time_advance_ms(KODE_SYS_BUTTON_SETTLE_MS);
-    settle_fires();
+    fake_time_advance_ms(KODE_SYS_BUTTON_RELEASE_MS);
+    settle_due();
     feed(ALL_UP, true);
     TEST_ASSERT_EQUAL_UINT(1U, ao_spy_count());
     b = (const ButtonEvt *)ao_spy_take();
     TEST_ASSERT_FALSE(b->pressed);
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(
-        FIRST_LOOK_MS + KODE_SYS_BUTTON_SETTLE_MS + RELEASE_GAP_MS + KODE_SYS_BUTTON_SETTLE_MS,
+        FIRST_LOOK_MS + KODE_SYS_BUTTON_PRESS_MS + RELEASE_GAP_MS + KODE_SYS_BUTTON_RELEASE_MS,
         b->t_ms, "the release carries its own time, not the press's");
     ao_spy_drain();
 
@@ -661,10 +668,181 @@ TEST_CASE("an edge that reads as the level the top button already had still re-a
 
 /* ---- The clock ----------------------------------------------------------- */
 
-/* The one place time enters: a change arms a 30 ms one-shot, and when it
- * fires the AO re-arms GPIO35 and asks the expander. Nothing is armed while
- * nothing is changing. */
-TEST_CASE("the settle fires 30 ms after a change, and not otherwise", "[buttons_ao]")
+/** @brief One millisecond of the wire: an edge is a reading, and so is what a settle asks for. */
+static void wire_ms(uint8_t levels, uint8_t *last)
+{
+    if ( levels != *last )
+    {
+        *last = levels;
+        feed(levels, true);          /* the expander's INT */
+    }
+    fake_time_advance_ms(1U);
+    unsigned const asked = fake_neighbour_ioexp_posts();
+    (void)qf_support_tick_1ms(AO_Buttons);
+    if ( asked != fake_neighbour_ioexp_posts() )
+    {
+        fake_neighbours_reset();
+        feed(levels, true);          /* the settle's own sample */
+    }
+}
+
+/** @brief Hold the expander at @p levels for @p ms. */
+static void wire(uint8_t levels, unsigned ms, uint8_t *last)
+{
+    for ( unsigned i = 0U; ms > i; ++i )
+    {
+        wire_ms(levels, last);
+    }
+}
+
+/** @brief Presses and releases of @p id among everything published since the last drain. */
+static void edges_taken(uint8_t id, unsigned *presses, unsigned *releases)
+{
+    *presses  = 0U;
+    *releases = 0U;
+    while ( 0U != ao_spy_count() )
+    {
+        const ButtonEvt *b = (const ButtonEvt *)ao_spy_take();
+        if ( (BUTTON_EVT_SIG == b->super.sig) && (id == b->id) )
+        {
+            if ( b->pressed )
+            {
+                ++*presses;
+            }
+            else
+            {
+                ++*releases;
+            }
+        }
+    }
+    ao_spy_drain();
+}
+
+/** @brief A released board, its pin's re-arms uncounted: a wire case has many. */
+static void wire_begin(uint8_t *last)
+{
+    buttons_up_once();
+    settle();
+    khal_gpio_irq_enable_Ignore();
+    *last = ALL_UP;
+}
+
+#define WIRE_REST_MS   60U   /**< Longer than a release takes. */
+
+TEST_CASE("a 5 ms tap is one press and one release", "[buttons_ao]")
+{
+    uint8_t  last;
+    unsigned down;
+    unsigned up;
+    wire_begin(&last);
+    wire(RIGHT_DOWN, 5U, &last);
+    wire(ALL_UP, WIRE_REST_MS, &last);
+    edges_taken((uint8_t)KDRV_BTN_RIGHT, &down, &up);
+    TEST_ASSERT_EQUAL_UINT(1U, down);
+    TEST_ASSERT_EQUAL_UINT(1U, up);
+    Mockkhal_gpio_Destroy();
+}
+
+TEST_CASE("a contact shorter than the press time is nothing", "[buttons_ao]")
+{
+    uint8_t  last;
+    unsigned down;
+    unsigned up;
+    wire_begin(&last);
+    for ( unsigned i = 0U; 10U > i; ++i )
+    {
+        wire(BOT_DOWN, KODE_SYS_BUTTON_PRESS_MS - 1U, &last);
+        wire(ALL_UP, 1U, &last);
+    }
+    wire(ALL_UP, WIRE_REST_MS, &last);
+    edges_taken((uint8_t)KDRV_BTN_BOT, &down, &up);
+    TEST_ASSERT_EQUAL_UINT(0U, down);
+    TEST_ASSERT_EQUAL_UINT(0U, up);
+    Mockkhal_gpio_Destroy();
+}
+
+TEST_CASE("a contact that opens for 25 ms under a held thumb is still one press", "[buttons_ao]")
+{
+    uint8_t  last;
+    unsigned down;
+    unsigned up;
+    wire_begin(&last);
+    for ( unsigned i = 0U; 8U > i; ++i )
+    {
+        wire(RIGHT_DOWN, 7U, &last);
+        wire(ALL_UP, 25U, &last);
+    }
+    edges_taken((uint8_t)KDRV_BTN_RIGHT, &down, &up);
+    TEST_ASSERT_EQUAL_UINT(1U, down);
+    TEST_ASSERT_EQUAL_UINT(0U, up);
+    wire(ALL_UP, WIRE_REST_MS, &last);
+    edges_taken((uint8_t)KDRV_BTN_RIGHT, &down, &up);
+    TEST_ASSERT_EQUAL_UINT(0U, down);
+    TEST_ASSERT_EQUAL_UINT(1U, up);
+    Mockkhal_gpio_Destroy();
+}
+
+TEST_CASE("two taps 46 ms apart are two presses", "[buttons_ao]")
+{
+    uint8_t  last;
+    unsigned down;
+    unsigned up;
+    wire_begin(&last);
+    wire(RIGHT_DOWN, 20U, &last);
+    wire(ALL_UP, 46U, &last);
+    wire(RIGHT_DOWN, 20U, &last);
+    wire(ALL_UP, WIRE_REST_MS, &last);
+    edges_taken((uint8_t)KDRV_BTN_RIGHT, &down, &up);
+    TEST_ASSERT_EQUAL_UINT(2U, down);
+    TEST_ASSERT_EQUAL_UINT(2U, up);
+    Mockkhal_gpio_Destroy();
+}
+
+/* The release's clock is running when the tap comes, and the tap's deadline is
+ * the nearer one: it may not wait for the other button's. */
+TEST_CASE("a short tap while another button's release waits is heard", "[buttons_ao]")
+{
+    uint8_t  last;
+    unsigned down;
+    unsigned up;
+    wire_begin(&last);
+    wire(LEFT_DOWN, 50U, &last);
+    ao_spy_drain();
+    wire(ALL_UP, 2U, &last);
+    wire(RIGHT_DOWN, 6U, &last);
+    wire(ALL_UP, WIRE_REST_MS, &last);
+    edges_taken((uint8_t)KDRV_BTN_RIGHT, &down, &up);
+    TEST_ASSERT_EQUAL_UINT(1U, down);
+    TEST_ASSERT_EQUAL_UINT(1U, up);
+    TEST_ASSERT_EQUAL_UINT8(0U, buttons_down());
+    Mockkhal_gpio_Destroy();
+}
+
+/* A settle that is already in the queue when a tap brings its clock forward:
+ * the clock runs on, and the next change must not arm it twice. */
+TEST_CASE("a settle queued as its clock is brought forward does not arm it twice", "[buttons_ao]")
+{
+    uint8_t last;
+    wire_begin(&last);
+    wire(LEFT_DOWN, 50U, &last);
+    feed(ALL_UP, true);              /* the release's clock: 35 ms */
+    feed(RIGHT_DOWN, true);          /* the tap's: 3 ms, on the same timer */
+    QASM_DISPATCH(AO_Buttons, &SETTLE, 0U);   /* the one from the queue */
+    feed(RIGHT_DOWN, true);
+    fake_neighbours_reset();
+    last = RIGHT_DOWN;
+    wire(RIGHT_DOWN, WIRE_REST_MS, &last);
+    TEST_ASSERT_EQUAL_HEX8(BIT(KDRV_BTN_RIGHT), buttons_down());
+    wire(ALL_UP, WIRE_REST_MS, &last);
+    TEST_ASSERT_EQUAL_UINT8(0U, buttons_down());
+    ao_spy_drain();
+    Mockkhal_gpio_Destroy();
+}
+
+/* The one place time enters: a change arms a one-shot, and when it fires the
+ * AO re-arms GPIO35 and asks the expander. Nothing is armed while nothing is
+ * changing. */
+TEST_CASE("the settle fires once the press time has passed, and not otherwise", "[buttons_ao]")
 {
     buttons_up_once();
     settle();
@@ -675,8 +853,11 @@ TEST_CASE("the settle fires 30 ms after a change, and not otherwise", "[buttons_
     unsigned const asked = fake_neighbour_ioexp_posts();
     feed(PAD_UP_DOWN, true);
     khal_gpio_irq_enable_Expect(KBSP_PIN_BUTTON_TOP);
-    TEST_ASSERT_EQUAL_UINT(0U, qf_support_tick(AO_Buttons, 2U));
-    TEST_ASSERT_EQUAL_UINT(1U, qf_support_tick(AO_Buttons, 1U));
+    for ( unsigned i = 1U; KODE_SYS_BUTTON_PRESS_MS > i; ++i )
+    {
+        TEST_ASSERT_EQUAL_UINT(0U, qf_support_tick_1ms(AO_Buttons));
+    }
+    TEST_ASSERT_EQUAL_UINT(1U, qf_support_tick_1ms(AO_Buttons));
     TEST_ASSERT_EQUAL_UINT(asked + 1U, fake_neighbour_ioexp_posts());
 
     feed(ALL_UP, true);              /* a glitch after all */
@@ -1177,8 +1358,8 @@ TEST_CASE("test_pass_reports_ms", "[buttons_ao]")
 
     levels_for(SEQ[0], &exp, &top_high);
     press_confirmed(exp, top_high);
-    fake_time_advance_ms(250U);
-    release_confirmed();
+    fake_time_advance_ms(250U - KODE_SYS_BUTTON_RELEASE_MS);
+    release_confirmed();             /* the release's own time passes in here */
     const ButtonsTestEvt *t = next_test_evt();
     TEST_ASSERT_NOT_NULL(t);
     TEST_ASSERT_EQUAL_UINT8(BTN_TEST_PASS, t->phase);
@@ -2046,8 +2227,8 @@ TEST_CASE("both round buttons held each publish their own hold", "[buttons_ao]")
 static void press_timed(uint8_t exp, bool top_high)
 {
     feed(exp, top_high);
-    fake_time_advance_ms(KODE_SYS_BUTTON_SETTLE_MS);
-    settle_fires();
+    fake_time_advance_ms(KODE_SYS_BUTTON_PRESS_MS);
+    settle_due();
     feed(exp, top_high);
 }
 
@@ -2055,8 +2236,8 @@ static void press_timed(uint8_t exp, bool top_high)
 static void release_timed(void)
 {
     feed(ALL_UP, true);
-    fake_time_advance_ms(KODE_SYS_BUTTON_SETTLE_MS);
-    settle_fires();
+    fake_time_advance_ms(KODE_SYS_BUTTON_RELEASE_MS);
+    settle_due();
     feed(ALL_UP, true);
 }
 
@@ -2148,7 +2329,7 @@ TEST_CASE("the double's line says the gap it measured", "[buttons_ao]")
 
     char want[GAP_TEXT_MAX];
     (void)snprintf(want, sizeof want, "top pressed twice, %u ms after",
-                   (unsigned)(QUICK_GAP_MS + KODE_SYS_BUTTON_SETTLE_MS));
+                   (unsigned)(QUICK_GAP_MS + KODE_SYS_BUTTON_PRESS_MS));
     const char *line = fake_klog_last();
     TEST_ASSERT_NOT_NULL(line);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, want), line);
@@ -2190,7 +2371,7 @@ TEST_CASE("a second press exactly at the window's edge is a double, one millisec
     fake_time_advance_ms(TAP_DOWN_MS);
     release_timed();
     ao_spy_drain();
-    fake_time_advance_ms(KODE_BUTTON_DOUBLE_MS - KODE_SYS_BUTTON_SETTLE_MS);
+    fake_time_advance_ms(KODE_BUTTON_DOUBLE_MS - KODE_SYS_BUTTON_PRESS_MS);
     top_press();
     TEST_ASSERT_EQUAL_UINT_MESSAGE(1U, doubles_taken(),
                                    "the window includes its last millisecond");
@@ -2203,7 +2384,7 @@ TEST_CASE("a second press exactly at the window's edge is a double, one millisec
     fake_time_advance_ms(TAP_DOWN_MS);
     release_timed();
     ao_spy_drain();
-    fake_time_advance_ms((KODE_BUTTON_DOUBLE_MS + 1U) - KODE_SYS_BUTTON_SETTLE_MS);
+    fake_time_advance_ms((KODE_BUTTON_DOUBLE_MS + 1U) - KODE_SYS_BUTTON_PRESS_MS);
     top_press();
     TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, doubles_taken(),
                                    "one millisecond past the window is a new first press");
