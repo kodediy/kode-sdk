@@ -655,7 +655,7 @@ kode_status_t kode_sys_rest_end(void);
 
 /**
  * @brief 5 V on the expansion header from the battery, or not.
- * @note 0.5 A, not persisted.
+ * @note Up to 1 A, not persisted.
  *
  * Refused while USB is present, while the cell is under the pack's floor
  * and from a round for OFF until the board is awake; AO_Power stops it on a

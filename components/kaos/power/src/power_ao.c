@@ -400,7 +400,7 @@ typedef struct {
  * runs, every later write reverts after about forty seconds. Then the ADC, or
  * every voltage reads as a flat cell. The chip keeps its charge registers across
  * a reflash, so the profile (kbsp_cell.h) is stated every boot. The boost is
- * off at boot and limited (0.5 A, hot stop at 55 C) before anyone can start it.
+ * off at boot and limited (1.2 A, hot stop at 55 C) before anyone can start it.
  */
 static const policy_t POLICY[] = {
     { KDRV_BQ_WATCHDOG,   0 },
@@ -2397,7 +2397,7 @@ static void boost_settled(Power * const me)
     {
         if ( boosting )
         {
-            KLOG_N(TAG, "boost on: 5 V on the header from the battery, 0.5 A");
+            KLOG_N(TAG, "boost on: 5 V on the header from the battery, up to 1 A");
         }
         else
         {
@@ -2817,7 +2817,7 @@ static void power_poll(Power * const me)
         boost_guard(me, &r);
         charge_guard(me, &r);
         /* The delivery test's limit never outlives the cable's fall: the
-         * board leaves the station with the customer's 0.5 A. */
+         * board leaves the station with the customer's limit. */
         if ( me->lim_raised && me->vbus_known && me->vbus_last && !r.vbus )
         {
             boost_lim_restore(me);

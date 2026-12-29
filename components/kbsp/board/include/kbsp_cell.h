@@ -29,7 +29,9 @@
 #define KBSP_CELL_DIP_CUT_MV      3500U  /**< The same, right after a brownout  */
 
 /* ---- Boost ---------------------------------------------------------------- */
-#define KBSP_CELL_BOOST_LIM_CODE  0U     /**< BQ25896 BOOST_LIM: 0.5 A        */
+/* 5 V on battery are rated 1 A. The chip's next step up is 1.2 A: at 1.08 A out
+ * the cell gives about 2.1 A, so the code does not go higher. */
+#define KBSP_CELL_BOOST_LIM_CODE  2U     /**< BQ25896 BOOST_LIM: 1.2 A        */
 #define KBSP_CELL_BOOST_HOT_CODE  1U     /**< BQ25896 BHOT: about 55 C        */
 #define KBSP_CELL_BOOST_MIN_MV    3600U  /**< Under this, `boost on` is refused */
 #define KBSP_CELL_BOOST_STOP_MV   3300U  /**< Under this, a running boost stops */
