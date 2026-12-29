@@ -524,7 +524,7 @@ TEST_CASE("the cell's charge profile is written into the PMIC, charging enabled"
     TEST_ASSERT_EQUAL_INT32_MESSAGE(0, v, "the input was left in HIZ");
 
     /* The boost is off at boot and limited to what the pack can give before
-     * anyone can switch it on: 0.5 A, and a hot stop at the pack's 55 C. */
+     * anyone can switch it on: 1.2 A, and a hot stop at the pack's 55 C. */
     TEST_ASSERT_EQUAL(KODE_OK, kdrv_bq25896_get(KDRV_BQ_OTG_CONFIG, &v));
     TEST_ASSERT_EQUAL_INT32_MESSAGE(0, v, "a leftover OTG_CONFIG would boost at boot");
     TEST_ASSERT_EQUAL(KODE_OK, kdrv_bq25896_get(KDRV_BQ_BOOST_LIM, &v));
@@ -1416,7 +1416,7 @@ static void pmic_on_the_line(void)
     s_regs[PMIC][BQ_REG05_TERM]   = 0x00U;     /* 64 mA / 64 mA                    */
     s_regs[PMIC][0x06U]           = 0x5AU;     /* VREG 4192 mV, BATLOWV 3.0 V      */
     s_regs[PMIC][BQ_REG07_TIMERS] = 0x8DU;     /* watchdog off                     */
-    s_regs[PMIC][0x0AU]           = 0x70U;     /* BOOST_LIM 0.5 A                  */
+    s_regs[PMIC][0x0AU]           = 0x72U;     /* BOOST_LIM 1.2 A                  */
     s_regs[PMIC][BQ_REG0B_STATUS] = 0x56U;     /* adapter, fast, power good        */
     s_regs[PMIC][BQ_REG0C_FAULT]  = 0x00U;
     s_regs[PMIC][BQ_REG0E_BATV]   = 0x50U;     /* BATV 3904 mV                     */

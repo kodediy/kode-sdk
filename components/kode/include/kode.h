@@ -2334,7 +2334,7 @@ bool kode_pin_write_pwm(uint8_t pin, uint32_t hz, uint8_t duty_pct);
 bool kode_pin_power_3v3(bool on);
 
 /**
- * @brief Put 5 V from the cell on J3, up to 0.5 A, and wait until the power
+ * @brief Put 5 V from the cell on J3, up to 1 A, and wait until the power
  *        manager says they are on; or ask for them off. Not stored.
  *
  * Switching it on is refused while USB is plugged in, while the cell is
