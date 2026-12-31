@@ -49,21 +49,27 @@ _Static_assert(KODE_HAPTIC_STEPS_MAX == KODE_SYS_HAPTIC_SEGMENTS_MAX,
 #define VIBE_HIT(ms_)   { (ms_), 100U, 100U }
 /** @brief The silence between two of them. */
 #define VIBE_REST(ms_)  { (ms_), 0U, 0U }
+/** @brief A part of a longer push, at its own strength, that runs into the next one. */
+#define VIBE_PART(ms_, strength_)  { (ms_), (strength_), 0U }
 
-/* The six are braked: each hit ends sharp, so they are short and close together. */
+/* They are braked, so each hit ends sharp and they are short and close together. Two are not
+ * cut at the end: "warning" fades away, and "success" stops by half. */
 /** @brief "click": one short hit. */
 static const kode_haptic_step_t s_click[]   = { VIBE_HIT(12U) };
 /** @brief "tick": the lightest hit. */
-static const kode_haptic_step_t s_tick[]    = { VIBE_HIT(6U) };
-/** @brief "double": two hits. */
-static const kode_haptic_step_t s_double[]  = { VIBE_HIT(12U), VIBE_REST(73U), VIBE_HIT(12U) };
-/** @brief "success": a light hit, then a stronger one. */
-static const kode_haptic_step_t s_success[] = { VIBE_HIT(8U), VIBE_REST(87U), VIBE_HIT(21U) };
-/** @brief "warning": two strong hits, apart. */
-static const kode_haptic_step_t s_warning[] = { VIBE_HIT(21U), VIBE_REST(129U), VIBE_HIT(21U) };
-/** @brief "error": three strong hits, close together. */
-static const kode_haptic_step_t s_error[]   = { VIBE_HIT(21U), VIBE_REST(59U), VIBE_HIT(21U),
-                                                VIBE_REST(59U), VIBE_HIT(21U) };
+static const kode_haptic_step_t s_tick[]    = { { 6U, 60U, 100U } };
+/** @brief "double": two hits, the second a little lighter. */
+static const kode_haptic_step_t s_double[]  = { VIBE_HIT(12U), VIBE_REST(60U), { 10U, 70U, 100U } };
+/** @brief "success": a light hit, then one that grows. */
+static const kode_haptic_step_t s_success[] = { { 8U, 60U, 100U }, VIBE_REST(80U), VIBE_PART(10U, 40U),
+                                                VIBE_PART(10U, 70U), { 16U, 100U, 50U } };
+/** @brief "warning": a strong hit, then one that fades. */
+static const kode_haptic_step_t s_warning[] = { VIBE_HIT(21U), VIBE_REST(110U), VIBE_PART(20U, 100U),
+                                                VIBE_PART(10U, 80U), VIBE_PART(10U, 60U),
+                                                VIBE_PART(10U, 40U), VIBE_PART(10U, 20U) };
+/** @brief "error": three strong hits, close together, the last one longer. */
+static const kode_haptic_step_t s_error[]   = { VIBE_HIT(21U), VIBE_REST(45U), VIBE_HIT(21U),
+                                                VIBE_REST(45U), VIBE_HIT(42U) };
 
 /** @brief The built-ins. */
 static const builtin_t s_builtin[] = {
