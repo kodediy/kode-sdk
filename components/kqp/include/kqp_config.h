@@ -974,10 +974,14 @@ _Static_assert(KODE_NET_CHECK_DWELL_MS < KODE_LOWPOWER_REQUEST_RETRY_WINDOW_MS,
                                        *   period it has always run at: this
                                        *   said 15, and the 10 ms tick
                                        *   truncated it.                    */
-#define KODE_SYS_BUTTON_SETTLE_MS  30U   /**< A change arms this one-shot; the
+#define KODE_SYS_BUTTON_SETTLE_MS  10U   /**< A change arms this one-shot; the
                                        *   confirming sample is asked for
                                        *   when it fires. Two equal samples
-                                       *   this far apart is the debounce. */
+                                       *   this far apart is the debounce.
+                                       *   Measured on one board (all but
+                                       *   LEFT): only BOT rings, for 6.6 ms
+                                       *   at most, when let go after a
+                                       *   hold.                            */
 /**
  * @brief How long the top or the bottom button must stay pressed to be a
  * hold rather than a press.
