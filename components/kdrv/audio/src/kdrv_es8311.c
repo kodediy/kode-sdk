@@ -139,12 +139,23 @@ _Static_assert((ES_DRAIN_BLOCKS * ES_BLOCK_BYTES) > ES_DMA_RING_BYTES,
 /**
  * @brief Blocks emitted and discarded before a window is captured.
  *
- * The transmit and receive DMA rings have to fill, the amplifier has to start,
- * and the DAC's own volume ramp has to finish. Six blocks is 32 ms. A first
- * attempt that fails where a second passes is this being too short, and the
- * log says which attempt it was so that is visible rather than mysterious.
+ * The transmit and receive DMA rings have to fill and the DAC's own volume
+ * ramp has to finish. Six blocks is 32 ms. A first attempt that fails where a
+ * second passes is this being too short, and the log says which attempt it was
+ * so that is visible rather than mysterious.
  */
 #define ES_SETTLE_BLOCKS    6U
+/**
+ * @brief Blocks of silence between an open and its first sound: 203 ms.
+ *
+ * The amplifier is off while the codec is closed, and once its enable is high
+ * it plays nothing for 172 ms, measured five times out of five on a production
+ * board (its data sheet: 120 typical). What is played before that is lost, so
+ * this is that and a margin for another board's part.
+ */
+#define ES_AMP_BLOCKS      38U
+_Static_assert((ES_AMP_BLOCKS * KTONE_BLOCK_FRAMES * 1000U) >= (200U * KDRV_ES8311_RATE_HZ),
+               "the amplifier has 200 ms to start");
 /**
  * @brief Blocks more before the first window after an open.
  *
@@ -152,7 +163,7 @@ _Static_assert((ES_DRAIN_BLOCKS * ES_BLOCK_BYTES) > ES_DMA_RING_BYTES,
  * after an open reads -12 dBFS RMS and full-scale peaks in a quiet room, the
  * next one -56 dBFS. A floor measured over that step refuses to judge ("too
  * loud") a board that is fine. 36 blocks is 192 ms, so the first window
- * starts 256 ms after the open, twice the time the step takes.
+ * starts 427 ms after the open, well past the step.
  * KODE_AUDIO_TEST_FRESH_MS is this in milliseconds.
  */
 #define ES_FRESH_RX_BLOCKS 36U
@@ -1547,15 +1558,15 @@ static kode_status_t do_window(bool emit, uint8_t bin, int16_t amp)
 }
 
 /**
- * @brief Emit the settle blocks of silence a fresh open needs, and un-mute.
+ * @brief Emit the blocks of silence a fresh open needs.
  *
  * The amplifier starts and the DAC's volume ramps over the first blocks
  * after an open, so anything emitted there is swallowed. Every job that
  * touches the converter after an open comes through here first - a tone, a
  * play and a window alike - so the settle is paid once per open and a second
- * sound inside the idle window pays nothing. The cost is about 32 ms of
- * latency on the first sound after a pause, which is cheaper than a sound
- * nobody hears.
+ * sound pays nothing: the codec stays open until the board sleeps. The cost
+ * is ES_AMP_BLOCKS of latency on the first sound after an open, which is
+ * cheaper than a sound nobody hears.
  *
  * It does NOT un-mute. The converter is muted between sounds, not merely
  * between opens, so speak_up() is called by each job once its first block of
@@ -1573,7 +1584,7 @@ static kode_status_t settle_if_fresh(void)
     }
     s_fresh = false;
     tx_silence();
-    for ( b = 0U; (uint32_t)ES_SETTLE_BLOCKS > b; ++b )
+    for ( b = 0U; (uint32_t)ES_AMP_BLOCKS > b; ++b )
     {
         if ( esp_codec_dev_write(s_dev, s_txb, (int)ES_BLOCK_BYTES)
             != ESP_CODEC_DEV_OK )

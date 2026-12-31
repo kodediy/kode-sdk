@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file test_kdrv_es8311_stream_drop.c
- * @brief What the stream job plays when its writer drops what the ring holds.
+ * @brief What reaches the codec: when a stream's writer drops what the ring
+ *        holds, and before the first sound after an open.
  *
  * The driver is the real source. The fake's transmit half keeps the left slot
  * of every frame written, so a case reads what reached the codec. The job runs
@@ -120,4 +121,34 @@ TEST_CASE("a drop for a stream that is not the one open is refused", "[kdrv_es83
     TEST_ASSERT_EQUAL_INT(KODE_DENIED, kdrv_es8311_stream_drop(0U, DROP_MS));
     TEST_ASSERT_EQUAL_INT(KODE_OK, job(KDRV_ES8311_JOB_STREAM));
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(OLD_FRAMES, heard_frames(), "a refused drop took frames from the ring");
+}
+
+/** @brief The silence before the first frame of a short tone, in frames. */
+static uint32_t silence_before_a_tone(void)
+{
+    kdrv_es8311_req_t const req   = { .type = KDRV_ES8311_JOB_TONE, .bin = 0U, .ms = 20U, .amp = OLD_LEVEL };
+    uint32_t                quiet = 0U;
+
+    g_tx_n = 0U;
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_es8311_run(&req));
+    TEST_ASSERT_TRUE_MESSAGE(FAKE_TX_FRAMES >= g_tx_n, "the fake kept too little to judge");
+    TEST_ASSERT_TRUE_MESSAGE(0U < heard_frames(), "the tone never reached the codec");
+    while ( 0 == g_tx[quiet] )
+    {
+        ++quiet;
+    }
+    return quiet;
+}
+
+TEST_CASE("the first sound after an open waits 200 ms for the amplifier, and the next one does not",
+          "[kdrv_es8311][stream]")
+{
+    uint32_t const wait = KDRV_ES8311_RATE_HZ / 5U;   /* 200 ms */
+
+    (void)job(KDRV_ES8311_JOB_CLOSE);
+    fake_reset();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, job(KDRV_ES8311_JOB_OPEN));
+    TEST_ASSERT_UINT32_WITHIN_MESSAGE(KTONE_BLOCK_FRAMES, wait + (KTONE_BLOCK_FRAMES / 2U), silence_before_a_tone(),
+                                      "the first sound starts before the amplifier does, or long after");
+    TEST_ASSERT_LESS_THAN_UINT32_MESSAGE(KTONE_BLOCK_FRAMES, silence_before_a_tone(), "the second sound waited too");
 }
