@@ -241,10 +241,10 @@ void kode_sys_audio_record_stop(void);
  * @brief Buzz the LRA once.
  * @param ms       1 to KODE_SYS_HAPTIC_MAX_MS.
  * @param gain_pct 0 to KODE_SYS_HAPTIC_GAIN_MAX, the LRA's rated 1.8 Vrms, on any cell.
- * @note One play is pending or playing at most: another is refused until it ends.
- * @return KODE_OK once posted. KODE_DENIED for an argument out of range or while a
- *         buzz or the haptic row is playing. KODE_NO_RESOURCES when the event
- *         pool is dry. A board with no haptic logs inside AO_Haptic.
+ * @note A new play cuts the one that plays.
+ * @return KODE_OK once posted. KODE_DENIED for an argument out of range, during a
+ *         hold or the haptic row, or while another play is not taken yet, a matter
+ *         of milliseconds. KODE_NO_RESOURCES when the event pool is dry. A board with no haptic logs inside AO_Haptic.
  */
 kode_status_t kode_sys_haptic_play_buzz(uint16_t ms, uint8_t gain_pct);
 
@@ -253,8 +253,7 @@ kode_status_t kode_sys_haptic_play_buzz(uint16_t ms, uint8_t gain_pct);
  * @param seg_ms   Segment lengths in ms, each above 0; copied.
  * @param n        1 to KODE_SYS_HAPTIC_SEGMENTS_MAX.
  * @param gain_pct 0 to KODE_SYS_HAPTIC_GAIN_MAX.
- * @return KODE_OK once posted. KODE_DENIED for a bad argument or while the motor is
- *         in use. KODE_NO_RESOURCES when the event pool is dry.
+ * @return As kode_sys_haptic_play_buzz().
  */
 kode_status_t kode_sys_haptic_play_pattern(const uint16_t *seg_ms, uint8_t n,
                                            uint8_t gain_pct);

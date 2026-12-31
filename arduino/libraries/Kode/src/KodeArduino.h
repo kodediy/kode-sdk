@@ -3497,7 +3497,7 @@ public:
     /**
      * @brief kode_haptic_play(): Play a named vibration: "click", "tick", "double", "success", "warning", "error" or an added one.
      *
-     * Returns once the vibration is started, not when it ends.
+     * Returns once the vibration is started, not when it ends. One that still plays is cut.
      *
      * @param profile A KODE_HAPTIC_ constant, or the name as text in any case.
      * @return true when started; false for an unknown name, while Kode.haptic.vibrate(true)

@@ -261,14 +261,20 @@ typedef struct {
     uint8_t  scale;       /**< `haptic`: per cent of every gain an app asks
                            *   for; 0 silences them. The row's are its own. */
     Play     play;
+    HapticPlayEvt next;   /**< What cut the one that plays, until that ends. */
+    bool     next_due;    /**< There is one.                              */
     Row      row;
 #if CONFIG_KODE_LOWPOWER
     uint8_t  lp_who;      /**< The id lowpower_join() gave.                 */
 #endif
 } Haptic;
 
-/** @brief The motor's claim: taken by a request's door, freed on entering idle. */
-static _Atomic haptic_state_t s_state;
+/** @brief The bit of s_state that says a request is posted and not yet taken. */
+#define HAPTIC_CLAIM_WAITING  0x80U
+
+/** @brief The motor's claim: a haptic_state_t, set by a request's door and freed on entering
+ *         idle, and HAPTIC_CLAIM_WAITING. One request waits at most, which bounds the queue. */
+static atomic_uint s_state;
 
 /** @brief True from the pattern row's request until AO_Haptic takes it. */
 static atomic_bool s_pattern_pending;
@@ -476,26 +482,43 @@ static void done_publish(Haptic * const me)
 /* ---- The requests kaos.h publishes ----------------------------------------- */
 
 /**
- * @brief Take the motor for @p to, if it is free.
+ * @brief Take the motor for @p to: free, or playing something that can be cut.
  * @param to HAPTIC_STATE_PLAYING or HAPTIC_STATE_HOLDING.
- * @return true when this caller took it.
+ * @return false during a hold or a row, and while another request waits.
  */
 static bool state_claim(haptic_state_t to)
 {
-    haptic_state_t free_state = HAPTIC_STATE_IDLE;
+    unsigned now  = atomic_load(&s_state);
+    bool     took = false;
 
-    return atomic_compare_exchange_strong(&s_state, &free_state, to);
+    while ( (!took) && (((unsigned)HAPTIC_STATE_IDLE == now) || ((unsigned)HAPTIC_STATE_PLAYING == now)) )
+    {
+        took = atomic_compare_exchange_weak(&s_state, &now, (unsigned)to | HAPTIC_CLAIM_WAITING);
+    }
+    return took;
 }
 
-/** @brief Give the motor back. */
+/** @brief AO_Haptic has the request that waited: another may be posted. */
+static void state_taken(void)
+{
+    (void)atomic_fetch_and(&s_state, ~HAPTIC_CLAIM_WAITING);
+}
+
+/** @brief Give the motor back, unless a request that waits has claimed it. */
 static void state_free(void)
 {
-    atomic_store(&s_state, HAPTIC_STATE_IDLE);
+    unsigned now = atomic_load(&s_state);
+
+    while ( (0U == (now & HAPTIC_CLAIM_WAITING))
+           && (!atomic_compare_exchange_weak(&s_state, &now, (unsigned)HAPTIC_STATE_IDLE)) )
+    {
+        /* Someone changed it: judged again. */
+    }
 }
 
 haptic_state_t haptic_state(void)
 {
-    return atomic_load(&s_state);
+    return (haptic_state_t)(atomic_load(&s_state) & ~HAPTIC_CLAIM_WAITING);
 }
 
 /** @brief True for the "on" segments: the even ones. */
@@ -523,18 +546,19 @@ static kode_status_t play_post(const kode_haptic_step_t *step, uint8_t n,
     {
         claim = HAPTIC_STATE_HOLDING;
     }
+    /* The event first: a claim over what plays cannot be given back. */
+    e = Q_NEW_X(HapticPlayEvt, 0U, HAPTIC_PLAY_REQ_SIG);
+    if ( NULL == e )
+    {
+        return KODE_NO_RESOURCES;
+    }
     /* Refused here rather than inside the AO, and only for busy: absence is
      * a fact about the board, and this caller is told about it the same way
      * everyone else is - in the log, once. */
     if ( !state_claim(claim) )
     {
+        QF_gc(&e->super);
         return KODE_DENIED;
-    }
-    e = Q_NEW_X(HapticPlayEvt, 0U, HAPTIC_PLAY_REQ_SIG);
-    if ( NULL == e )
-    {
-        state_free();
-        return KODE_NO_RESOURCES;
     }
     e->n        = n;
     e->gain_pct = gain_pct;
@@ -544,6 +568,8 @@ static kode_status_t play_post(const kode_haptic_step_t *step, uint8_t n,
         (void)memcpy(e->step, step, (size_t)n * sizeof(e->step[0]));
     }
     QACTIVE_POST(AO_Haptic, &e->super, NULL);
+    /* A stop already waiting is for what came before: the next one is posted too. */
+    atomic_store(&s_stop_pending, false);
     return KODE_OK;
 }
 
@@ -611,10 +637,16 @@ kode_status_t haptic_hold_request(uint8_t gain_pct)
 void haptic_stop_request(void)
 {
     static const QEvt evt = QEVT_INITIALIZER(HAPTIC_STOP_REQ_SIG);
-    haptic_state_t    holding = HAPTIC_STATE_HOLDING;
+    unsigned          now = atomic_load(&s_state);
 
     /* A hold that was told to stop is a buzz ending: no longer one to join. */
-    (void)atomic_compare_exchange_strong(&s_state, &holding, HAPTIC_STATE_PLAYING);
+    while ( ((unsigned)HAPTIC_STATE_HOLDING == (now & ~HAPTIC_CLAIM_WAITING))
+           && (!atomic_compare_exchange_weak(&s_state, &now,
+                                             (unsigned)HAPTIC_STATE_PLAYING
+                                             | (now & HAPTIC_CLAIM_WAITING))) )
+    {
+        /* Someone changed it: judged again. */
+    }
     /* One stop is enough: a caller looping on this cannot fill the queue. */
     if ( !atomic_exchange(&s_stop_pending, true) )
     {
@@ -1364,7 +1396,9 @@ static void row_energy(Haptic * const me, ImuEnergyEvt const * const q)
  */
 static bool row_start(Haptic * const me, bool pattern)
 {
-    bool const took = state_claim(HAPTIC_STATE_PLAYING);
+    unsigned   free_state = (unsigned)HAPTIC_STATE_IDLE;
+    bool const took       = atomic_compare_exchange_strong(&s_state, &free_state,
+                                                           (unsigned)HAPTIC_STATE_ROW);
 
     if ( took )
     {
@@ -1682,7 +1716,7 @@ static QState Haptic_initial(Haptic * const me, void const * const par)
  * @brief Start a buzz that was asked for and has the chip to play it.
  *
  * @param me The AO.
- * @param q  The request.
+ * @param q  The request, taken by state_taken().
  * @return The transition to Haptic_playing, or Q_HANDLED() when `haptic` is 0
  *         and it is over before it began.
  */
@@ -1737,6 +1771,7 @@ static QState Haptic_absent(Haptic * const me, QEvt const * const e)
             break;
         }
         case HAPTIC_PLAY_REQ_SIG: {
+            state_taken();
             if ( !me->looked )
             {
                 me->looked = true;
@@ -1937,6 +1972,7 @@ static QState Haptic_idle(Haptic * const me, QEvt const * const e)
             break;
         }
         case HAPTIC_PLAY_REQ_SIG: {
+            state_taken();
             status = play_begin(me, Q_EVT_CAST(HapticPlayEvt));
             break;
         }
@@ -2132,12 +2168,22 @@ static QState Haptic_playing(Haptic * const me, QEvt const * const e)
             }
             else
             {
-                status = Q_TRAN(&Haptic_idle);
+                status = Q_HANDLED();
+                if ( me->next_due )
+                {
+                    me->next_due = false;
+                    status = play_begin(me, &me->next);
+                }
+                if ( Q_RET_HANDLED == status )
+                {
+                    status = Q_TRAN(&Haptic_idle);
+                }
             }
             break;
         }
         case HAPTIC_STOP_REQ_SIG: {
             atomic_store(&s_stop_pending, false);
+            me->next_due = false;
             /* Not the row's buzz, and not one already ending. */
             if ( (!me->row.active) && (!me->tail_live) )
             {
@@ -2147,10 +2193,24 @@ static QState Haptic_playing(Haptic * const me, QEvt const * const e)
             break;
         }
         case HAPTIC_PLAY_REQ_SIG: {
-            /* The flag already refused this at post time; one that got here
-             * some other way is dropped rather than interleaved into the
-             * waveform already in the FIFO. */
-            KLOG_W(TAG, "busy; one buzz at a time");
+            state_taken();
+            if ( me->row.active )
+            {
+                /* The door refuses this during a row; one that got here some
+                 * other way is dropped rather than measured. */
+                KLOG_W(TAG, "test haptic: a buzz was asked for mid-row and dropped");
+            }
+            else
+            {
+                /* The new one cuts this one: it starts once the chip is stopped,
+                 * so nothing of this one's is left in the FIFO ahead of it. */
+                me->next     = *Q_EVT_CAST(HapticPlayEvt);
+                me->next_due = true;
+                if ( me->play.draining || (!me->tail_live) )
+                {
+                    play_fail(me);
+                }
+            }
             status = Q_HANDLED();
             break;
         }
@@ -2313,6 +2373,7 @@ static QState Haptic_row(Haptic * const me, QEvt const * const e)
             break;
         }
         case HAPTIC_PLAY_REQ_SIG: {
+            state_taken();
             KLOG_W(TAG, "test haptic: a buzz was asked for mid-row and dropped");
             status = Q_HANDLED();
             break;
@@ -2354,7 +2415,8 @@ void Haptic_ctor(void)
     atomic_store(&s_pattern_pending, false);
     (void)memset(&me->play, 0, sizeof(me->play));
     (void)memset(&me->row,  0, sizeof(me->row));
-    state_free();
+    me->next_due = false;
+    atomic_store(&s_state, (unsigned)HAPTIC_STATE_IDLE);
     atomic_store(&s_stop_pending, false);
 #if CONFIG_KODE_LOWPOWER
     me->lp_who = KODE_LOWPOWER_WHO_NONE;
