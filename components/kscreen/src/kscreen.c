@@ -88,6 +88,7 @@ _Static_assert((KSCREEN_BUF_BYTES - KSCREEN_BUF_ROW_BYTES) < ((size_t)KBSP_LCD_H
 #define KSCREEN_CRIT_CHARGE    13  /**< The charge left and top in the drawing, px. */
 #define KSCREEN_CRIT_CHARGE_W  10  /**< Its width, px. */
 #define KSCREEN_CRIT_CHARGE_H  54  /**< Its height, px. */
+#define KSCREEN_CRIT_CHARGE_R  5   /**< Its corner, px. */
 
 #if defined(CONFIG_KODE_COMPOSE)
 /** @brief The renderer kscreen_open() bound to a display: one per image. */
@@ -788,7 +789,7 @@ static void critical_show(kscreen_t *s)
     critical_fill(critical_box(battery, KSCREEN_CRIT_NUB_X, KSCREEN_CRIT_NUB_Y, KSCREEN_CRIT_NUB_W,
                                KSCREEN_CRIT_NUB_H), KUI_COLOR_DANGER, KSCREEN_CRIT_NUB_R);
     critical_fill(critical_box(battery, KSCREEN_CRIT_CHARGE, KSCREEN_CRIT_CHARGE, KSCREEN_CRIT_CHARGE_W,
-                               KSCREEN_CRIT_CHARGE_H), KUI_COLOR_DANGER, KSCREEN_CRIT_NUB_R);
+                               KSCREEN_CRIT_CHARGE_H), KUI_COLOR_DANGER, KSCREEN_CRIT_CHARGE_R);
 
     critical_words(root, KUI_NOTICE_CRIT_TITLE, &kui_font_display_40, KUI_COLOR_TEXT_ON_BG, at.title_y);
     critical_words(root, KUI_NOTICE_CRIT_LINE1, &kui_font_body, KUI_COLOR_TEXT_MUTED, at.line_y);
@@ -802,7 +803,7 @@ static void critical_show(kscreen_t *s)
     lv_obj_t * const word = lv_label_create(ok);
 
     lv_label_set_text_static(word, KUI_NOTICE_CRIT_OK);
-    lv_obj_set_style_text_font(word, &kui_font_button, 0);
+    lv_obj_set_style_text_font(word, &kui_font_display_40, 0);
     lv_obj_set_style_text_color(word, KUI_COLOR_ON_ACCENT, 0);
     lv_obj_center(word);
     s->critical = root;
