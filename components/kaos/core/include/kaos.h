@@ -732,6 +732,16 @@ kode_status_t haptic_pattern_request(const uint16_t *seg_ms, uint8_t n,
                                      uint8_t gain_pct);
 
 /**
+ * @brief Post a vibration step by step, each with a strength and a brake of its own.
+ * @param step The steps, copied. A braked one ends in the silence after it, for
+ *             as long as kdrv_aw86233_steps_gap() says; a shorter one cuts its stop.
+ * @param n    How many, 1 to KODE_HAPTIC_SEGMENTS_MAX.
+ * @return As haptic_pattern_request(), KODE_DENIED for a step of 0 ms or a
+ *         strength or a brake over 100 included.
+ */
+kode_status_t haptic_steps_request(const kode_haptic_step_t *step, uint8_t n);
+
+/**
  * @brief Post a buzz that lasts until haptic_stop_request().
  * @param gain_pct Drive strength, per cent of the LRA's rating.
  * @return KODE_DENIED while busy; KODE_NO_RESOURCES for a dry pool;

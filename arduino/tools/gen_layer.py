@@ -238,7 +238,8 @@ CPP_KEYWORDS = frozenset("""
 COMMENT = re.compile(r"/\*.*?\*/", re.S)
 PROTOTYPE = re.compile(
     r"\n(?P<ret>[A-Za-z_][\w \*]*?)\b(?P<name>kode_[a-z0-9_]+)\s*"
-    r"\((?P<params>[^;{}()]*)\)\s*(?:KODE_PRINTF_FORMAT\([^)]*\))?\s*;")
+    r"\((?P<params>[^;{}()]*)\)\s*(?:KODE_PRINTF_FORMAT\([^)]*\))?\s*"
+    r"(?:KODE_DEPRECATED\(\"(?P<deprecated>[^\"]*)\"\))?\s*;")
 PARAM = re.compile(r"(?P<type>.*?)(?P<name>[A-Za-z_]\w*)")
 STRUCT_TYPE = re.compile(r"^\}\s*(kode_[a-z0-9_]+_t)\s*;", re.M)
 CALLBACK_TYPE = re.compile(r"^typedef\s[^;]*\(\*(kode_[a-z0-9_]+_t)\)", re.M)
@@ -266,7 +267,8 @@ DOC_TAGS = frozenset(("brief", "param", "return"))
 INLINE_TAGS = frozenset(("brief", "param", "return", "p", "c"))
 
 Param = namedtuple("Param", "type name text")
-Function = namedtuple("Function", "ret name params variadic doc", defaults=(None,))
+# `deprecated` is what the compiler tells to use instead of a call kept for old apps.
+Function = namedtuple("Function", "ret name params variadic doc deprecated", defaults=(None, None))
 Method = namedtuple("Method", "name fn signal", defaults=(None,))
 
 OBJECT = "Kode"            # The object a sketch names.
@@ -371,7 +373,7 @@ def functions(text):
         name = match.group("name")
         check_return(ret, name)
         params, variadic = parse_params(match.group("params"), name)
-        found.append(Function(ret, name, params, variadic))
+        found.append(Function(ret, name, params, variadic, deprecated=match.group("deprecated")))
     read_names = {fn.name for fn in found}
     for name in CALL.findall(bare):
         if name not in read_names:
@@ -880,6 +882,9 @@ def method_lines(method, handle, names=None):
     else:
         body = f"return {call};"
     lines = comment_lines(fn, handle, names, {param.name for param in params})
+    if fn.deprecated is not None:
+        # On the method too: the sketch is warned, and the call inside it is not.
+        lines.append(f'    KODE_DEPRECATED("{mapped(fn, fn.deprecated, names, handle, ())}")')
     lines += signature(ret, method.name, params, fn.variadic, DEFAULTS.get(fn.name, {}))
     lines += ["    {", f"        {body}", "    }"]
     if fn.variadic:

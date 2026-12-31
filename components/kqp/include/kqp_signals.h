@@ -11,6 +11,7 @@
 #include "kqp_config.h"   /* KODE_CONSOLE_LINE_MAX, KODE_APP_FILE_MAX */
 #include "khal_sync.h"    /* khal_sem_t: the `done` of every blocking request */
 #include "kode_defs.h"    /* kode_status_t: what a codec request's run answers */
+#include "kode_haptic_step.h" /* kode_haptic_step_t: what a vibration is made of */
 
 #ifdef __cplusplus
 extern "C" {
@@ -6990,14 +6991,14 @@ typedef struct {
     int32_t d;      /**< FIELD: the magnitude, mG.                         */
 } MagTestEvt;
 
-/** @brief A pattern of on/off segments, or a hold (HAPTIC_PLAY_REQ_SIG). */
+/** @brief A vibration step by step, or a hold (HAPTIC_PLAY_REQ_SIG). */
 typedef struct {
-    QEvt     super;
-    uint16_t seg_ms[KODE_HAPTIC_SEGMENTS_MAX]; /**< On, off, on... in ms;
-                                                *   ignored by a hold.     */
-    uint8_t  n;         /**< Segments in use.                              */
-    uint8_t  gain_pct;  /**< Drive strength as a percentage of full scale.  */
-    bool     hold;      /**< "On" until HAPTIC_STOP_REQ_SIG.               */
+    QEvt               super;
+    kode_haptic_step_t step[KODE_HAPTIC_SEGMENTS_MAX]; /**< Ignored by a hold. */
+    uint8_t            n;         /**< Steps in use.                       */
+    uint8_t            gain_pct;  /**< A hold's strength, or the strongest step's: per
+                                   *   cent of the LRA's rating.           */
+    bool               hold;      /**< "On" until HAPTIC_STOP_REQ_SIG.     */
 } HapticPlayEvt;
 
 /**

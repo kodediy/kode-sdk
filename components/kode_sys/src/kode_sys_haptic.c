@@ -34,6 +34,11 @@ kode_status_t kode_sys_haptic_play_pattern(const uint16_t *seg_ms, uint8_t n,
     return haptic_pattern_request(seg_ms, n, gain_pct);
 }
 
+kode_status_t kode_sys_haptic_play_steps(const kode_haptic_step_t *step, uint8_t n)
+{
+    return haptic_steps_request(step, n);
+}
+
 kode_status_t kode_sys_haptic_hold(uint8_t gain_pct)
 {
     if ( KODE_SYS_HAPTIC_GAIN_MAX < gain_pct )

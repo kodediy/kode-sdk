@@ -1592,9 +1592,9 @@ _Static_assert(KODE_MAG_TEST_WAIT_MS < KODE_MAG_TEST_BUDGET_MS,
 /** @brief Fewer witness samples than this is not a window. The QMI8658A's
  *         FIFO holds 128 entries; the floor leaves eight. */
 #define KODE_HAPTIC_MIN_SAMPLES    120U
-/** @brief Segments in one vibration pattern: on, off, on... */
+/** @brief Steps in one vibration, or segments of an on, off, on... pattern. */
 #define KODE_HAPTIC_RETRY_MS       2000U /**< After a boot that found no AW86233, when it is looked for again: a NAK on a busy bus is not a board with no Antenna PCB. */
-#define KODE_HAPTIC_SEGMENTS_MAX    16U
+#define KODE_HAPTIC_SEGMENTS_MAX    32U
 /* The AW86233 goes back to standby the moment its RTP FIFO is empty, so
  * the feed keeps it from running dry, paced by the chip's own almost-full
  * flag: the chip's oscillator, not the board's clock, sets how fast the FIFO

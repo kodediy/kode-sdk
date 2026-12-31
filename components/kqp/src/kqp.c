@@ -581,7 +581,7 @@ _Static_assert(sizeof(MagSampleRspEvt) <= KQP_BLOCK_MEDIUM,
                "MagSampleRspEvt must fit the medium pool");
 _Static_assert(sizeof(MagCalRspEvt) <= KQP_BLOCK_MEDIUM,
                "MagCalRspEvt must fit the medium pool");
-/* Sixteen segments of two bytes put the pattern past the small tier. */
+/* Thirty-two steps of four bytes put the vibration past the small tier. */
 _Static_assert(sizeof(HapticPlayEvt) <= KQP_BLOCK_MEDIUM,
                "HapticPlayEvt must fit the medium pool");
 _Static_assert(sizeof(ImuEnergyEvt) <= KQP_BLOCK_MEDIUM,

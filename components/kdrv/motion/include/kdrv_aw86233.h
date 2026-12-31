@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include "kode_defs.h"
+#include "kode_haptic_step.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -21,6 +22,9 @@ extern "C" {
 
 /** @brief The LRA's resonance, in Hz. Off it, the motor barely moves. */
 #define KDRV_AW_F0_HZ        235U
+
+/** @brief GLB_STATE (KDRV_AW_GLB_STATE) with nothing played and nothing braked. */
+#define KDRV_AW_GLB_STANDBY  0
 
 /** @brief GLB_STATE (KDRV_AW_GLB_STATE) while the chip plays its RTP FIFO.
  *         It leaves this state by itself once the FIFO is played empty. */
@@ -77,6 +81,10 @@ extern "C" {
 /** @brief How many samples @p ms_ milliseconds of playback needs. */
 #define KDRV_AW_SAMPLES(ms_) (((ms_) * KDRV_AW_RATE_HZ) / 1000U)
 
+/** @brief The most the chip's own brake lasts, in milliseconds, with room:
+ *         measured at 45 ms on a board. */
+#define KDRV_AW_BRAKE_MS     60U
+
 /** @brief The console's table: the identity, the FIFO's state, the two configs. */
 typedef enum {
     KDRV_AW_PRESENT = 0,   /**< Did create() find the chip?                  */
@@ -85,7 +93,7 @@ typedef enum {
     KDRV_AW_FF_AFS,        /**< 0x01 bit 3: the RTP FIFO is almost full.     */
     KDRV_AW_GAIN,          /**< 0x07: the amplitude, 0 to 255.               */
     KDRV_AW_PLAY_MODE,     /**< 0x08 bits [1:0]: 1 is RTP.                   */
-    KDRV_AW_GLB_STATE,     /**< 0x3F bits [3:0]: 0 standby, 8 RTP, 11 brake. */
+    KDRV_AW_GLB_STATE,     /**< 0x3F bits [3:0]: 0 standby, 8 RTP, 11 or 12 brake. */
     KDRV_AW_SYSCTRL2,      /**< 0x46: standby and the sample rate.           */
     KDRV_AW_STANDBY,       /**< 0x46 bit 6: nothing plays while this is set. */
     KDRV_AW_FIELD_MAX
@@ -167,6 +175,10 @@ kode_status_t kdrv_aw86233_standby(bool on);
  * @param gain_pct Amplitude, 0 to 100 per cent of the LRA's rating. Clamped to
  *                 KDRV_AW_GAIN_MAX_PCT first: asking for more is not an
  *                 error, it is simply not granted.
+ * @param brake_pct How hard, 0 not at all to 100, the chip brakes the motor by
+ *                 itself once it has played its FIFO, or at
+ *                 kdrv_aw86233_rtp_end(). GLB_STATE reads KDRV_AW_GLB_STANDBY
+ *                 when it is done; standby cuts it.
  * @param[out] reg_written The PLAYCFG2 byte this actually wrote, or NULL. The
  *                 percentage does not survive the round trip - it is clamped
  *                 and then truncated - so a log line or a production record
@@ -175,7 +187,7 @@ kode_status_t kdrv_aw86233_standby(bool on);
  * @return KODE_DENIED when there is no chip, KODE_IO_ERROR for the bus or
  *         for a chip that took GO and did not start.
  */
-kode_status_t kdrv_aw86233_rtp_begin(uint8_t gain_pct, uint8_t *reg_written);
+kode_status_t kdrv_aw86233_rtp_begin(uint8_t gain_pct, uint8_t brake_pct, uint8_t *reg_written);
 
 /**
  * @brief Offer up to KDRV_AW_BURST samples to the RTP FIFO.
@@ -219,6 +231,45 @@ kode_status_t kdrv_aw86233_rtp_end(void);
  * @param[in,out] phase The sample index. Zero starts a fresh waveform.
  */
 void kdrv_aw86233_sine_fill(int8_t *out, size_t n, uint32_t *phase);
+
+/**
+ * @brief How many samples a vibration takes, the stop of a braked last step included.
+ * @param step Its steps, each above 0 ms.
+ * @param n    How many.
+ * @return Samples at KDRV_AW_RATE_HZ.
+ */
+uint32_t kdrv_aw86233_steps_len(const kode_haptic_step_t *step, uint8_t n);
+
+/**
+ * @brief How much silence a step needs after it for its brake.
+ * @param step The vibration's steps.
+ * @param n    How many.
+ * @param i    Which one.
+ * @return Milliseconds, 10 at most; 0 for a step that does not brake.
+ */
+uint32_t kdrv_aw86233_steps_gap(const kode_haptic_step_t *step, uint8_t n, uint8_t i);
+
+/**
+ * @brief Fill @p out with a vibration, from sample @p at of it.
+ *
+ * Steps with no silence between them are one push: the sine goes on from one to
+ * the next and only its amplitude changes. A push whose last step brakes is
+ * rounded to whole half cycles of the motor, one at least, so that its stop
+ * begins where the sine crosses zero. The stop is the same sine turned around, as
+ * strong as the brake says: it pushes against the motion the motor still has. It
+ * lasts two fifths of the push and four half cycles at most. Longer than that
+ * starts the motor again, as measured on a board.
+ *
+ * @param out   At least @p count samples; zeros past the vibration's end.
+ * @param count How many to write.
+ * @param at    The sample to begin at, counted from the vibration's first.
+ * @param step  Its steps.
+ * @param n     How many.
+ * @param full  The strength that is a sample's full scale: the strongest step's, for
+ *              the gain kdrv_aw86233_rtp_begin() was given.
+ */
+void kdrv_aw86233_steps_fill(int8_t *out, size_t count, uint32_t at,
+                             const kode_haptic_step_t *step, uint8_t n, uint8_t full);
 
 /**
  * @brief How long @p samples take to play, in milliseconds.

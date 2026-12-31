@@ -473,7 +473,7 @@ TEST_CASE("haptic_play posts ms and gain and answers the buzz it asked for",
     type_line("haptic_play ms=200 gain=50");
     TEST_ASSERT_TRUE(posted_play(&p));
     TEST_ASSERT_EQUAL_UINT8(1U, p.n);
-    TEST_ASSERT_EQUAL_UINT16(200U, p.seg_ms[0]);
+    TEST_ASSERT_EQUAL_UINT16(200U, p.step[0].ms);
     TEST_ASSERT_FALSE(p.hold);
     TEST_ASSERT_EQUAL_UINT8(50U, p.gain_pct);
     TEST_ASSERT_TRUE(replied(">|play=1 ms=200 gain=50"));
@@ -488,7 +488,7 @@ TEST_CASE("a bare haptic_play takes the row's own buzz", "[console_motion]")
     type_line("haptic_play");
     TEST_ASSERT_TRUE(posted_play(&p));
     TEST_ASSERT_EQUAL_UINT8(1U, p.n);
-    TEST_ASSERT_EQUAL_UINT16(200U, p.seg_ms[0]);
+    TEST_ASSERT_EQUAL_UINT16(200U, p.step[0].ms);
     TEST_ASSERT_FALSE(p.hold);
     TEST_ASSERT_EQUAL_UINT8(50U, p.gain_pct);
     TEST_ASSERT_TRUE(replied(">|play=1 ms=200 gain=50"));
