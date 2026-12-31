@@ -714,7 +714,7 @@ void mag_test_request(void);
  * A board with no driver takes the request and refuses it inside AO_Haptic.
  *
  * @param ms       How long to hold it.
- * @param gain_pct Drive strength as a percentage of full scale.
+ * @param gain_pct Drive strength as a percentage of the LRA's rating.
  * @return KODE_DENIED while a buzz or the production row is in flight,
  *         KODE_OK when the request was posted.
  */
@@ -724,7 +724,7 @@ kode_status_t haptic_play_request(uint16_t ms, uint8_t gain_pct);
  * @brief Post a pattern of on/off segments, on first (HAPTIC_PLAY_REQ_SIG).
  * @param seg_ms   Segment lengths in ms, copied.
  * @param n        How many, 1 to KODE_HAPTIC_SEGMENTS_MAX.
- * @param gain_pct Drive strength, per cent of full scale.
+ * @param gain_pct Drive strength, per cent of the LRA's rating.
  * @return KODE_DENIED for NULL, a bad @p n, a zero segment or while busy;
  *         KODE_NO_RESOURCES for a dry pool; KODE_OK when posted.
  */
@@ -733,7 +733,7 @@ kode_status_t haptic_pattern_request(const uint16_t *seg_ms, uint8_t n,
 
 /**
  * @brief Post a buzz that lasts until haptic_stop_request().
- * @param gain_pct Drive strength, per cent of full scale.
+ * @param gain_pct Drive strength, per cent of the LRA's rating.
  * @return KODE_DENIED while busy; KODE_NO_RESOURCES for a dry pool;
  *         KODE_OK when posted.
  */

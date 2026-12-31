@@ -26,6 +26,8 @@
 #define AW_REG_RTPDATA   0x32U   /* The RTP FIFO. Does not auto-increment.     */
 #define AW_REG_GLBRD5    0x3FU   /* bits [3:0] GLB_STATE: what the chip is doing. */
 #define AW_REG_SYSCTRL2  0x46U   /* bit 6 STANDBY, bits [1:0] the rate.        */
+#define AW_REG_VBATCTRL  0x4EU   /* bit 6 VBAT_MODE: correct for the supply.    */
+#define AW_REG_DETCFG1   0x4FU   /* bits [6:4] VBAT_REF: what it corrects to.  */
 #define AW_REG_CHIPID_H  0x57U   /* 0x23: the family.                          */
 #define AW_REG_CHIPID_L  0x69U   /* 0x30: this member of it.                   */
 
@@ -47,7 +49,13 @@
 #define AW_GO_READS      16U     /* Status reads GO is given to show in
                                   * GLB_STATE: about a millisecond of bus,
                                   * the datasheet's own wait.                */
-#define AW_FULL_SCALE    255U    /* What PLAYCFG2 holds at 100 per cent.       */
+#define AW_VBAT_MODE     0x40U   /* The hardware's correction, on.             */
+#define AW_VBAT_REF_3V3  0x04U   /* VBAT_REF 000, 3.3 V; ADC_FS at its reset.  */
+/* What PLAYCFG2 holds at 100 per cent. With the correction on, the output's
+ * peak is 3.3 V * GAIN/128 * sample/128 whatever the supply is, so the sine's
+ * 127 at 99 is 2.53 V, 1.79 V rms: the LRA's rating, and under the supply down
+ * to an empty cell. */
+#define AW_GAIN_RATED    99U
 #define AW_PCT_FULL      100U
 #define AW_INT8_FULL     127.0f  /* Full scale of one signed sample.           */
 #define AW_TWO_PI_F      6.2831853f /* One turn. Single precision: the P4 has
@@ -202,6 +210,15 @@ kode_status_t kdrv_aw86233_create(void)
         return KODE_IO_ERROR;
     }
 
+    /* The same volts on a full cell and on an empty one. It holds until the
+     * next reset. */
+    if ( !reg_write(AW_REG_DETCFG1, AW_VBAT_REF_3V3)
+        || !reg_write(AW_REG_VBATCTRL, AW_VBAT_MODE) )
+    {
+        KLOG_E(TAG, "the supply's correction would not write");
+        return KODE_IO_ERROR;
+    }
+
     s_present = true;
 
     /* Out of standby and straight back into it. The run write above is what
@@ -217,9 +234,9 @@ kode_status_t kdrv_aw86233_create(void)
         return KODE_IO_ERROR;
     }
 
-    KLOG_D(TAG, "AW86233 at 0x%02X: chipid=0x%04X, RTP at %u Hz, amplitude "
-                "capped at %u%%, resting in standby until something asks for "
-                "a buzz",
+    KLOG_D(TAG, "AW86233 at 0x%02X: chipid=0x%04X, RTP at %u Hz, at most "
+                "%u%% of the motor's rating, resting in standby until "
+                "something asks for a buzz",
            (unsigned)KBSP_I2C_ADDR_HAPTIC, (unsigned)s_chipid,
            (unsigned)KDRV_AW_RATE_HZ, (unsigned)KDRV_AW_GAIN_MAX_PCT);
     return KODE_OK;
@@ -301,7 +318,7 @@ kode_status_t kdrv_aw86233_rtp_begin(uint8_t gain_pct, uint8_t *reg_written)
     {
         pct = (uint8_t)KDRV_AW_GAIN_MAX_PCT;
     }
-    gain = (uint8_t)(((uint32_t)pct * AW_FULL_SCALE) / AW_PCT_FULL);
+    gain = (uint8_t)(((uint32_t)pct * AW_GAIN_RATED) / AW_PCT_FULL);
 
     if ( !reg_write(AW_REG_PLAYCFG2, gain) )
     {
@@ -400,8 +417,6 @@ void kdrv_aw86233_sine_fill(int8_t *out, size_t n, uint32_t *phase)
      * with no discontinuity at all - which is why the phase is kept as a
      * sample count rather than as an angle that would drift. */
     uint32_t    k = 0U;
-    float const peak = (AW_INT8_FULL * (float)KDRV_AW_GAIN_MAX_PCT)
-                       / (float)AW_PCT_FULL;
 
     if ( (NULL == out) || (NULL == phase) )
     {
@@ -419,7 +434,7 @@ void kdrv_aw86233_sine_fill(int8_t *out, size_t n, uint32_t *phase)
         uint32_t const turn = ((uint32_t)KDRV_AW_F0_HZ * k) % KDRV_AW_RATE_HZ;
         float const    ph   = (AW_TWO_PI_F * (float)turn)
                               / (float)KDRV_AW_RATE_HZ;
-        out[i] = (int8_t)lroundf(peak * sinf(ph));
+        out[i] = (int8_t)lroundf(AW_INT8_FULL * sinf(ph));
         k++;
         if ( KDRV_AW_RATE_HZ <= k )
         {

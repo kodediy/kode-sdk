@@ -806,7 +806,7 @@ TEST_CASE("a buzz feeds the FIFO in bursts of at most 64 and stops only after th
     t_go = khal_time_ms();
     TEST_ASSERT_EQUAL_HEX8_MESSAGE(AW_GO, s_regs[REG_PLAYCFG4],
                                    "the chip was never told to play");
-    TEST_ASSERT_EQUAL_HEX8((uint8_t)((50U * 255U) / 100U), s_regs[REG_PLAYCFG2]);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)((50U * 99U) / 100U), s_regs[REG_PLAYCFG2]);
     TEST_ASSERT_EQUAL_UINT_MESSAGE((unsigned)GO_BYTES, (unsigned)s_fifo_bytes,
                                    "the chip was left with nothing to play until "
                                    "the first tick");
@@ -1294,8 +1294,8 @@ TEST_CASE("the row: floor, then gains until one clears the ratio", "[haptic_ao]"
     TEST_ASSERT_EQUAL_UINT(2U, rec->step);
     TEST_ASSERT_EQUAL_UINT(HAPTIC_TEST_GAIN, rec->phase);
     /* The PLAYCFG2 byte the chip was actually given for the row's first,
-     * weakest gain - 25 per cent - and not the percentage it was asked for. */
-    TEST_ASSERT_EQUAL_HEX8(0x3FU, rec->gain);
+     * weakest gain - 62 per cent - and not the percentage it was asked for. */
+    TEST_ASSERT_EQUAL_HEX8(0x3DU, rec->gain);
     TEST_ASSERT_EQUAL_INT(gain_bin_fail(), rec->on_x10);
     TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_HAPTIC_TEST_RATIO_X10 - 1U,
                              rec->ratio_x10);
@@ -1307,7 +1307,7 @@ TEST_CASE("the row: floor, then gains until one clears the ratio", "[haptic_ao]"
     rec = (const HapticTestEvt *)spy_expect(HAPTIC_TEST_SIG);
     TEST_ASSERT_EQUAL_UINT(2U, rec->step);
     TEST_ASSERT_EQUAL_UINT(HAPTIC_TEST_GAIN, rec->phase);
-    TEST_ASSERT_EQUAL_HEX8(0x7FU, rec->gain);   /* 50 per cent */
+    TEST_ASSERT_EQUAL_HEX8(0x4FU, rec->gain);   /* 80 per cent */
     TEST_ASSERT_EQUAL_UINT((uint8_t)HAPTIC_TF_PASS,
                            rec->flags & (uint8_t)HAPTIC_TF_PASS);
 
@@ -2054,7 +2054,7 @@ TEST_CASE("a pattern feeds its on segments as the sine and its off segments as "
                                      "the pattern is not 80 ms of samples");
     TEST_ASSERT_EQUAL_UINT32((uint32_t)total, (uint32_t)s_fifo_bytes);
     TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK, (uint32_t)done->rc);
-    TEST_ASSERT_EQUAL_HEX8((uint8_t)((50U * 255U) / 100U), s_regs[REG_PLAYCFG2]);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)((50U * 99U) / 100U), s_regs[REG_PLAYCFG2]);
 
     TEST_ASSERT_TRUE_MESSAGE(fifo_sounds(0U, a), "the first on segment is silent");
     TEST_ASSERT_TRUE_MESSAGE(fifo_silent(a, a + b),

@@ -37,7 +37,7 @@
 #define TEST_WAIT_MS 4000U
 
 /** @brief The hold's gain, percent: the LRA's ceiling. */
-#define TEST_HOLD_GAIN 80U
+#define TEST_HOLD_GAIN 100U
 
 /** @brief The text a play during a hold fails with. */
 #define TEST_HELD_TEXT "the motor is held on; call kode_haptic_vibrate(false) first"
@@ -57,17 +57,17 @@ typedef struct {
     uint8_t     n;                          /**< Segments.            */
     uint16_t    seg[TEST_BUILTIN_SEGS_MAX]; /**< Segment lengths, ms. */
     uint8_t     intensity;                  /**< Percent, as declared. */
-    uint8_t     gain;                       /**< Percent the motor gets: 80 % of it. */
+    uint8_t     gain;                       /**< Percent the motor gets. */
 } expect_t;
 
 /** @brief The six built-ins. */
 static const expect_t s_builtin[] = {
-    { "click",   1U, { 12U },                       60U, 48U },
-    { "tick",    1U, { 6U },                        40U, 32U },
-    { "double",  3U, { 12U, 80U, 12U },             60U, 48U },
-    { "success", 3U, { 20U, 60U, 40U },             60U, 48U },
-    { "warning", 5U, { 40U, 80U, 40U, 80U, 40U },   70U, 56U },
-    { "error",   5U, { 60U, 60U, 60U, 60U, 120U },  80U, 64U }
+    { "click",   1U, { 12U },                       100U, 100U },
+    { "tick",    1U, { 6U },                        80U, 80U },
+    { "double",  3U, { 12U, 80U, 12U },             100U, 100U },
+    { "success", 3U, { 20U, 60U, 40U },             100U, 100U },
+    { "warning", 5U, { 40U, 80U, 40U, 80U, 40U },   100U, 100U },
+    { "error",   5U, { 60U, 60U, 60U, 60U, 120U },  100U, 100U }
 };
 
 /** @brief How many built-ins there are. */
@@ -399,12 +399,12 @@ TEST_CASE("an added profile plays, is copied, and the same name replaces it", "[
 
     seg[0] = 99U;
     TEST_ASSERT_TRUE(kode_haptic_play("PULSE"));
-    expect_play(3U, first, 44U);
+    expect_play(3U, first, 55U);
     motion_support_haptic_up();
 
     TEST_ASSERT_TRUE(kode_haptic_add_profile("Pulse", second, 1U, 20U));
     TEST_ASSERT_TRUE(kode_haptic_play("pulse"));
-    expect_play(1U, second, 16U);
+    expect_play(1U, second, 20U);
 }
 
 TEST_CASE("add_profile refuses a bad name or pattern and says why", "[kode_haptic]")
@@ -448,11 +448,11 @@ typedef struct {
     uint8_t gain;       /**< Percent the extended layer gets.      */
 } drive_t;
 
-TEST_CASE("intensity 0 to 100 spreads over the motor's 0 to 80", "[kode_haptic]")
+TEST_CASE("intensity 0 to 100 is the motor's 0 to its rating", "[kode_haptic]")
 {
     static const uint16_t ok[] = { 10U };
     static const drive_t  table[] = {
-        { 100U, 80U }, { 50U, 40U }, { 25U, 20U }, { 1U, 0U }, { 0U, 0U }
+        { 100U, 100U }, { 50U, 50U }, { 25U, 25U }, { 1U, 1U }, { 0U, 0U }
     };
 
     fresh();
@@ -509,5 +509,5 @@ TEST_CASE("exactly KODE_HAPTIC_PROFILES_MAX profiles fit, the next is refused, a
 
     TEST_ASSERT_TRUE(kode_haptic_add_profile("fill0", other, 1U, 33U));
     TEST_ASSERT_TRUE(kode_haptic_play("fill0"));
-    expect_play(1U, other, 26U);
+    expect_play(1U, other, 33U);
 }

@@ -145,8 +145,8 @@ static bool haptic_answer(QEvt const *e)
 }
 
 /* `haptic_play ms= gain=`. `ms` runs 1 to 2000: longer is a fault, not a buzz.
- * `gain` is a percentage of full scale, which the driver clamps to the motor's
- * rating, so 100 means "as hard as this board may drive it". */
+ * `gain` is a percentage of the motor's rating, so 100 means "as hard as this
+ * board may drive it". */
 static const karg_spec_t A_HAPTIC_PLAY[] = {
     { .key = "ms", .required = false, .type = KARG_UINT,
       .min = 1U, .max = 2000U,

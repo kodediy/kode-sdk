@@ -10,16 +10,14 @@
 /** The tick: short enough to read as a click rather than a buzz. */
 #define HD_TICK_MS      ((uint16_t)30U)
 
-/** The tick's strength, as a percentage of full scale. */
-#define HD_TICK_GAIN    ((uint8_t)50U)
+/** The tick's strength, as a percentage of the motor's rating. */
+#define HD_TICK_GAIN    ((uint8_t)100U)
 
 /** The buzz: long enough to be unmistakable in the hand. */
 #define HD_BUZZ_MS      ((uint16_t)400U)
 
-/** The buzz's strength. 80 is the LRA's rating, the ceiling the driver clamps
- *  every request to, so asking for 100 would only promise more than the motor
- *  is allowed to give. */
-#define HD_BUZZ_GAIN    ((uint8_t)80U)
+/** The buzz's strength: the LRA's rating, the most the motor is given. */
+#define HD_BUZZ_GAIN    ((uint8_t)100U)
 
 /** @brief The AO's own state, private to this file. It has no members beyond
  *         the QP base, because nothing here needs remembering: the motor's
@@ -50,7 +48,7 @@ static QState HapticDemo_running(HapticDemo * const me, QEvt const * const e);
  *
  * @param what     What the buzz is called, for the log.
  * @param ms       How long to hold it.
- * @param gain_pct Drive strength as a percentage of full scale.
+ * @param gain_pct Drive strength as a percentage of the motor's rating.
  */
 static void buzz(char const * const what, uint16_t const ms,
                  uint8_t const gain_pct)
