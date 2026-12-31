@@ -912,7 +912,10 @@ kode_mag_t kode_mag_read(void);
  * no compass. kode_mag_calibrate() measures the correction by having the Dot
  * turned in every direction and stores it, and kode_mag_read_axis() and
  * kode_mag_read() then answer the corrected field. The correction is
- * AO_Imu's `mag_cal` setting, so `config` shows and clears it. The heading
+ * AO_Imu's `mag_cal` setting, one for the whole Dot, so `config` shows and
+ * clears it, and it may be there already, stored by another app or by the
+ * system: ask kode_mag_is_calibrated() before sending the user to turn the
+ * Dot. The heading
  * follows the Dot's top; hold the Dot roughly flat for the best one, though
  * its tilt is corrected with the accelerometer. All four block, and the
  * first three wait as the reads above do; kode_mag_calibrate() is in the

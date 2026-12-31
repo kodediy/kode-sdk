@@ -80,6 +80,7 @@ set(srcs
     # pinned register by register in the host suite.
     "motion/src/kimu_energy.c"
     "motion/src/kcompass.c"
+    "motion/src/kcompass_iron.c"
     "motion/src/kdrv_qmi8658.c"
     "motion/src/kdrv_qmc5883p.c"
     "motion/src/kdrv_aw86233.c"
