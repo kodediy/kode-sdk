@@ -68,6 +68,7 @@ clearCalibration	KEYWORD2
 connect	KEYWORD2
 createFolder	KEYWORD2
 decode	KEYWORD2
+decodeRgb888	KEYWORD2
 device	KEYWORD2
 disconnect	KEYWORD2
 display	KEYWORD2
@@ -75,6 +76,7 @@ drawCircle	KEYWORD2
 drawLine	KEYWORD2
 drawPixel	KEYWORD2
 drawPixels	KEYWORD2
+drawPixelsRgb888	KEYWORD2
 drawPng	KEYWORD2
 drawRect	KEYWORD2
 drawText	KEYWORD2
@@ -82,6 +84,7 @@ edit	KEYWORD2
 emulateStart	KEYWORD2
 emulateStop	KEYWORD2
 encode	KEYWORD2
+encodeRgb888	KEYWORD2
 end	KEYWORD2
 error	KEYWORD2
 event	KEYWORD2

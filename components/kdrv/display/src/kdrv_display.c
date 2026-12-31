@@ -27,6 +27,7 @@
 #include "esp_lcd_mipi_dsi.h"
 #include "esp_ldo_regulator.h"
 #include "esp_lcd_co5300.h"
+#include "esp_private/dw_gdma.h"   /* the scan-out's DMA - see __wrap_dw_gdma_lli_config_transfer() */
 #include "esp_system.h"        /* esp_register_shutdown_handler() - see panel_reset_on_restart() */
 #include "hal/mipi_dsi_brg_ll.h"    /* the bridge's underrun flag and underflow word */
 #include "hal/mipi_dsi_host_ll.h"   /* the command FIFO's flag - see kdrv_display_brightness() */
@@ -44,13 +45,14 @@
  * get a blank screen. */
 #define DSI_DPI_CLK_MHZ      13
 #define DSI_LANE_NUM         1
-/* 360 and not 480. At 480 the single lane has too little margin: on some
- * content the panel misreads lines, and the About sheet's lower half shook a
- * few pixels from one row down - with the scan-out frozen on one unchanging
- * framebuffer, so the pixels sent were identical every refresh and only the
- * link could move them. 360 is still about 1.7x the ~210 Mbps the 13 MHz
- * RGB565 stream needs in burst mode. */
-#define DSI_LANE_BITRATE     360
+/* 480, which goes with 24 bits a pixel and not with fewer: the CO5300 takes one
+ * lane at 500 Mbps at most at 24 bits, 360 at 18 and 320 at 16. RGB565 at 480 is
+ * past that, and it shook a few pixels from one row down on some content. The
+ * 13 MHz stream needs 312 Mbps at 24 bits, and at 360 the host raises its DPI
+ * payload underflow (int_st1 bit 19) in every frame. Measured on a Kode Dot at
+ * 24 bits, at 480 and at 500, with the PSRAM busy: no packet error told by the
+ * panel, no underrun, no frame missed. */
+#define DSI_LANE_BITRATE     480
 #define DSI_HSYNC            2
 #define DSI_HBP              5
 #define DSI_HFP              7
@@ -69,6 +71,15 @@ _Static_assert(KDRV_DISPLAY_FRAME_US ==
  * KDRV_DISPLAY_FB_BYTES says how many that is: the two must name one line. */
 _Static_assert(KDRV_DISPLAY_CACHE_LINE == CONFIG_CACHE_L2_CACHE_LINE_SIZE,
                "KDRV_DISPLAY_CACHE_LINE must be the build's L2 cache line");
+/** @brief Bytes of one row of the framebuffer: whole pixels, no padding. */
+#define FB_ROW_BYTES         ((size_t)KBSP_LCD_H_RES * KDRV_DISPLAY_BYTES_PER_PIXEL)
+/** @brief Bytes of the picture, before the framebuffer's rounding to a cache line. */
+#define FB_PIC_BYTES         (FB_ROW_BYTES * (size_t)KBSP_LCD_V_RES)
+/** @brief Bytes in one item of the scan-out's DMA: 64 bits. */
+#define DPI_DMA_ITEM_BYTES   8U
+_Static_assert(KDRV_DISPLAY_FB_BYTES >=
+                   (((FB_PIC_BYTES / DPI_DMA_ITEM_BYTES) + 1U) * DPI_DMA_ITEM_BYTES),
+               "the scan-out's last DMA item must lie inside the framebuffer");
 /* What the bridge sends for a pixel the DMA did not deliver: black, in place
  * of its reset blue. Zero in every channel, whatever the RGB coding - see
  * panel_bring_up(). */
@@ -140,7 +151,7 @@ _Static_assert(KDRV_DISPLAY_CACHE_LINE == CONFIG_CACHE_L2_CACHE_LINE_SIZE,
  * says the panel is awake on a whole frame, at which level, under which init
  * table: bump PANEL_NOTE_MAGIC when s_init_cmds changes what a panel keeps. */
 #define PANEL_NOTE_REG    LP_SYSTEM_REG_LP_STORE14_REG
-#define PANEL_NOTE_MAGIC  0x4B4C01UL     /* "KL", table 1: 24 bits over the level */
+#define PANEL_NOTE_MAGIC  0x4B4C02UL     /* "KL", table 2: 24 bits over the level. Table 1 was RGB565. */
 #define PANEL_NOTE_SHIFT  8U
 #define PANEL_NOTE_PCT    0xFFU
 #define PANEL_READ_TRIES  4U             /* RDDPM asked this many times. */
@@ -164,17 +175,14 @@ _Static_assert(KDRV_DISPLAY_CACHE_LINE == CONFIG_CACHE_L2_CACHE_LINE_SIZE,
 
 /* A GRAM write goes through the DSI host's generic FIFOs by hand: IDF's own
  * write spins with no bound on a full FIFO. Pixels travel GRAM_CHUNK_PX to a
- * packet - the command byte and 128 bytes of pixels, 33 words of the payload
+ * packet - the command byte and 126 bytes of pixels, 32 words of the payload
  * FIFO - and every wait is bounded by GRAM_WAIT_US, a fault long past the
  * ~0.15 ms a packet takes in low-power mode. GRAM_TAIL_MS lets the last
  * packet's low-power tail leave the lane before the link is taken down, and
  * GRAM_SETTLE_MS lets the NOP that opens every write leave it before the
  * window follows (gram_settle()). */
-#define GRAM_CHUNK_PX          64U
-#define GRAM_BYTES_PER_PX      2U
-#define GRAM_BLUE_MASK         0x001FU  /**< RGB565's blue: its low five bits.  */
-#define GRAM_GREEN_MASK        0x07E0U  /**< Its green: the six in the middle.  */
-#define GRAM_RED_SHIFT         11U      /**< Its red starts at this bit.        */
+#define GRAM_CHUNK_PX          42U
+#define GRAM_BYTES_PER_PX      3U
 #define GRAM_WORD_BYTES        4U
 #define GRAM_PKT_BYTES         (1U + (GRAM_CHUNK_PX * GRAM_BYTES_PER_PX))
 #define GRAM_PKT_WORDS         ((GRAM_PKT_BYTES + GRAM_WORD_BYTES - 1U) / GRAM_WORD_BYTES)
@@ -188,7 +196,7 @@ _Static_assert(KDRV_DISPLAY_CACHE_LINE == CONFIG_CACHE_L2_CACHE_LINE_SIZE,
 
 static const co5300_lcd_init_cmd_t s_init_cmds[] = {
     {0xFE, (uint8_t []){0x00}, 1, 0},
-    {0x3A, (uint8_t []){0x55}, 1, 0},   /* COLMOD: RGB565 */
+    {0x3A, (uint8_t []){0x77}, 1, 0},   /* COLMOD: 24 bits a pixel */
     {0x35, (uint8_t []){0x00}, 1, 0},   /* TE on */
     {0x53, (uint8_t []){0x20}, 1, 0},
     {0x51, (uint8_t []){0x00}, 1, 0},   /* brightness 0: dark until the first frame */
@@ -300,7 +308,7 @@ static uint32_t s_up_ms;
 /* ---- The capture ---------------------------------------------------------
  * A screenshot is the frame on the glass - the front framebuffer - copied
  * once, when it is asked for, into an allocation that is already a BMP file:
- * a 122-byte header, then the pixels bottom-up. Nothing assembles an image
+ * a 128-byte header, then the pixels bottom-up. Nothing assembles an image
  * later because there is nothing left to assemble - a capture hands out this
  * pointer and this length, and that is the file. It is copied in AO_Display's
  * own step, and only AO_Display asks for a flip, so the front buffer cannot
@@ -308,28 +316,26 @@ static uint32_t s_up_ms;
  * Nothing is copied on the way to the panel, so screenshots cost the frame
  * rate nothing.
  *
- * The header is BITMAPFILEHEADER + BITMAPINFOHEADER followed by the three
- * channel masks, which is where BI_BITFIELDS has always put them - in the
- * space a palette would occupy. A BITMAPV4HEADER carries the same masks in
- * named fields and looks tidier, and it was the first thing tried: macOS
- * ImageIO reads 16bpp V4 only when bV4CSType is zero, and rejects the file
- * outright when it says LCS_sRGB, which is the one value that is actually
- * true. Measured 2026-08-24 with sips, which is Preview's decoder. The old
- * form has no field to get wrong.
+ * The header is BITMAPFILEHEADER + BITMAPINFOHEADER, 24 bits a pixel and no
+ * compression: the plainest BMP there is, and its pixels are blue, green, red
+ * in memory, which is what the framebuffer holds, so a row is copied as it is.
+ * BMP wants every row on a 4-byte boundary and the framebuffer's 1230 bytes are
+ * not: a row of the file is two bytes longer, both zero.
  *
  * Height is positive, which in BMP means bottom-up - hence the row flip in
  * kdrv_display_capture_begin()'s copy, which costs one subtraction and saves
  * the whole format from needing a translation pass.
  *
- * The pixels start at 128 rather than at 66, where the masks end. BMP reads
+ * The pixels start at 128 rather than at 54, where the header ends. BMP reads
  * the pixel array from the offset the header names, so padding to a round
  * number is legal rather than clever - and it buys a 64-byte-aligned pixel
  * area with a 4-byte-aligned stride for the copy.
  */
 #if CONFIG_KODEOS_SCREENSHOT
-#define SHOT_BPP        2U
 #define SHOT_HDR_LEN    128U
-#define SHOT_STRIDE     ((size_t)KBSP_LCD_H_RES * SHOT_BPP)
+#define SHOT_ROW_ALIGN  4U        /**< A BMP's row is a multiple of this. */
+#define SHOT_BITS_PX    24U       /**< What the header says a pixel is.   */
+#define SHOT_STRIDE     (((FB_ROW_BYTES + SHOT_ROW_ALIGN) - 1U) & ~((size_t)SHOT_ROW_ALIGN - 1U))
 #define SHOT_PIXELS     (SHOT_STRIDE * (size_t)KBSP_LCD_V_RES)
 #define SHOT_LEN        ((size_t)SHOT_HDR_LEN + SHOT_PIXELS)
 
@@ -367,8 +373,8 @@ static void put_u32le(uint8_t *p, uint32_t v)
  * @brief Write the BMP header into the front of a capture.
  *
  * Every field not set here is zero and means zero: no palette, nothing
- * important about the colours, and the run from the masks to the pixel offset
- * is padding. The memset is what says so, and it is why this reads as short
+ * important about the colours, no compression, and the run from the header to
+ * the pixel offset is padding. The memset is what says so, and it is why this reads as short
  * as it does.
  *
  * @param h SHOT_HDR_LEN bytes.
@@ -386,15 +392,10 @@ static void bmp_header(uint8_t *h)
     put_u32le(&h[18], (uint32_t)KBSP_LCD_H_RES);
     put_u32le(&h[22], (uint32_t)KBSP_LCD_V_RES);    /* positive: bottom-up  */
     put_u16le(&h[26], 1U);                          /* planes               */
-    put_u16le(&h[28], 16U);                         /* bits per pixel       */
-    put_u32le(&h[30], 3U);                          /* BI_BITFIELDS         */
+    put_u16le(&h[28], (uint16_t)SHOT_BITS_PX);      /* bits per pixel       */
     put_u32le(&h[34], (uint32_t)SHOT_PIXELS);
     put_u32le(&h[38], 2835U);                       /* ~72 dpi across       */
     put_u32le(&h[42], 2835U);                       /* ~72 dpi down         */
-    /* The masks go where a palette would, which is what BI_BITFIELDS means. */
-    put_u32le(&h[54], 0xF800U);                     /* red   mask           */
-    put_u32le(&h[58], 0x07E0U);                     /* green mask           */
-    put_u32le(&h[62], 0x001FU);                     /* blue  mask           */
 }
 
 /**
@@ -885,6 +886,51 @@ static esp_err_t cmd_path_up(void)
     return ESP_OK;
 }
 
+/** @brief IDF's own, renamed by the linker (--wrap in kdrv's CMakeLists.txt). */
+extern esp_err_t __real_dw_gdma_lli_config_transfer(dw_gdma_lli_handle_t lli,
+                                                    const dw_gdma_block_transfer_config_t *config);
+
+/* The linker's wrap names the function: it cannot be static nor declared elsewhere. */
+esp_err_t __wrap_dw_gdma_lli_config_transfer(dw_gdma_lli_handle_t lli,
+                                             const dw_gdma_block_transfer_config_t *config);
+
+/**
+ * @brief Let the scan-out fetch the frame's last four bytes.
+ *
+ * ESP-IDF 6.1 sizes the DPI panel's DMA as the frame's bytes divided by the
+ * eight of a DMA item, rounded down. 410 x 502 at 24 bits is 617,460 bytes,
+ * 77,182.5 items: the last pixel and a third of the one before it never leave
+ * PSRAM and the bridge underruns at the end of every frame, which is why the
+ * vendor's driver refuses the size. One item more ends them; its other four
+ * bytes are the framebuffer's rounding to a cache line, and the bridge takes
+ * none past the frame. On a Kode Dot: an underrun a frame without it, none with
+ * it. Only a transfer of exactly the picture's items is touched.
+ *
+ * @param lli    The descriptor.
+ * @param config The transfer; its size grows by one item for the scan-out's.
+ * @return What IDF's own answers.
+ */
+/* cppcheck-suppress misra-c2012-8.7 ; the linker's --wrap is what calls it */
+esp_err_t __wrap_dw_gdma_lli_config_transfer(dw_gdma_lli_handle_t lli,
+                                             const dw_gdma_block_transfer_config_t *config)
+{
+    esp_err_t err = ESP_OK;
+
+    if ( (NULL != config) && (0U != (FB_PIC_BYTES % DPI_DMA_ITEM_BYTES))
+        && ((FB_PIC_BYTES / DPI_DMA_ITEM_BYTES) == config->size) )
+    {
+        dw_gdma_block_transfer_config_t whole = *config;
+
+        whole.size = config->size + 1U;
+        err = __real_dw_gdma_lli_config_transfer(lli, &whole);
+    }
+    else
+    {
+        err = __real_dw_gdma_lli_config_transfer(lli, config);
+    }
+    return err;
+}
+
 /**
  * @brief The DPI timing of the glass, as one configuration both the bring-up
  *        and a link coming back build their video panel from.
@@ -907,7 +953,7 @@ static void dpi_config_fill(esp_lcd_dpi_panel_config_t *cfg)
         .num_fbs           = 2,
         .dpi_clk_src       = MIPI_DSI_DPI_CLK_SRC_DEFAULT,
         .dpi_clock_freq_mhz = DSI_DPI_CLK_MHZ,
-        .in_color_format   = LCD_COLOR_FMT_RGB565,
+        .in_color_format   = LCD_COLOR_FMT_RGB888,
         .video_timing = {
             .h_size            = KBSP_LCD_H_RES,
             .v_size            = KBSP_LCD_V_RES,
@@ -1034,7 +1080,11 @@ static esp_err_t panel_bring_up(void)
     const esp_lcd_panel_dev_config_t dev_cfg = {
         .reset_gpio_num = KBSP_PIN_DSP_TP_RST,  /* shared with the touch */
         .rgb_ele_order  = LCD_RGB_ELEMENT_ORDER_RGB,
-        /* 16, not 24: at 24 bpp the CO5300 driver wants h * v % 8 == 0, and 410 x 502 is not. */
+        /* 16, for a panel that runs at 24: the vendor's driver refuses 24 unless
+         * h * v % 8 == 0, and 410 x 502 is not. The number reaches the panel only
+         * as 3Ah, which our own table sends after it; the video's format is
+         * dpi_config_fill()'s, and what the driver guards against is
+         * __wrap_dw_gdma_lli_config_transfer()'s to mend. */
         .bits_per_pixel = 16,
         .vendor_config  = &vendor_cfg,
     };
@@ -1053,7 +1103,7 @@ static esp_err_t panel_bring_up(void)
      * of the next frame: the whole refresh goes out as this word (see
      * on_frame_done()). Its reset value, 0x3FFF, is blue - a flash across
      * the glass on a dark interface. Black is all channels zero in every RGB
-     * coding the bridge can send, and it sends RGB565 here (out_color_format
+     * coding the bridge can send, and it sends RGB888 here (out_color_format
      * is left to follow in_color_format), so zero is black however the
      * word's bits map to the channels. A YUV output would need another word.
      * The register is one of the bridge's DPI_* set, which take effect on
@@ -1125,7 +1175,7 @@ static esp_err_t panel_bring_up(void)
     s_brought_up = true;
     link_frames_reset();
 
-    KLOG_D(TAG, "CO5300 up: %ux%u RGB565, %d lane @%dMbps",
+    KLOG_D(TAG, "CO5300 up: %ux%u at 24 bits, %d lane @%dMbps",
            (unsigned)KBSP_LCD_H_RES, (unsigned)KBSP_LCD_V_RES,
            DSI_LANE_NUM, DSI_LANE_BITRATE);
     return ESP_OK;
@@ -1298,7 +1348,7 @@ static kode_status_t flush_in_place(int32_t x1, int32_t y1, int32_t x2,
         shown = (uint8_t)(s_back ^ 1U);
     }
     uint8_t * const frame = s_fb[shown];
-    size_t const    row   = (size_t)KBSP_LCD_H_RES * 2U;
+    size_t const    row   = FB_ROW_BYTES;
 
     if ( (0 != x1) || ((int32_t)KBSP_LCD_H_RES != x2) || !last
         || s_frame_open )
@@ -1361,7 +1411,7 @@ kode_status_t kdrv_display_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2,
     /* One check for every destination this rectangle reaches. "A rectangle
      * off the panel is the panel driver's business" is true of the direct
      * path and not of the double-buffered one, where the chunk is memcpy'd
-     * into a 400 KB DMA-mapped framebuffer *before* the panel driver ever
+     * into a 600 KB DMA-mapped framebuffer *before* the panel driver ever
      * sees the coordinates.
      *
      * Returning an error here is safe rather than a hang: AO_Display releases
@@ -1414,10 +1464,9 @@ kode_status_t kdrv_display_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2,
     {
         if ( s_prev_y2 > s_prev_y1 )
         {
-            (void)memcpy(&back[(size_t)s_prev_y1 * KBSP_LCD_H_RES * 2U],
-                         &front[(size_t)s_prev_y1 * KBSP_LCD_H_RES * 2U],
-                         (size_t)(s_prev_y2 - s_prev_y1)
-                             * KBSP_LCD_H_RES * 2U);
+            (void)memcpy(&back[(size_t)s_prev_y1 * FB_ROW_BYTES],
+                         &front[(size_t)s_prev_y1 * FB_ROW_BYTES],
+                         (size_t)(s_prev_y2 - s_prev_y1) * FB_ROW_BYTES);
         }
         s_frame_open = true;
     }
@@ -1429,9 +1478,10 @@ kode_status_t kdrv_display_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2,
         int32_t const  w   = x2 - x1;
         for ( int32_t y = y1; y < y2; ++y )
         {
-            (void)memcpy(&back[((size_t)y * KBSP_LCD_H_RES + (size_t)x1) * 2U],
-                         &src[(size_t)(y - y1) * (size_t)w * 2U],
-                         (size_t)w * 2U);
+            (void)memcpy(&back[((size_t)y * FB_ROW_BYTES)
+                               + ((size_t)x1 * KDRV_DISPLAY_BYTES_PER_PIXEL)],
+                         &src[(size_t)(y - y1) * (size_t)w * KDRV_DISPLAY_BYTES_PER_PIXEL],
+                         (size_t)w * KDRV_DISPLAY_BYTES_PER_PIXEL);
         }
     }
     if ( y1 < s_dirty_y1 ) { s_dirty_y1 = y1; }
@@ -1467,8 +1517,7 @@ kode_status_t kdrv_display_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2,
          * the debt copied at its start made them equal everywhere else - so
          * handing the union on as well would be a debt that only ever
          * grows: from the first full frame onward, every flip copied and
-         * wrote back the whole 400 KB frame whatever had changed, 17 ms of
-         * copy alone. */
+         * wrote back the whole 600 KB frame whatever had changed. */
         int32_t sync_y1 = s_dirty_y1;
         int32_t sync_y2 = s_dirty_y2;
 
@@ -1483,8 +1532,7 @@ kode_status_t kdrv_display_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2,
         s_flipping = true;
         err = esp_lcd_panel_draw_bitmap(s_panel, 0, sync_y1,
                                         KBSP_LCD_H_RES, sync_y2,
-                                        &back[(size_t)sync_y1
-                                              * KBSP_LCD_H_RES * 2U]);
+                                        &back[(size_t)sync_y1 * FB_ROW_BYTES]);
         s_flipping = false;
         if ( (ESP_OK == err) && s_video_owed )
         {
@@ -2480,14 +2528,16 @@ static kode_status_t gram_settle(void)
  * @brief Send @p count pixels as RAMWR then RAMWRC packets into the window
  *        already set.
  *
- * Over a command write the CO5300 takes each pixel low byte first with its
- * fields in BGR order, red in the low five bits, which is not the order the
- * video carries. Callers hand over the RGB565 LVGL keeps, and red and blue are
- * swapped here. The window walks itself, so a packet need not end on a row.
+ * With 3Ah at 24 bits the CO5300 takes a pixel over a command write as red,
+ * green, blue, a byte each, the order the DSI's packed pixels have too. Callers
+ * hand over the framebuffer's order, blue first, and red and blue are swapped
+ * here. The window walks itself, so a packet need not end on a row.
  *
+ * @param bgr   The pixels, three bytes each: blue, green, red.
+ * @param count How many.
  * @return KODE_OK; KODE_TIMEOUT when a FIFO did not make room.
  */
-static kode_status_t gram_pixels(const uint16_t *rgb565, size_t count)
+static kode_status_t gram_pixels(const uint8_t *bgr, size_t count)
 {
     uint8_t       pkt[GRAM_PKT_WORDS * GRAM_WORD_BYTES] = {0};
     uint8_t       cmd  = DCS_RAMWR;
@@ -2505,14 +2555,12 @@ static kode_status_t gram_pixels(const uint16_t *rgb565, size_t count)
         pkt[0] = cmd;
         for ( size_t i = 0U; i < k; ++i )
         {
-            uint16_t const p    = rgb565[done + i];
-            uint16_t const blue = (uint16_t)(p & GRAM_BLUE_MASK);
-            uint16_t const red  = (uint16_t)(p >> GRAM_RED_SHIFT);
-            uint16_t const q    = (uint16_t)((uint16_t)(blue << GRAM_RED_SHIFT)
-                                             | (uint16_t)(p & GRAM_GREEN_MASK) | red);
+            const uint8_t * const p  = &bgr[(done + i) * GRAM_BYTES_PER_PX];
+            size_t const          at = 1U + (GRAM_BYTES_PER_PX * i);
 
-            pkt[1U + (GRAM_BYTES_PER_PX * i)] = (uint8_t)(q & GRAM_BYTE_MASK);
-            pkt[2U + (GRAM_BYTES_PER_PX * i)] = (uint8_t)(q >> GRAM_BYTE_BITS);
+            pkt[at]      = p[2];
+            pkt[at + 1U] = p[1];
+            pkt[at + 2U] = p[0];
         }
         st   = gram_send(pkt, 1U + (GRAM_BYTES_PER_PX * k));
         cmd  = DCS_RAMWRC;
@@ -2522,7 +2570,7 @@ static kode_status_t gram_pixels(const uint16_t *rgb565, size_t count)
 }
 
 kode_status_t kdrv_display_gram_write(uint16_t x, uint16_t y, uint16_t w,
-                                      uint16_t h, const uint16_t *rgb565)
+                                      uint16_t h, const uint8_t *bgr)
 {
     /* The CO5300 takes a window that starts on an even column and row and
      * covers an even count of both (its CASET and RASET restrictions); the
@@ -2530,7 +2578,7 @@ kode_status_t kdrv_display_gram_write(uint16_t x, uint16_t y, uint16_t w,
      * unbounded values: w and h against what is left after x and y. */
     uint32_t const odd = ((uint32_t)x | (uint32_t)y | (uint32_t)w | (uint32_t)h) & 1U;
 
-    if ( (NULL == rgb565) || (0U == w) || (0U == h) || (0U != odd)
+    if ( (NULL == bgr) || (0U == w) || (0U == h) || (0U != odd)
         || ((uint32_t)x >= KBSP_LCD_H_RES) || ((uint32_t)y >= KBSP_LCD_V_RES)
         || ((uint32_t)w > (KBSP_LCD_H_RES - (uint32_t)x))
         || ((uint32_t)h > (KBSP_LCD_V_RES - (uint32_t)y)) )
@@ -2565,7 +2613,7 @@ kode_status_t kdrv_display_gram_write(uint16_t x, uint16_t y, uint16_t w,
     }
     if ( KODE_OK == st )
     {
-        st = gram_pixels(rgb565, (size_t)w * (size_t)h);
+        st = gram_pixels(bgr, (size_t)w * (size_t)h);
     }
     /* Leave the panel's window whole again: video mode streams the full
      * frame through it, and a window left on this rectangle folds the next
@@ -2645,11 +2693,14 @@ kode_status_t kdrv_display_capture_begin(const uint8_t **image, size_t *len)
      * refresh on - and nothing flips again until AO_Display, which is
      * running this, takes the next frame. */
     const uint8_t * const front = s_fb[s_back ^ 1U];
+    size_t const          pad   = SHOT_STRIDE - FB_ROW_BYTES;
     for ( int32_t y = 0; (int32_t)KBSP_LCD_V_RES > y; ++y )
     {
         size_t const row = (size_t)((KBSP_LCD_V_RES - 1) - y);
-        (void)memcpy(&s_shot[(size_t)SHOT_HDR_LEN + (row * SHOT_STRIDE)],
-                     &front[(size_t)y * SHOT_STRIDE], SHOT_STRIDE);
+        uint8_t * const to = &s_shot[(size_t)SHOT_HDR_LEN + (row * SHOT_STRIDE)];
+
+        (void)memcpy(to, &front[(size_t)y * FB_ROW_BYTES], FB_ROW_BYTES);
+        (void)memset(&to[FB_ROW_BYTES], 0, pad);
     }
     *image = s_shot;
     *len   = SHOT_LEN;
@@ -2709,7 +2760,7 @@ kode_status_t kdrv_display_capture_selftest(void)
                     && ((uint32_t)SHOT_HDR_LEN == offbits)
                     && ((uint32_t)KBSP_LCD_H_RES == width)
                     && ((uint32_t)KBSP_LCD_V_RES == height)
-                    && (16U == bpp);
+                    && (SHOT_BITS_PX == bpp);
     if ( !ok )
     {
         return KODE_ERROR;
@@ -2751,8 +2802,8 @@ kode_status_t kdrv_display_band(uint32_t y, uint32_t h, const uint8_t **rows,
     {
         return KODE_DENIED;
     }
-    *rows = &s_fb[s_back ^ 1U][(size_t)y * SHOT_STRIDE];
-    *len  = (size_t)h * SHOT_STRIDE;
+    *rows = &s_fb[s_back ^ 1U][(size_t)y * FB_ROW_BYTES];
+    *len  = (size_t)h * FB_ROW_BYTES;
     return KODE_OK;
 #else
     (void)y;

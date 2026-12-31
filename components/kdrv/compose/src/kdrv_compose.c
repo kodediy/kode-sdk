@@ -29,7 +29,7 @@ _Static_assert((KDRV_COMPOSE_ALIGN >= (uint32_t)CONFIG_CACHE_L1_CACHE_LINE_SIZE)
 _Static_assert((KDRV_COMPOSE_SIDE_MAX >= KBSP_LCD_H_RES) && (KDRV_COMPOSE_SIDE_MAX >= KBSP_LCD_V_RES),
                "a picture may be the glass, upright or turned");
 _Static_assert((KDRV_COMPOSE_ALIGN == KDRV_DISPLAY_CACHE_LINE)
-               && (KDRV_COMPOSE_PX_BYTES == KDRV_DISPLAY_BYTES_PER_PIXEL),
+               && (KDRV_COMPOSE_PX24_BYTES == KDRV_DISPLAY_BYTES_PER_PIXEL),
                "a framebuffer is a picture this door can write");
 _Static_assert(KDRV_COMPOSE_SIDE_MAX <= (uint32_t)INT16_MAX,
                "a landing point inside any picture is a pass's int16_t");
@@ -181,7 +181,8 @@ static void in_of(ppa_in_pic_blk_config_t *in, const kdrv_compose_pic_t *src, ui
  *     on        on         R, A, B, G
  *
  * So a 32-bit picture is kept in the first order, KDRV_COMPOSE_FMT_BGRA8888,
- * converted once when it is loaded. A board checks it with one frame that
+ * converted once when it is loaded. A 24-bit one is read and written blue,
+ * green, red, KDRV_COMPOSE_FMT_RGB888. A board checks it with one frame that
  * blends each of these over black (white for the last) into RGB565:
  *
  *     red      memory 00,00,FF,FF              0xF800
@@ -204,6 +205,10 @@ static esp_color_fourcc_t mode_of(uint8_t fmt)
     else if ( KDRV_COMPOSE_FMT_A8 == fmt )
     {
         cm = (esp_color_fourcc_t)PPA_BLEND_COLOR_MODE_A8;
+    }
+    else if ( KDRV_COMPOSE_FMT_RGB888 == fmt )
+    {
+        cm = (esp_color_fourcc_t)PPA_BLEND_COLOR_MODE_RGB888;
     }
     else
     {
@@ -398,7 +403,7 @@ static kode_status_t blend_run(const kdrv_compose_pic_t *dst, const kdrv_compose
         (void)memset(&cfg, 0, sizeof(cfg));
         in_of(&cfg.in_bg, dst, cut->x, cut->y, cut->from.w, cut->from.h);
         cfg.in_bg.cm = mode_of(dst->fmt);
-        if ( KDRV_COMPOSE_FMT_RGB565 == dst->fmt )
+        if ( KDRV_COMPOSE_FMT_BGRA8888 != dst->fmt )
         {
             cfg.bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE;
             cfg.bg_alpha_fix_val     = KDRV_COMPOSE_OPA_MAX;
@@ -407,7 +412,7 @@ static kode_status_t blend_run(const kdrv_compose_pic_t *dst, const kdrv_compose
         cfg.in_fg.cm     = mode_of(pass->src.fmt);
         cfg.fg_rgb_swap  = false;  /* Both swaps off: see mode_of(). */
         cfg.fg_byte_swap = false;
-        if ( KDRV_COMPOSE_FMT_RGB565 == pass->src.fmt )
+        if ( (KDRV_COMPOSE_FMT_RGB565 == pass->src.fmt) || (KDRV_COMPOSE_FMT_RGB888 == pass->src.fmt) )
         {
             /* No alpha of its own: the opacity is its alpha. */
             cfg.fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE;

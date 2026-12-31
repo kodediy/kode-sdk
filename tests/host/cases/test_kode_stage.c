@@ -62,17 +62,17 @@ static void canvas_lock(void *ctx, bool hold)
     }
 }
 
-/** @brief A glass-sized RGB565 picture whole cache lines long, as a picture a pass writes must be. */
+/** @brief A glass-sized RGB888 picture whole cache lines long, as a picture a pass writes must be. */
 static kdrv_compose_pic_t glass_pic(void)
 {
     kdrv_compose_pic_t p;
 
-    p.bytes = (((GLASS_W * GLASS_H * KDRV_COMPOSE_PX_BYTES) + KDRV_COMPOSE_ALIGN) - 1U)
+    p.bytes = (((GLASS_W * GLASS_H * KDRV_COMPOSE_PX24_BYTES) + KDRV_COMPOSE_ALIGN) - 1U)
               & ~(KDRV_COMPOSE_ALIGN - 1U);
     p.px    = (uint8_t *)aligned_alloc(KDRV_COMPOSE_ALIGN, p.bytes);
     p.w     = (uint16_t)GLASS_W;
     p.h     = (uint16_t)GLASS_H;
-    p.fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB565;
+    p.fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB888;
     TEST_ASSERT_NOT_NULL(p.px);
     return p;
 }
@@ -836,7 +836,8 @@ TEST_CASE("a smaller stage is drawn into its picture, then scaled onto the glass
     /* The stage's picture is scratch picture 1: the background and the sprite go there. */
     TEST_ASSERT_EQUAL_UINT8(1U, s_frame.scratches);
     TEST_ASSERT_EQUAL_UINT16(SMALL, s_frame.scratch[0].w);
-    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_RGB565, s_frame.scratch[0].fmt);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_RGB888, s_frame.scratch[0].fmt);
+    TEST_ASSERT_TRUE((SMALL * SMALL * KDRV_COMPOSE_PX24_BYTES) <= s_frame.scratch[0].bytes);
     TEST_ASSERT_TRUE(s_frame.flip);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_TO_BACK, s_frame.to);
     TEST_ASSERT_EQUAL_UINT8(1U, s_frame.pass[0].into);
@@ -2356,21 +2357,27 @@ TEST_CASE("a glyph with no PSRAM is NO_RESOURCES and leaves its entry free", "[k
     done(e, s);
 }
 
-TEST_CASE("a BGRA canvas is copied in BGRA and blended, an RGB565 one as before", "[kode_stage]")
+TEST_CASE("a BGRA canvas is copied in BGRA and blended, an RGB565 or RGB888 one in its own bytes", "[kode_stage]")
 {
     static uint32_t        bgra[CAN_H * CAN_ROW];
     static uint16_t        rgb[CAN_H * CAN_ROW];
+    static uint8_t         rgb24[CAN_H * CAN_ROW * KSTAGE_RGB888_BYTES];
     kode_stages_t         *e   = NULL;
     kode_stage_t *const    s   = fresh(&e);
     uint32_t const         can = node(s, KSTAGE_NODE_CANVAS, 60.0f, 70.0f);
     kstage_canvas_t const  cb  = { bgra, CAN_W, CAN_H, CAN_ROW, KSTAGE_FMT_BGRA8888, NULL, NULL };
     kstage_canvas_t const  cr  = { rgb, CAN_W, CAN_H, CAN_ROW, KSTAGE_FMT_RGB565, NULL, NULL };
+    kstage_canvas_t const  c24 = { rgb24, CAN_W, CAN_H, CAN_ROW, KSTAGE_FMT_RGB888, NULL, NULL };
     kode_stage_dst_t const d   = dst_glass();
 
     for ( uint32_t i = 0U; i < (CAN_H * CAN_ROW); i++ )
     {
         bgra[i] = 0x80000000U | i;
         rgb[i]  = (uint16_t)(i + 1U);
+    }
+    for ( uint32_t i = 0U; i < sizeof(rgb24); i++ )
+    {
+        rgb24[i] = (uint8_t)(i + 1U);
     }
 
     /* RGB565 first, then the same node in BGRA: a block of four bytes a pixel. */
@@ -2399,6 +2406,18 @@ TEST_CASE("a BGRA canvas is copied in BGRA and blended, an RGB565 one as before"
     frame_ok(s, &d);
     TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_RGB565, s_frame.pass[1].src.fmt);
     TEST_ASSERT_EQUAL_UINT16(rgb[CAN_ROW], ((const uint16_t *)stage_support_block(s, can))[CAN_W]);
+
+    /* RGB888, the glass's own: three bytes a pixel, rows end to end. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stage_set_canvas(s, can, &c24));
+    frame_ok(s, &d);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_COMPOSE_FMT_RGB888, s_frame.pass[1].src.fmt);
+    TEST_ASSERT_EQUAL_UINT32(CAN_W * CAN_H * KSTAGE_RGB888_BYTES, s_frame.pass[1].src.bytes);
+    for ( uint32_t y = 0U; y < CAN_H; y++ )
+    {
+        TEST_ASSERT_EQUAL_MEMORY(&rgb24[y * CAN_ROW * KSTAGE_RGB888_BYTES],
+                                 &((const uint8_t *)stage_support_block(s, can))[y * CAN_W * KSTAGE_RGB888_BYTES],
+                                 CAN_W * KSTAGE_RGB888_BYTES);
+    }
     done(e, s);
 }
 

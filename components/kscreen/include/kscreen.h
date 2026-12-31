@@ -102,7 +102,7 @@ void kscreen_start(kscreen_t *s);
 /**
  * @brief Bring LVGL up on the panel @p d announces, and start the render pass.
  *
- * lv_init(), a display of the glass's size in RGB565 drawn straight into the
+ * lv_init(), a display of the glass's size in RGB888 drawn straight into the
  * panel's two framebuffers (or, on a panel with one, into two draw buffers in
  * PSRAM), the flush handed to AO_Display, the touch feed in event mode, then
  * kui_init() on that display. The owner builds its screens after this
@@ -246,7 +246,7 @@ kode_status_t kscreen_set_rotation(kscreen_t *s, lv_display_rotation_t rot);
 #define KSCREEN_SCALE_MAX  256U  /**< The largest scale, sixteen times. */
 
 /**
- * @brief A picture the accelerator reads and writes: RGB565 in PSRAM.
+ * @brief A picture the accelerator reads and writes: RGB888 in PSRAM.
  *
  * @c buf is LVGL's own view of it, for the owner to use as any draw buffer -
  * an image's source, a canvas, a snapshot's target. Its rows follow one

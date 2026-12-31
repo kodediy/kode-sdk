@@ -10,7 +10,7 @@
  * checked against it, against each other, and pixel by pixel against the
  * whole by a model of the board's scaler as the bench measured it: bilinear,
  * each output pixel's centre mapped back to the source, clamped at the
- * block's edges, 8-bit channels rounded, RGB565 widened by a shift and
+ * block's edges, 8-bit channels rounded, RGB888 with no fourth, RGB565 widened by a shift and
  * narrowed by truncation, computed from the source's start and then turned
  * and mirrored.
  */
@@ -50,7 +50,8 @@
 #define SEAM_W     16U   /* the widest block the sweeps meet with no seamless cut */
 #define MBS        2U    /* the two macro blocks */
 
-static const uint8_t  FMTS[] = { (uint8_t)KDRV_COMPOSE_FMT_RGB565, (uint8_t)KDRV_COMPOSE_FMT_BGRA8888 };
+static const uint8_t  FMTS[] = { (uint8_t)KDRV_COMPOSE_FMT_RGB565, (uint8_t)KDRV_COMPOSE_FMT_BGRA8888,
+                                 (uint8_t)KDRV_COMPOSE_FMT_RGB888 };
 static const uint32_t MB[MBS] = { KDRV_COMPOSE_MB_ROWS16, KDRV_COMPOSE_MB_ROWS32 };
 
 static uint8_t   s_px[4];   /* a source is never read: the model makes its pixels */
@@ -78,6 +79,15 @@ static bool driver_unended(uint32_t w, uint32_t h, uint32_t sx, uint32_t sy, uin
     {
         div  = 32U;
         bits = 32U;
+    }
+    else if ( KDRV_COMPOSE_FMT_RGB888 == fmt )
+    {
+        div  = 32U;
+        bits = 24U;
+    }
+    else
+    {
+        /* RGB565 */
     }
     w_left = w_out % div;
     if ( 0U == w_left )
@@ -219,6 +229,10 @@ static void src_px(uint32_t col, uint32_t row, uint32_t ch[CHANS])
         for ( uint32_t k = 0U; k < CHANS; k++ )
         {
             ch[k] = (h >> (k * CH_BITS)) & CH_MASK;
+        }
+        if ( (uint8_t)KDRV_COMPOSE_FMT_RGB888 == s_fmt )
+        {
+            ch[CHANS - 1U] = 0U;
         }
     }
 }
@@ -546,6 +560,7 @@ TEST_CASE("a copy may never end when its last unit holds exactly the FIFO's bits
 {
     uint8_t const rgb = (uint8_t)KDRV_COMPOSE_FMT_RGB565;
     uint8_t const bgr = (uint8_t)KDRV_COMPOSE_FMT_BGRA8888;
+    uint8_t const px24 = (uint8_t)KDRV_COMPOSE_FMT_RGB888;
     uint16_t const one = (uint16_t)KDRV_COMPOSE_SCALE_ONE;
 
     /* What the board did: 195 x 192 and 131 x 64 hung with the driver as it is. */
@@ -575,9 +590,16 @@ TEST_CASE("a copy may never end when its last unit holds exactly the FIFO's bits
     TEST_ASSERT_TRUE(kdrv_compose_unended(82U, 38U, 32U, 32U, bgr, KDRV_COMPOSE_MB_ROWS32));
     TEST_ASSERT_TRUE(kdrv_compose_unended(106U, 74U, 11U, 11U, bgr, KDRV_COMPOSE_MB_ROWS32));
     TEST_ASSERT_FALSE(kdrv_compose_unended(82U, 38U, 32U, 32U, rgb, KDRV_COMPOSE_MB_ROWS32));
+    /* At 24 bits the unit is 32 columns too, and 64 pixels fill the FIFO. */
+    TEST_ASSERT_TRUE(kdrv_compose_unended(66U, 32U, one, one, px24, KDRV_COMPOSE_MB_ROWS32));
+    TEST_ASSERT_TRUE(kdrv_compose_unended(36U, 16U, one, one, px24, KDRV_COMPOSE_MB_ROWS32));
+    TEST_ASSERT_TRUE(kdrv_compose_unended(410U, 502U, one, one, px24, KDRV_COMPOSE_MB_ROWS32)
+                     == driver_unended(410U, 502U, FRAG, FRAG, px24, KDRV_COMPOSE_MB_ROWS32));
+    TEST_ASSERT_FALSE(kdrv_compose_unended(35U, 16U, one, one, px24, KDRV_COMPOSE_MB_ROWS32));
+    TEST_ASSERT_FALSE(kdrv_compose_unended(4U, 16U, one, one, px24, KDRV_COMPOSE_MB_ROWS32));
 }
 
-TEST_CASE("every block up to the glass at the same size, both depths and macro blocks: ended and covered",
+TEST_CASE("every block up to the glass at the same size, every depth and macro blocks: ended and covered",
           "[kdrv_compose]")
 {
     uint32_t split = 0U;
@@ -801,13 +823,15 @@ TEST_CASE("clipped copies, read from inside the source and landed away from the 
 TEST_CASE("pieces turned, mirrored and scaled write the whole's pixels, scaled up all but by the seam",
           "[kdrv_compose]")
 {
-    /* Blocks the driver may never end, at the same size into RGB565 and scaled into BGRA8888,
+    /* Blocks the driver may never end, at the same size into RGB565 and RGB888 and scaled into BGRA8888,
      * as the race's scratch pictures are: width, height, scales, format. */
     static const uint16_t SHAPES[][5] = {
         { 195U, 192U, 16U, 16U, 0U }, { 131U, 64U, 16U, 16U, 0U }, { 3U, 64U, 16U, 16U, 0U },
         { 67U, 32U, 16U, 16U, 0U },   { 3U, 96U, 16U, 16U, 0U },   { 259U, 96U, 16U, 16U, 0U },
         { 70U, 48U, 16U, 16U, 0U },   { 82U, 38U, 32U, 32U, 1U },  { 106U, 74U, 11U, 11U, 1U },
         { 51U, 101U, 14U, 13U, 1U },  { 65U, 101U, 12U, 12U, 1U }, { 44U, 74U, 14U, 14U, 1U },
+        { 66U, 32U, 16U, 16U, 3U },   { 196U, 112U, 16U, 16U, 3U }, { 72U, 40U, 16U, 16U, 3U },
+        { 34U, 64U, 16U, 16U, 3U },
     };
     uint32_t runs = 0U;
 

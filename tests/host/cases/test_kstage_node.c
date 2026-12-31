@@ -1174,7 +1174,7 @@ TEST_CASE("a label refuses a texture: the reference is given back, its mask kept
     TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
 }
 
-TEST_CASE("a canvas takes RGB565 or BGRA8888 pixels and refuses any other format", "[kstage_node]")
+TEST_CASE("a canvas takes RGB565, RGB888 or BGRA8888 pixels and refuses any other format", "[kstage_node]")
 {
     kstage_t *const s      = stage_fresh();
     const uint32_t  canvas = add(s, KSTAGE_NODE_CANVAS, KSTAGE_NODE_NONE);
@@ -1191,5 +1191,8 @@ TEST_CASE("a canvas takes RGB565 or BGRA8888 pixels and refuses any other format
     c.fmt = KSTAGE_FMT_RGB565;
     TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_canvas(s, canvas, &c));
     TEST_ASSERT_EQUAL(KSTAGE_FMT_RGB565, kstage_node_get(s, canvas)->canvas.fmt);
+    c.fmt = KSTAGE_FMT_RGB888;
+    TEST_ASSERT_EQUAL(KODE_OK, kstage_node_set_canvas(s, canvas, &c));
+    TEST_ASSERT_EQUAL(KSTAGE_FMT_RGB888, kstage_node_get(s, canvas)->canvas.fmt);
     TEST_ASSERT_EQUAL(KODE_OK, kstage_delete(s, &s_tex));
 }

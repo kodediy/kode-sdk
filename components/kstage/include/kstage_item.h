@@ -46,7 +46,7 @@ typedef enum {
     KSTAGE_ITEM_FILL = 0,  /**< A box in one colour: the background's colour, or a rectangle. */
     KSTAGE_ITEM_TEX,       /**< A texture of the table, the background's or a sprite's, or with
                                 @c mask a label's mask its owner holds, drawn in a colour. */
-    KSTAGE_ITEM_CANVAS,    /**< A canvas node's pixels, RGB565 or BGRA8888, read under its owner's lock. */
+    KSTAGE_ITEM_CANVAS,    /**< A canvas node's pixels, RGB565, RGB888 or BGRA8888, read under its owner's lock. */
     KSTAGE_ITEM_CIRCLE,    /**< A circle in one colour. */
     KSTAGE_ITEM_LINE,      /**< A line one pixel wide in one colour. */
     KSTAGE_ITEM_KIND_COUNT /**< How many kinds there are; not a kind. */

@@ -63,13 +63,6 @@ typedef struct {
 } kstage_px_pic_t;
 
 /**
- * @brief A colour as an RGB565 pixel.
- * @param rgb 0xRRGGBB.
- * @return The pixel, each channel cut to its top bits.
- */
-uint16_t kstage_px_rgb565(uint32_t rgb);
-
-/**
  * @brief Lay an ellipse's coverage on a mask: each pixel takes the greater of
  *        what it holds and the part of it inside
  *        ((x - cx) / rx)^2 + ((y - cy) / ry)^2 <= 1, so ellipses laid one
@@ -146,7 +139,7 @@ bool kstage_px_turned_size(uint32_t w, uint32_t h, float deg, float sx, float sy
  * pixel's centre is turned back, then divided by each axis's own scale.
  * Every pixel of @p out is written: the source pixel under its centre,
  * nearest neighbour, or nothing (coverage or alpha 0) outside the source. An
- * A8 source draws into an A8 picture; an RGB565 source into BGRA8888 as
+ * A8 source draws into an A8 picture; an RGB565 or RGB888 source into BGRA8888 as
  * opaque, a BGRA8888 one as it is. Nothing is drawn into a picture of the
  * other format, for a NULL argument, a landing of no size, an angle that is
  * not finite or a scale that is not above 0 and finite.

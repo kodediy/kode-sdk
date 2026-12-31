@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "kaos.h"
+#include "kdrv_jpeg_head.h"
 #include "kqp_config.h"
 
 #include "test_dot_priv.h"
@@ -25,6 +26,7 @@ kode_status_t td_jpeg_encode(const uint16_t *src, uint32_t w, uint32_t h, uint32
     job.w       = (uint16_t)w;
     job.h       = (uint16_t)h;
     job.quality = (uint8_t)quality;
+    job.px      = (uint8_t)KDRV_JPEG_PX_RGB565;
     job.dst     = dst;
     job.cap     = cap;
     return display_jpeg_encode(&s_ask, &job, KODE_TEST_DOT_JPEG_MS, len);

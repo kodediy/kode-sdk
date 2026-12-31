@@ -1635,7 +1635,7 @@ void display_glyphs_hand(const DisplayGlyphsEvt *e);
 
 /* ---- Capture: a picture of the panel ------------------------------------
  * AO_Display owns the panel, so a capture is asked for. The answer is a loan:
- * the 402 KB buffer is collected separately and held until released, like
+ * the 604 KB buffer is collected separately and held until released, like
  * storage_buf(). Every path that begins a capture must end it, or its PSRAM
  * stays held and every later capture is refused.
  */
@@ -1661,7 +1661,7 @@ const uint8_t *display_capture_buf(void);
 void display_capture_release(void);
 
 /* ---- Shot: the glass as one JPEG -----------------------------------------
- * A capture is a 402 KB BMP; a shot is the same frame, top-down, compressed
+ * A capture is a 604 KB BMP; a shot is the same frame, top-down, compressed
  * by the P4's codec to a few tens of KB - small enough to upload. The loan
  * works as the capture's does: the buffer is collected with
  * display_shot_buf() and held until display_shot_release(), and every path
@@ -1739,7 +1739,7 @@ void display_shot_release(void);
  *
  * @param ask        The caller's state, in static storage; never shared
  *                   between threads.
- * @param job        The picture (@c src, @c w, @c h, @c quality) and the room
+ * @param job        The picture (@c src, @c px, @c w, @c h, @c quality) and the room
  *                   (@c dst, @c cap); copied into the request.
  * @param timeout_ms How long to wait for AO_Display to take it.
  * @param len        Receives the JPEG's length; 0 unless KODE_OK.
@@ -1753,17 +1753,18 @@ kode_status_t display_jpeg_encode(display_ask_t *ask, display_jpeg_t const *job,
                                   uint32_t *len);
 
 /**
- * @brief Decompress a JPEG of the caller's into RGB565, rows packed.
+ * @brief Decompress a JPEG of the caller's into RGB565 or RGB888, rows packed.
  *
  * AO_Display decodes in its step, into a block this call takes from PSRAM and
  * gives back: the codec makes whole blocks of 8 or 16 pixels, and the rows are
- * copied out of it here, in the caller's thread. A gray JPEG is made RGB565
- * likewise.
+ * copied out of it here, in the caller's thread. A gray JPEG is made
+ * colour likewise.
  *
  * @param ask        As for display_jpeg_encode().
  * @param jpeg       The file.
  * @param len        Its bytes.
- * @param px         Receives the pixels; may be NULL when @p cap is 0.
+ * @param out        Receives the pixels; may be NULL when @p cap is 0.
+ * @param px         What they are to be: 2, RGB565, or 3, blue, green, red.
  * @param cap        Its room, in pixels.
  * @param timeout_ms As for display_jpeg_encode().
  * @param w          Receives the width; 0 when the file was not read as far.
@@ -1773,8 +1774,8 @@ kode_status_t display_jpeg_encode(display_ask_t *ask, display_jpeg_t const *job,
  *         codec; KODE_ERROR for a file the codec does not decode; the rest as
  *         display_jpeg_encode().
  */
-kode_status_t display_jpeg_decode(display_ask_t *ask, const uint8_t *jpeg, uint32_t len, uint16_t *px,
-                                  uint32_t cap, uint32_t timeout_ms, uint16_t *w, uint16_t *h);
+kode_status_t display_jpeg_decode(display_ask_t *ask, const uint8_t *jpeg, uint32_t len, uint8_t *out,
+                                  uint8_t px, uint32_t cap, uint32_t timeout_ms, uint16_t *w, uint16_t *h);
 
 struct kdrv_compose_frame;  /* kdrv_compose_frame.h's frame: taken by pointer below */
 

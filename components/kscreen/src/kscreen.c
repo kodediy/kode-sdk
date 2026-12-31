@@ -49,8 +49,8 @@ _Static_assert((unsigned)LV_DRAW_THREAD_PRIO == KODE_PRIO_USER_GUI,
  */
 #define KSCREEN_BUF_LINES        (KBSP_LCD_V_RES / 10U)
 
-/** @brief Bytes of the rows one draw buffer holds: RGB565, two bytes a pixel. */
-#define KSCREEN_BUF_ROW_BYTES    ((size_t)KBSP_LCD_H_RES * KSCREEN_BUF_LINES * 2U)
+/** @brief Bytes of the rows one draw buffer holds: RGB888, three bytes a pixel. */
+#define KSCREEN_BUF_ROW_BYTES    ((size_t)KBSP_LCD_H_RES * KSCREEN_BUF_LINES * KDRV_DISPLAY_BYTES_PER_PIXEL)
 
 /**
  * @brief Bytes per draw buffer, as allocated and as told to LVGL: the rows
@@ -65,7 +65,7 @@ _Static_assert((unsigned)LV_DRAW_THREAD_PRIO == KODE_PRIO_USER_GUI,
 
 _Static_assert(0U == (KSCREEN_BUF_BYTES % KDRV_DISPLAY_CACHE_LINE),
                "a draw buffer is whole cache lines");
-_Static_assert((KSCREEN_BUF_BYTES - KSCREEN_BUF_ROW_BYTES) < ((size_t)KBSP_LCD_H_RES * 2U),
+_Static_assert((KSCREEN_BUF_BYTES - KSCREEN_BUF_ROW_BYTES) < ((size_t)KBSP_LCD_H_RES * KDRV_DISPLAY_BYTES_PER_PIXEL),
                "the rounding never adds a row to a draw buffer");
 
 /** @brief Degrees in one quarter turn of the glass, for the log. */
@@ -146,7 +146,7 @@ void kscreen_flush_settle(kscreen_t *s)
  *
  * @param disp   The display; its user data is the renderer.
  * @param area   The rectangle, in LVGL's inclusive coordinates.
- * @param px_map The pixels, RGB565.
+ * @param px_map The pixels, RGB888.
  */
 static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
 {
@@ -198,10 +198,10 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
         lv_display_rotate_area(disp, &rows);
         lv_draw_rotate(px_map, s->rot_buf, w, h,
                        (int32_t)lv_draw_buf_width_to_stride((uint32_t)w,
-                                                            LV_COLOR_FORMAT_RGB565),
+                                                            LV_COLOR_FORMAT_RGB888),
                        (int32_t)lv_draw_buf_width_to_stride(
-                           (uint32_t)lv_area_get_width(&rows), LV_COLOR_FORMAT_RGB565),
-                       s->rot, LV_COLOR_FORMAT_RGB565);
+                           (uint32_t)lv_area_get_width(&rows), LV_COLOR_FORMAT_RGB888),
+                       s->rot, LV_COLOR_FORMAT_RGB888);
         a      = &rows;
         pixels = s->rot_buf;
     }
@@ -461,8 +461,8 @@ kode_status_t kscreen_open(kscreen_t *s, DisplayStateEvt const *d)
     if ( KODE_OK == rc )
     {
         lv_display_set_user_data(disp, s);
-        /* The panel takes RGB565 and cannot take anything else at 410x502. */
-        lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
+        /* What the panel is sent, whatever LVGL's own default is in this build. */
+        lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB888);
         /* Before the flush callbacks can run: they read it. */
         s->direct = direct;
         if ( direct )
@@ -496,13 +496,13 @@ kode_status_t kscreen_open(kscreen_t *s, DisplayStateEvt const *d)
         kui_init(disp);
         if ( direct )
         {
-            KLOG_I(TAG, "LVGL up (%ux%u RGB565, drawing in the panel's "
+            KLOG_I(TAG, "LVGL up (%ux%u RGB888, drawing in the panel's "
                         "framebuffers)",
                    (unsigned)KBSP_LCD_H_RES, (unsigned)KBSP_LCD_V_RES);
         }
         else
         {
-            KLOG_I(TAG, "LVGL up (%ux%u RGB565, 2x%uKB draw buffers)",
+            KLOG_I(TAG, "LVGL up (%ux%u RGB888, 2x%uKB draw buffers)",
                    (unsigned)KBSP_LCD_H_RES, (unsigned)KBSP_LCD_V_RES,
                    (unsigned)(KSCREEN_BUF_BYTES / 1024U));
         }

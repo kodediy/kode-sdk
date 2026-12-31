@@ -518,7 +518,7 @@ TEST_CASE("a picture turns by any angle into its turned box, mirrored first", "[
     TEST_ASSERT_EQUAL_UINT8(30U, out[2]);
     TEST_ASSERT_EQUAL_UINT8(0U, out[3]);
 
-    /* An RGB565 source turns into opaque BGRA8888; a mask's format into BGRA does nothing. */
+    /* An RGB565 or RGB888 source turns into opaque BGRA8888; a mask's format into BGRA does nothing. */
     static const uint16_t red = 0xF800U;
     uint8_t               bgra[KSTAGE_BGRA_BYTES] = { 0U, 0U, 0U, 0U };
     kstage_px_src_t const one = { &red, 1U, 1U, 1U, KSTAGE_FMT_RGB565 };
@@ -528,6 +528,15 @@ TEST_CASE("a picture turns by any angle into its turned box, mirrored first", "[
     kstage_px_turn(&dot, &dot_at, &one, false, false, 180.0f, 1.0f, 1.0f);
     TEST_ASSERT_EQUAL_UINT8(0xFFU, bgra[KSTAGE_BGRA_R]);
     TEST_ASSERT_EQUAL_UINT8(0U, bgra[KSTAGE_BGRA_B]);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, bgra[KSTAGE_BGRA_A]);
+
+    static const uint8_t  teal[KSTAGE_RGB888_BYTES] = { 0x9AU, 0x78U, 0x12U };
+    kstage_px_src_t const three = { teal, 1U, 1U, 1U, KSTAGE_FMT_RGB888 };
+
+    kstage_px_turn(&dot, &dot_at, &three, false, false, 180.0f, 1.0f, 1.0f);
+    TEST_ASSERT_EQUAL_UINT8(0x12U, bgra[KSTAGE_BGRA_R]);
+    TEST_ASSERT_EQUAL_UINT8(0x78U, bgra[KSTAGE_BGRA_G]);
+    TEST_ASSERT_EQUAL_UINT8(0x9AU, bgra[KSTAGE_BGRA_B]);
     TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, bgra[KSTAGE_BGRA_A]);
     (void)memset(bgra, 0, sizeof(bgra));
     kstage_px_turn(&dot, &dot_at, &src, false, false, 0.0f, 1.0f, 1.0f);

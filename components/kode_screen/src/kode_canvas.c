@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_canvas.c
- * @brief A canvas's pixels, the RGB565 rasterizer and the list of canvases.
+ * @brief A canvas's pixels, the 24-bit rasterizer and the list of canvases.
  */
 #include "kode.h"
 
@@ -23,12 +23,6 @@
 
 /** @brief Mask of one colour byte. */
 #define RGB_BYTE_MASK 0xFFU
-
-/** @brief Bits a byte loses going to the 5 of red and blue. */
-#define RGB565_DROP_5 3U
-
-/** @brief Bits a byte loses going to the 6 of green. */
-#define RGB565_DROP_6 2U
 
 /** @brief Shift of red in RGB565. */
 #define RGB565_RED_SHIFT 11U
@@ -61,7 +55,7 @@ struct kode_canvasbuf {
     kode_canvas_t     handle;  /**< Its number; fixed.                                */
     uint32_t          w;       /**< Width; fixed.                                     */
     uint32_t          h;       /**< Height; fixed.                                    */
-    uint16_t         *px;      /**< A canvas: w * h pixels; fixed until freed. NULL for an image. */
+    kode_raster_px_t *px;      /**< A canvas: w * h pixels; fixed until freed. NULL for an image. */
     uint8_t          *argb;    /**< An image: w * h * 4 bytes; fixed until freed. NULL for a canvas. */
     atomic_bool       dirty;   /**< Drawn on since the screen last looked.            */
     bool              closed;  /**< A stage canvas whose node is removed: no draw finds it; guarded by s_canvas_lock. */
@@ -70,18 +64,19 @@ struct kode_canvasbuf {
 
 /** @brief A block of pixels the app holds. */
 typedef struct {
-    const uint16_t *px;      /**< Its rows, RGB565.                                */
-    size_t          stride;  /**< Pixels from one row to the next.                 */
+    const uint16_t         *rgb565;  /**< Its rows in RGB565, else NULL.            */
+    const kode_raster_px_t *px;      /**< Its rows in 24 bits, else NULL.           */
+    size_t                  stride;  /**< Pixels from one row to the next.          */
 } pixel_block_t;
 
 /** @brief What a draw call asks of the rasterizer. */
 typedef struct {
-    int32_t  x;       /**< A point, a corner or a centre: column.              */
-    int32_t  y;       /**< Its row.                                            */
-    int32_t  p;       /**< A line's last column, a width or a radius.          */
-    int32_t  q;       /**< A line's last row or a height.                      */
-    uint16_t color;   /**< RGB565.                                             */
-    bool     filled;  /**< A rectangle or circle: the whole shape.             */
+    int32_t      x;       /**< A point, a corner or a centre: column.          */
+    int32_t      y;       /**< Its row.                                        */
+    int32_t      p;       /**< A line's last column, a width or a radius.      */
+    int32_t      q;       /**< A line's last row or a height.                  */
+    kode_color_t color;   /**< 0xRRGGBB.                                       */
+    bool         filled;  /**< A rectangle or circle: the whole shape.         */
     const kode_png_t *png;  /**< A picture to blend at (x, y), else NULL.      */
     const pixel_block_t *block;   /**< Pixels to copy at (x, y), p by q, else NULL.  */
 } shape_t;
@@ -112,15 +107,26 @@ static uint32_t s_canvas_live[KODE_SCREENS_MAX];
 
 /* ---- The rasterizer --------------------------------------------------------------- */
 
-uint16_t kode_raster_rgb565(kode_color_t rgb)
-{
-    const uint32_t r = (rgb >> RGB_RED_SHIFT) & RGB_BYTE_MASK;
-    const uint32_t g = (rgb >> RGB_GREEN_SHIFT) & RGB_BYTE_MASK;
-    const uint32_t b = rgb & RGB_BYTE_MASK;
+_Static_assert(KODE_CANVAS_PIXEL_BYTES == sizeof(kode_raster_px_t), "a pixel's three bytes follow the last one's");
 
-    return (uint16_t)(((r >> RGB565_DROP_5) << RGB565_RED_SHIFT)
-                      | ((g >> RGB565_DROP_6) << RGB565_GREEN_SHIFT)
-                      | (b >> RGB565_DROP_5));
+kode_raster_px_t kode_raster_px(kode_color_t rgb)
+{
+    const kode_raster_px_t c = { (uint8_t)(rgb & RGB_BYTE_MASK), (uint8_t)((rgb >> RGB_GREEN_SHIFT) & RGB_BYTE_MASK),
+                                 (uint8_t)((rgb >> RGB_RED_SHIFT) & RGB_BYTE_MASK) };
+
+    return c;
+}
+
+kode_raster_px_t kode_raster_px_of_565(uint16_t v)
+{
+    const uint32_t         r = ((uint32_t)v >> RGB565_RED_SHIFT) & RGB565_MASK_5;
+    const uint32_t         g = ((uint32_t)v >> RGB565_GREEN_SHIFT) & RGB565_MASK_6;
+    const uint32_t         b = (uint32_t)v & RGB565_MASK_5;
+    const kode_raster_px_t c = { (uint8_t)((b << RGB565_GAIN_5) | (b >> RGB565_REFILL_5)),
+                                 (uint8_t)((g << RGB565_GAIN_6) | (g >> RGB565_REFILL_6)),
+                                 (uint8_t)((r << RGB565_GAIN_5) | (r >> RGB565_REFILL_5)) };
+
+    return c;
 }
 
 /** @brief The smaller of two. */
@@ -172,7 +178,7 @@ static int64_t abs_of(int64_t v)
 }
 
 /** @brief Set a pixel if it is on the grid. */
-static void px_set(const kode_raster_t *r, int64_t x, int64_t y, uint16_t c)
+static void px_set(const kode_raster_t *r, int64_t x, int64_t y, kode_raster_px_t c)
 {
     if ( (0 <= x) && (0 <= y) && ((int64_t)r->w > x) && ((int64_t)r->h > y) )
     {
@@ -181,7 +187,7 @@ static void px_set(const kode_raster_t *r, int64_t x, int64_t y, uint16_t c)
 }
 
 /** @brief Set the pixels of row @p y from column @p xa to @p xb that are on the grid. */
-static void row_set(const kode_raster_t *r, int64_t y, int64_t xa, int64_t xb, uint16_t c)
+static void row_set(const kode_raster_t *r, int64_t y, int64_t xa, int64_t xb, kode_raster_px_t c)
 {
     if ( (0 <= y) && ((int64_t)r->h > y) )
     {
@@ -195,7 +201,7 @@ static void row_set(const kode_raster_t *r, int64_t y, int64_t xa, int64_t xb, u
 }
 
 /** @brief Set the pixels of column @p x from row @p ya to @p yb that are on the grid. */
-static void col_set(const kode_raster_t *r, int64_t x, int64_t ya, int64_t yb, uint16_t c)
+static void col_set(const kode_raster_t *r, int64_t x, int64_t ya, int64_t yb, kode_raster_px_t c)
 {
     if ( (0 <= x) && ((int64_t)r->w > x) )
     {
@@ -208,15 +214,17 @@ static void col_set(const kode_raster_t *r, int64_t x, int64_t ya, int64_t yb, u
     }
 }
 
-void kode_raster_clear(const kode_raster_t *r, uint16_t c)
+void kode_raster_clear(const kode_raster_t *r, kode_raster_px_t c)
 {
-    for ( uint32_t i = 0U; (r->w * r->h) > i; i++ )
+    /* One row pixel by pixel, the rest copied from it: a copy moves words. */
+    row_set(r, 0, 0, (int64_t)r->w - 1, c);
+    for ( uint32_t y = 1U; r->h > y; y++ )
     {
-        r->px[i] = c;
+        (void)memcpy(&r->px[(size_t)y * r->w], r->px, (size_t)r->w * sizeof(*r->px));
     }
 }
 
-void kode_raster_point(const kode_raster_t *r, int32_t x, int32_t y, uint16_t c)
+void kode_raster_point(const kode_raster_t *r, int32_t x, int32_t y, kode_raster_px_t c)
 {
     px_set(r, x, y, c);
 }
@@ -230,9 +238,9 @@ void kode_raster_point(const kode_raster_t *r, int32_t x, int32_t y, uint16_t c)
  *
  * @param r The grid.
  * @param w The line.
- * @param c RGB565.
+ * @param c The colour.
  */
-static void line_walk(const kode_raster_t *r, const canvas_walk_t *w, uint16_t c)
+static void line_walk(const kode_raster_t *r, const canvas_walk_t *w, kode_raster_px_t c)
 {
     int64_t first = 0;
     int64_t last  = w->len;
@@ -270,7 +278,7 @@ static void line_walk(const kode_raster_t *r, const canvas_walk_t *w, uint16_t c
 }
 
 void kode_raster_line(const kode_raster_t *r, int32_t x0, int32_t y0,
-                      int32_t x1, int32_t y1, uint16_t c)
+                      int32_t x1, int32_t y1, kode_raster_px_t c)
 {
     const int64_t dx = (int64_t)x1 - (int64_t)x0;
     const int64_t dy = (int64_t)y1 - (int64_t)y0;
@@ -302,7 +310,7 @@ void kode_raster_line(const kode_raster_t *r, int32_t x0, int32_t y0,
 }
 
 void kode_raster_rect(const kode_raster_t *r, int32_t x, int32_t y, int32_t w,
-                      int32_t h, uint16_t c, bool filled)
+                      int32_t h, kode_raster_px_t c, bool filled)
 {
     if ( (0 < w) && (0 < h) )
     {
@@ -311,11 +319,17 @@ void kode_raster_rect(const kode_raster_t *r, int32_t x, int32_t y, int32_t w,
 
         if ( filled )
         {
-            const int64_t last = low_of(yb, (int64_t)r->h - 1);
+            const int64_t top   = high_of(y, 0);
+            const int64_t last  = low_of(yb, (int64_t)r->h - 1);
+            const int64_t left  = high_of(x, 0);
+            const int64_t right = low_of(xb, (int64_t)r->w - 1);
+            const int64_t cols  = (right - left) + 1;
 
-            for ( int64_t row = high_of(y, 0); row <= last; row++ )
+            row_set(r, top, x, xb, c);
+            for ( int64_t row = top + 1; (row <= last) && (left <= right); row++ )
             {
-                row_set(r, row, x, xb, c);
+                (void)memcpy(&r->px[((size_t)row * r->w) + (size_t)left], &r->px[((size_t)top * r->w) + (size_t)left],
+                             (size_t)cols * sizeof(*r->px));
             }
         }
         else
@@ -330,7 +344,7 @@ void kode_raster_rect(const kode_raster_t *r, int32_t x, int32_t y, int32_t w,
 
 /** @brief The eight pixels the midpoint walk finds for (dx, dy) around the centre. */
 static void circle_dots(const kode_raster_t *r, int64_t cx, int64_t cy,
-                        int64_t dx, int64_t dy, uint16_t c)
+                        int64_t dx, int64_t dy, kode_raster_px_t c)
 {
     px_set(r, cx + dx, cy + dy, c);
     px_set(r, cx - dx, cy + dy, c);
@@ -344,14 +358,14 @@ static void circle_dots(const kode_raster_t *r, int64_t cx, int64_t cy,
 
 /** @brief Row @p dy above and below the centre, from @p dx left to @p dx right. */
 static void rows_pair(const kode_raster_t *r, int64_t cx, int64_t cy,
-                      int64_t dx, int64_t dy, uint16_t c)
+                      int64_t dx, int64_t dy, kode_raster_px_t c)
 {
     row_set(r, cy + dy, cx - dx, cx + dx, c);
     row_set(r, cy - dy, cx - dx, cx + dx, c);
 }
 
 void kode_raster_circle(const kode_raster_t *r, int32_t cx, int32_t cy,
-                        int32_t rad, uint16_t c, bool filled)
+                        int32_t rad, kode_raster_px_t c, bool filled)
 {
     int64_t x   = rad;
     int64_t y   = 0;
@@ -390,9 +404,8 @@ void kode_raster_circle(const kode_raster_t *r, int32_t cx, int32_t cy,
 /**
  * @brief Mix one source pixel over a grid pixel.
  *
- * Each channel is (src * a + dst * (255 - a) + 127) / 255, the grid's pixel
- * widened to eight bits per channel first; a pixel at alpha 255 is the
- * source whole and one at 0 is left alone.
+ * Each channel is (src * a + dst * (255 - a) + 127) / 255; a pixel at alpha
+ * 255 is the source whole and one at 0 is left alone.
  *
  * @param dst The grid's pixel.
  * @param r   Source red.
@@ -400,29 +413,21 @@ void kode_raster_circle(const kode_raster_t *r, int32_t cx, int32_t cy,
  * @param b   Source blue.
  * @param a   Source alpha.
  */
-static void px_blend(uint16_t *dst, uint32_t r, uint32_t g, uint32_t b, uint32_t a)
+static void px_blend(kode_raster_px_t *dst, uint32_t r, uint32_t g, uint32_t b, uint32_t a)
 {
     if ( ALPHA_OPAQUE <= a )
     {
-        *dst = (uint16_t)(((r >> RGB565_GAIN_5) << RGB565_RED_SHIFT)
-                          | ((g >> RGB565_GAIN_6) << RGB565_GREEN_SHIFT) | (b >> RGB565_GAIN_5));
+        dst->r = (uint8_t)r;
+        dst->g = (uint8_t)g;
+        dst->b = (uint8_t)b;
     }
     else if ( 0U < a )
     {
-        const uint32_t d  = *dst;
-        const uint32_t dr = (d >> RGB565_RED_SHIFT) & RGB565_MASK_5;
-        const uint32_t dg = (d >> RGB565_GREEN_SHIFT) & RGB565_MASK_6;
-        const uint32_t db = d & RGB565_MASK_5;
-        const uint32_t er = (dr << RGB565_GAIN_5) | (dr >> RGB565_REFILL_5);
-        const uint32_t eg = (dg << RGB565_GAIN_6) | (dg >> RGB565_REFILL_6);
-        const uint32_t eb = (db << RGB565_GAIN_5) | (db >> RGB565_REFILL_5);
         const uint32_t inv = ALPHA_OPAQUE - a;
-        const uint32_t mr = ((r * a) + (er * inv) + ALPHA_ROUND) / ALPHA_OPAQUE;
-        const uint32_t mg = ((g * a) + (eg * inv) + ALPHA_ROUND) / ALPHA_OPAQUE;
-        const uint32_t mb = ((b * a) + (eb * inv) + ALPHA_ROUND) / ALPHA_OPAQUE;
 
-        *dst = (uint16_t)(((mr >> RGB565_GAIN_5) << RGB565_RED_SHIFT)
-                          | ((mg >> RGB565_GAIN_6) << RGB565_GREEN_SHIFT) | (mb >> RGB565_GAIN_5));
+        dst->r = (uint8_t)(((r * a) + (dst->r * inv) + ALPHA_ROUND) / ALPHA_OPAQUE);
+        dst->g = (uint8_t)(((g * a) + (dst->g * inv) + ALPHA_ROUND) / ALPHA_OPAQUE);
+        dst->b = (uint8_t)(((b * a) + (dst->b * inv) + ALPHA_ROUND) / ALPHA_OPAQUE);
     }
     else
     {
@@ -511,7 +516,7 @@ void kode_raster_blend_mask(const kode_raster_t *r, int32_t x, int32_t y,
     }
 }
 
-void kode_raster_copy(const kode_raster_t *r, int32_t x, int32_t y, const uint16_t *px,
+void kode_raster_copy(const kode_raster_t *r, int32_t x, int32_t y, const kode_raster_px_t *px,
                       size_t stride, uint32_t w, uint32_t h)
 {
     uint32_t c0;
@@ -527,6 +532,28 @@ void kode_raster_copy(const kode_raster_t *r, int32_t x, int32_t y, const uint16
 
         (void)memcpy(&r->px[((uint32_t)at_y * r->w) + (uint32_t)at_x], &px[(row * stride) + c0],
                      (size_t)(c1 - c0) * sizeof(*px));
+    }
+}
+
+void kode_raster_copy_565(const kode_raster_t *r, int32_t x, int32_t y, const uint16_t *px,
+                          size_t stride, uint32_t w, uint32_t h)
+{
+    uint32_t c0;
+    uint32_t c1;
+    uint32_t r0;
+    uint32_t r1;
+
+    block_clip(r, x, y, w, h, &c0, &c1, &r0, &r1);
+    for ( uint32_t row = r0; row < r1; row++ )
+    {
+        const int64_t at_y = (int64_t)y + (int64_t)row;
+
+        for ( uint32_t col = c0; col < c1; col++ )
+        {
+            const int64_t at_x = (int64_t)x + (int64_t)col;
+
+            r->px[((uint32_t)at_y * r->w) + (uint32_t)at_x] = kode_raster_px_of_565(px[(row * stride) + col]);
+        }
     }
 }
 
@@ -596,7 +623,7 @@ kode_canvasbuf_t *kode_canvasbuf_open(kode_canvas_t handle, uint32_t w, uint32_t
         b->closed = false;
         b->held   = false;
         /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is pixels */
-        b->px = (uint16_t *)khal_alloc_psram(KODE_CANVAS_ALIGN, (size_t)pixels);
+        b->px = (kode_raster_px_t *)khal_alloc_psram(KODE_CANVAS_ALIGN, (size_t)pixels);
         b->handle = handle;
         b->w      = w;
         b->h      = h;
@@ -1018,36 +1045,36 @@ bool kode_draw_coords_ok(int32_t x, int32_t y)
 /** @brief Fill the grid. */
 static void shape_clear(const kode_raster_t *r, const shape_t *s)
 {
-    kode_raster_clear(r, s->color);
+    kode_raster_clear(r, kode_raster_px(s->color));
 }
 
 /** @brief A point. */
 static void shape_point(const kode_raster_t *r, const shape_t *s)
 {
-    kode_raster_point(r, s->x, s->y, s->color);
+    kode_raster_point(r, s->x, s->y, kode_raster_px(s->color));
 }
 
 /** @brief A line from (x, y) to (p, q). */
 static void shape_line(const kode_raster_t *r, const shape_t *s)
 {
-    kode_raster_line(r, s->x, s->y, s->p, s->q, s->color);
+    kode_raster_line(r, s->x, s->y, s->p, s->q, kode_raster_px(s->color));
 }
 
 /** @brief A rectangle at (x, y), p by q. */
 static void shape_rect(const kode_raster_t *r, const shape_t *s)
 {
-    kode_raster_rect(r, s->x, s->y, s->p, s->q, s->color, s->filled);
+    kode_raster_rect(r, s->x, s->y, s->p, s->q, kode_raster_px(s->color), s->filled);
 }
 
 /** @brief A circle around (x, y) of radius p. */
 static void shape_circle(const kode_raster_t *r, const shape_t *s)
 {
-    kode_raster_circle(r, s->x, s->y, s->p, s->color, s->filled);
+    kode_raster_circle(r, s->x, s->y, s->p, kode_raster_px(s->color), s->filled);
 }
 
 bool kode_canvas_fill(kode_canvas_t c, kode_color_t color)
 {
-    const shape_t s  = { 0, 0, 0, 0, kode_raster_rgb565(color), true, NULL, NULL };
+    const shape_t s  = { 0, 0, 0, 0, color, true, NULL, NULL };
     bool          ok = kode_enter("kode_canvas_fill");
 
     if ( ok )
@@ -1059,7 +1086,7 @@ bool kode_canvas_fill(kode_canvas_t c, kode_color_t color)
 
 bool kode_draw_pixel(kode_canvas_t c, int32_t x, int32_t y, kode_color_t color)
 {
-    const shape_t s  = { x, y, 0, 0, kode_raster_rgb565(color), true, NULL, NULL };
+    const shape_t s  = { x, y, 0, 0, color, true, NULL, NULL };
     bool          ok = kode_enter("kode_draw_pixel") && shape_in_range(&s);
 
     if ( ok )
@@ -1072,7 +1099,7 @@ bool kode_draw_pixel(kode_canvas_t c, int32_t x, int32_t y, kode_color_t color)
 bool kode_draw_line(kode_canvas_t c, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
                     kode_color_t color)
 {
-    const shape_t s  = { x0, y0, x1, y1, kode_raster_rgb565(color), true, NULL, NULL };
+    const shape_t s  = { x0, y0, x1, y1, color, true, NULL, NULL };
     bool          ok = kode_enter("kode_draw_line") && shape_in_range(&s);
 
     if ( ok )
@@ -1097,7 +1124,7 @@ bool kode_draw_line(kode_canvas_t c, int32_t x0, int32_t y0, int32_t x1, int32_t
 static bool rect_draw(const char *call, kode_canvas_t c, int32_t x, int32_t y, int32_t w,
                       int32_t h, kode_color_t color, bool filled)
 {
-    const shape_t s  = { x, y, w, h, kode_raster_rgb565(color), filled, NULL, NULL };
+    const shape_t s  = { x, y, w, h, color, filled, NULL, NULL };
     bool          ok = kode_enter(call) && shape_in_range(&s) && size_ok(&s);
 
     if ( ok )
@@ -1121,7 +1148,7 @@ static bool rect_draw(const char *call, kode_canvas_t c, int32_t x, int32_t y, i
 static bool circle_draw(const char *call, kode_canvas_t c, int32_t x, int32_t y, int32_t r,
                         kode_color_t color, bool filled)
 {
-    const shape_t s  = { x, y, r, 0, kode_raster_rgb565(color), filled, NULL, NULL };
+    const shape_t s  = { x, y, r, 0, color, filled, NULL, NULL };
     bool          ok = kode_enter(call) && shape_in_range(&s);
 
     if ( ok && (0 > r) )
@@ -1192,24 +1219,40 @@ bool kode_draw_png(kode_canvas_t c, int32_t x, int32_t y, const char *path)
 /** @brief A block of pixels, copied with its top-left corner at (x, y). */
 static void shape_block(const kode_raster_t *r, const shape_t *s)
 {
-    kode_raster_copy(r, s->x, s->y, s->block->px, s->block->stride, (uint32_t)s->p, (uint32_t)s->q);
+    if ( NULL != s->block->rgb565 )
+    {
+        kode_raster_copy_565(r, s->x, s->y, s->block->rgb565, s->block->stride, (uint32_t)s->p, (uint32_t)s->q);
+    }
+    else
+    {
+        kode_raster_copy(r, s->x, s->y, s->block->px, s->block->stride, (uint32_t)s->p, (uint32_t)s->q);
+    }
 }
 
-/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
-bool kode_draw_pixels(kode_canvas_t c, int32_t x, int32_t y, int32_t w, int32_t h,
-                      const uint16_t *rgb565, size_t stride_px)
+/**
+ * @brief Copy a block of the app's pixels: both depths' public calls.
+ * @param call  The public call's name, for the error text.
+ * @param c     The canvas.
+ * @param x     Column of the block's left edge.
+ * @param y     Row of its top edge.
+ * @param w     Its width.
+ * @param h     Its height.
+ * @param block Its pixels, in one of the two depths.
+ * @return true when drawn; false with the error set.
+ */
+static bool block_draw(const char *call, kode_canvas_t c, int32_t x, int32_t y, int32_t w, int32_t h,
+                       const pixel_block_t *block)
 {
-    const pixel_block_t block = { rgb565, stride_px };
-    const shape_t s     = { x, y, w, h, 0U, true, NULL, &block };
-    bool          ok    = kode_enter("kode_draw_pixels");
+    const shape_t s  = { x, y, w, h, 0U, true, NULL, block };
+    bool          ok = kode_enter(call);
 
-    if ( ok && (NULL == rgb565) )
+    if ( ok && (NULL == block->rgb565) && (NULL == block->px) )
     {
-        kode_err_set("rgb565 is NULL");
+        kode_err_set("the pixels are NULL");
         ok = false;
     }
     ok = ok && shape_in_range(&s) && size_ok(&s);
-    if ( ok && (stride_px < (size_t)w) )
+    if ( ok && (block->stride < (size_t)w) )
     {
         kode_err_set("stride_px is less than the width");
         ok = false;
@@ -1219,4 +1262,23 @@ bool kode_draw_pixels(kode_canvas_t c, int32_t x, int32_t y, int32_t w, int32_t 
         ok = draw_run(c, &shape_block, &s);
     }
     return ok;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_draw_pixels(kode_canvas_t c, int32_t x, int32_t y, int32_t w, int32_t h,
+                      const uint16_t *rgb565, size_t stride_px)
+{
+    const pixel_block_t block = { rgb565, NULL, stride_px };
+
+    return block_draw("kode_draw_pixels", c, x, y, w, h, &block);
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_draw_pixels_rgb888(kode_canvas_t c, int32_t x, int32_t y, int32_t w, int32_t h,
+                             const uint8_t *rgb888, size_t stride_px)
+{
+    /* cppcheck-suppress misra-c2012-11.3 ; a pixel is three bytes, aligned as a byte is */
+    const pixel_block_t block = { NULL, (const kode_raster_px_t *)rgb888, stride_px };
+
+    return block_draw("kode_draw_pixels_rgb888", c, x, y, w, h, &block);
 }

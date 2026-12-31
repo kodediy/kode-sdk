@@ -13,24 +13,26 @@
 
 #include "kode.h"
 #include "kode_screen_priv.h"
+#include "raster_support.h"
 
-/** @brief Canary words on each side of the grid. */
+/** @brief Canary pixels on each side of the grid. */
 #define GUARD_WORDS 32U
 
 /** @brief The most pixels a fixture holds. */
 #define GRID_MAX 256U
 
-/** @brief What a guard word reads while untouched. */
-#define CANARY 0xA5A5U
+/** @brief What a guard pixel reads while untouched. */
+#define CANARY 0xA5A5A5U
 
-/** @brief The ink the cases draw with (pure red in RGB565). */
-#define INK 0xF800U
+/** @brief The ink the cases draw with: three channels no two alike, and as a pixel. */
+#define INK_RGB 0xF85A13U
+#define INK     kode_raster_px(INK_RGB)
 
 /** @brief Characters of a failure message. */
 #define MSG_BYTES 96U
 
 /** @brief The grid and its guards. */
-static uint16_t s_store[GUARD_WORDS + GRID_MAX + GUARD_WORDS];
+static kode_raster_px_t s_store[GUARD_WORDS + GRID_MAX + GUARD_WORDS];
 
 /** @brief The grid inside s_store. */
 static kode_raster_t s_grid;
@@ -41,14 +43,14 @@ static void grid_make(uint32_t w, uint32_t h)
     TEST_ASSERT_TRUE((w * h) <= GRID_MAX);
     for ( uint32_t i = 0U; (uint32_t)(sizeof(s_store) / sizeof(s_store[0])) > i; i++ )
     {
-        s_store[i] = CANARY;
+        s_store[i] = kode_raster_px(CANARY);
     }
     s_grid.px = &s_store[GUARD_WORDS];
     s_grid.w  = w;
     s_grid.h  = h;
     for ( uint32_t i = 0U; (w * h) > i; i++ )
     {
-        s_grid.px[i] = 0U;
+        s_grid.px[i] = kode_raster_px(0U);
     }
 }
 
@@ -57,12 +59,12 @@ static void guards_hold(void)
 {
     for ( uint32_t i = 0U; GUARD_WORDS > i; i++ )
     {
-        TEST_ASSERT_EQUAL_HEX16(CANARY, s_store[i]);
-        TEST_ASSERT_EQUAL_HEX16(CANARY, s_store[GUARD_WORDS + GRID_MAX + i]);
+        TEST_ASSERT_EQUAL_HEX32(CANARY, px_rgb(s_store[i]));
+        TEST_ASSERT_EQUAL_HEX32(CANARY, px_rgb(s_store[GUARD_WORDS + GRID_MAX + i]));
     }
     for ( uint32_t i = s_grid.w * s_grid.h; GRID_MAX > i; i++ )
     {
-        TEST_ASSERT_EQUAL_HEX16(CANARY, s_grid.px[i]);
+        TEST_ASSERT_EQUAL_HEX32(CANARY, px_rgb(s_grid.px[i]));
     }
 }
 
@@ -80,11 +82,11 @@ static void picture(const char *const *rows, uint32_t n)
             (void)snprintf(msg, sizeof(msg), "pixel (%" PRIu32 ", %" PRIu32 ")", x, y);
             if ( '#' == rows[y][x] )
             {
-                TEST_ASSERT_EQUAL_HEX16_MESSAGE(INK, s_grid.px[(y * s_grid.w) + x], msg);
+                TEST_ASSERT_EQUAL_HEX32_MESSAGE(INK_RGB, px_rgb(s_grid.px[(y * s_grid.w) + x]), msg);
             }
             else
             {
-                TEST_ASSERT_EQUAL_HEX16_MESSAGE(0U, s_grid.px[(y * s_grid.w) + x], msg);
+                TEST_ASSERT_EQUAL_HEX32_MESSAGE(0U, px_rgb(s_grid.px[(y * s_grid.w) + x]), msg);
             }
         }
     }
@@ -96,19 +98,29 @@ static void picture(const char *const *rows, uint32_t n)
 
 /* ---- Colours --------------------------------------------------------------- */
 
-TEST_CASE("a colour becomes RGB565, five, six and five bits", "[kode_canvas_t]")
+TEST_CASE("a colour becomes its three bytes, blue first", "[kode_canvas_t]")
 {
-    TEST_ASSERT_EQUAL_HEX16(0xF800U, kode_raster_rgb565(KODE_RED));
-    TEST_ASSERT_EQUAL_HEX16(0x07E0U, kode_raster_rgb565(KODE_PURE_GREEN));
-    TEST_ASSERT_EQUAL_HEX16(0x001FU, kode_raster_rgb565(KODE_PURE_BLUE));
-    TEST_ASSERT_EQUAL_HEX16(0xFFFFU, kode_raster_rgb565(KODE_WHITE));
-    TEST_ASSERT_EQUAL_HEX16(0x0000U, kode_raster_rgb565(KODE_BLACK));
-    /* Kody blue 0x028AC2: red 0, green 0x8A >> 2 = 34, blue 0xC2 >> 3 = 24. */
-    TEST_ASSERT_EQUAL_HEX16(0x0458U, kode_raster_rgb565(KODE_BLUE));
-    /* Bold yellow 0xFFAC00: 31, 0xAC >> 2 = 43, 0. */
-    TEST_ASSERT_EQUAL_HEX16(0xFD60U, kode_raster_rgb565(KODE_YELLOW));
+    const kode_raster_px_t px = kode_raster_px(0x123456U);
+
+    TEST_ASSERT_EQUAL_UINT(3U, sizeof(px));
+    TEST_ASSERT_EQUAL_HEX8(0x56U, ((const uint8_t *)&px)[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x34U, ((const uint8_t *)&px)[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x12U, ((const uint8_t *)&px)[2]);
+    TEST_ASSERT_EQUAL_HEX32(KODE_BLUE, px_rgb(kode_raster_px(KODE_BLUE)));
+    TEST_ASSERT_EQUAL_HEX32(KODE_YELLOW, px_rgb(kode_raster_px(KODE_YELLOW)));
     /* The top byte is not a colour. */
-    TEST_ASSERT_EQUAL_HEX16(0x07E0U, kode_raster_rgb565(0xAB00FF00U));
+    TEST_ASSERT_EQUAL_HEX32(0x00FF00U, px_rgb(kode_raster_px(0xAB00FF00U)));
+}
+
+TEST_CASE("an RGB565 pixel is widened with its own top bits, so a full channel stays full", "[kode_canvas_t]")
+{
+    TEST_ASSERT_EQUAL_HEX32(0xFF0000U, px_rgb(kode_raster_px_of_565(0xF800U)));
+    TEST_ASSERT_EQUAL_HEX32(0x00FF00U, px_rgb(kode_raster_px_of_565(0x07E0U)));
+    TEST_ASSERT_EQUAL_HEX32(0x0000FFU, px_rgb(kode_raster_px_of_565(0x001FU)));
+    TEST_ASSERT_EQUAL_HEX32(0xFFFFFFU, px_rgb(kode_raster_px_of_565(0xFFFFU)));
+    TEST_ASSERT_EQUAL_HEX32(0x000000U, px_rgb(kode_raster_px_of_565(0x0000U)));
+    /* 16, 32, 16: 0x84, 0x82, 0x84. */
+    TEST_ASSERT_EQUAL_HEX32(0x848284U, px_rgb(kode_raster_px_of_565(0x8410U)));
 }
 
 /* ---- Clear and point ---------------------------------------------------------- */
@@ -119,7 +131,7 @@ TEST_CASE("clear fills every pixel and nothing else", "[kode_canvas_t]")
     kode_raster_clear(&s_grid, INK);
     for ( uint32_t i = 0U; (7U * 5U) > i; i++ )
     {
-        TEST_ASSERT_EQUAL_HEX16(INK, s_grid.px[i]);
+        TEST_ASSERT_EQUAL_HEX32(INK_RGB, px_rgb(s_grid.px[i]));
     }
     guards_hold();
 }
@@ -344,12 +356,12 @@ TEST_CASE("every line of a small grid is the textbook Bresenham line", "[kode_ca
                     ref_line(seen, (int32_t)SWEEP_W, (int32_t)SWEEP_H, x0, y0, x1, y1);
                     for ( uint32_t i = 0U; (SWEEP_W * SWEEP_H) > i; i++ )
                     {
-                        s_grid.px[i] = 0U;
+                        s_grid.px[i] = kode_raster_px(0U);
                     }
                     kode_raster_line(&s_grid, x0, y0, x1, y1, INK);
                     for ( uint32_t i = 0U; (SWEEP_W * SWEEP_H) > i; i++ )
                     {
-                        if ( (0U != seen[i]) != (INK == s_grid.px[i]) )
+                        if ( (0U != seen[i]) != (INK_RGB == px_rgb(s_grid.px[i])) )
                         {
                             char msg[MSG_BYTES];
 
@@ -493,7 +505,7 @@ TEST_CASE("a rectangle is clipped at every edge", "[kode_canvas_t]")
     kode_raster_rect(&s_grid, -100, -100, 300, 300, INK, true);
     for ( uint32_t i = 0U; (6U * 5U) > i; i++ )
     {
-        TEST_ASSERT_EQUAL_HEX16(INK, s_grid.px[i]);
+        TEST_ASSERT_EQUAL_HEX32(INK_RGB, px_rgb(s_grid.px[i]));
     }
     guards_hold();
 
@@ -629,7 +641,7 @@ TEST_CASE("a circle is clipped at every edge", "[kode_canvas_t]")
 
 TEST_CASE("a disc holds its whole outline, for every radius, and is whole and symmetric", "[kode_canvas_t]")
 {
-    uint16_t outline[DISC_N * DISC_N];
+    kode_raster_px_t outline[DISC_N * DISC_N];
 
     for ( uint32_t r = 0U; DISC_C >= r; r++ )
     {
@@ -644,15 +656,15 @@ TEST_CASE("a disc holds its whole outline, for every radius, and is whole and sy
 
             for ( uint32_t x = 0U; DISC_N > x; x++ )
             {
-                const uint16_t here = s_grid.px[(y * DISC_N) + x];
+                const uint32_t here = px_rgb(s_grid.px[(y * DISC_N) + x]);
 
-                if ( INK == outline[(y * DISC_N) + x] )
+                if ( INK_RGB == px_rgb(outline[(y * DISC_N) + x]) )
                 {
-                    TEST_ASSERT_EQUAL_HEX16(INK, here);
+                    TEST_ASSERT_EQUAL_HEX32(INK_RGB, here);
                 }
-                TEST_ASSERT_EQUAL_HEX16(here, s_grid.px[(y * DISC_N) + (DISC_N - 1U - x)]);
-                TEST_ASSERT_EQUAL_HEX16(here, s_grid.px[((DISC_N - 1U - y) * DISC_N) + x]);
-                if ( INK == here )
+                TEST_ASSERT_EQUAL_HEX32(here, px_rgb(s_grid.px[(y * DISC_N) + (DISC_N - 1U - x)]));
+                TEST_ASSERT_EQUAL_HEX32(here, px_rgb(s_grid.px[((DISC_N - 1U - y) * DISC_N) + x]));
+                if ( INK_RGB == here )
                 {
                     if ( DISC_N == first )
                     {
@@ -663,7 +675,7 @@ TEST_CASE("a disc holds its whole outline, for every radius, and is whole and sy
             }
             for ( uint32_t x = first; (DISC_N > first) && (x <= last); x++ )
             {
-                TEST_ASSERT_EQUAL_HEX16(INK, s_grid.px[(y * DISC_N) + x]);
+                TEST_ASSERT_EQUAL_HEX32(INK_RGB, px_rgb(s_grid.px[(y * DISC_N) + x]));
             }
         }
         guards_hold();
@@ -682,46 +694,85 @@ TEST_CASE("a disc holds its whole outline, for every radius, and is whole and sy
 #define BLOCK_STRIDE 9U
 
 /** @brief What the source holds past a row's block and past its last row: never copied. */
-#define BLOCK_PAST 0xEEEEU
+#define BLOCK_PAST 0xEEEEEEU
 
 /** @brief The source pixel (col, row): no two alike, none of them black or BLOCK_PAST. */
-static uint16_t block_src(uint32_t col, uint32_t row)
+static uint32_t block_src(uint32_t col, uint32_t row)
 {
-    return (uint16_t)(0x0101U + (row * 0x0100U) + col);
+    return 0xC00101U + (row * 0x0100U) + col;
 }
 
 TEST_CASE("a block lands whole, at its place, by rows a stride apart", "[kode_canvas_t]")
 {
-    static const uint16_t PX[] = {
-        0x1111U, 0x2222U, 0x3333U, BLOCK_PAST,
-        0x4444U, 0x5555U, 0x6666U, BLOCK_PAST,
+    static const uint32_t RGB[] = {
+        0x111213U, 0x222324U, 0x333435U, BLOCK_PAST,
+        0x444546U, 0x555657U, 0x666768U, BLOCK_PAST,
     };
+    kode_raster_px_t px[ROWS(RGB)];
 
+    for ( uint32_t i = 0U; ROWS(RGB) > i; i++ )
+    {
+        px[i] = kode_raster_px(RGB[i]);
+    }
     grid_make(BLOCK_GRID_W, BLOCK_GRID_H);
-    kode_raster_copy(&s_grid, 1, 2, PX, 4U, 3U, 2U);
+    kode_raster_copy(&s_grid, 1, 2, px, 4U, 3U, 2U);
     for ( uint32_t y = 0U; BLOCK_GRID_H > y; y++ )
     {
         for ( uint32_t x = 0U; BLOCK_GRID_W > x; x++ )
         {
-            uint16_t want = 0U;
+            uint32_t want = 0U;
 
             if ( (2U <= y) && (1U <= x) && (4U > x) )
             {
-                want = PX[((y - 2U) * 4U) + (x - 1U)];
+                want = RGB[((y - 2U) * 4U) + (x - 1U)];
             }
-            TEST_ASSERT_EQUAL_HEX16(want, s_grid.px[(y * BLOCK_GRID_W) + x]);
+            TEST_ASSERT_EQUAL_HEX32(want, px_rgb(s_grid.px[(y * BLOCK_GRID_W) + x]));
         }
+    }
+    guards_hold();
+}
+
+/** @brief Copy a w by h block of one of the two sources at (x, y) of a fresh grid: every pixel, and the guards. */
+static void block_clipped(int32_t x, int32_t y, uint32_t w, uint32_t h, const kode_raster_px_t *src,
+                          const uint16_t *src_565)
+{
+    grid_make(BLOCK_GRID_W, BLOCK_GRID_H);
+    if ( NULL != src )
+    {
+        kode_raster_copy(&s_grid, x, y, src, BLOCK_STRIDE, w, h);
+    }
+    else
+    {
+        kode_raster_copy_565(&s_grid, x, y, src_565, BLOCK_STRIDE, w, h);
+    }
+    for ( int32_t at = 0; (int32_t)(BLOCK_GRID_W * BLOCK_GRID_H) > at; at++ )
+    {
+        const int32_t col  = (at % (int32_t)BLOCK_GRID_W) - x;
+        const int32_t row  = (at / (int32_t)BLOCK_GRID_W) - y;
+        uint32_t      want = 0U;
+
+        if ( (0 <= col) && ((int32_t)w > col) && (0 <= row) && ((int32_t)h > row) )
+        {
+            want = block_src((uint32_t)col, (uint32_t)row);
+            if ( NULL == src )
+            {
+                want = px_rgb(kode_raster_px_of_565((uint16_t)want));
+            }
+        }
+        TEST_ASSERT_EQUAL_HEX32(want, px_rgb(s_grid.px[at]));
     }
     guards_hold();
 }
 
 TEST_CASE("a block is clipped at every edge, whatever its size and place", "[kode_canvas_t]")
 {
-    static uint16_t src[BLOCK_STRIDE * BLOCK_H_MAX];
+    static kode_raster_px_t src[BLOCK_STRIDE * BLOCK_H_MAX];
+    static uint16_t         src_565[BLOCK_STRIDE * BLOCK_H_MAX];
 
     for ( uint32_t i = 0U; (BLOCK_STRIDE * BLOCK_H_MAX) > i; i++ )
     {
-        src[i] = block_src(i % BLOCK_STRIDE, i / BLOCK_STRIDE);
+        src[i]     = kode_raster_px(block_src(i % BLOCK_STRIDE, i / BLOCK_STRIDE));
+        src_565[i] = (uint16_t)block_src(i % BLOCK_STRIDE, i / BLOCK_STRIDE);
     }
     for ( uint32_t w = 0U; BLOCK_W_MAX >= w; w++ )
     {
@@ -731,21 +782,8 @@ TEST_CASE("a block is clipped at every edge, whatever its size and place", "[kod
             {
                 for ( int32_t y = -8; 8 >= y; y++ )
                 {
-                    grid_make(BLOCK_GRID_W, BLOCK_GRID_H);
-                    kode_raster_copy(&s_grid, x, y, src, BLOCK_STRIDE, w, h);
-                    for ( int32_t at = 0; (int32_t)(BLOCK_GRID_W * BLOCK_GRID_H) > at; at++ )
-                    {
-                        const int32_t col  = (at % (int32_t)BLOCK_GRID_W) - x;
-                        const int32_t row  = (at / (int32_t)BLOCK_GRID_W) - y;
-                        uint16_t      want = 0U;
-
-                        if ( (0 <= col) && ((int32_t)w > col) && (0 <= row) && ((int32_t)h > row) )
-                        {
-                            want = block_src((uint32_t)col, (uint32_t)row);
-                        }
-                        TEST_ASSERT_EQUAL_HEX16(want, s_grid.px[at]);
-                    }
-                    guards_hold();
+                    block_clipped(x, y, w, h, src, NULL);
+                    block_clipped(x, y, w, h, NULL, src_565);
                 }
             }
         }
@@ -754,7 +792,7 @@ TEST_CASE("a block is clipped at every edge, whatever its size and place", "[kod
 
 TEST_CASE("a block far off the grid draws nothing", "[kode_canvas_t]")
 {
-    static const uint16_t PX[] = { INK, INK, INK, INK };
+    const kode_raster_px_t PX[] = { INK, INK, INK, INK };
 
     grid_make(BLOCK_GRID_W, BLOCK_GRID_H);
     kode_raster_copy(&s_grid, KODE_DRAW_RANGE, 0, PX, 2U, 2U, 2U);
@@ -763,7 +801,7 @@ TEST_CASE("a block far off the grid draws nothing", "[kode_canvas_t]")
     kode_raster_copy(&s_grid, 0, -KODE_DRAW_RANGE, PX, 2U, 2U, 2U);
     for ( uint32_t i = 0U; (BLOCK_GRID_W * BLOCK_GRID_H) > i; i++ )
     {
-        TEST_ASSERT_EQUAL_HEX16(0U, s_grid.px[i]);
+        TEST_ASSERT_EQUAL_HEX32(0U, px_rgb(s_grid.px[i]));
     }
     guards_hold();
 }

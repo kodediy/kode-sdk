@@ -32,6 +32,7 @@
 #include "kui_gesture.h"
 #include "kode_press.h"
 #include "kode_screen_priv.h"
+#include "raster_support.h"
 #include "kode_stage_screen.h"
 #include "kode_wstage.h"
 #include "kstage_tex.h"
@@ -99,7 +100,7 @@ static uint32_t          s_frame_due;     /**< When the fake's last frame was du
 static bool              s_frame_once;    /**< The fake has answered a waiter: s_frame_due holds a time. */
 static _Atomic uint8_t   s_ops[OPS_LOG_MAX]; /**< Each request's op, by its number s_req_n, in a ring. */
 static int32_t           s_nums[OPS_LOG_MAX][2]; /**< Each request's num[0] and num[1], likewise. */
-static uint16_t          s_stage_px0;     /**< The first RGB565 pixel of the last stage texture handed, as it came. */
+static uint32_t          s_stage_px0;     /**< The first three bytes of the last stage texture handed, as 0xRRGGBB. */
 static uint8_t           s_wop[KODE_SCREENS_MAX][KODE_WIDGETS_MAX];  /**< The op that added each widget, as the fake was handed it. */
 static int32_t           s_wval[KODE_SCREENS_MAX][KODE_WIDGETS_MAX]; /**< Each widget's value, as the fake keeps it.            */
 
@@ -432,7 +433,7 @@ static bool fake_event(QEvt const *e)
             /* What the real table does with a texture's pixels: they are the screen's. */
             if ( NULL != s_last.pixels )
             {
-                s_stage_px0 = *(const uint16_t *)(const void *)s_last.pixels;
+                s_stage_px0 = px_rgb(*(const kode_raster_px_t *)(const void *)s_last.pixels);
             }
             if ( ((uint8_t)KODE_SCREEN_OP_STAGE_BG == s_last.op) && (NULL != s_fake_hold[s_last.slot]) )
             {
@@ -1283,22 +1284,22 @@ static _Atomic uint32_t  s_race_failed;    /**< Draws refused.                  
 static _Atomic uint32_t  s_race_late;      /**< Draws that began after the screen retired and went. */
 
 /** @brief The pixel (x, y) of the canvas the fake last heard of. */
-static uint16_t canvas_px(uint32_t x, uint32_t y)
+static uint32_t canvas_px(uint32_t x, uint32_t y)
 {
     const kode_raster_t v = kode_canvasbuf_view(s_canvas);
 
-    return v.px[(y * v.w) + x];
+    return px_rgb(v.px[(y * v.w) + x]);
 }
 
 /** @brief Whether every pixel of the canvas the fake last heard of is @p want. */
-static bool canvas_uniform(uint16_t want)
+static bool canvas_uniform(uint32_t want)
 {
     const kode_raster_t v = kode_canvasbuf_view(s_canvas);
     bool                same = true;
 
     for ( uint32_t i = 0U; (v.w * v.h) > i; i++ )
     {
-        same = same && (v.px[i] == want);
+        same = same && (px_rgb(v.px[i]) == want);
     }
     return same;
 }
@@ -1438,44 +1439,44 @@ TEST_CASE("every draw call reaches the canvas's pixels", "[kode_canvas_t]")
     screen_case();
 
     const kode_canvas_t c = canvas_screen(12U, 9U);
-    const uint16_t    red  = kode_raster_rgb565(KODE_RED);
-    const uint16_t    blue = kode_raster_rgb565(KODE_BLUE);
+    const uint32_t    red  = KODE_RED;
+    const uint32_t    blue = KODE_BLUE;
 
     TEST_ASSERT_TRUE(kode_canvas_fill(c, KODE_BLUE));
     TEST_ASSERT_TRUE(canvas_uniform(blue));
     TEST_ASSERT_EQUAL_STRING("", kode_error());
 
     TEST_ASSERT_TRUE(kode_draw_pixel(c, 3, 2, KODE_RED));
-    TEST_ASSERT_EQUAL_HEX16(red, canvas_px(3U, 2U));
-    TEST_ASSERT_EQUAL_HEX16(blue, canvas_px(4U, 2U));
+    TEST_ASSERT_EQUAL_HEX32(red, canvas_px(3U, 2U));
+    TEST_ASSERT_EQUAL_HEX32(blue, canvas_px(4U, 2U));
 
     TEST_ASSERT_TRUE(kode_canvas_fill(c, KODE_BLACK));
     TEST_ASSERT_TRUE(kode_draw_line(c, 0, 0, 5, 5, KODE_RED));
-    TEST_ASSERT_EQUAL_HEX16(red, canvas_px(0U, 0U));
-    TEST_ASSERT_EQUAL_HEX16(red, canvas_px(5U, 5U));
-    TEST_ASSERT_EQUAL_HEX16(0U, canvas_px(5U, 4U));
+    TEST_ASSERT_EQUAL_HEX32(red, canvas_px(0U, 0U));
+    TEST_ASSERT_EQUAL_HEX32(red, canvas_px(5U, 5U));
+    TEST_ASSERT_EQUAL_HEX32(0U, canvas_px(5U, 4U));
 
     TEST_ASSERT_TRUE(kode_canvas_fill(c, KODE_BLACK));
     TEST_ASSERT_TRUE(kode_fill_rect(c, 2, 2, 3, 3, KODE_RED));
-    TEST_ASSERT_EQUAL_HEX16(red, canvas_px(3U, 3U));
+    TEST_ASSERT_EQUAL_HEX32(red, canvas_px(3U, 3U));
     TEST_ASSERT_TRUE(kode_draw_rect(c, 6, 1, 4, 4, KODE_BLUE));
-    TEST_ASSERT_EQUAL_HEX16(blue, canvas_px(6U, 1U));
-    TEST_ASSERT_EQUAL_HEX16(0U, canvas_px(7U, 2U));
+    TEST_ASSERT_EQUAL_HEX32(blue, canvas_px(6U, 1U));
+    TEST_ASSERT_EQUAL_HEX32(0U, canvas_px(7U, 2U));
 
     TEST_ASSERT_TRUE(kode_canvas_fill(c, KODE_BLACK));
     TEST_ASSERT_TRUE(kode_fill_circle(c, 6, 4, 3, KODE_RED));
-    TEST_ASSERT_EQUAL_HEX16(red, canvas_px(6U, 4U));
-    TEST_ASSERT_EQUAL_HEX16(red, canvas_px(9U, 4U));
-    TEST_ASSERT_EQUAL_HEX16(0U, canvas_px(10U, 4U));
+    TEST_ASSERT_EQUAL_HEX32(red, canvas_px(6U, 4U));
+    TEST_ASSERT_EQUAL_HEX32(red, canvas_px(9U, 4U));
+    TEST_ASSERT_EQUAL_HEX32(0U, canvas_px(10U, 4U));
     TEST_ASSERT_TRUE(kode_draw_circle(c, 6, 4, 4, KODE_BLUE));
-    TEST_ASSERT_EQUAL_HEX16(blue, canvas_px(10U, 4U));
+    TEST_ASSERT_EQUAL_HEX32(blue, canvas_px(10U, 4U));
 
     /* Off the canvas is clipped, not an error. */
     TEST_ASSERT_TRUE(kode_draw_pixel(c, -5, 100, KODE_RED));
     TEST_ASSERT_TRUE(kode_draw_line(c, -50, -50, 90, 90, KODE_RED));
     TEST_ASSERT_TRUE(kode_fill_rect(c, 8, 6, 100, 100, KODE_RED));
     TEST_ASSERT_EQUAL_STRING("", kode_error());
-    TEST_ASSERT_EQUAL_HEX16(red, canvas_px(11U, 8U));
+    TEST_ASSERT_EQUAL_HEX32(red, canvas_px(11U, 8U));
 }
 
 /** @brief A 3 x 2 block in rows of 4; the fourth pixel of a row is not the block's. */
@@ -1493,27 +1494,55 @@ TEST_CASE("a block of pixels is copied as it is, and the screen sees it", "[kode
     (void)kode_canvasbuf_take_dirty(s_canvas);
     TEST_ASSERT_TRUE(kode_draw_pixels(c, 2, 1, 3, 2, BLOCK_PX, 4U));
     TEST_ASSERT_EQUAL_STRING("", kode_error());
-    TEST_ASSERT_EQUAL_HEX16(0x1111U, canvas_px(2U, 1U));
-    TEST_ASSERT_EQUAL_HEX16(0x2222U, canvas_px(3U, 1U));
-    TEST_ASSERT_EQUAL_HEX16(0x3333U, canvas_px(4U, 1U));
-    TEST_ASSERT_EQUAL_HEX16(0U, canvas_px(5U, 1U));
-    TEST_ASSERT_EQUAL_HEX16(0x4444U, canvas_px(2U, 2U));
-    TEST_ASSERT_EQUAL_HEX16(0x6666U, canvas_px(4U, 2U));
-    TEST_ASSERT_EQUAL_HEX16(0U, canvas_px(2U, 3U));
-    TEST_ASSERT_EQUAL_HEX16(0U, canvas_px(1U, 1U));
+    TEST_ASSERT_EQUAL_HEX32(px_rgb(kode_raster_px_of_565(0x1111U)), canvas_px(2U, 1U));
+    TEST_ASSERT_EQUAL_HEX32(px_rgb(kode_raster_px_of_565(0x2222U)), canvas_px(3U, 1U));
+    TEST_ASSERT_EQUAL_HEX32(px_rgb(kode_raster_px_of_565(0x3333U)), canvas_px(4U, 1U));
+    TEST_ASSERT_EQUAL_HEX32(0U, canvas_px(5U, 1U));
+    TEST_ASSERT_EQUAL_HEX32(px_rgb(kode_raster_px_of_565(0x4444U)), canvas_px(2U, 2U));
+    TEST_ASSERT_EQUAL_HEX32(px_rgb(kode_raster_px_of_565(0x6666U)), canvas_px(4U, 2U));
+    TEST_ASSERT_EQUAL_HEX32(0U, canvas_px(2U, 3U));
+    TEST_ASSERT_EQUAL_HEX32(0U, canvas_px(1U, 1U));
     TEST_ASSERT_TRUE(kode_canvasbuf_take_dirty(s_canvas));
 
     /* Rows end to end: a stride of the width itself. */
     TEST_ASSERT_TRUE(kode_draw_pixels(c, 0, 7, 4, 2, BLOCK_PX, 4U));
-    TEST_ASSERT_EQUAL_HEX16(0xEEEEU, canvas_px(3U, 7U));
-    TEST_ASSERT_EQUAL_HEX16(0x4444U, canvas_px(0U, 8U));
+    TEST_ASSERT_EQUAL_HEX32(px_rgb(kode_raster_px_of_565(0xEEEEU)), canvas_px(3U, 7U));
+    TEST_ASSERT_EQUAL_HEX32(px_rgb(kode_raster_px_of_565(0x4444U)), canvas_px(0U, 8U));
 
     /* Off the canvas is clipped, not an error. */
     TEST_ASSERT_TRUE(kode_draw_pixels(c, -2, -1, 3, 2, BLOCK_PX, 4U));
-    TEST_ASSERT_EQUAL_HEX16(0x6666U, canvas_px(0U, 0U));
-    TEST_ASSERT_EQUAL_HEX16(0U, canvas_px(1U, 0U));
+    TEST_ASSERT_EQUAL_HEX32(px_rgb(kode_raster_px_of_565(0x6666U)), canvas_px(0U, 0U));
+    TEST_ASSERT_EQUAL_HEX32(0U, canvas_px(1U, 0U));
     TEST_ASSERT_TRUE(kode_draw_pixels(c, 100, 100, 3, 2, BLOCK_PX, 4U));
     TEST_ASSERT_EQUAL_STRING("", kode_error());
+}
+
+/** @brief The same block in 24 bits: three bytes a pixel, blue, green, red. */
+static const uint8_t BLOCK_PX24[] = {
+    0x01U, 0x02U, 0x03U, 0x11U, 0x12U, 0x13U, 0x21U, 0x22U, 0x23U, 0xEEU, 0xEEU, 0xEEU,
+    0x31U, 0x32U, 0x33U, 0x41U, 0x42U, 0x43U, 0x51U, 0x52U, 0x53U, 0xEEU, 0xEEU, 0xEEU,
+};
+
+TEST_CASE("a block of 24-bit pixels lands with every bit, its stride counted in pixels", "[kode_canvas_t]")
+{
+    screen_case();
+
+    const kode_canvas_t c = canvas_screen(12U, 9U);
+
+    (void)kode_canvasbuf_take_dirty(s_canvas);
+    TEST_ASSERT_TRUE(kode_draw_pixels_rgb888(c, 2, 1, 3, 2, BLOCK_PX24, 4U));
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    TEST_ASSERT_EQUAL_HEX32(0x030201U, canvas_px(2U, 1U));
+    TEST_ASSERT_EQUAL_HEX32(0x232221U, canvas_px(4U, 1U));
+    TEST_ASSERT_EQUAL_HEX32(0U, canvas_px(5U, 1U));
+    TEST_ASSERT_EQUAL_HEX32(0x333231U, canvas_px(2U, 2U));
+    TEST_ASSERT_EQUAL_HEX32(0x535251U, canvas_px(4U, 2U));
+    TEST_ASSERT_TRUE(kode_canvasbuf_take_dirty(s_canvas));
+
+    TEST_ASSERT_FALSE(kode_draw_pixels_rgb888(c, 0, 0, 3, 2, NULL, 4U));
+    TEST_ASSERT_EQUAL_STRING("the pixels are NULL", kode_error());
+    TEST_ASSERT_FALSE(kode_draw_pixels_rgb888(c, 0, 0, 3, 2, BLOCK_PX24, 2U));
+    TEST_ASSERT_EQUAL_STRING("stride_px is less than the width", kode_error());
 }
 
 TEST_CASE("a block of no width or no height draws nothing", "[kode_canvas_t]")
@@ -1539,7 +1568,7 @@ TEST_CASE("a block of pixels refuses a size, a place or a buffer it cannot trust
 
     (void)kode_canvasbuf_take_dirty(s_canvas);
     TEST_ASSERT_FALSE(kode_draw_pixels(c, 0, 0, 3, 2, NULL, 4U));
-    TEST_ASSERT_EQUAL_STRING("rgb565 is NULL", kode_error());
+    TEST_ASSERT_EQUAL_STRING("the pixels are NULL", kode_error());
     TEST_ASSERT_FALSE(kode_draw_pixels(c, far, 0, 3, 2, BLOCK_PX, 4U));
     TEST_ASSERT_EQUAL_STRING(range, kode_error());
     TEST_ASSERT_FALSE(kode_draw_pixels(c, 0, -far, 3, 2, BLOCK_PX, 4U));
@@ -1763,7 +1792,7 @@ TEST_CASE("a draw refuses a coordinate or a size it cannot trust", "[kode_canvas
                                     KODE_DRAW_RANGE, KODE_DRAW_RANGE, KODE_RED));
     TEST_ASSERT_TRUE(kode_fill_circle(c, 0, 0, KODE_DRAW_RANGE, KODE_RED));
     TEST_ASSERT_EQUAL_STRING("", kode_error());
-    TEST_ASSERT_TRUE(canvas_uniform(kode_raster_rgb565(KODE_RED)));    /* the disc covers it */
+    TEST_ASSERT_TRUE(canvas_uniform(KODE_RED));    /* the disc covers it */
 }
 
 TEST_CASE("a screen holds KODE_CANVAS_MAX canvases, and they count among its widgets", "[kode_canvas_t]")
@@ -1915,11 +1944,11 @@ TEST_CASE("a text the screen dropped is a failed call, not a drawn one", "[kode_
     atomic_store(&s_drop_text, true);
     TEST_ASSERT_FALSE(kode_draw_text(c, 1, 1, "lost", KODE_RED, KODE_ALIGN_LEFT));
     TEST_ASSERT_EQUAL_STRING("the text could not be drawn", kode_error());
-    TEST_ASSERT_EQUAL_HEX16(0U, canvas_px(1U, 1U));
+    TEST_ASSERT_EQUAL_HEX32(0U, canvas_px(1U, 1U));
     atomic_store(&s_drop_text, false);
     TEST_ASSERT_TRUE(kode_draw_text(c, 1, 1, "kept", KODE_RED, KODE_ALIGN_LEFT));
     TEST_ASSERT_EQUAL_STRING("", kode_error());
-    TEST_ASSERT_EQUAL_HEX16(kode_raster_rgb565(KODE_RED), canvas_px(1U, 1U));
+    TEST_ASSERT_EQUAL_HEX32(KODE_RED, canvas_px(1U, 1U));
 }
 
 TEST_CASE("a shape drawn after the text returns lands on top of it, never under", "[kode_canvas_t]")
@@ -1927,20 +1956,20 @@ TEST_CASE("a shape drawn after the text returns lands on top of it, never under"
     screen_case();
 
     const kode_canvas_t c = canvas_screen(20U, 20U);
-    const uint16_t    red  = kode_raster_rgb565(KODE_RED);
-    const uint16_t    blue = kode_raster_rgb565(KODE_BLUE);
+    const uint32_t    red  = KODE_RED;
+    const uint32_t    blue = KODE_BLUE;
 
     for ( int32_t i = 0; ORDER_LOOPS > i; i++ )
     {
         TEST_ASSERT_TRUE(kode_canvas_fill(c, KODE_BLACK));
         TEST_ASSERT_TRUE(kode_draw_text(c, 3, 4, "t", KODE_RED, KODE_ALIGN_LEFT));
         /* The screen has drawn it by the time the call returns. */
-        TEST_ASSERT_EQUAL_HEX16(red, canvas_px(3U, 4U));
+        TEST_ASSERT_EQUAL_HEX32(red, canvas_px(3U, 4U));
         TEST_ASSERT_TRUE(kode_draw_pixel(c, 3, 4, KODE_BLUE));
-        TEST_ASSERT_EQUAL_HEX16(blue, canvas_px(3U, 4U));
+        TEST_ASSERT_EQUAL_HEX32(blue, canvas_px(3U, 4U));
     }
     TEST_ASSERT_TRUE(seen_wait((uint32_t)ORDER_LOOPS));
-    TEST_ASSERT_EQUAL_HEX16(blue, canvas_px(3U, 4U));
+    TEST_ASSERT_EQUAL_HEX32(blue, canvas_px(3U, 4U));
 }
 
 /** @brief Calls of draw_text each of the waiting tasks makes. */
@@ -1990,7 +2019,7 @@ TEST_CASE("more tasks than slots write text at once and every call returns drawn
     {
         for ( uint32_t n = 0U; WAITERS_CALLS > n; n++ )
         {
-            TEST_ASSERT_EQUAL_HEX16(kode_raster_rgb565(KODE_RED), canvas_px(i, n));
+            TEST_ASSERT_EQUAL_HEX32(KODE_RED, canvas_px(i, n));
         }
     }
 }
@@ -2005,17 +2034,17 @@ TEST_CASE("a text the screen is too slow to draw times out as busy, and the next
     /* Posted, held by the screen: the call gives up after KODE_SCREEN_BUSY_MS (a real wait here). */
     TEST_ASSERT_FALSE(kode_draw_text(c, 1, 1, "slow", KODE_RED, KODE_ALIGN_LEFT));
     TEST_ASSERT_EQUAL_STRING("the screen is busy", kode_error());
-    TEST_ASSERT_EQUAL_HEX16(0U, canvas_px(1U, 1U));
+    TEST_ASSERT_EQUAL_HEX32(0U, canvas_px(1U, 1U));
     /* The screen catches up; it draws the first text and gives its wait late. */
     TEST_ASSERT_TRUE(gate_open(1U));
-    TEST_ASSERT_EQUAL_HEX16(kode_raster_rgb565(KODE_RED), canvas_px(1U, 1U));
+    TEST_ASSERT_EQUAL_HEX32(KODE_RED, canvas_px(1U, 1U));
 
     /* That late give must not satisfy the next call before its own text is drawn. */
     atomic_store(&s_gated, true);
     TEST_ASSERT_FALSE(kode_draw_text(c, 2, 2, "slow", KODE_BLUE, KODE_ALIGN_LEFT));
     TEST_ASSERT_TRUE(gate_open(1U));
     TEST_ASSERT_TRUE(kode_draw_text(c, 3, 3, "fast", KODE_BLUE, KODE_ALIGN_LEFT));
-    TEST_ASSERT_EQUAL_HEX16(kode_raster_rgb565(KODE_BLUE), canvas_px(3U, 3U));
+    TEST_ASSERT_EQUAL_HEX32(KODE_BLUE, canvas_px(3U, 3U));
 }
 
 TEST_CASE("text on a canvas refuses what it cannot post and posts nothing", "[kode_canvas_t]")
@@ -2872,9 +2901,9 @@ static void compass_over_app(script_t script, bool stored)
 
     const kode_raster_t v = kode_canvasbuf_view(s_canvas);
 
-    TEST_ASSERT_EQUAL_HEX16(kode_raster_rgb565(KODE_BLUE), v.px[0]);
+    TEST_ASSERT_EQUAL_HEX32(KODE_BLUE, px_rgb(v.px[0]));
     TEST_ASSERT_TRUE(kode_draw_pixel(canvas, 0, 0, KODE_RED));
-    TEST_ASSERT_EQUAL_HEX16(kode_raster_rgb565(KODE_RED), v.px[0]);
+    TEST_ASSERT_EQUAL_HEX32(KODE_RED, px_rgb(v.px[0]));
     TEST_ASSERT_EQUAL_UINT32(5U, (uint32_t)kode_screen_add_text("one more") & KODE_WIDGET_PLACE_MASK);
     TEST_ASSERT_TRUE(seen_wait(1U));
 }
@@ -5380,7 +5409,7 @@ TEST_CASE("a background picture is the stage's background texture, held by its p
     TEST_ASSERT_EQUAL_STRING("flash/a.png", s_last.text);
     TEST_ASSERT_EQUAL_INT32((int32_t)kode_stage_tex_word(10U, 8U, KSTAGE_FMT_BGRA8888), s_last.num[3]);
     /* Blue, green, red, alpha: the stage's order, which is LVGL's ARGB8888 for the page. */
-    TEST_ASSERT_EQUAL_HEX16(0x0203U, s_stage_px0);
+    TEST_ASSERT_EQUAL_HEX32(0x010203U, s_stage_px0);
     TEST_ASSERT_TRUE(kode_stage_tex_held("flash/a.png"));
 
     /* The same file again is the texture held: no pixels travel. */
@@ -5829,7 +5858,7 @@ TEST_CASE("two sprites of one file share one texture, decoded once", "[kode_stag
     screen_drop(s);
 }
 
-TEST_CASE("a sprite with no transparency is kept as RGB565, in half the bytes", "[kode_stage]")
+TEST_CASE("a sprite with no transparency is kept as RGB888, with no alpha byte", "[kode_stage]")
 {
     screens_case();
     const kode_screen_t s = kode_screen_make("Stage");
@@ -5838,14 +5867,14 @@ TEST_CASE("a sprite with no transparency is kept as RGB565, in half the bytes", 
     kode_png_t png = picture_opaque();
 
     png.rgba[0] = 0xFFU;
-    png.rgba[1] = 0x00U;
-    png.rgba[2] = 0x00U;
+    png.rgba[1] = 0x7FU;
+    png.rgba[2] = 0x01U;
     TEST_ASSERT_NOT_EQUAL_UINT32(0U, kode_stage_sprite_add("flash/o.png", &png));
     TEST_ASSERT_NULL(png.rgba);
     TEST_ASSERT_TRUE(seen_wait(1U));
-    TEST_ASSERT_EQUAL_UINT32(kode_stage_tex_word(STAGE_TEX_SIDE, STAGE_TEX_SIDE, KSTAGE_FMT_RGB565),
+    TEST_ASSERT_EQUAL_UINT32(kode_stage_tex_word(STAGE_TEX_SIDE, STAGE_TEX_SIDE, KSTAGE_FMT_RGB888),
                              (uint32_t)s_last.num[3]);
-    TEST_ASSERT_EQUAL_HEX16(0xF800U, s_stage_px0);  /* red */
+    TEST_ASSERT_EQUAL_HEX32(0xFF7F01U, s_stage_px0);
     screen_drop(s);
 }
 
@@ -5861,7 +5890,7 @@ TEST_CASE("a sprite with no memory for its pixels names the file and the bytes",
 
     fake_psram_refuse(1U);
     TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_sprite_add("flash/o.png", &png));
-    TEST_ASSERT_EQUAL_STRING("flash/o.png: out of memory (32 bytes)", kode_error());
+    TEST_ASSERT_EQUAL_STRING("flash/o.png: out of memory (48 bytes)", kode_error());
     TEST_ASSERT_NULL(png.rgba);
     TEST_ASSERT_EQUAL_UINT32(kept - 1U, held());
     TEST_ASSERT_EQUAL_UINT32(before, atomic_load(&s_req_n));
@@ -6675,35 +6704,35 @@ TEST_CASE("a stage canvas takes the draw calls in its pixels and is freed with i
     TEST_ASSERT_EQUAL_UINT32(CANVAS_H, r.h);
     for ( uint32_t i = 0U; i < (CANVAS_W * CANVAS_H); i++ )
     {
-        TEST_ASSERT_EQUAL_HEX16(0U, r.px[i]);
+        TEST_ASSERT_EQUAL_HEX32(0U, px_rgb(r.px[i]));
     }
 
     /* A draw lands in the pixels and marks the canvas once; none waits for a frame. */
     TEST_ASSERT_FALSE(kode_canvasbuf_take_dirty(b));
     TEST_ASSERT_TRUE(kode_draw_pixel(c, 2, 1, KODE_RED));
-    TEST_ASSERT_EQUAL_HEX16(0xF800U, r.px[(1U * CANVAS_W) + 2U]);
+    TEST_ASSERT_EQUAL_HEX32(KODE_RED, px_rgb(r.px[(1U * CANVAS_W) + 2U]));
     TEST_ASSERT_TRUE(kode_canvasbuf_take_dirty(b));
     TEST_ASSERT_FALSE(kode_canvasbuf_take_dirty(b));
     TEST_ASSERT_TRUE(kode_draw_text(c, 3, 2, "x", KODE_RED, KODE_ALIGN_LEFT));
-    TEST_ASSERT_EQUAL_HEX16(0xF800U, r.px[(2U * CANVAS_W) + 3U]);
+    TEST_ASSERT_EQUAL_HEX32(KODE_RED, px_rgb(r.px[(2U * CANVAS_W) + 3U]));
 
     /* Every draw call lands on it, as on a widget canvas. */
     TEST_ASSERT_TRUE(kode_draw_line(c, 0, 4, 2, 4, KODE_RED));
-    TEST_ASSERT_EQUAL_HEX16(0xF800U, STAGE_CANVAS_PX(r, 1, 4));
+    TEST_ASSERT_EQUAL_HEX32(KODE_RED, px_rgb(STAGE_CANVAS_PX(r, 1, 4)));
     TEST_ASSERT_TRUE(kode_draw_rect(c, 4, 0, 3, 3, KODE_RED));
-    TEST_ASSERT_EQUAL_HEX16(0xF800U, STAGE_CANVAS_PX(r, 4, 0));
-    TEST_ASSERT_EQUAL_HEX16(0U, STAGE_CANVAS_PX(r, 5, 1));
+    TEST_ASSERT_EQUAL_HEX32(KODE_RED, px_rgb(STAGE_CANVAS_PX(r, 4, 0)));
+    TEST_ASSERT_EQUAL_HEX32(0U, px_rgb(STAGE_CANVAS_PX(r, 5, 1)));
     TEST_ASSERT_TRUE(kode_fill_rect(c, 4, 0, 3, 3, KODE_RED));
-    TEST_ASSERT_EQUAL_HEX16(0xF800U, STAGE_CANVAS_PX(r, 5, 1));
+    TEST_ASSERT_EQUAL_HEX32(KODE_RED, px_rgb(STAGE_CANVAS_PX(r, 5, 1)));
     TEST_ASSERT_TRUE(kode_fill_rect(c, 0, 0, (int32_t)CANVAS_W, (int32_t)CANVAS_H, KODE_BLACK));
     TEST_ASSERT_TRUE(kode_draw_circle(c, 3, 2, 1, KODE_RED));
-    TEST_ASSERT_EQUAL_HEX16(0xF800U, STAGE_CANVAS_PX(r, 4, 2));
-    TEST_ASSERT_EQUAL_HEX16(0U, STAGE_CANVAS_PX(r, 3, 2));
+    TEST_ASSERT_EQUAL_HEX32(KODE_RED, px_rgb(STAGE_CANVAS_PX(r, 4, 2)));
+    TEST_ASSERT_EQUAL_HEX32(0U, px_rgb(STAGE_CANVAS_PX(r, 3, 2)));
     TEST_ASSERT_TRUE(kode_fill_circle(c, 3, 2, 1, KODE_RED));
-    TEST_ASSERT_EQUAL_HEX16(0xF800U, STAGE_CANVAS_PX(r, 3, 2));
+    TEST_ASSERT_EQUAL_HEX32(KODE_RED, px_rgb(STAGE_CANVAS_PX(r, 3, 2)));
     TEST_ASSERT_TRUE(kode_draw_pixels(c, 5, 3, 3, 2, BLOCK_PX, 4U));
-    TEST_ASSERT_EQUAL_HEX16(0x1111U, STAGE_CANVAS_PX(r, 5, 3));
-    TEST_ASSERT_EQUAL_HEX16(0x6666U, STAGE_CANVAS_PX(r, 7, 4));
+    TEST_ASSERT_EQUAL_HEX32(px_rgb(kode_raster_px_of_565(0x1111U)), px_rgb(STAGE_CANVAS_PX(r, 5, 3)));
+    TEST_ASSERT_EQUAL_HEX32(px_rgb(kode_raster_px_of_565(0x6666U)), px_rgb(STAGE_CANVAS_PX(r, 7, 4)));
 
     /* It has no size and no colour of its own. */
     TEST_ASSERT_FALSE(kode_node_set_size(c, 4.0f, 4.0f));
@@ -6758,14 +6787,14 @@ TEST_CASE("a stage canvas's size is checked, and no memory for it names the byte
     /* The pixels refused: their bytes are named. */
     fake_psram_refuse_after(1U, 1U);
     TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_stage_canvas(CANVAS_W, CANVAS_H));
-    TEST_ASSERT_EQUAL_STRING("out of memory (80 bytes)", kode_error());
+    TEST_ASSERT_EQUAL_STRING("out of memory (120 bytes)", kode_error());
     TEST_ASSERT_EQUAL_UINT32(kept, held());
 
     /* The record refused: its own bytes, not the pixels'. */
     fake_psram_refuse(1U);
     TEST_ASSERT_EQUAL_UINT32(0U, kode_screen_add_stage_canvas(CANVAS_W, CANVAS_H));
     TEST_ASSERT_EQUAL_INT(0, strncmp("out of memory (", kode_error(), strlen("out of memory (")));
-    TEST_ASSERT_NOT_EQUAL(0, strcmp("out of memory (80 bytes)", kode_error()));
+    TEST_ASSERT_NOT_EQUAL(0, strcmp("out of memory (120 bytes)", kode_error()));
     TEST_ASSERT_EQUAL_UINT32(kept, held());
     frame_quiet(before);
 

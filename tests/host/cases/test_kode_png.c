@@ -16,6 +16,7 @@
 #include "kode.h"
 #include "miniz.h"
 #include "kode_screen_priv.h"
+#include "raster_support.h"
 
 /** @brief Bytes of the PNG a case builds. */
 #define PNG_BYTES 16384U
@@ -903,16 +904,16 @@ TEST_CASE("red and blue swap in place for LVGL's byte order", "[kode_png]")
 
 /* ---- Blending a picture ------------------------------------------------------------ */
 
-/** @brief Canary words on each side of a grid. */
+/** @brief Canary pixels on each side of a grid. */
 #define GUARD 16U
 
-/** @brief What a guard word reads while untouched. */
-#define CANARY 0xA5A5U
+/** @brief What a guard pixel reads while untouched. */
+#define CANARY 0xA5A5A5U
 
 /** @brief Pixels of the grids below at most. */
 #define GRID_MAX 64U
 
-static uint16_t s_store[GUARD + GRID_MAX + GUARD];
+static kode_raster_px_t s_store[GUARD + GRID_MAX + GUARD];
 static kode_raster_t s_grid;
 
 /** @brief A blank grid of @p w by @p h between guards. */
@@ -920,14 +921,14 @@ static void grid_make(uint32_t w, uint32_t h)
 {
     for ( uint32_t i = 0U; (GUARD + GRID_MAX + GUARD) > i; i++ )
     {
-        s_store[i] = CANARY;
+        s_store[i] = kode_raster_px(CANARY);
     }
     s_grid.px = &s_store[GUARD];
     s_grid.w  = w;
     s_grid.h  = h;
     for ( uint32_t i = 0U; (w * h) > i; i++ )
     {
-        s_grid.px[i] = 0U;
+        s_grid.px[i] = kode_raster_px(0U);
     }
 }
 
@@ -936,12 +937,12 @@ static void guards_hold(void)
 {
     for ( uint32_t i = 0U; GUARD > i; i++ )
     {
-        TEST_ASSERT_EQUAL_HEX16(CANARY, s_store[i]);
-        TEST_ASSERT_EQUAL_HEX16(CANARY, s_store[GUARD + GRID_MAX + i]);
+        TEST_ASSERT_EQUAL_HEX32(CANARY, px_rgb(s_store[i]));
+        TEST_ASSERT_EQUAL_HEX32(CANARY, px_rgb(s_store[GUARD + GRID_MAX + i]));
     }
     for ( uint32_t i = s_grid.w * s_grid.h; GRID_MAX > i; i++ )
     {
-        TEST_ASSERT_EQUAL_HEX16(CANARY, s_grid.px[i]);
+        TEST_ASSERT_EQUAL_HEX32(CANARY, px_rgb(s_grid.px[i]));
     }
 }
 
@@ -955,25 +956,25 @@ TEST_CASE("a picture blends at its offset: opaque writes, clear skips, half mixe
 {
     grid_make(5U, 4U);
     kode_raster_blend_rgba(&s_grid, 1, 1, PIC, 2U, 2U);
-    TEST_ASSERT_EQUAL_HEX16(0xF800U, s_grid.px[(1U * 5U) + 1U]);
-    TEST_ASSERT_EQUAL_HEX16(0x0000U, s_grid.px[(1U * 5U) + 2U]);
+    TEST_ASSERT_EQUAL_HEX32(0xFF0000U, px_rgb(s_grid.px[(1U * 5U) + 1U]));
+    TEST_ASSERT_EQUAL_HEX32(0x000000U, px_rgb(s_grid.px[(1U * 5U) + 2U]));
     /* White at 128 of 255 over black: every channel (255 * 128 + 127) / 255 = 128. */
-    TEST_ASSERT_EQUAL_HEX16(0x8410U, s_grid.px[(2U * 5U) + 1U]);
-    TEST_ASSERT_EQUAL_HEX16(0x001FU, s_grid.px[(2U * 5U) + 2U]);
-    TEST_ASSERT_EQUAL_HEX16(0x0000U, s_grid.px[0]);
-    TEST_ASSERT_EQUAL_HEX16(0x0000U, s_grid.px[(3U * 5U) + 4U]);
+    TEST_ASSERT_EQUAL_HEX32(0x808080U, px_rgb(s_grid.px[(2U * 5U) + 1U]));
+    TEST_ASSERT_EQUAL_HEX32(0x0000FFU, px_rgb(s_grid.px[(2U * 5U) + 2U]));
+    TEST_ASSERT_EQUAL_HEX32(0x000000U, px_rgb(s_grid.px[0]));
+    TEST_ASSERT_EQUAL_HEX32(0x000000U, px_rgb(s_grid.px[(3U * 5U) + 4U]));
     guards_hold();
 }
 
 TEST_CASE("a half transparent pixel mixes with what is under it", "[kode_png]")
 {
-    /* Over pure red (r5 = 31 -> 255, g 0, b 0): white at 128 -> (255*128 + 255*127 + 127)/255 = 255 red,
+    /* Over pure red: white at 128 -> (255*128 + 255*127 + 127)/255 = 255 red,
      * (255*128 + 0 + 127)/255 = 128 green and blue. */
     grid_make(2U, 2U);
-    kode_raster_clear(&s_grid, 0xF800U);
+    kode_raster_clear(&s_grid, kode_raster_px(KODE_RED));
     kode_raster_blend_rgba(&s_grid, 0, 0, &PIC[8], 1U, 1U);
-    TEST_ASSERT_EQUAL_HEX16(0xFC10U, s_grid.px[0]);
-    TEST_ASSERT_EQUAL_HEX16(0xF800U, s_grid.px[1]);
+    TEST_ASSERT_EQUAL_HEX32(0xFF8080U, px_rgb(s_grid.px[0]));
+    TEST_ASSERT_EQUAL_HEX32(0xFF0000U, px_rgb(s_grid.px[1]));
     guards_hold();
 }
 
@@ -982,20 +983,20 @@ TEST_CASE("a picture is clipped at every edge and writes nothing outside", "[kod
     /* Over the left and top edges: only the picture's last pixel lands, at (0, 0). */
     grid_make(3U, 3U);
     kode_raster_blend_rgba(&s_grid, -1, -1, PIC, 2U, 2U);
-    TEST_ASSERT_EQUAL_HEX16(0x001FU, s_grid.px[0]);
+    TEST_ASSERT_EQUAL_HEX32(0x0000FFU, px_rgb(s_grid.px[0]));
     for ( uint32_t i = 1U; 9U > i; i++ )
     {
-        TEST_ASSERT_EQUAL_HEX16(0x0000U, s_grid.px[i]);
+        TEST_ASSERT_EQUAL_HEX32(0x000000U, px_rgb(s_grid.px[i]));
     }
     guards_hold();
 
     /* Over the right and bottom edges: only its first pixel lands, at (2, 2). */
     grid_make(3U, 3U);
     kode_raster_blend_rgba(&s_grid, 2, 2, PIC, 2U, 2U);
-    TEST_ASSERT_EQUAL_HEX16(0xF800U, s_grid.px[8]);
+    TEST_ASSERT_EQUAL_HEX32(0xFF0000U, px_rgb(s_grid.px[8]));
     for ( uint32_t i = 0U; 8U > i; i++ )
     {
-        TEST_ASSERT_EQUAL_HEX16(0x0000U, s_grid.px[i]);
+        TEST_ASSERT_EQUAL_HEX32(0x000000U, px_rgb(s_grid.px[i]));
     }
     guards_hold();
 
@@ -1009,7 +1010,7 @@ TEST_CASE("a picture is clipped at every edge and writes nothing outside", "[kod
     kode_raster_blend_rgba(&s_grid, -KODE_DRAW_RANGE, -KODE_DRAW_RANGE, PIC, 2U, 2U);
     for ( uint32_t i = 0U; 9U > i; i++ )
     {
-        TEST_ASSERT_EQUAL_HEX16(0x0000U, s_grid.px[i]);
+        TEST_ASSERT_EQUAL_HEX32(0x000000U, px_rgb(s_grid.px[i]));
     }
     guards_hold();
 }
@@ -1021,23 +1022,23 @@ TEST_CASE("a mask blends one colour by its coverage, row by row", "[kode_png]")
 
     grid_make(4U, 3U);
     kode_raster_blend_mask(&s_grid, 1, 1, MASK, 4U, 3U, 2U, KODE_WHITE);
-    TEST_ASSERT_EQUAL_HEX16(0xFFFFU, s_grid.px[(1U * 4U) + 1U]);
-    TEST_ASSERT_EQUAL_HEX16(0x8410U, s_grid.px[(1U * 4U) + 2U]);
-    TEST_ASSERT_EQUAL_HEX16(0x0000U, s_grid.px[(1U * 4U) + 3U]);
-    TEST_ASSERT_EQUAL_HEX16(0x0000U, s_grid.px[(2U * 4U) + 1U]);
-    TEST_ASSERT_EQUAL_HEX16(0xFFFFU, s_grid.px[(2U * 4U) + 2U]);
-    TEST_ASSERT_EQUAL_HEX16(0xFFFFU, s_grid.px[(2U * 4U) + 3U]);
-    TEST_ASSERT_EQUAL_HEX16(0x0000U, s_grid.px[0]);
+    TEST_ASSERT_EQUAL_HEX32(0xFFFFFFU, px_rgb(s_grid.px[(1U * 4U) + 1U]));
+    TEST_ASSERT_EQUAL_HEX32(0x808080U, px_rgb(s_grid.px[(1U * 4U) + 2U]));
+    TEST_ASSERT_EQUAL_HEX32(0x000000U, px_rgb(s_grid.px[(1U * 4U) + 3U]));
+    TEST_ASSERT_EQUAL_HEX32(0x000000U, px_rgb(s_grid.px[(2U * 4U) + 1U]));
+    TEST_ASSERT_EQUAL_HEX32(0xFFFFFFU, px_rgb(s_grid.px[(2U * 4U) + 2U]));
+    TEST_ASSERT_EQUAL_HEX32(0xFFFFFFU, px_rgb(s_grid.px[(2U * 4U) + 3U]));
+    TEST_ASSERT_EQUAL_HEX32(0x000000U, px_rgb(s_grid.px[0]));
     guards_hold();
 
     /* Clipped: the mask hangs off the left and the bottom. */
     grid_make(4U, 3U);
     kode_raster_blend_mask(&s_grid, -1, 2, MASK, 4U, 3U, 2U, KODE_WHITE);
-    TEST_ASSERT_EQUAL_HEX16(0x8410U, s_grid.px[(2U * 4U) + 0U]);
-    TEST_ASSERT_EQUAL_HEX16(0x0000U, s_grid.px[(2U * 4U) + 1U]);
+    TEST_ASSERT_EQUAL_HEX32(0x808080U, px_rgb(s_grid.px[(2U * 4U) + 0U]));
+    TEST_ASSERT_EQUAL_HEX32(0x000000U, px_rgb(s_grid.px[(2U * 4U) + 1U]));
     for ( uint32_t i = 0U; 8U > i; i++ )
     {
-        TEST_ASSERT_EQUAL_HEX16(0x0000U, s_grid.px[i]);
+        TEST_ASSERT_EQUAL_HEX32(0x000000U, px_rgb(s_grid.px[i]));
     }
     guards_hold();
 }

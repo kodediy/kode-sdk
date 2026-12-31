@@ -28,6 +28,9 @@
 /** @brief Minutes in an hour. */
 #define MINUTES_HOUR  60U
 
+/** @brief Bytes of a pixel: blue, green, red. */
+#define PX_BYTES      3U
+
 /** @brief The panel's window is even in every direction. */
 #define EVEN_MASK     1U
 
@@ -106,7 +109,7 @@ static uint8_t clock_hour(const DisplayGlyphsEvt *g, uint8_t hour)
 }
 
 void display_clock_compose(const DisplayGlyphsEvt *g, uint8_t hour,
-                           uint8_t minute, uint16_t *out)
+                           uint8_t minute, uint8_t *out)
 {
     uint8_t const hh = clock_hour(g, hour);
     uint8_t const mm = (uint8_t)(minute % MINUTES_HOUR);
@@ -124,7 +127,7 @@ void display_clock_compose(const DisplayGlyphsEvt *g, uint8_t hour,
         /* The renderer's own spacing: the figures, each from where the one
          * before it says, over black. Only what they draw is copied, as their
          * cells overlap. */
-        (void)memset(out, 0, out_w * g->glyph_h * sizeof(uint16_t));
+        (void)memset(out, 0, out_w * g->glyph_h * PX_BYTES);
         size_t at = 0U;
 
         for ( uint8_t slot = 0U; (uint8_t)CLOCK_CELLS > slot; slot++ )
@@ -138,14 +141,16 @@ void display_clock_compose(const DisplayGlyphsEvt *g, uint8_t hour,
 
                 for ( size_t row = 0U; row < g->glyph_h; row++ )
                 {
-                    uint16_t const * const from = &g->strip[(row * strip_w) + col];
-                    uint16_t * const to = &out[row * out_w];
+                    uint8_t const * const from = &g->strip[((row * strip_w) + col) * PX_BYTES];
+                    uint8_t * const to = &out[((row * out_w) + at) * PX_BYTES];
 
                     for ( size_t x = 0U; (x < width) && ((at + x) < out_w); x++ )
                     {
-                        if ( 0U != from[x] )
+                        uint8_t const * const px = &from[x * PX_BYTES];
+
+                        if ( (0U != px[0]) || (0U != px[1]) || (0U != px[2]) )
                         {
-                            to[at + x] = from[x];
+                            (void)memcpy(&to[x * PX_BYTES], px, PX_BYTES);
                         }
                     }
                 }
@@ -167,12 +172,12 @@ void display_clock_compose(const DisplayGlyphsEvt *g, uint8_t hour,
             if ( (0U == slot) && blank_tens )
             {
                 /* The page's black, which is what the strip's cells stand on. */
-                (void)memset(&out[at], 0, width * sizeof(uint16_t));
+                (void)memset(&out[at * PX_BYTES], 0, width * PX_BYTES);
             }
             else
             {
-                (void)memcpy(&out[at], &g->strip[(row * strip_w) + col],
-                             width * sizeof(uint16_t));
+                (void)memcpy(&out[at * PX_BYTES], &g->strip[((row * strip_w) + col) * PX_BYTES],
+                             width * PX_BYTES);
             }
             at += width;
         }

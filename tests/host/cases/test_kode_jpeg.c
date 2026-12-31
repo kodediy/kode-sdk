@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file test_kode_jpeg.c
- * @brief kode_jpeg_encode() and kode_jpeg_decode(), with AO_Display's side stood in for.
+ * @brief kode_jpeg_encode(), kode_jpeg_decode() and their 24-bit pair, with AO_Display's side stood in for.
  */
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -118,6 +118,36 @@ TEST_CASE("an encode asks the codec's owner and answers the file's length", "[ko
     TEST_ASSERT_EQUAL_UINT8(80U, s_job.quality);
     TEST_ASSERT_EQUAL_PTR(s_out, s_job.dst);
     TEST_ASSERT_EQUAL_UINT32(JP_CAP, s_job.cap);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_JPEG_PX_RGB565, s_job.px);
+    jp_done();
+}
+
+TEST_CASE("24-bit pixels are asked as three bytes each, both ways", "[kode_jpeg]")
+{
+    static uint8_t px24[JP_W * JP_H * 3U];
+    uint32_t       w = 0U;
+    uint32_t       h = 0U;
+
+    jp_fresh();
+    s_made = 321U;
+    fake_sem_wait_hook(&owner_answers);
+    TEST_ASSERT_EQUAL_UINT(321U, kode_jpeg_encode_rgb888(px24, JP_W, JP_H, 80U, s_out, JP_CAP));
+    TEST_ASSERT_EQUAL_PTR(px24, s_job.src);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_JPEG_PX_RGB888, s_job.px);
+    TEST_ASSERT_EQUAL_UINT(0U, kode_jpeg_encode_rgb888(NULL, JP_W, JP_H, 80U, s_out, JP_CAP));
+    TEST_ASSERT_EQUAL_STRING("kode_jpeg_encode_rgb888: no buffer", kode_error());
+
+    file(JP_W, JP_H);
+    fake_sem_wait_hook(&owner_answers);
+    TEST_ASSERT_TRUE(kode_jpeg_decode_rgb888(s_file, sizeof(s_file), px24, JP_W * JP_H, &w, &h));
+    TEST_ASSERT_EQUAL_UINT32(JP_W, w);
+    TEST_ASSERT_EQUAL_UINT32(JP_H, h);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_JPEG_PX_RGB888, s_job.px);
+    /* The room is counted in pixels, not in bytes. */
+    TEST_ASSERT_FALSE(kode_jpeg_decode_rgb888(s_file, sizeof(s_file), px24, (JP_W * JP_H) - 1U, &w, &h));
+    TEST_ASSERT_EQUAL_STRING("the picture is 40x2: it does not fit in 79 pixels", kode_error());
+    TEST_ASSERT_FALSE(kode_jpeg_decode_rgb888(NULL, 5U, px24, JP_W * JP_H, &w, &h));
+    TEST_ASSERT_EQUAL_STRING("kode_jpeg_decode_rgb888: no buffer", kode_error());
     jp_done();
 }
 

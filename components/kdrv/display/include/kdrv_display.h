@@ -27,14 +27,14 @@ extern "C" {
                                      *   cache setup (kdrv_display.c asserts
                                      *   it matches the build's).          */
 
-#define KDRV_DISPLAY_BYTES_PER_PIXEL 2U /**< RGB565. */
+#define KDRV_DISPLAY_BYTES_PER_PIXEL 3U /**< Blue, green, red. */
 
 /**
  * The size of each framebuffer in bytes: the one ESP-IDF's panel driver
  * allocates for it, the picture rounded up to whole cache lines. It is what
  * kdrv_display_back_buffer() and kdrv_display_front_buffer() point into, so a
  * consumer that tells another driver how big the buffer is - a PPA output -
- * says this, not the picture's own 410 x 502 x 2.
+ * says this, not the picture's own 410 x 502 x 3.
  */
 #define KDRV_DISPLAY_FB_BYTES \
     ((((size_t)KBSP_LCD_H_RES * KBSP_LCD_V_RES * KDRV_DISPLAY_BYTES_PER_PIXEL) \
@@ -148,8 +148,8 @@ void kdrv_display_flush_abort(void);
 kode_status_t kdrv_display_init(void);
 
 /**
- * @brief Push one rectangle of RGB565 pixels. Returns as soon as the DMA is
- *        queued; completion arrives on the semaphore.
+ * @brief Push one rectangle of RGB888 pixels - three bytes each: blue, green,
+ *        red. Returns as soon as the DMA is queued; completion arrives on the semaphore.
  *
  * When @p pixels is one of the panel's framebuffers - what
  * kdrv_display_back_buffer() or kdrv_display_front_buffer() returned - the
@@ -180,14 +180,14 @@ kode_status_t kdrv_display_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2,
  * then the engine may still be reading it.
  *
  * The PPA refuses an output whose address or size is not a multiple of the
- * cache line, and a 410 x 502 RGB565 frame is 411640 bytes, 56 past one. The
+ * cache line, and a 410 x 502 RGB888 frame is 617460 bytes, 52 past one. The
  * buffer itself is KDRV_DISPLAY_FB_BYTES long, whole lines, so that is the
  * size to name as the output's. A caller that names the picture's own size
- * instead gets its tallest output that fits, 410 x 496 (a row is 820 bytes,
- * so only a multiple of 16 rows lands on a line), and fills the last six rows
+ * instead gets its tallest output that fits, 410 x 480 (a row is 1230 bytes,
+ * so only a multiple of 32 rows lands on a line), and fills the last 22 rows
  * itself.
  *
- * @return The back buffer, 410 x 502 RGB565 with a stride of 820 bytes in a
+ * @return The back buffer, 410 x 502 RGB888 with a stride of 1230 bytes in a
  *         KDRV_DISPLAY_FB_BYTES allocation, or NULL when the panel is not up
  *         or runs on a single framebuffer.
  */
@@ -403,7 +403,7 @@ kode_status_t kdrv_display_reset_low(void);
 kode_status_t kdrv_display_panel_cold(void);
 
 /**
- * @brief Write a rectangle of RGB565 straight into the panel's memory, with
+ * @brief Write a rectangle of RGB888 straight into the panel's memory, with
  *        the link down.
  *
  * Builds a command-only link for the write - the DPHY rail, the bus and the
@@ -416,21 +416,21 @@ kode_status_t kdrv_display_panel_cold(void);
  *
  * The CO5300 takes a window that starts on an even column and an even row and
  * is an even number of columns and rows wide: @p x, @p y, @p w and @p h are
- * all even, and anything else is refused rather than rounded. A pixel is
- * RGB565 as LVGL keeps it; the driver puts it in the order the panel's memory
- * takes (BGR, low byte first).
+ * all even, and anything else is refused rather than rounded. A pixel is as the
+ * framebuffer keeps it, three bytes: blue, green, red; the driver puts it in the
+ * order the panel's memory takes (red first).
  *
  * After the pixels the panel's window is set back to the whole glass, because
  * the video scan-out streams a full frame through it: a window left on the
  * rectangle would fold the next frames into it.
  *
- * About 8 000 pixels take about 10 ms, in low-power mode.
+ * About 8 000 pixels take about 15 ms, in low-power mode.
  *
  * @param x      First column, 0..KBSP_LCD_H_RES - 2, even.
  * @param y      First row, 0..KBSP_LCD_V_RES - 2, even.
  * @param w      Columns, even, at least 2, with @p x + @p w within the glass.
  * @param h      Rows, even, at least 2, with @p y + @p h within the glass.
- * @param rgb565 @p w * @p h pixels, row after row with no padding.
+ * @param bgr    @p w * @p h pixels of three bytes, row after row with no padding.
  * @return KODE_OK once the packets left the host; KODE_DENIED for a NULL
  *         pointer, a rectangle off the glass, empty or not even (kdefs has
  *         no invalid-argument status; this is its closest), before
@@ -438,7 +438,7 @@ kode_status_t kdrv_display_panel_cold(void);
  *         the host did not drain; KODE_ERROR when the link could not be built.
  */
 kode_status_t kdrv_display_gram_write(uint16_t x, uint16_t y, uint16_t w,
-                                      uint16_t h, const uint16_t *rgb565);
+                                      uint16_t h, const uint8_t *bgr);
 
 /* ---- Capture: the frame on the glass, as a file --------------------------
  * With KODEOS_SCREENSHOT on, a capture copies the front framebuffer - the
@@ -459,7 +459,7 @@ kode_status_t kdrv_display_gram_write(uint16_t x, uint16_t y, uint16_t w,
  * one frame, not a smear. The renderer goes on drawing; the capture is the
  * moment it was taken, for as long as the caller takes to send it.
  *
- * @param image Receives the buffer: header first, then bottom-up RGB565.
+ * @param image Receives the buffer: header first, then bottom-up RGB888.
  *              Borrowed, not given - valid until kdrv_display_capture_end().
  * @param len   Receives its total length in bytes.
  * @return KODE_NO_RESOURCES when built without KODEOS_SCREENSHOT, on a panel

@@ -17,10 +17,6 @@
 #define GUARD_LEN  16U      /**< Bytes of guard before and after it. */
 #define GUARD      0xA5U    /**< What a guard byte holds; never a mark. */
 
-#define WHITE      0xFFFFFFUL  /**< 0xRRGGBB. */
-#define RED        0xFF0000UL  /**< 0xRRGGBB. */
-#define RED_565    0xF800U     /**< Red in RGB565. */
-#define WHITE_565  0xFFFFU     /**< White in RGB565. */
 
 /** @brief The mask with guard bytes before and after it. */
 static uint8_t s_mem[GUARD_LEN + (PIC_W * PIC_H) + GUARD_LEN];
@@ -83,15 +79,6 @@ static uint32_t marked(void)
         }
     }
     return n;
-}
-
-TEST_CASE("a colour becomes its RGB565 pixel", "[kstage_px]")
-{
-    TEST_ASSERT_EQUAL_HEX16(RED_565, kstage_px_rgb565(RED));
-    TEST_ASSERT_EQUAL_HEX16(WHITE_565, kstage_px_rgb565(WHITE));
-    TEST_ASSERT_EQUAL_HEX16(0x07E0U, kstage_px_rgb565(0x00FF00UL));
-    TEST_ASSERT_EQUAL_HEX16(0x001FU, kstage_px_rgb565(0x0000FFUL));
-    TEST_ASSERT_EQUAL_HEX16(0x0000U, kstage_px_rgb565(0x070300UL));
 }
 
 /** @brief The mask's coverage summed, in KSTAGE_OPAQUE parts of a pixel. */

@@ -6139,7 +6139,8 @@ typedef struct {
  */
 typedef struct {
     QEvt            super;
-    const uint16_t *strip;    /**< The glyphs, RGB565, in one row: the ten
+    const uint8_t  *strip;    /**< The glyphs, three bytes a pixel (blue,
+                               *   green, red), in one row: the ten
                                *   digits 0 to 9, glyph_w wide each, then the
                                *   colon, colon_w wide; the row is
                                *   10 * glyph_w + colon_w pixels wide and
@@ -6174,7 +6175,7 @@ typedef struct {
 /**
  * @brief A frozen capture, ready to be read (DISPLAY_CAPTURE_RSP_SIG).
  *
- * The buffer is not in here, and that is deliberate: 402 KB is not a copy
+ * The buffer is not in here, and that is deliberate: 603 KB is not a copy
  * anybody can put in an event, so the requester collects it with
  * display_capture_buf() and holds it until display_capture_release(). Same
  * loan, and same reasoning, as storage_buf().
@@ -6271,13 +6272,14 @@ typedef struct {
 
 /** @brief What display_jpeg_encode() and display_jpeg_decode() hand the codec's owner. */
 typedef struct {
-    const uint8_t *src;      /**< What is read: RGB565, w*h*2 bytes, row-major, or
-                              *   a JPEG. The requester's, until the answer. */
+    const uint8_t *src;      /**< What is read: w*h pixels, row-major, or a
+                              *   JPEG. The requester's, until the answer.   */
     uint32_t       src_len;  /**< Its bytes; unused by an encode.            */
     uint16_t       w;        /**< Width in pixels.                           */
     uint16_t       h;        /**< Height in pixels.                          */
     uint8_t        quality;  /**< 1..100; unused by a decode.                */
-    bool           gray;     /**< A decode makes a byte a pixel, not two.    */
+    uint8_t        px;       /**< Bytes a pixel, read or made: 2 is RGB565, 3 is
+                              *   blue, green, red; 1, a decode's only, grey. */
     uint8_t       *dst;      /**< The requester's buffer for what is made.   */
     uint32_t       cap;      /**< Its room, bytes.                           */
 } display_jpeg_t;

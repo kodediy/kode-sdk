@@ -31,9 +31,6 @@
 #define PX_6_REFILL  4U     /**< A six-bit channel's top bits refill its low two: 6 - 2. */
 #define PX_BYTE_BITS 8U     /**< Bits of a byte: an RGB565 pixel's high byte's place. */
 
-#define RGB_R_SHIFT  16U    /**< Red's place in 0xRRGGBB. */
-#define RGB_G_SHIFT  8U     /**< Green's place in 0xRRGGBB. */
-#define BYTE_MASK    0xFFU  /**< One 8-bit channel. */
 
 #define SQRT_TOP_BIT 62U    /**< The highest even bit of a 64-bit number, where a square root starts. */
 #define ROUND_DIV    2      /**< Half the divisor, added first, rounds a division to nearest. */
@@ -107,24 +104,6 @@ static int64_t floor_px(int64_t v)
         q--;
     }
     return q;
-}
-
-/**
- * @brief Pack three 8-bit channels into an RGB565 pixel.
- * @param r Red.
- * @param g Green.
- * @param b Blue.
- * @return The pixel.
- */
-static uint16_t rgb565_of(uint32_t r, uint32_t g, uint32_t b)
-{
-    return (uint16_t)(((r >> PX_5_DROP) << PX_R_SHIFT) | ((g >> PX_6_DROP) << PX_G_SHIFT) |
-                      (b >> PX_5_DROP));
-}
-
-uint16_t kstage_px_rgb565(uint32_t rgb)
-{
-    return rgb565_of((rgb >> RGB_R_SHIFT) & BYTE_MASK, (rgb >> RGB_G_SHIFT) & BYTE_MASK, rgb & BYTE_MASK);
 }
 
 /* ---- Circle and line, into a mask ---- */
@@ -911,7 +890,8 @@ static bool turn_ok(const kstage_px_pic_t *out, const kstage_px_rect_t *land,
         else
         {
             ok = (KSTAGE_FMT_BGRA8888 == out->fmt) &&
-                 ((KSTAGE_FMT_RGB565 == src->fmt) || (KSTAGE_FMT_BGRA8888 == src->fmt));
+                 ((KSTAGE_FMT_RGB565 == src->fmt) || (KSTAGE_FMT_RGB888 == src->fmt) ||
+                  (KSTAGE_FMT_BGRA8888 == src->fmt));
         }
     }
     return ok;
@@ -953,6 +933,12 @@ static void turn_put(const turn_px_t *p, size_t at, size_t in)
         else if ( KSTAGE_FMT_BGRA8888 == p->ifmt )
         {
             (void)memcpy(o, &p->in[in * KSTAGE_BGRA_BYTES], KSTAGE_BGRA_BYTES);
+        }
+        else if ( KSTAGE_FMT_RGB888 == p->ifmt )
+        {
+            /* The same order, with no alpha: whole. */
+            (void)memcpy(o, &p->in[in * KSTAGE_RGB888_BYTES], KSTAGE_RGB888_BYTES);
+            o[KSTAGE_BGRA_A] = (uint8_t)KSTAGE_OPAQUE;
         }
         else
         {

@@ -271,7 +271,7 @@ TEST_CASE("an icon names the shared glyph copy: two icons of one glyph make one 
     done();
 }
 
-TEST_CASE("a picture is a BGRA canvas, a canvas RGB565; a whole-glass canvas sits at (0, 0) outside the column", "[kode_wstage]")
+TEST_CASE("a picture is a BGRA canvas, a canvas RGB888; a whole-glass canvas sits at (0, 0) outside the column", "[kode_wstage]")
 {
     fresh();
     kode_canvasbuf_screen_changed(0U, 1U);
@@ -302,7 +302,7 @@ TEST_CASE("a picture is a BGRA canvas, a canvas RGB565; a whole-glass canvas sit
 
     TEST_ASSERT_EQUAL(KSTAGE_FMT_BGRA8888, p->canvas.fmt);
     TEST_ASSERT_EQUAL_UINT32(PIC_W, p->canvas.w);
-    TEST_ASSERT_EQUAL(KSTAGE_FMT_RGB565, c->canvas.fmt);
+    TEST_ASSERT_EQUAL(KSTAGE_FMT_RGB888, c->canvas.fmt);
     TEST_ASSERT_EQUAL_UINT32(CAN_W, c->canvas.w);
     TEST_ASSERT_FALSE(p->touch);
     TEST_ASSERT_FALSE(c->touch);
@@ -1044,12 +1044,12 @@ TEST_CASE("the fill's mask of each width is shared by sliders of that width", "[
     TEST_ASSERT_NULL(part_of(a, KODE_WSTAGE_PART_FILL)->mask.a8);
 
     (void)memset(&pic, 0, sizeof(pic));
-    pic.bytes = (((KODE_CANVAS_WIDTH_MAX * KODE_CANVAS_HEIGHT_MAX * KDRV_COMPOSE_PX_BYTES) + KDRV_COMPOSE_ALIGN) - 1U)
+    pic.bytes = (((KODE_CANVAS_WIDTH_MAX * KODE_CANVAS_HEIGHT_MAX * KDRV_COMPOSE_PX24_BYTES) + KDRV_COMPOSE_ALIGN) - 1U)
                 & ~(KDRV_COMPOSE_ALIGN - 1U);
     pic.px    = (uint8_t *)aligned_alloc(KDRV_COMPOSE_ALIGN, pic.bytes);
     pic.w     = (uint16_t)KODE_CANVAS_WIDTH_MAX;
     pic.h     = (uint16_t)KODE_CANVAS_HEIGHT_MAX;
-    pic.fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB565;
+    pic.fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB888;
     TEST_ASSERT_NOT_NULL(pic.px);
     (void)memset(&dst, 0, sizeof(dst));
     dst.pic = pic;

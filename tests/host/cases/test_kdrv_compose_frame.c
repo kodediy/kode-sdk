@@ -72,6 +72,7 @@ TEST_CASE("a pixel's bytes are its format's", "[kdrv_compose]")
     TEST_ASSERT_EQUAL_UINT32(2U, kdrv_compose_px_bytes(KDRV_COMPOSE_FMT_RGB565));
     TEST_ASSERT_EQUAL_UINT32(4U, kdrv_compose_px_bytes(KDRV_COMPOSE_FMT_BGRA8888));
     TEST_ASSERT_EQUAL_UINT32(1U, kdrv_compose_px_bytes(KDRV_COMPOSE_FMT_A8));
+    TEST_ASSERT_EQUAL_UINT32(3U, kdrv_compose_px_bytes(KDRV_COMPOSE_FMT_RGB888));
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, kdrv_compose_px_bytes((uint8_t)KDRV_COMPOSE_FMTS),
                                      "no format there is");
 }
@@ -80,7 +81,7 @@ TEST_CASE("each kind of pass takes the formats the accelerator offers it", "[kdr
 {
     kdrv_compose_pass_t p = fr_pass(KDRV_COMPOSE_PASS_BLEND, 0, 0);
 
-    /* A blend: RGB565 at one opacity, 32 bits by each pixel, A8 in a colour. */
+    /* A blend: RGB565 and RGB888 at one opacity, 32 bits by each pixel, A8 in a colour. */
     for ( uint8_t fmt = 0U; KDRV_COMPOSE_FMTS > fmt; fmt++ )
     {
         p.src = fr_sprite(fmt);
@@ -93,6 +94,8 @@ TEST_CASE("each kind of pass takes the formats the accelerator offers it", "[kdr
     TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_NONE, fr_why(&p));
     p.src = fr_sprite(KDRV_COMPOSE_FMT_BGRA8888);
     TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_NONE, fr_why(&p));
+    p.src = fr_sprite(KDRV_COMPOSE_FMT_RGB888);
+    TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_NONE, fr_why(&p));
     p.src = fr_sprite(KDRV_COMPOSE_FMT_A8);
     TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_FORMAT, fr_why(&p));
     p.src = fr_sprite((uint8_t)KDRV_COMPOSE_FMTS);
@@ -102,13 +105,16 @@ TEST_CASE("each kind of pass takes the formats the accelerator offers it", "[kdr
     p.src       = fr_sprite(KDRV_COMPOSE_FMT_BGRA8888);
     p.src.bytes = (uint32_t)(SP_W * SP_H * KDRV_COMPOSE_PX_BYTES);
     TEST_ASSERT_EQUAL_MESSAGE(KDRV_COMPOSE_WHY_SRC, fr_why(&p), "room for RGB565 only");
+    p.src       = fr_sprite(KDRV_COMPOSE_FMT_RGB888);
+    p.src.bytes = (uint32_t)(SP_W * SP_H * KDRV_COMPOSE_PX_BYTES);
+    TEST_ASSERT_EQUAL_MESSAGE(KDRV_COMPOSE_WHY_SRC, fr_why(&p), "a 24-bit one needs three");
 
     /* A pass of no kind. */
     p = fr_pass((uint8_t)KDRV_COMPOSE_PASS_KINDS, 0, 0);
     TEST_ASSERT_EQUAL(KDRV_COMPOSE_WHY_KIND, fr_why(&p));
 }
 
-TEST_CASE("a frame writes RGB565 or BGRA8888, and nothing else", "[kdrv_compose]")
+TEST_CASE("a frame writes RGB565, RGB888 or BGRA8888, and nothing else", "[kdrv_compose]")
 {
     kdrv_compose_pass_t const p   = fr_pass(KDRV_COMPOSE_PASS_FILL, 0, 0);
     kdrv_compose_pic_t        dst = fr_dst();
@@ -116,6 +122,8 @@ TEST_CASE("a frame writes RGB565 or BGRA8888, and nothing else", "[kdrv_compose]
 
     dst.fmt   = KDRV_COMPOSE_FMT_BGRA8888;
     dst.bytes = FR_32;
+    TEST_ASSERT_EQUAL(KODE_OK, kdrv_compose_pass_check(&dst, &p, NULL, &why));
+    dst.fmt = KDRV_COMPOSE_FMT_RGB888;
     TEST_ASSERT_EQUAL(KODE_OK, kdrv_compose_pass_check(&dst, &p, NULL, &why));
     dst.fmt = KDRV_COMPOSE_FMT_A8;
     TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_compose_pass_check(&dst, &p, NULL, &why));

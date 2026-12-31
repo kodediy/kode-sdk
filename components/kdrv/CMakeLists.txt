@@ -140,7 +140,7 @@ endif()
 
 # kdrv_mirror/ - the two files the mirror is made of, compiled with the
 # feature that is their only caller. The scaler's buffer is not free to carry:
-# it holds a full panel of RGB565 of PSRAM from boot, and a build that has said
+# it holds a full panel of RGB888 of PSRAM from boot, and a build that has said
 # no to KODEOS_MIRROR has said no to paying it. kmirror_proto.c holds no memory
 # at all and goes with it anyway, because a wire format nobody can speak is
 # dead weight in the same sense.
@@ -263,6 +263,7 @@ idf_component_register(
     REQUIRES kdefs klog khal kbsp
     PRIV_REQUIRES
         esp_lcd
+        esp_driver_dma
         esp_driver_i2c
         esp_driver_i2s
         esp_driver_spi
@@ -324,6 +325,13 @@ if(CONFIG_KODEOS_BOOT_ROLE_APP)
         "-u __wrap_esp_ota_get_running_partition"
         "-u __wrap_esp_ota_get_next_update_partition")
 endif()
+
+# IDF's DPI panel rounds the scan-out's DMA down to whole 8-byte items, and
+# 410 x 502 at 24 bits is not a whole number of them: kdrv_display.c wraps the
+# call that sets the length to add the one that is missing.
+target_link_libraries(${COMPONENT_LIB} INTERFACE
+    "-Wl,--wrap=dw_gdma_lli_config_transfer"
+    "-u __wrap_dw_gdma_lli_config_transfer")
 
 # esp-hosted 2.12.9 leaves a memory pool and two mutexes behind at every
 # teardown of the link, and neither is reachable from outside the component.

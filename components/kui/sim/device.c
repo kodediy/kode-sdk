@@ -198,8 +198,8 @@ lv_display_t *kui_sim_device_create(float zoom)
     /* The UI display: the default from here on, so kui_init() and the
      * screens find it. */
     g_ui_disp = lv_display_create((int32_t)KBSP_LCD_H_RES, (int32_t)KBSP_LCD_V_RES);
-    lv_display_set_color_format(g_ui_disp, LV_COLOR_FORMAT_RGB565);
-    g_ui_buf = lv_draw_buf_create((int32_t)KBSP_LCD_H_RES, (int32_t)KBSP_LCD_V_RES, LV_COLOR_FORMAT_RGB565,
+    lv_display_set_color_format(g_ui_disp, LV_COLOR_FORMAT_RGB888);
+    g_ui_buf = lv_draw_buf_create((int32_t)KBSP_LCD_H_RES, (int32_t)KBSP_LCD_V_RES, LV_COLOR_FORMAT_RGB888,
                                    LV_STRIDE_AUTO);
     if ( NULL == g_ui_buf )
     {

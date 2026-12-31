@@ -5,6 +5,7 @@
  */
 #include "kdrv_jpeg_head.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #define MARK         0xFFU  /**< What a marker begins with, and what may fill before it. */
@@ -45,8 +46,9 @@ typedef struct {
     uint8_t sampling;  /**< The first component's, as the file has it.       */
     uint8_t w;         /**< Its square, pixels.                              */
     uint8_t h;
-    uint8_t block;     /**< The 2D-DMA's block, pixels across: ESP-IDF's table. */
-    uint8_t px;        /**< Bytes a pixel of what comes out.                 */
+    uint8_t block;     /**< The 2D-DMA's block, pixels across, into a gray picture or RGB565: ESP-IDF's table. */
+    uint8_t block888;  /**< The same into RGB888.                            */
+    bool    gray;      /**< It comes out a byte a pixel.                     */
 } jpeg_square_t;
 
 /**
@@ -140,11 +142,11 @@ static bool has_end(const uint8_t *jpeg, uint32_t from, uint32_t len)
 static const jpeg_square_t *square_of(const uint8_t *head)
 {
     static const jpeg_square_t COLOUR[] = {
-        { 0x11U, 8U, 8U, 32U, 2U },    /* 4:4:4 */
-        { 0x21U, 16U, 8U, 64U, 2U },   /* 4:2:2 */
-        { 0x22U, 16U, 16U, 48U, 2U },  /* 4:2:0 */
+        { 0x11U, 8U, 8U, 32U, 40U, false },    /* 4:4:4 */
+        { 0x21U, 16U, 8U, 64U, 32U, false },   /* 4:2:2 */
+        { 0x22U, 16U, 16U, 48U, 32U, false },  /* 4:2:0 */
     };
-    static const jpeg_square_t GRAY = { ONE_SQUARE, 8U, 8U, 96U, 1U };
+    static const jpeg_square_t GRAY = { ONE_SQUARE, 8U, 8U, 96U, 96U, true };
 
     const jpeg_square_t *sq   = NULL;
     uint32_t const       seg  = two_bytes(&head[MARK_BYTES]);
@@ -187,11 +189,12 @@ static uint32_t whole_units(uint32_t n, uint32_t unit)
     return ((n + (unit - 1U)) / unit) * unit;
 }
 
-kode_status_t kdrv_jpeg_head_read(const uint8_t *jpeg, uint32_t len, kdrv_jpeg_head_t *head)
+kode_status_t kdrv_jpeg_head_read(const uint8_t *jpeg, uint32_t len, uint8_t px, kdrv_jpeg_head_t *head)
 {
     kode_status_t rc = KODE_DENIED;
 
-    if ( (NULL != jpeg) && (0U != len) && (NULL != head) )
+    if ( (NULL != jpeg) && (0U != len) && (NULL != head)
+         && ((KDRV_JPEG_PX_RGB565 == px) || (KDRV_JPEG_PX_RGB888 == px)) )
     {
         const jpeg_square_t *sq = NULL;
         uint32_t const       at = head_find(jpeg, len);
@@ -208,14 +211,28 @@ kode_status_t kdrv_jpeg_head_read(const uint8_t *jpeg, uint32_t len, kdrv_jpeg_h
             uint32_t const across = whole_units(w, sq->w);
             uint32_t       told_w = across;
             uint32_t       told_h = whole_units(h, sq->h);
+            uint32_t       block  = sq->block;
+            uint8_t        made   = px;
 
-            if ( sq->block > across )
+            if ( sq->gray )
+            {
+                made = (uint8_t)KDRV_JPEG_PX_GRAY;
+            }
+            else if ( KDRV_JPEG_PX_RGB888 == px )
+            {
+                block = sq->block888;
+            }
+            else
+            {
+                /* RGB565: as the table has it. */
+            }
+            if ( block > across )
             {
                 told_w = across * (told_h / sq->h);
                 told_h = sq->h;
             }
             /* A side of 0 makes told_w or told_h 0. */
-            if ( (told_w >= sq->block) && (KDRV_JPEG_SIDE_MAX >= told_w) && (0U != told_h)
+            if ( (told_w >= block) && (KDRV_JPEG_SIDE_MAX >= told_w) && (0U != told_h)
                  && (KDRV_JPEG_SIDE_MAX >= told_h) )
             {
                 head->w      = (uint16_t)w;
@@ -223,9 +240,9 @@ kode_status_t kdrv_jpeg_head_read(const uint8_t *jpeg, uint32_t len, kdrv_jpeg_h
                 head->told_w = (uint16_t)told_w;
                 head->told_h = (uint16_t)told_h;
                 head->across = (uint16_t)across;
-                head->gray   = (1U == sq->px);
+                head->px     = made;
                 head->at     = at + HEAD_SIZE;
-                head->bytes  = whole_units(told_w * told_h * sq->px, KDRV_JPEG_BLOCK_ALIGN);
+                head->bytes  = whole_units(told_w * told_h * made, KDRV_JPEG_BLOCK_ALIGN);
                 rc           = KODE_OK;
             }
         }
@@ -241,7 +258,7 @@ void kdrv_jpeg_head_tell(uint8_t *jpeg, kdrv_jpeg_head_t const *head)
     size[1]         = (uint8_t)head->told_h;
     size[AT_W]      = (uint8_t)(head->told_w >> BYTE_BITS);
     size[AT_W + 1U] = (uint8_t)head->told_w;
-    if ( head->gray )
+    if ( KDRV_JPEG_PX_GRAY == head->px )
     {
         size[AT_SAMPLING] = ONE_SQUARE;
     }

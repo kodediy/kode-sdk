@@ -140,7 +140,7 @@ static bool compose_glass(kdrv_compose_pic_t *pic)
         pic->bytes = (uint32_t)KDRV_DISPLAY_FB_BYTES;
         pic->w     = (uint16_t)KBSP_LCD_H_RES;
         pic->h     = (uint16_t)KBSP_LCD_V_RES;
-        pic->fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB565;
+        pic->fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB888;
     }
     return NULL != front;
 }
@@ -209,7 +209,7 @@ static bool compose_begin(DisplayComposeReqEvt const *q)
                 s_compose_live.dst.bytes = (uint32_t)KDRV_DISPLAY_FB_BYTES;
                 s_compose_live.dst.w     = (uint16_t)KBSP_LCD_H_RES;
                 s_compose_live.dst.h     = (uint16_t)KBSP_LCD_V_RES;
-                s_compose_live.dst.fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB565;
+                s_compose_live.dst.fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB888;
             }
         }
 
@@ -548,9 +548,9 @@ void display_compose_flushed(FlushEvt const *f)
 #define COMPOSE_ROW_W         ((uint16_t)KBSP_LCD_H_RES)  /**< A picture's width: the glass's. */
 #define COMPOSE_ROW_H         ((uint16_t)KBSP_LCD_V_RES)  /**< Its height. */
 
-#define COMPOSE_ROW_RED       0xF800U  /**< The picture that goes, as its pixels read: RGB565. */
-#define COMPOSE_ROW_BLUE      0x001FU  /**< The picture that comes. */
-#define COMPOSE_ROW_BLACK     0x0000U  /**< What is under both. */
+#define COMPOSE_ROW_RED       0xFF0000U  /**< The picture that goes, as its pixels read: 0xRRGGBB. */
+#define COMPOSE_ROW_BLUE      0x0000FFU  /**< The picture that comes. */
+#define COMPOSE_ROW_BLACK     0x000000U  /**< What is under both. */
 #define COMPOSE_ROW_RED_FILL   0xFFFF0000U  /**< The same red, as a fill takes it: 0xAARRGGBB. */
 #define COMPOSE_ROW_BLUE_FILL  0xFF0000FFU  /**< The same blue. */
 #define COMPOSE_ROW_BLACK_FILL 0xFF000000U  /**< The same black. */
@@ -558,10 +558,11 @@ void display_compose_flushed(FlushEvt const *f)
 #define COMPOSE_ROW_HALF      8U       /**< Half size, in sixteenths. */
 #define COMPOSE_ROW_SHRINK    8U       /**< Frames one shrink from full to half size lasts. */
 
-#define COMPOSE_ROW_R_SHIFT   11U    /**< Red's place in a pixel. */
-#define COMPOSE_ROW_5_MASK    0x1FU  /**< Red or blue: five bits. */
-#define COMPOSE_ROW_MID_LO    13U    /**< The least half of 31 may read back as. */
-#define COMPOSE_ROW_MID_HI    18U    /**< The most. */
+#define COMPOSE_ROW_R_SHIFT   16U    /**< Red's place in a pixel. */
+#define COMPOSE_ROW_G_SHIFT   8U     /**< Green's. */
+#define COMPOSE_ROW_MASK      0xFFU  /**< One channel. */
+#define COMPOSE_ROW_MID_LO    120U   /**< The least half of 255 may read back as. */
+#define COMPOSE_ROW_MID_HI    136U   /**< The most. */
 
 _Static_assert((COMPOSE_ROW_HALF * 2U) == KDRV_COMPOSE_SCALE_ONE, "half of the same size");
 
@@ -727,21 +728,22 @@ static kode_status_t crow_paint(kdrv_compose_frame_t *f, kdrv_compose_pic_t cons
  * @param pic The picture.
  * @param x   Its column.
  * @param y   Its row.
- * @return The pixel, RGB565.
+ * @return The pixel, 0xRRGGBB.
  */
-static uint16_t crow_pixel(kdrv_compose_pic_t const *pic, uint32_t x, uint32_t y)
+static uint32_t crow_pixel(kdrv_compose_pic_t const *pic, uint32_t x, uint32_t y)
 {
-    size_t const at = (((size_t)y * pic->w) + x) * KDRV_COMPOSE_PX_BYTES;
+    size_t const at = (((size_t)y * pic->w) + x) * KDRV_COMPOSE_PX24_BYTES;
 
-    return (uint16_t)((uint16_t)pic->px[at] | ((uint16_t)pic->px[at + 1U] << 8U));
+    return (uint32_t)pic->px[at] | ((uint32_t)pic->px[at + 1U] << COMPOSE_ROW_G_SHIFT)
+           | ((uint32_t)pic->px[at + 2U] << COMPOSE_ROW_R_SHIFT);
 }
 
 /**
- * @brief Whether a five-bit channel reads as half of full.
+ * @brief Whether a channel reads as half of full.
  * @param v The channel.
  * @return true inside COMPOSE_ROW_MID_LO..COMPOSE_ROW_MID_HI.
  */
-static bool crow_is_half(uint16_t v)
+static bool crow_is_half(uint32_t v)
 {
     return (COMPOSE_ROW_MID_LO <= v) && (COMPOSE_ROW_MID_HI >= v);
 }
@@ -810,14 +812,14 @@ static bool crow_judge(kdrv_compose_frame_t *f, kdrv_compose_pic_t const *pic)
         }
         else
         {
-            uint16_t const px = crow_pixel(frame, half_w, half_h);
-            uint16_t const r  = (px >> COMPOSE_ROW_R_SHIFT) & COMPOSE_ROW_5_MASK;
-            uint16_t const b  = px & COMPOSE_ROW_5_MASK;
+            uint32_t const px = crow_pixel(frame, half_w, half_h);
+            uint32_t const r  = (px >> COMPOSE_ROW_R_SHIFT) & COMPOSE_ROW_MASK;
+            uint32_t const b  = px & COMPOSE_ROW_MASK;
 
             if ( !crow_is_half(r) || !crow_is_half(b)
-                || (0U != (px & (uint16_t)~(COMPOSE_ROW_RED | COMPOSE_ROW_BLUE))) )
+                || (0U != (px & ~(COMPOSE_ROW_RED | COMPOSE_ROW_BLUE))) )
             {
-                KLOG_E(TAG, "test compose: FAIL - blue at half over red read 0x%04x",
+                KLOG_E(TAG, "test compose: FAIL - blue at half over red read 0x%06x",
                        (unsigned)px);
                 ok = false;
             }
@@ -837,7 +839,7 @@ static bool crow_time(kdrv_compose_frame_t *f, kdrv_compose_pic_t const *pic, co
 {
     kdrv_compose_pic_t const * const frame = &pic[PIC_FRAME];
     kdrv_compose_pic_t const * const copy  = &pic[PIC_COPY];
-    size_t const   bytes = (size_t)COMPOSE_ROW_W * COMPOSE_ROW_H * KDRV_COMPOSE_PX_BYTES;
+    size_t const   bytes = (size_t)COMPOSE_ROW_W * COMPOSE_ROW_H * KDRV_COMPOSE_PX24_BYTES;
     uint64_t const start = khal_time_us();
     bool ok = true;
 
@@ -902,6 +904,7 @@ bool display_compose_row(void)
     f = (kdrv_compose_frame_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, sizeof(kdrv_compose_frame_t));
     for ( size_t i = 0U; COMPOSE_ROW_PICS > i; i++ )
     {
+        pic[i].fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB888;
         /* cppcheck-suppress misra-c2012-11.5 ; khal_alloc_psram() answers void *: PSRAM is taken by name (rule 8) */
         pic[i].px    = (uint8_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, KDRV_DISPLAY_FB_BYTES);
         pic[i].bytes = (uint32_t)KDRV_DISPLAY_FB_BYTES;

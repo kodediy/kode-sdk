@@ -175,15 +175,15 @@ static bool pic_view(const kscreen_pic_t *pic, kdrv_compose_pic_t *out)
     /* A draw buffer reshaped since it was made may pad its rows; the
      * accelerator reads them with nothing between. */
     if ( (NULL != pic) && (NULL != pic->buf.data)
-        && ((uint32_t)LV_COLOR_FORMAT_RGB565 == (uint32_t)pic->buf.header.cf)
-        && kscreen_geom_packed((uint16_t)pic->buf.header.w, KDRV_COMPOSE_PX_BYTES, (uint32_t)pic->buf.header.stride) )
+        && ((uint32_t)LV_COLOR_FORMAT_RGB888 == (uint32_t)pic->buf.header.cf)
+        && kscreen_geom_packed((uint16_t)pic->buf.header.w, KDRV_COMPOSE_PX24_BYTES, (uint32_t)pic->buf.header.stride) )
     {
         (void)memset(out, 0, sizeof(*out));
         out->px    = pic->buf.data;
         out->bytes = pic->buf.data_size;
         out->w     = (uint16_t)pic->buf.header.w;
         out->h     = (uint16_t)pic->buf.header.h;
-        out->fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB565;
+        out->fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB888;
         ok = true;
     }
     return ok;
@@ -291,7 +291,7 @@ static kode_status_t onto_run(block_onto_t const *on, uint8_t kind, uint16_t sx,
 /* cppcheck-suppress misra-c2012-8.7 ; the API an app composes with; no app is in this build */
 kscreen_pic_t *kscreen_pic_create(uint16_t w, uint16_t h)
 {
-    uint32_t const row   = (uint32_t)w * KDRV_COMPOSE_PX_BYTES;
+    uint32_t const row   = (uint32_t)w * KDRV_COMPOSE_PX24_BYTES;
     uint32_t const bytes = kscreen_geom_bytes(w, h);
     kscreen_pic_t *pic   = NULL;
 
@@ -300,10 +300,10 @@ kscreen_pic_t *kscreen_pic_create(uint16_t w, uint16_t h)
         KLOG_E(TAG, "no picture of %u by %u: a side is 1 to %u pixels", (unsigned)w, (unsigned)h,
                (unsigned)KDRV_COMPOSE_SIDE_MAX);
     }
-    else if ( lv_draw_buf_width_to_stride((uint32_t)w, LV_COLOR_FORMAT_RGB565) != row )
+    else if ( lv_draw_buf_width_to_stride((uint32_t)w, LV_COLOR_FORMAT_RGB888) != row )
     {
         /* The accelerator reads rows with nothing between them. */
-        KLOG_E(TAG, "LVGL pads RGB565 rows in this build; no picture");
+        KLOG_E(TAG, "LVGL pads RGB888 rows in this build; no picture");
     }
     else
     {
@@ -314,7 +314,7 @@ kscreen_pic_t *kscreen_pic_create(uint16_t w, uint16_t h)
         pic = (kscreen_pic_t *)khal_alloc_psram(sizeof(void *), sizeof(*pic));
         if ( (NULL != pic) && (NULL != px) )
         {
-            made = (lv_draw_buf_init(&pic->buf, (uint32_t)w, (uint32_t)h, LV_COLOR_FORMAT_RGB565,
+            made = (lv_draw_buf_init(&pic->buf, (uint32_t)w, (uint32_t)h, LV_COLOR_FORMAT_RGB888,
                                      row, px, bytes) == LV_RESULT_OK);
         }
         if ( !made )
@@ -806,8 +806,8 @@ static bool layer_direct(lv_layer_t const *layer)
         && (LV_DISPLAY_RENDER_MODE_DIRECT == lv_display_get_render_mode(disp))
         && (LV_DISPLAY_ROTATION_0 == lv_display_get_rotation(disp))
         && (lv_display_get_buf_active(disp) == buf)
-        && ((uint32_t)LV_COLOR_FORMAT_RGB565 == (uint32_t)buf->header.cf)
-        && kscreen_geom_packed((uint16_t)buf->header.w, KDRV_COMPOSE_PX_BYTES, (uint32_t)buf->header.stride)
+        && ((uint32_t)LV_COLOR_FORMAT_RGB888 == (uint32_t)buf->header.cf)
+        && kscreen_geom_packed((uint16_t)buf->header.w, KDRV_COMPOSE_PX24_BYTES, (uint32_t)buf->header.stride)
         && (lv_area_get_width(&layer->buf_area) == (int32_t)buf->header.w)
         && (lv_area_get_height(&layer->buf_area) == (int32_t)buf->header.h) )
     {
@@ -971,7 +971,7 @@ static void frame_draw_cb(lv_event_t *e)
             dst.bytes = layer->draw_buf->data_size;
             dst.w     = (uint16_t)layer->draw_buf->header.w;
             dst.h     = (uint16_t)layer->draw_buf->header.h;
-            dst.fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB565;
+            dst.fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB888;
             fr = compose_frame_begin(&dst);
             rc = KODE_NO_RESOURCES;
             if ( NULL != fr )

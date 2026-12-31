@@ -44,10 +44,11 @@ uint16_t display_clock_width(const DisplayGlyphsEvt *g);
  *               (DisplayGlyphsEvt::h12) it is read 1..12, and an hour of one
  *               figure leaves its tens cell black.
  * @param minute 0..59; a larger value is taken modulo 60.
- * @param out    display_clock_width(g) * g->glyph_h pixels, RGB565.
+ * @param out    display_clock_width(g) * g->glyph_h pixels, three bytes each
+ *               (blue, green, red).
  */
 void display_clock_compose(const DisplayGlyphsEvt *g, uint8_t hour,
-                           uint8_t minute, uint16_t *out);
+                           uint8_t minute, uint8_t *out);
 
 #ifdef __cplusplus
 }

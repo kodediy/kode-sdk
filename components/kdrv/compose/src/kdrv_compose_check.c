@@ -38,6 +38,7 @@ uint32_t kdrv_compose_px_bytes(uint8_t fmt)
         [KDRV_COMPOSE_FMT_RGB565]   = KDRV_COMPOSE_PX_BYTES,
         [KDRV_COMPOSE_FMT_BGRA8888] = KDRV_COMPOSE_PX32_BYTES,
         [KDRV_COMPOSE_FMT_A8]       = KDRV_COMPOSE_A8_BYTES,
+        [KDRV_COMPOSE_FMT_RGB888]   = KDRV_COMPOSE_PX24_BYTES,
     };
     uint32_t bytes = 0U;
 
@@ -84,7 +85,8 @@ static bool pic_writable(const kdrv_compose_pic_t *pic)
         /* cppcheck-suppress misra-c2012-11.4 ; the address is judged, never used: a cache line's multiple or not */
         uintptr_t const at = (uintptr_t)pic->px;
 
-        ok = ((KDRV_COMPOSE_FMT_RGB565 == pic->fmt) || (KDRV_COMPOSE_FMT_BGRA8888 == pic->fmt))
+        ok = ((KDRV_COMPOSE_FMT_RGB565 == pic->fmt) || (KDRV_COMPOSE_FMT_RGB888 == pic->fmt)
+              || (KDRV_COMPOSE_FMT_BGRA8888 == pic->fmt))
              && (0U == (at % KDRV_COMPOSE_ALIGN)) && (0U == (pic->bytes % KDRV_COMPOSE_ALIGN));
     }
     return ok;

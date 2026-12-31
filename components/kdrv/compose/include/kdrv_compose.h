@@ -18,6 +18,7 @@ extern "C" {
 
 #define KDRV_COMPOSE_ALIGN      64U   /**< An output's address and size are multiples of this: a cache line. */
 #define KDRV_COMPOSE_PX_BYTES   2U    /**< RGB565. */
+#define KDRV_COMPOSE_PX24_BYTES 3U    /**< A KDRV_COMPOSE_FMT_RGB888 pixel: the glass's. */
 #define KDRV_COMPOSE_PX32_BYTES 4U    /**< A KDRV_COMPOSE_FMT_BGRA8888 pixel. */
 #define KDRV_COMPOSE_A8_BYTES   1U    /**< An A8 pixel. */
 #define KDRV_COMPOSE_SCALE_ONE  16U   /**< The same size, in the accelerator's sixteenths. */
@@ -32,7 +33,9 @@ extern "C" {
                                            not premultiplied: the order the accelerator reads with
                                            no swap (its ARGB8888, LVGL's too) and kstage's textures. */
 #define KDRV_COMPOSE_FMT_A8       2U  /**< One byte of coverage a pixel: a mask laid in one colour. */
-#define KDRV_COMPOSE_FMTS         3U  /**< How many formats there are. */
+#define KDRV_COMPOSE_FMT_RGB888   3U  /**< Three bytes a pixel in memory order blue, green, red: the
+                                           framebuffer's, and LVGL's RGB888. */
+#define KDRV_COMPOSE_FMTS         4U  /**< How many formats there are. */
 
 #define KDRV_COMPOSE_PASS_FILL    0U  /**< Paint a block of the destination one colour. */
 #define KDRV_COMPOSE_PASS_COPY    1U  /**< Copy a block of a picture, scaled, turned and mirrored. */
@@ -84,10 +87,10 @@ typedef struct {
  * A fill paints a block @c from.w by @c from.h. A copy writes a block of
  * @c src scaled by @c sx and @c sy along the block's own width and height,
  * then turned @c turns quarter turns counter-clockwise, then mirrored as
- * @c flags say; from RGB565 or BGRA8888 into RGB565 or BGRA8888, the alpha
- * kept into BGRA8888 and dropped into RGB565: a copy writes its
+ * @c flags say; from any format but A8 into any but A8, the alpha
+ * kept into BGRA8888 and dropped into the others: a copy writes its
  * pixels, it never lays them over what was there. A blend lays a block of
- * @c src over the destination, unscaled: RGB565 at @c opa; BGRA8888 by
+ * @c src over the destination, unscaled: RGB565 and RGB888 at @c opa; BGRA8888 by
  * each pixel's alpha scaled by @c opa; A8 as coverage of
  * @c colour scaled by @c opa. A blend at @c opa 0 writes nothing.
  */

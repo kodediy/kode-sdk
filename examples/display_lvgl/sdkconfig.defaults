@@ -1,6 +1,6 @@
 # display_lvgl's own settings. Everything about the board - flash, PSRAM,
 # cache, the console, and the LVGL build every project on this board shares
-# (RGB565, no lv_conf.h, the 20 ms refresh) - arrives from kbsp's
+# (RGB888, no lv_conf.h, the 20 ms refresh) - arrives from kbsp's
 # sdkconfig.board, which CMakeLists.txt fetches and reads first. Do not copy
 # any of it here.
 

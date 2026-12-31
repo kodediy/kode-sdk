@@ -358,7 +358,7 @@ static uint16_t s_gram_x;
 static uint16_t s_gram_y;
 static uint16_t s_gram_w;
 static uint16_t s_gram_h;
-static uint16_t s_gram_px[GRAM_PX_MAX];
+static uint32_t s_gram_px[GRAM_PX_MAX];
 
 static unsigned lp_queued(void)
 {
@@ -408,8 +408,26 @@ static kode_status_t on_reset_low(int calls)
     return s_reset_low_rc;
 }
 
+/** @brief Pixel @p i of @p px, three bytes each, as 0xRRGGBB. */
+static uint32_t px24_at(const uint8_t *px, size_t i)
+{
+    const uint8_t * const p = &px[i * KDRV_DISPLAY_BYTES_PER_PIXEL];
+
+    return ((uint32_t)p[2] << 16U) | ((uint32_t)p[1] << 8U) | p[0];
+}
+
+/** @brief Write 0xRRGGBB as pixel @p i of @p px. */
+static void px24_put(uint8_t *px, size_t i, uint32_t rgb)
+{
+    uint8_t * const p = &px[i * KDRV_DISPLAY_BYTES_PER_PIXEL];
+
+    p[0] = (uint8_t)rgb;
+    p[1] = (uint8_t)(rgb >> 8U);
+    p[2] = (uint8_t)(rgb >> 16U);
+}
+
 static kode_status_t on_gram(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
-                             const uint16_t *px, int calls)
+                             const uint8_t *px, int calls)
 {
     (void)calls;
     trace(T_GRAM);
@@ -427,7 +445,10 @@ static kode_status_t on_gram(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
     (void)memset(s_gram_px, 0, sizeof(s_gram_px));
     if ( ((unsigned)w * (unsigned)h) <= GRAM_PX_MAX )
     {
-        (void)memcpy(s_gram_px, px, (size_t)w * h * sizeof(uint16_t));
+        for ( size_t i = 0U; ((size_t)w * h) > i; ++i )
+        {
+            s_gram_px[i] = px24_at(px, i);
+        }
     }
     return KODE_OK;
 }
@@ -583,12 +604,12 @@ static void expect_trace_n(const trace_t *want, unsigned n)
 #define GLYPH_Y    20U
 #define REST_PCT   15U
 
-static uint16_t s_strip[STRIP_W * GLYPH_H];
+static uint8_t s_strip[STRIP_W * GLYPH_H * KDRV_DISPLAY_BYTES_PER_PIXEL];
 
 /** @brief The pixel the strip holds for @p cell (10 is the colon), row, column. */
-static uint16_t glyph_px(unsigned cell, unsigned row, unsigned col)
+static uint32_t glyph_px(unsigned cell, unsigned row, unsigned col)
 {
-    return (uint16_t)(((cell + 1U) << 8) | (row << 4) | col);
+    return ((cell + 1U) << 16) | (row << 8) | (col + 1U);
 }
 
 static unsigned cell_w(unsigned cell)
@@ -612,7 +633,7 @@ static void strip_fill(void)
         {
             for ( unsigned col = 0U; cell_w(cell) > col; ++col )
             {
-                s_strip[at] = glyph_px(cell, row, col);
+                px24_put(s_strip, at, glyph_px(cell, row, col));
                 ++at;
             }
         }
@@ -624,7 +645,7 @@ static void strip_fill(void)
 
 /** @brief The renderer hands the glyphs over, as kgui does before it answers.
  *         @p adv is its spacing, NULL for fixed cells. */
-static void hand_spaced(const uint16_t *strip, uint16_t x, bool h12, const uint8_t *adv)
+static void hand_spaced(const uint8_t *strip, uint16_t x, bool h12, const uint8_t *adv)
 {
     DisplayGlyphsEvt g;
 
@@ -646,13 +667,13 @@ static void hand_spaced(const uint16_t *strip, uint16_t x, bool h12, const uint8
 }
 
 /** @brief The hand-over with fixed cells. */
-static void hand_dial(const uint16_t *strip, uint16_t x, bool h12)
+static void hand_dial(const uint8_t *strip, uint16_t x, bool h12)
 {
     hand_spaced(strip, x, h12, NULL);
 }
 
 /** @brief The renderer hands the glyphs over for a 24 h clock. */
-static void hand(const uint16_t *strip, uint16_t x)
+static void hand(const uint8_t *strip, uint16_t x)
 {
     hand_dial(strip, x, false);
 }
@@ -679,13 +700,13 @@ static void expect_cells(const unsigned cells[5])
             }
             for ( unsigned col = 0U; col < w; ++col )
             {
-                uint16_t want = 0U;
+                uint32_t want = 0U;
 
                 if ( CELL_BLANK != cells[k] )
                 {
                     want = glyph_px(cells[k], row, col);
                 }
-                TEST_ASSERT_EQUAL_HEX16(want, s_gram_px[at]);
+                TEST_ASSERT_EQUAL_HEX32(want, s_gram_px[at]);
                 ++at;
             }
         }
@@ -2055,13 +2076,13 @@ static void expect_columns(const unsigned *cell, const unsigned *from, unsigned 
     {
         for ( unsigned col = 0U; col < s_gram_w; ++col )
         {
-            uint16_t want = 0U;
+            uint32_t want = 0U;
 
             if ( (col < n) && (CELL_BLANK != cell[col]) )
             {
                 want = glyph_px(cell[col], row, from[col]);
             }
-            TEST_ASSERT_EQUAL_HEX16(want, s_gram_px[(row * s_gram_w) + col]);
+            TEST_ASSERT_EQUAL_HEX32(want, s_gram_px[(row * s_gram_w) + col]);
         }
     }
 }
@@ -2083,7 +2104,7 @@ TEST_CASE("the renderer's spacing reaches the glass, and a hole in a figure show
     strip_fill();
     for ( unsigned row = 0U; GLYPH_H > row; ++row )
     {
-        s_strip[(row * STRIP_W) + (9U * GLYPH_W)] = 0U;
+        px24_put(s_strip, (row * STRIP_W) + (9U * GLYPH_W), 0U);
     }
     renderer_flushes();
     (void)setenv("TZ", "UTC0", 1);
@@ -4320,7 +4341,7 @@ static uint8_t       s_jp_out[64];
 static display_ask_t s_jp_ask;
 static uint8_t      *s_jp_block;      /* the block the driver was handed */
 static uint32_t      s_jp_bytes;
-static bool          s_jp_gray;
+static uint8_t       s_jp_as;         /* its pixels, a KDRV_JPEG_PX_* */
 
 /** @brief Make the test's file: a picture at 4:4:4, or gray. */
 static void jp_file(uint16_t w, uint16_t h, bool gray)
@@ -4352,7 +4373,7 @@ static void jp_owner_never_ends(void)
 }
 
 /** @brief A decode that paints what it was told: each pixel its own column and row. */
-static kode_status_t jp_paint(const uint8_t *jpeg, uint32_t len, bool gray, uint8_t *block, uint32_t bytes,
+static kode_status_t jp_paint(const uint8_t *jpeg, uint32_t len, uint8_t px, uint8_t *block, uint32_t bytes,
                               int calls)
 {
     uint32_t const told_h = ((uint32_t)jpeg[JP_AT] << 8U) | jpeg[JP_AT + 1U];
@@ -4366,14 +4387,18 @@ static kode_status_t jp_paint(const uint8_t *jpeg, uint32_t len, bool gray, uint
     TEST_ASSERT_EQUAL_HEX8_ARRAY(&s_jp_file[JP_AT + 4U], &jpeg[JP_AT + 4U], sizeof(s_jp_file) - (JP_AT + 4U));
     s_jp_block = block;
     s_jp_bytes = bytes;
-    s_jp_gray  = gray;
+    s_jp_as    = px;
     for ( uint32_t y = 0U; told_h > y; y++ )
     {
         for ( uint32_t x = 0U; told_w > x; x++ )
         {
-            if ( gray )
+            if ( KDRV_JPEG_PX_GRAY == px )
             {
                 block[(y * told_w) + x] = (uint8_t)((y << 6U) | (x << 2U));
+            }
+            else if ( KDRV_JPEG_PX_RGB888 == px )
+            {
+                px24_put(block, (y * told_w) + x, 0x550000U | (y << 8U) | x);
             }
             else
             {
@@ -4390,6 +4415,7 @@ static display_jpeg_t jp_job(void)
 
     (void)memset(&job, 0, sizeof(job));
     job.src     = (const uint8_t *)(const void *)s_jp_px;
+    job.px      = KDRV_JPEG_PX_RGB565;
     job.w       = JP_W;
     job.h       = JP_H;
     job.quality = 70U;
@@ -4420,7 +4446,8 @@ static void jp_done(void)
 static kode_status_t jp_decode(uint32_t cap, uint16_t *w, uint16_t *h)
 {
     fake_sem_wait_hook(&cp_owner_runs);
-    return display_jpeg_decode(&s_jp_ask, s_jp_file, sizeof(s_jp_file), s_jp_px, cap, JP_WAIT, w, h);
+    return display_jpeg_decode(&s_jp_ask, s_jp_file, sizeof(s_jp_file), (uint8_t *)s_jp_px, KDRV_JPEG_PX_RGB565,
+                               cap, JP_WAIT, w, h);
 }
 
 TEST_CASE("an encode runs in its owner's step, into the asker's buffer", "[display_ao][jpeg]")
@@ -4434,7 +4461,8 @@ TEST_CASE("an encode runs in its owner's step, into the asker's buffer", "[displ
     jp_setup();
     TEST_ASSERT_EQUAL_STRING_MESSAGE("AO_Display", kbsp_owner_name(KBSP_RES_JPEG), "the codec is AO_Display's");
 
-    kdrv_jpeg_encode_into_ExpectAndReturn(job.src, JP_W, JP_H, 70U, s_jp_out, sizeof(s_jp_out), NULL, KODE_OK);
+    kdrv_jpeg_encode_into_ExpectAndReturn(job.src, KDRV_JPEG_PX_RGB565, JP_W, JP_H, 70U, s_jp_out,
+                                          sizeof(s_jp_out), NULL, KODE_OK);
     kdrv_jpeg_encode_into_IgnoreArg_len();
     kdrv_jpeg_encode_into_ReturnThruPtr_len(&made);
     fake_sem_wait_hook(&cp_owner_runs);
@@ -4509,7 +4537,7 @@ TEST_CASE("a decode's rows are cropped to the picture", "[display_ao][jpeg]")
     TEST_ASSERT_EQUAL(KODE_OK, jp_decode(JP_W * JP_H, &w, &h));
     TEST_ASSERT_EQUAL_UINT16(JP_W, w);
     TEST_ASSERT_EQUAL_UINT16(JP_H, h);
-    TEST_ASSERT_FALSE(s_jp_gray);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_JPEG_PX_RGB565, s_jp_as);
     TEST_ASSERT_EQUAL_UINT32(JP_BLOCK, s_jp_bytes);
     for ( uint32_t y = 0U; JP_H > y; y++ )
     {
@@ -4551,7 +4579,7 @@ TEST_CASE("a gray JPEG is made RGB565", "[display_ao][jpeg]")
     jp_file(JP_GW, JP_H, true);
     kdrv_jpeg_decode_Stub(&jp_paint);
     TEST_ASSERT_EQUAL(KODE_OK, jp_decode(JP_GW * JP_H, &w, &h));
-    TEST_ASSERT_TRUE(s_jp_gray);
+    TEST_ASSERT_EQUAL_UINT8(KDRV_JPEG_PX_GRAY, s_jp_as);
     TEST_ASSERT_EQUAL_UINT32(JP_GRAY, s_jp_bytes);
     for ( uint32_t y = 0U; JP_H > y; y++ )
     {
@@ -4565,6 +4593,43 @@ TEST_CASE("a gray JPEG is made RGB565", "[display_ao][jpeg]")
     jp_done();
 }
 
+TEST_CASE("a decode into 24-bit pixels is cropped by its own bytes, a gray one the same in all three",
+          "[display_ao][jpeg]")
+{
+    static uint8_t px[JP_PX_MAX * KDRV_JPEG_PX_RGB888];
+    uint16_t       w = 0U;
+    uint16_t       h = 0U;
+
+    jp_setup();
+    jp_file(JP_W, JP_H, false);
+    kdrv_jpeg_decode_Stub(&jp_paint);
+    fake_sem_wait_hook(&cp_owner_runs);
+    TEST_ASSERT_EQUAL(KODE_OK, display_jpeg_decode(&s_jp_ask, s_jp_file, sizeof(s_jp_file), px, KDRV_JPEG_PX_RGB888,
+                                                   JP_W * JP_H, JP_WAIT, &w, &h));
+    TEST_ASSERT_EQUAL_UINT8(KDRV_JPEG_PX_RGB888, s_jp_as);
+    for ( uint32_t y = 0U; JP_H > y; y++ )
+    {
+        for ( uint32_t x = 0U; JP_W > x; x++ )
+        {
+            TEST_ASSERT_EQUAL_HEX32(0x550000U | (y << 8U) | x, px24_at(px, (y * JP_W) + x));
+        }
+    }
+
+    jp_file(JP_GW, JP_H, true);
+    fake_sem_wait_hook(&cp_owner_runs);
+    TEST_ASSERT_EQUAL(KODE_OK, display_jpeg_decode(&s_jp_ask, s_jp_file, sizeof(s_jp_file), px, KDRV_JPEG_PX_RGB888,
+                                                   JP_GW * JP_H, JP_WAIT, &w, &h));
+    TEST_ASSERT_EQUAL_UINT8(KDRV_JPEG_PX_GRAY, s_jp_as);
+    for ( uint32_t y = 0U; JP_H > y; y++ )
+    {
+        for ( uint32_t x = 0U; JP_GW > x; x++ )
+        {
+            TEST_ASSERT_EQUAL_HEX32((uint8_t)((y << 6U) | (x << 2U)) * 0x010101U, px24_at(px, (y * JP_GW) + x));
+        }
+    }
+    jp_done();
+}
+
 TEST_CASE("a decode that cannot be is refused before the codec is asked", "[display_ao][jpeg]")
 {
     uint16_t       w   = 1U;
@@ -4573,11 +4638,18 @@ TEST_CASE("a decode that cannot be is refused before the codec is asked", "[disp
 
     jp_setup();
     jp_file(JP_W, JP_H, false);
-    TEST_ASSERT_EQUAL(KODE_DENIED, display_jpeg_decode(NULL, s_jp_file, len, s_jp_px, 105U, JP_WAIT, &w, &h));
-    TEST_ASSERT_EQUAL(KODE_DENIED, display_jpeg_decode(&s_jp_ask, NULL, len, s_jp_px, 105U, JP_WAIT, &w, &h));
-    TEST_ASSERT_EQUAL(KODE_DENIED, display_jpeg_decode(&s_jp_ask, s_jp_file, len, NULL, 105U, JP_WAIT, &w, &h));
-    TEST_ASSERT_EQUAL(KODE_DENIED, display_jpeg_decode(&s_jp_ask, s_jp_file, len, s_jp_px, 105U, JP_WAIT, NULL, &h));
-    TEST_ASSERT_EQUAL(KODE_DENIED, display_jpeg_decode(&s_jp_ask, s_jp_file, len, s_jp_px, 105U, JP_WAIT, &w, NULL));
+    TEST_ASSERT_EQUAL(KODE_DENIED,
+                      display_jpeg_decode(NULL, s_jp_file, len, (uint8_t *)s_jp_px, KDRV_JPEG_PX_RGB565, 105U,
+                                          JP_WAIT, &w, &h));
+    TEST_ASSERT_EQUAL(KODE_DENIED,
+                      display_jpeg_decode(&s_jp_ask, NULL, len, (uint8_t *)s_jp_px, KDRV_JPEG_PX_RGB565, 105U,
+                                          JP_WAIT, &w, &h));
+    TEST_ASSERT_EQUAL(KODE_DENIED,
+                      display_jpeg_decode(&s_jp_ask, s_jp_file, len, NULL, KDRV_JPEG_PX_RGB565, 105U, JP_WAIT, &w, &h));
+    TEST_ASSERT_EQUAL(KODE_DENIED,
+                      display_jpeg_decode(&s_jp_ask, s_jp_file, len, (uint8_t *)s_jp_px, KDRV_JPEG_PX_RGB565, 105U, JP_WAIT, NULL, &h));
+    TEST_ASSERT_EQUAL(KODE_DENIED,
+                      display_jpeg_decode(&s_jp_ask, s_jp_file, len, (uint8_t *)s_jp_px, KDRV_JPEG_PX_RGB565, 105U, JP_WAIT, &w, NULL));
 
     /* Not a JPEG the codec decodes: its size is not told. */
     s_jp_file[0] = 0U;
@@ -4614,8 +4686,8 @@ TEST_CASE("a decode the codec refuses leaves the pixels alone", "[display_ao][jp
     TEST_ASSERT_EQUAL(KODE_DENIED, jp_decode(JP_W * JP_H, &w, &h));
 
     /* Given up before it was taken: the block is nobody's, and goes back. */
-    TEST_ASSERT_EQUAL(KODE_TIMEOUT, display_jpeg_decode(&s_jp_ask, s_jp_file, sizeof(s_jp_file), s_jp_px,
-                                                        JP_W * JP_H, JP_WAIT, &w, &h));
+    TEST_ASSERT_EQUAL(KODE_TIMEOUT, display_jpeg_decode(&s_jp_ask, s_jp_file, sizeof(s_jp_file), (uint8_t *)s_jp_px,
+                                                        KDRV_JPEG_PX_RGB565, JP_W * JP_H, JP_WAIT, &w, &h));
     TEST_ASSERT_EQUAL_UINT(1U, qf_support_pump(AO_Display, 1U));
     jp_done();
 }
@@ -4629,8 +4701,8 @@ TEST_CASE("a decode that never ends keeps its block", "[display_ao][jpeg]")
     jp_file(JP_W, JP_H, false);
     kdrv_jpeg_decode_Stub(&jp_paint);
     fake_sem_wait_hook(&jp_owner_never_ends);
-    TEST_ASSERT_EQUAL(KODE_IO_ERROR, display_jpeg_decode(&s_jp_ask, s_jp_file, sizeof(s_jp_file), s_jp_px,
-                                                         JP_W * JP_H, JP_WAIT, &w, &h));
+    TEST_ASSERT_EQUAL(KODE_IO_ERROR, display_jpeg_decode(&s_jp_ask, s_jp_file, sizeof(s_jp_file), (uint8_t *)s_jp_px,
+                                                         KDRV_JPEG_PX_RGB565, JP_W * JP_H, JP_WAIT, &w, &h));
     TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, fake_psram_free_count(), "memory the codec may use is not handed to anybody");
     khal_free(s_jp_block);
     jp_done();
@@ -4639,8 +4711,8 @@ TEST_CASE("a decode that never ends keeps its block", "[display_ao][jpeg]")
 /** @brief display_jpeg_none.c's, compiled beside the real ones under other names. */
 kode_status_t display_jpeg_encode_none(display_ask_t *ask, display_jpeg_t const *job, uint32_t timeout_ms,
                                        uint32_t *len);
-kode_status_t display_jpeg_decode_none(display_ask_t *ask, const uint8_t *jpeg, uint32_t len, uint16_t *px,
-                                       uint32_t cap, uint32_t timeout_ms, uint16_t *w, uint16_t *h);
+kode_status_t display_jpeg_decode_none(display_ask_t *ask, const uint8_t *jpeg, uint32_t len, uint8_t *out,
+                                       uint8_t px, uint32_t cap, uint32_t timeout_ms, uint16_t *w, uint16_t *h);
 
 TEST_CASE("a build without the codec refuses both, and says why", "[display_ao][jpeg]")
 {
@@ -4655,7 +4727,7 @@ TEST_CASE("a build without the codec refuses both, and says why", "[display_ao][
     TEST_ASSERT_TRUE(fake_klog_saw("CONFIG_KODE_JPEG"));
     fake_klog_reset();
     TEST_ASSERT_EQUAL(KODE_DENIED,
-                      display_jpeg_decode_none(&s_jp_ask, s_jp_file, 6U, s_jp_px, 30U, JP_WAIT, &w, &h));
+                      display_jpeg_decode_none(&s_jp_ask, s_jp_file, 6U, (uint8_t *)s_jp_px, KDRV_JPEG_PX_RGB565, 30U, JP_WAIT, &w, &h));
     TEST_ASSERT_EQUAL_UINT16(0U, w);
     TEST_ASSERT_EQUAL_UINT16(0U, h);
     TEST_ASSERT_TRUE(fake_klog_saw("CONFIG_KODE_JPEG"));
