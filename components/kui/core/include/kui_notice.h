@@ -4,7 +4,7 @@
  * @brief The critical battery notice's words and glyph, worded as kodeOS's
  *        own critical card; no LVGL.
  *
- * Two notices read them: kscreen's, drawn in LVGL, and kode_screen's, drawn
+ * Two notices read the words: kscreen's, drawn in LVGL, and kode_screen's, drawn
  * as nodes of the system stage. Each line fits one line of the glass in the
  * kit's faces.
  */
@@ -20,8 +20,8 @@ extern "C" {
 #define KUI_NOTICE_CRIT_OK    "OK"                 /**< Its one button, with no cable.    */
 
 /**
- * @brief The notice's glyph: the kit's power glyph at 40 px, an A8 image
- *        recoloured in the danger colour.
+ * @brief A glyph for a notice of the app's own: the kit's power glyph at 40 px,
+ *        an A8 image to recolour.
  *
  * Handed out as `const void *` so a caller with no LVGL can pass it to
  * kui_text_glyph(); LVGL's lv_image_set_src() takes it as it is.
