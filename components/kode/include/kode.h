@@ -950,16 +950,17 @@ bool kode_mag_clear_calibration(void);
  * the compass is ready. Blocks until the readings cover every direction and lie
  * on one sphere, or KODE_MAG_CALIBRATE_MS have passed; metal or a computer near
  * the Dot bends the field off that sphere: the sheet then asks to keep turning
- * away from them, and the sweep may run out of time. The Dot keeps turning until
- * the sheet says how it went: a second and a half when the compass is ready,
- * and when it is not, what to do differently, until the user leaves it or asks
- * to retry, one minute at most; so the call can last longer than
- * KODE_MAG_CALIBRATE_MS. The user can leave at any time with Close or BOT, and
- * the buttons are not the app's while the sheet is up. Then the app's screen
- * is back: its widgets and canvases are the app's throughout, hidden while the
- * sheet is up. One calibration runs at a time; if two
- * overlap, the last one stored wins. Needs the kode_screen component, and is
- * not available in the kodeOS image.
+ * away from them, and the sweep may run out of time. The Dot keeps turning
+ * until the sheet says how it went: a second and a half when the compass is
+ * ready, and when it is not, what to do differently. A failure waits up to a
+ * minute for the user to leave it or to ask for another sweep, which starts
+ * over: the call lasts up to twice KODE_MAG_CALIBRATE_MS, and that again for
+ * every retry. Close or BOT leaves the sheet; TOP takes its Retry or its OK.
+ * The button events and the kode_button_ calls give the app nothing while the
+ * sheet is up. Then the app's screen is back: its widgets and canvases are the
+ * app's throughout, hidden while the sheet is up. One calibration runs at a
+ * time; if two overlap, the last one stored wins. Needs the kode_screen
+ * component, and is not available in the kodeOS image.
  *
  * @return true when the calibration is stored; false with kode_error()
  *         saying why, such as "the calibration was cancelled",

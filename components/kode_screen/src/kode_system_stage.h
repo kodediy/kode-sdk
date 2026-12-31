@@ -14,7 +14,8 @@
  * The compass card is the one its line names (kode_card_of()). The critical
  * battery notice is a battery, its words (kui_notice.h) and one button; it
  * stands on KODE_SYSTEM_NOTICE_LAYER, in front of every other node of the
- * stage: up with the compass card, it covers it. While either is up, whoever
+ * stage: up with the compass card, that one is hidden until the notice goes,
+ * so a frame draws one card at most. While either is up, whoever
  * feeds the touch gives it every landing, and a tap acts on a button alone.
  *
  * A mask is a PSRAM block the system stage holds and its label names by
@@ -40,7 +41,7 @@
 extern "C" {
 #endif
 
-#define KODE_SYSTEM_PASSES_MOST    16U /**< The notice's and the compass card's passes together. */
+#define KODE_SYSTEM_PASSES_MOST    12U /**< The passes a frame gives the card it draws. */
 #define KODE_SYSTEM_NOTICE_PASSES   6U /**< The notice's passes: the sheet, the battery, two texts, the pill and its word. */
 /** @brief The compass card's passes at most: the sheet, the track, the border,
  *         the figure, its unit, the title, the line, a pill and its word. */
@@ -48,8 +49,8 @@ extern "C" {
 
 #define KODE_SYSTEM_NOTICE_LAYER INT32_MAX /**< The notice's layer: in front of every other node of the stage. */
 
-_Static_assert((KODE_SYSTEM_NOTICE_PASSES + KODE_SYSTEM_COMPASS_PASSES) <= KODE_SYSTEM_PASSES_MOST,
-               "the notice and the compass card fit the system stage's passes together");
+_Static_assert(KODE_SYSTEM_NOTICE_PASSES <= KODE_SYSTEM_PASSES_MOST, "the notice fits the system stage's passes");
+_Static_assert(KODE_SYSTEM_COMPASS_PASSES <= KODE_SYSTEM_PASSES_MOST, "the compass card fits the system stage's passes");
 
 #define KODE_SYSTEM_SHEET_RADIUS ((float)KBSP_LCD_CORNER_R_PX) /**< A sheet's corners are the glass's. */
 
@@ -58,14 +59,14 @@ typedef struct kode_system kode_system_t;
 
 /**
  * @brief Make the system stage: of the glass's size, empty.
- * @param e The engine its stage and the glyph's copy belong to.
+ * @param e The engine its stage belongs to.
  * @return It, a PSRAM block; NULL for a NULL engine or no PSRAM.
  */
 kode_system_t *kode_system_create(kode_stages_t *e);
 
 /**
  * @brief The bytes kode_system_create() asks of PSRAM for its own block; its
- *        widget stage and that stage's nodes ask more.
+ *        stage and the cards' masks ask more.
  * @return Bytes.
  */
 uint32_t kode_system_bytes(void);
@@ -88,10 +89,11 @@ kode_stage_t *kode_system_stage(kode_system_t *s);
  *
  * Raised, it is built whole on the system stage, at most
  * KODE_SYSTEM_NOTICE_PASSES passes; raised while up, nothing changes.
- * Taken down, its nodes and its texts' masks go; taken down while down,
- * nothing changes. A text whose mask PSRAM refuses is left out, said once in
- * the log with the bytes asked, and the rest shows; the disc, the glyph and
- * a text whose node the stage refuses are left out, said once with how many.
+ * Taken down, its nodes and their masks go, and the compass card under it
+ * shows again; taken down while down, nothing changes. A part whose mask PSRAM
+ * refuses is left out, said once in the log with the bytes asked, and the rest
+ * shows; a part whose node the stage refuses is left out, said once with how
+ * many.
  *
  * @param s  The system stage.
  * @param up true to raise it, false to take it down.
@@ -105,7 +107,8 @@ kode_status_t kode_system_critical(kode_system_t *s, bool up);
  * @brief Raise the compass card, say a new line and progress on it, or take it down.
  *
  * Raised, it is the card @p line names (kode_card_of()), with @p pct in its
- * figure and on its border.
+ * figure and on its border. The same card again changes its figure and its
+ * border alone.
  *
  * @param s    The system stage.
  * @param line The card's line, read only when @p up.
@@ -130,6 +133,15 @@ bool kode_system_compass_up(const kode_system_t *s);
  * @return 0, 1 or 2; 0 while it is down.
  */
 uint32_t kode_system_buttons(const kode_system_t *s);
+
+/**
+ * @brief The button of the compass card that a press of BOT or TOP stands for (kode_card_key()).
+ * @param s   The system stage.
+ * @param top true for TOP, false for BOT.
+ * @return KODE_CARD_LEFT, KODE_CARD_RIGHT, or 0 for none; 0 while the card is
+ *         down or the notice covers it.
+ */
+uint32_t kode_system_key(const kode_system_t *s, bool top);
 
 /**
  * @brief Whether the critical battery notice is up.

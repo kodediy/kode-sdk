@@ -277,6 +277,7 @@ bool kode_built_slot(uint32_t *slot, uint32_t *gen);
 #define KODE_COMPASS_ROUND_SHARE_PCT 95U /**< Per cent of the readings that band must hold: a stray few do not count. */
 #define KODE_COMPASS_RESULT_MS   1500U  /**< How long the sheet says the compass is ready.               */
 #define KODE_COMPASS_ANSWER_MS   60000U /**< The longest a failure waits for the user before it goes. */
+#define KODE_COMPASS_DOWN_MS     5000U  /**< The longest a busy screen is asked again to take the sheet down. */
 #define KODE_COMPASS_READS_SLACK 8U     /**< Readings past the time limit's count that the clock may allow. */
 #define KODE_COMPASS_READS_MAX   ((KODE_MAG_CALIBRATE_MS / KODE_COMPASS_STEP_MS) + KODE_COMPASS_READS_SLACK) /**< Readings a sweep keeps. */
 
@@ -299,14 +300,15 @@ bool kode_screen_compass(const char *line, uint32_t pct);
 uint32_t kode_screen_compass_card(void);
 
 /**
- * @brief A button of a compass card was tapped; the screen's Active Object says it.
+ * @brief A button of a compass card was tapped, or BOT or TOP pressed for it;
+ *        the screen's Active Object says it.
  * @param card   The card's number, as its request carried it.
  * @param button KODE_CARD_LEFT or KODE_CARD_RIGHT.
  */
 void kode_screen_compass_answered(uint32_t card, uint32_t button);
 
 /**
- * @brief The button tapped on the card last asked for.
+ * @brief The button chosen on the card last asked for.
  * @return KODE_CARD_LEFT or KODE_CARD_RIGHT; 0 for none.
  */
 uint32_t kode_screen_compass_answer(void);
@@ -323,8 +325,8 @@ typedef struct {
  * Its sheet shows a progress that never falls and is whole only on success. The
  * user leaves it with its button or BOT. It says the compass is ready for
  * KODE_COMPASS_RESULT_MS; a failure stays until the user leaves it or asks for
- * another sweep, KODE_COMPASS_ANSWER_MS at most. Meanwhile the buttons are not
- * the app's.
+ * another sweep, KODE_COMPASS_ANSWER_MS at most each time. The screen's Active
+ * Object keeps the buttons from the app while the sheet is up.
  *
  * @param io The readings and the store.
  * @return true when the calibration was stored; false with the task's error set.

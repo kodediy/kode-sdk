@@ -31,7 +31,7 @@ static atomic_uint_least32_t s_seen[KDRV_BTN_COUNT];
 /** @brief Who holds the buttons from the app, KODE_BUTTONS_ bits; 0 for nobody. */
 static atomic_uint_least32_t s_holders;
 
-/** @brief The buttons that were down when they were given back and have not been seen up. */
+/** @brief The buttons that were down when they were given back and have been neither seen up nor pressed again. */
 static atomic_uint_least32_t s_muted;
 
 /** @brief The buttons whose press the app was not sent; the events' task alone. */
@@ -71,16 +71,16 @@ void kode_buttons_hold(uint32_t who, bool held)
     {
         (void)atomic_fetch_or(&s_holders, (uint_least32_t)who);
     }
-    else if ( (uint32_t)atomic_load(&s_holders) == who )
+    else if ( 0U != ((uint32_t)atomic_load(&s_holders) & who) )
     {
-        /* The last holder: the presses are spent before the buttons are the app's again. */
+        /* Spent and muted first: from the clear on, the buttons may be the app's. */
         button_spend();
         atomic_store(&s_muted, (uint_least32_t)kode_sys_button_read_mask());
         (void)atomic_fetch_and(&s_holders, ~(uint_least32_t)who);
     }
     else
     {
-        (void)atomic_fetch_and(&s_holders, ~(uint_least32_t)who);
+        /* not one of the holders */
     }
 }
 
@@ -91,6 +91,8 @@ bool kode_button_event_passes(uint8_t id, bool pressed, bool release)
 
     if ( pressed )
     {
+        /* A press of its own, not the one that was down at the give back. */
+        (void)atomic_fetch_and(&s_muted, ~(uint_least32_t)bit);
         s_unsent &= ~bit;
         if ( 0U != atomic_load(&s_holders) )
         {
@@ -111,6 +113,25 @@ bool kode_button_event_passes(uint8_t id, bool pressed, bool release)
         /* the app was sent its press */
     }
     return passes;
+}
+
+/**
+ * @brief The presses of a button since the last time anyone asked, as the app
+ *        is to count them.
+ * @param id The button; below the number of buttons.
+ * @return The presses; 0 while anyone holds the buttons.
+ */
+static uint32_t button_news(uint8_t id)
+{
+    const bool held    = (0U != atomic_load(&s_holders));
+    uint32_t   presses = kode_button_take(id, &kode_sys_button_read_presses);
+
+    /* Asked on both sides of the count: the buttons may change hands meanwhile. */
+    if ( held || (0U != atomic_load(&s_holders)) )
+    {
+        presses = 0U;
+    }
+    return presses;
 }
 
 /**
@@ -206,7 +227,7 @@ bool kode_button_was_pressed(const char *name)
 
         if ( KODE_BUTTON_NONE != id )
         {
-            news = (kode_button_take(id, &kode_sys_button_read_presses) != 0U) && (0U == atomic_load(&s_holders));
+            news = (0U != button_news(id));
         }
     }
     return news;
@@ -222,11 +243,7 @@ uint32_t kode_button_get_presses(const char *name)
 
         if ( KODE_BUTTON_NONE != id )
         {
-            presses = kode_button_take(id, &kode_sys_button_read_presses);
-            if ( 0U != atomic_load(&s_holders) )
-            {
-                presses = 0U;
-            }
+            presses = button_news(id);
         }
     }
     return presses;

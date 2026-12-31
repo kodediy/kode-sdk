@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "kode.h"
+#include "kdrv_buttons.h"
 #include "kdrv_compose.h"
 #include "kdrv_compose_frame.h"
 #include "kode_glass.h"
@@ -111,7 +112,7 @@ typedef struct {
                                                   *   shown; NULL when none could be made. */
     kode_press_t         press;                  /**< The one contact of the touch feed. */
     kode_system_t       *sys;                    /**< The system stage; NULL while nothing of it is asked. */
-    bool                 notice_owed;            /**< The cell said critical and no tap closed the notice since;
+    bool                 notice_owed;            /**< The cell said critical and the user has not closed the notice since;
                                                   *   kode_glass_notice() says whether it is asked,
                                                   *   kode_system_notice_up() whether it shows. */
     compass_t            compass;                /**< The compass card as asked; kode_system_compass_up() says
@@ -859,8 +860,9 @@ static void system_apply(glass_t *g, bool page)
         }
     }
     g->said_sys = system_short(g);
-    /* A notice that shows keeps the buttons from the app under it. */
+    /* A card that is up keeps the buttons from the app under it. */
     kode_buttons_hold(KODE_BUTTONS_NOTICE, kode_system_notice_up(g->sys));
+    kode_buttons_hold(KODE_BUTTONS_COMPASS, kode_system_compass_up(g->sys));
 }
 
 /**
@@ -897,6 +899,21 @@ static void critical_take(glass_t *g, bool up)
 }
 
 /**
+ * @brief The user closes the critical battery notice.
+ * @param g   The glass.
+ * @param how What closed it, for the log.
+ */
+static void notice_close(glass_t *g, const char *how)
+{
+    if ( g->notice_owed )
+    {
+        KLOG_I(TAG, "critical battery: notice closed by %s", how);
+        g->notice_owed = false;
+        system_apply(g, false);
+    }
+}
+
+/**
  * @brief The panel came up or went down: an owed critical battery notice
  *        rises with it or goes down with it, and is said so.
  * @param g   The glass.
@@ -923,7 +940,7 @@ static void panel_turned(glass_t *g, bool was)
  * @brief Apply a KODE_SCREEN_OP_COMPASS: the page up with what it asks and
  *        its progress, or down for an empty line.
  * @param g The glass.
- * @param r The request: the line in text, the progress in num[0].
+ * @param r The request: the line in text, the progress in num[0], the card's number in num[1].
  */
 static void compass_request(glass_t *g, KodeScreenReqEvt const *r)
 {
@@ -1036,12 +1053,7 @@ static void press_act(glass_t *g, const kode_press_out_t *o, TouchEvt const *t)
             break;
         }
         case KODE_PRESS_DO_CLOSE: {
-            if ( g->notice_owed )
-            {
-                KLOG_I(TAG, "critical battery: notice closed by a tap");
-                g->notice_owed = false;
-                system_apply(g, false);
-            }
+            notice_close(g, "a tap");
             break;
         }
         case KODE_PRESS_DO_ANSWER: {
@@ -1103,6 +1115,43 @@ static void press_feed(glass_t *g, TouchEvt const *t, uint32_t t_ms)
         /* A look, a scroll or the notice closed: drawn at the next frame. */
         glass_change(g, KODE_GLASS_CHANGE_GLASS, KODE_SLOT_NONE);
     }
+}
+
+/**
+ * @brief A press of BOT or TOP on what the system shows: BOT closes the
+ *        critical notice; on the compass card, each answers the button it
+ *        stands for (kode_system_key()). On a dark glass, neither acts.
+ * @param g The glass.
+ * @param b The button's edge.
+ * @return true when a card took it.
+ */
+static bool button_feed(glass_t *g, ButtonEvt const *b)
+{
+    const bool bot   = ((uint8_t)KDRV_BTN_BOT == b->id);
+    const bool top   = ((uint8_t)KDRV_BTN_TOP == b->id);
+    bool       taken = false;
+
+    if ( b->pressed && (bot || top) && (!g->glass.parked) )
+    {
+        const uint32_t key = kode_system_key(g->sys, top);
+
+        if ( bot && kode_system_notice_up(g->sys) )
+        {
+            notice_close(g, "BOT");
+            glass_change(g, KODE_GLASS_CHANGE_GLASS, KODE_SLOT_NONE);
+            taken = true;
+        }
+        else if ( 0U != key )
+        {
+            kode_screen_compass_answered(g->compass.card, key);
+            taken = true;
+        }
+        else
+        {
+            /* no card, or one it does nothing on */
+        }
+    }
+    return taken;
 }
 
 /**
@@ -2509,8 +2558,8 @@ static void screen_attach(QActive *ao)
 }
 
 /**
- * @brief The table's event(): the panel's, the battery's and the touch
- *        feed's signals, the frame's one-shot and the screen's requests.
+ * @brief The table's event(): the panel's, the battery's, the buttons' and
+ *        the touch feed's signals, the frame's one-shot and the screen's requests.
  * @param e The event.
  * @return true when handled.
  */
@@ -2535,6 +2584,10 @@ static bool screen_event(QEvt const *e)
         }
         case TOUCH_EVT_SIG: {
             press_feed(g, Q_EVT_CAST(TouchEvt), Q_EVT_CAST(TouchEvt)->t_ms);
+            break;
+        }
+        case BUTTON_EVT_SIG: {
+            handled = button_feed(g, Q_EVT_CAST(ButtonEvt));
             break;
         }
         case DISPLAY_REPAINT_SIG: {

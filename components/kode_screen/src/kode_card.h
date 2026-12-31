@@ -68,6 +68,22 @@ const kode_card_t *kode_card_of(const char *line);
 uint32_t kode_card_buttons(const kode_card_t *card);
 
 /**
+ * @brief Whether a card's lone button is an answer, "OK", and not a way out.
+ * @param card The card; NULL has none.
+ * @return true on a card with one button and no border.
+ */
+bool kode_card_ok(const kode_card_t *card);
+
+/**
+ * @brief The button of a card that a press of BOT or TOP stands for: BOT
+ *        leaves, TOP takes the button that acts or a lone "OK".
+ * @param card The card; NULL has none.
+ * @param top  true for TOP, false for BOT.
+ * @return KODE_CARD_LEFT, KODE_CARD_RIGHT, or 0 for none.
+ */
+uint32_t kode_card_key(const kode_card_t *card, bool top);
+
+/**
  * @brief Where a button of a card stands, across the glass.
  * @param buttons How many the card has, 1 or 2.
  * @param which   KODE_CARD_LEFT or KODE_CARD_RIGHT.

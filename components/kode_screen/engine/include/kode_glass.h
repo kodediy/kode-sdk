@@ -67,9 +67,9 @@ _Static_assert(KODE_GLASS_WORST_MS < ((uint32_t)CONFIG_ESP_TASK_WDT_TIMEOUT_S * 
 #define KODE_GLASS_RETRY_MS    1000U /**< The back-off after the display took no frame in time, or PSRAM gave none. */
 #define KODE_GLASS_RETRY_US    (KODE_GLASS_RETRY_MS * KODE_GLASS_US_PER_MS) /**< The back-off, in the clock's us. */
 
-/** @brief The system part's passes: the critical notice's card and the compass
- *         card, both up at once. */
-#define KODE_GLASS_SYSTEM_PASSES 16U
+/** @brief The system part's passes: the one card a frame draws, the critical
+ *         notice's or the compass's. */
+#define KODE_GLASS_SYSTEM_PASSES 12U
 /** @brief The widgets' part's passes: what the frame leaves past the app's, the system's and the room. */
 #define KODE_GLASS_WIDGET_PASSES \
     (((KDRV_COMPOSE_FRAME_MAX - KODE_STAGE_APP_PASSES) - KODE_GLASS_SYSTEM_PASSES) - KODE_GLASS_ROOM_PASSES)
@@ -189,7 +189,7 @@ void kode_glass_forget(kode_glass_t *g, const kode_stage_t *s);
  *        system's over both, each with its budget (KODE_STAGE_APP_PASSES,
  *        KODE_GLASS_WIDGET_PASSES, KODE_GLASS_SYSTEM_PASSES).
  * @param app     The app's stage, first; NULL makes no part at all.
- * @param widgets The widgets' stage; NULL while the compass page shows.
+ * @param widgets The widgets' stage; NULL while the compass card shows.
  * @param system  The system's stage; NULL for none.
  * @param parts   Filled in, in that order.
  * @return The parts filled in: 0 to KODE_STAGE_FRAME_PARTS.
@@ -257,7 +257,7 @@ void kode_glass_changed(kode_glass_t *g);
 typedef enum {
     KODE_GLASS_CHANGE_SCREEN = 0, /**< A kept screen's widgets, nodes or background. */
     KODE_GLASS_CHANGE_GLASS     /**< What the glass shows whatever the screen: a screen shown, a scroll, a press's
-                                 *   look, the power notice, the compass page. */
+                                 *   look, the power notice, the compass card. */
 } kode_glass_change_t;
 
 /**
@@ -334,7 +334,7 @@ bool kode_glass_refresh(uint32_t *at_us);
  * @param due_us  When the frame was due, khal_time_us() cut to 32 bits: the
  *                cost line's longest lateness counts from it.
  * @param app     The app's stage; its engine is the three stages'.
- * @param widgets The widgets' stage; NULL while the compass page shows.
+ * @param widgets The widgets' stage; NULL while the compass card shows.
  * @param system  The system's stage; NULL for none.
  * @param why     Receives the stage's reason: KODE_STAGE_WHY_NONE for a frame
  *                built, and when none was asked for; KODE_STAGE_WHY_SAME when

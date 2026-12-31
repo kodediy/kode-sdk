@@ -295,7 +295,6 @@ static void button_event(uint8_t id, kode_button_edge_t edge)
 {
     const char *const button = kode_button_name(id);
     const char *const name   = kode_event_button_name(id, edge);
-
     const bool        passes = kode_button_event_passes(id, KODE_BUTTON_EDGE_PRESSED == edge,
                                                         KODE_BUTTON_EDGE_RELEASED == edge);
 
@@ -754,7 +753,7 @@ static QState KodeStandard_initial(KodeStandard * const me, void const * const p
  *        each touch sample, and each settled change of a listened J3 pin
  *        becomes an event, the end of a switch of J3's supply ends the wait
  *        for it, and the screen's signals go to its table, every touch
- *        sample included. AO_Power's answer to the boost ends the wait for
+ *        sample and every button edge included. AO_Power's answer to the boost ends the wait for
  *        it, and each stop of the boost by the board becomes an event.
  *
  * The table's attach() subscribes to what it draws from, so nothing reaches
@@ -836,6 +835,8 @@ static QState KodeStandard_running(KodeStandard * const me, QEvt const * const e
             {
                 button_event(be->id, KODE_BUTTON_EDGE_RELEASED);
             }
+            /* The screen last: the press that closes a card is weighed while the card holds the buttons. */
+            (void)screen_forward(me, e);
             status = Q_HANDLED();
             break;
         }

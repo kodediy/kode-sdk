@@ -25,6 +25,9 @@
 #define RING_Y1      ((float)KODE_CARD_RING_H - RING_Y0) /**< ...and its bottom.          */
 #define RING_R       ((float)KBSP_LCD_CORNER_R_PX - RING_HALF) /**< Its corners' radius. */
 #define RING_QUARTER 1.57079632679F /**< A quarter turn, rad.                          */
+#define RING_MID_X   ((float)KODE_CARD_RING_W * CARD_PIXEL_MID) /**< The glass's middle column. */
+#define RING_MID_Y   ((float)KODE_CARD_RING_H * CARD_PIXEL_MID) /**< Its middle row.       */
+#define RING_HALVES  2.0F  /**< Halves in a whole.                                     */
 
 /* The battery, in the pixels of its mask. */
 #define CASE_W     142.0F /**< The case's width.            */
@@ -85,6 +88,31 @@ uint32_t kode_card_buttons(const kode_card_t *card)
         n++;
     }
     return n;
+}
+
+bool kode_card_ok(const kode_card_t *card)
+{
+    return (KODE_CARD_LEFT == kode_card_buttons(card)) && (KODE_CARD_EDGE_NONE == card->edge);
+}
+
+uint32_t kode_card_key(const kode_card_t *card, bool top)
+{
+    const uint32_t buttons = kode_card_buttons(card);
+    uint32_t       key     = 0U;
+
+    if ( top && (KODE_CARD_RIGHT == buttons) )
+    {
+        key = KODE_CARD_RIGHT;
+    }
+    else if ( (0U < buttons) && ((!top) || kode_card_ok(card)) )
+    {
+        key = KODE_CARD_LEFT;
+    }
+    else
+    {
+        /* no button, or a way out that is BOT's alone */
+    }
+    return key;
 }
 
 void kode_card_button(uint32_t buttons, uint32_t which, int32_t *x, int32_t *w)
@@ -149,105 +177,53 @@ static uint8_t card_cover(float d)
 
 /** @brief The border's middle line, measured from the middle of its top, clockwise. */
 typedef struct {
-    float top;    /**< Half the top's straight run.    */
-    float side;   /**< A side's straight run.          */
-    float across; /**< The bottom's straight run.      */
-    float arc;    /**< One corner's run.               */
-    float whole;  /**< The whole way round.            */
+    float top;     /**< Half the top's straight run.                                  */
+    float arc;     /**< One corner's run.                                             */
+    float quarter; /**< From the middle of the top to the middle of the right side.   */
+    float lit;     /**< How much of it is drawn.                                      */
+    float end_x;   /**< The column where that ends.                                   */
+    float end_y;   /**< Its row.                                                      */
+    bool  whole;   /**< All of it is drawn.                                           */
 } ring_t;
 
-/** @brief The point of the middle line nearest a pixel: how far round, and how far away. */
-typedef struct {
-    float along; /**< From the middle of the top, clockwise. */
-    float away;  /**< The pixel's distance to it.            */
-} ring_at_t;
-
 /**
- * @brief Find the point of the middle line nearest (x, y).
- * @param k The line.
- * @param x The point's column.
- * @param y Its row.
- * @return Where.
+ * @brief The distance between two points.
+ * @param dx Their columns apart.
+ * @param dy Their rows apart.
+ * @return The distance.
  */
-static ring_at_t ring_nearest(const ring_t *k, float x, float y)
+static float card_away(float dx, float dy)
 {
-    const bool  right  = ((float)KODE_CARD_RING_W * CARD_PIXEL_MID) <= x;
-    const bool  bottom = ((float)KODE_CARD_RING_H * CARD_PIXEL_MID) <= y;
-    const float mx     = (float)KODE_CARD_RING_W - x;
-    const float fx     = right ? x : mx;                              /* folded onto the right half */
-    const float fy     = bottom ? ((float)KODE_CARD_RING_H - y) : y;  /* and onto the top one       */
-    const float cx     = RING_X1 - RING_R;
-    const float cy     = RING_Y0 + RING_R;
-    float       along  = 0.0F;  /* in the top right quarter, from the middle of the top */
-    float       away   = 0.0F;
-    const float quarter = k->top + k->arc + (k->side * CARD_PIXEL_MID);
-    ring_at_t   at;
-
-    if ( (fx > cx) && (fy < cy) )
-    {
-        const float dx = fx - cx;
-        const float dy = cy - fy;
-
-        along = k->top + (atan2f(dx, dy) * RING_R);
-        away  = fabsf(sqrtf((dx * dx) + (dy * dy)) - RING_R);
-    }
-    else if ( (RING_X1 - fx) < (fy - RING_Y0) )
-    {
-        along = k->top + k->arc + (fy - cy);
-        away  = fabsf(RING_X1 - fx);
-    }
-    else
-    {
-        along = fx - ((float)KODE_CARD_RING_W * CARD_PIXEL_MID);
-        away  = fabsf(fy - RING_Y0);
-    }
-    if ( right && !bottom )
-    {
-        at.along = along;
-    }
-    else if ( right )
-    {
-        at.along = (2.0F * quarter) - along;
-    }
-    else if ( bottom )
-    {
-        at.along = (2.0F * quarter) + along;
-    }
-    else
-    {
-        at.along = k->whole - along;
-    }
-    at.away = away;
-    return at;
+    return sqrtf((dx * dx) + (dy * dy));
 }
 
 /**
  * @brief The point of the middle line @p along of the way round.
- * @param k     The line.
+ * @param k     The line; its runs are set.
  * @param along From the middle of the top, clockwise.
  * @param x     Receives its column.
  * @param y     Receives its row.
  */
 static void ring_point(const ring_t *k, float along, float *x, float *y)
 {
-    const float quarter = k->whole / 4.0F;
-    float       q       = along;
-    bool        right   = true;
-    bool        bottom  = false;
+    const float half   = RING_HALVES * k->quarter;
+    float       q      = along;
+    bool        right  = true;
+    bool        bottom = false;
 
-    if ( (2.0F * quarter) < q )
+    if ( half < q )
     {
-        q     = k->whole - q;
+        q     = (RING_HALVES * half) - q;
         right = false;
     }
-    if ( quarter < q )
+    if ( k->quarter < q )
     {
-        q      = (2.0F * quarter) - q;
+        q      = half - q;
         bottom = true;
     }
     if ( k->top >= q )
     {
-        *x = ((float)KODE_CARD_RING_W * CARD_PIXEL_MID) + q;
+        *x = RING_MID_X + q;
         *y = RING_Y0;
     }
     else if ( (k->top + k->arc) >= q )
@@ -272,46 +248,131 @@ static void ring_point(const ring_t *k, float along, float *x, float *y)
     }
 }
 
+/**
+ * @brief The coverage of one pixel of the border.
+ *
+ * The pixel is folded onto the top right quarter, where its nearest point of
+ * the middle line gives how far it is from it and how far round it stands.
+ *
+ * @param k  The line.
+ * @param px The pixel's middle: its column.
+ * @param py Its row.
+ * @return 0 to 255.
+ */
+static uint8_t ring_cover(const ring_t *k, float px, float py)
+{
+    const bool  right  = (RING_MID_X <= px);
+    const bool  bottom = (RING_MID_Y <= py);
+    const float cx     = RING_X1 - RING_R;
+    const float cy     = RING_Y0 + RING_R;
+    float       fx     = px;
+    float       fy     = py;
+    float       along  = 0.0F;
+    float       away   = 0.0F;
+    uint8_t     cover  = 0U;
+
+    if ( !right )
+    {
+        fx = (float)KODE_CARD_RING_W - px;
+    }
+    if ( bottom )
+    {
+        fy = (float)KODE_CARD_RING_H - py;
+    }
+
+    const bool corner = (fx > cx) && (fy < cy);
+    const bool side   = (!corner) && ((RING_X1 - fx) < (fy - RING_Y0));
+
+    if ( corner )
+    {
+        away = fabsf(card_away(fx - cx, cy - fy) - RING_R);
+    }
+    else if ( side )
+    {
+        away = fabsf(RING_X1 - fx);
+    }
+    else
+    {
+        away = fabsf(fy - RING_Y0);
+    }
+    if ( (RING_HALF + CARD_PIXEL_MID) > away )
+    {
+        if ( corner )
+        {
+            along = k->top + (atan2f(fx - cx, cy - fy) * RING_R);
+        }
+        else if ( side )
+        {
+            along = k->top + k->arc + (fy - cy);
+        }
+        else
+        {
+            along = fx - RING_MID_X;
+        }
+        if ( bottom )
+        {
+            along = (RING_HALVES * k->quarter) - along;
+        }
+        if ( !right )
+        {
+            along = (RING_HALVES * RING_HALVES * k->quarter) - along;
+        }
+        if ( (!k->whole) && (along > k->lit) )
+        {
+            /* Past the end: the round caps at both ends of what is lit. */
+            away = fminf(card_away(px - RING_MID_X, py - RING_Y0), card_away(px - k->end_x, py - k->end_y));
+        }
+        cover = card_cover(away - RING_HALF);
+    }
+    return cover;
+}
+
 void kode_card_ring(uint8_t *a8, uint32_t permille)
 {
-    ring_t k;
-    float  end_x = 0.0F;
-    float  end_y = 0.0F;
-    float  lit;
-    const float start_x = (float)KODE_CARD_RING_W * CARD_PIXEL_MID;
+    const int32_t wide   = (int32_t)KODE_CARD_RING_W;
+    const int32_t high   = (int32_t)KODE_CARD_RING_H;
     const int32_t corner = (int32_t)KBSP_LCD_CORNER_R_PX;
-    const int32_t reach  = (int32_t)(2.0F * RING_HALF) + 1;
+    const int32_t band   = (int32_t)(RING_HALVES * RING_HALF);
+    ring_t        k;
 
-    k.top    = (RING_X1 - RING_R) - start_x;
-    k.across = 2.0F * k.top;
-    k.side   = (RING_Y1 - RING_Y0) - (2.0F * RING_R);
-    k.arc    = RING_QUARTER * RING_R;
-    k.whole  = (2.0F * k.across) + (2.0F * k.side) + (4.0F * k.arc);
-    lit      = (k.whole * (float)permille) / (float)KODE_CARD_RING_FULL;
-    ring_point(&k, fminf(lit, k.whole), &end_x, &end_y);
-
-    for ( int32_t y = 0; (0U < permille) && (y < (int32_t)KODE_CARD_RING_H); y++ )
+    k.top     = (RING_X1 - RING_R) - RING_MID_X;
+    k.arc     = RING_QUARTER * RING_R;
+    k.quarter = k.top + k.arc + (RING_MID_Y - (RING_Y0 + RING_R));
+    k.whole   = (KODE_CARD_RING_FULL <= permille);
+    k.lit     = (RING_HALVES * RING_HALVES * k.quarter * (float)permille) / (float)KODE_CARD_RING_FULL;
+    k.end_x   = RING_MID_X;
+    k.end_y   = RING_Y0;
+    if ( !k.whole )
     {
-        /* Between the corners only the two sides hold ink: the middle is stepped over. */
-        const bool straight = (corner <= y) && (((int32_t)KODE_CARD_RING_H - corner) > y);
+        ring_point(&k, k.lit, &k.end_x, &k.end_y);
+    }
 
-        for ( int32_t x = 0; x < (int32_t)KODE_CARD_RING_W; x++ )
+    for ( int32_t y = 0; (0U < permille) && (y < high); y++ )
+    {
+        /* How far in from each side the row holds ink: all of it along the top
+         * and the bottom, the corner beside them, the border's width between. */
+        const float py    = (float)y + CARD_PIXEL_MID;
+        int32_t     reach = band;
+
+        if ( (band > y) || ((high - band) <= y) )
         {
-            if ( straight && (reach == x) )
-            {
-                x = (int32_t)KODE_CARD_RING_W - reach;
-            }
-            const float     px = (float)x + CARD_PIXEL_MID;
-            const float     py = (float)y + CARD_PIXEL_MID;
-            const ring_at_t at = ring_nearest(&k, px, py);
-            float           d  = at.away;
+            reach = wide / 2;
+        }
+        else if ( (corner > y) || ((high - corner) <= y) )
+        {
+            reach = corner;
+        }
+        else
+        {
+            /* between the corners */
+        }
+        for ( int32_t x = 0; x < reach; x++ )
+        {
+            const int32_t left  = (y * wide) + x;
+            const int32_t right = ((y + 1) * wide) - 1 - x;
 
-            if ( (KODE_CARD_RING_FULL > permille) && (at.along > lit) )
-            {
-                /* Past the end: the round caps at both ends of what is lit. */
-                d = fminf(hypotf(px - start_x, py - RING_Y0), hypotf(px - end_x, py - end_y));
-            }
-            a8[((uint32_t)y * KODE_CARD_RING_W) + (uint32_t)x] = card_cover(d - RING_HALF);
+            a8[left]  = ring_cover(&k, (float)x + CARD_PIXEL_MID, py);
+            a8[right] = ring_cover(&k, (float)(wide - 1 - x) + CARD_PIXEL_MID, py);
         }
     }
 }
@@ -334,7 +395,7 @@ static float rrect_away(float px, float py, float x, float y, float w, float h, 
     const float qx     = fabsf(px - (x + half_w)) - (half_w - r);
     const float qy     = fabsf(py - (y + half_h)) - (half_h - r);
 
-    return (hypotf(fmaxf(qx, 0.0F), fmaxf(qy, 0.0F)) + fminf(fmaxf(qx, qy), 0.0F)) - r;
+    return (card_away(fmaxf(qx, 0.0F), fmaxf(qy, 0.0F)) + fminf(fmaxf(qx, qy), 0.0F)) - r;
 }
 
 void kode_card_battery(uint8_t *a8)

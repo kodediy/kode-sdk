@@ -42,6 +42,23 @@ TEST_CASE("a line names its card; any other, the failure with OK", "[kode_card]"
     TEST_ASSERT_EQUAL_UINT32(0U, kode_card_buttons(NULL));
 }
 
+TEST_CASE("BOT leaves a card; TOP takes what it offers", "[kode_card]")
+{
+    /* The sweep's lone button is a way out: BOT's alone. */
+    TEST_ASSERT_FALSE(kode_card_ok(kode_card_of(KODE_CARD_ASK)));
+    TEST_ASSERT_EQUAL_UINT32(KODE_CARD_LEFT, kode_card_key(kode_card_of(KODE_CARD_ASK), false));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_card_key(kode_card_of(KODE_CARD_ASK), true));
+    TEST_ASSERT_EQUAL_UINT32(KODE_CARD_LEFT, kode_card_key(kode_card_of(KODE_CARD_MORE), false));
+    TEST_ASSERT_EQUAL_UINT32(KODE_CARD_RIGHT, kode_card_key(kode_card_of(KODE_CARD_MORE), true));
+    TEST_ASSERT_TRUE(kode_card_ok(kode_card_of(KODE_CARD_FAILED)));
+    TEST_ASSERT_EQUAL_UINT32(KODE_CARD_LEFT, kode_card_key(kode_card_of(KODE_CARD_FAILED), false));
+    TEST_ASSERT_EQUAL_UINT32(KODE_CARD_LEFT, kode_card_key(kode_card_of(KODE_CARD_FAILED), true));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_card_key(kode_card_of(KODE_CARD_READY), false));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_card_key(kode_card_of(KODE_CARD_READY), true));
+    TEST_ASSERT_FALSE(kode_card_ok(NULL));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_card_key(NULL, false));
+}
+
 TEST_CASE("a point is on a button or on none", "[kode_card]")
 {
     TEST_ASSERT_EQUAL_UINT32(KODE_CARD_LEFT, kode_card_hit(1U, 117, 340));

@@ -318,7 +318,7 @@ TEST_CASE("an owed flip sets posted", "[kode_glass]")
     TEST_ASSERT_TRUE(g->posted);
 }
 
-TEST_CASE("parts: app, widgets and system in order; the compass page leaves the widgets out; "
+TEST_CASE("parts: app, widgets and system in order; the compass card leaves the widgets out; "
           "no system stage, two parts", "[kode_glass]")
 {
     kode_stages_t *const e = kode_stages_create();
@@ -337,7 +337,7 @@ TEST_CASE("parts: app, widgets and system in order; the compass page leaves the 
     TEST_ASSERT_EQUAL_UINT16(KODE_GLASS_WIDGET_PASSES, parts[1].budget);
     TEST_ASSERT_EQUAL_UINT16(KODE_GLASS_SYSTEM_PASSES, parts[2].budget);
 
-    /* The compass page: the system's stage over the app's. */
+    /* The compass card: the system's stage over the app's. */
     TEST_ASSERT_EQUAL_UINT32(2U, kode_glass_parts(a, NULL, s, parts));
     TEST_ASSERT_EQUAL_PTR(a, parts[0].stage);
     TEST_ASSERT_EQUAL_PTR(s, parts[1].stage);

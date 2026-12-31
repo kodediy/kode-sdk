@@ -207,7 +207,11 @@ kode_listener_t kode_node_connection(uint32_t node, const char *name);
  * While anyone holds them, kode_button_is_pressed() and kode_button_read_all()
  * answer false, the presses count for nobody and no press is sent as an event.
  * Once given back, the presses made meanwhile are gone, and a button still
- * down reads up until it is let go.
+ * down reads up until it is let go. Giving back what is not held changes
+ * nothing.
+ *
+ * Called on the standard layer's Active Object alone, which also sends the
+ * button events: a press and the change of hands keep their order.
  *
  * @param who  KODE_BUTTONS_COMPASS or KODE_BUTTONS_NOTICE.
  * @param held true to hold them, false to give them back.

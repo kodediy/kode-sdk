@@ -844,7 +844,7 @@ TEST_CASE("a dropped contact lets its scroller go with no speed: a stale lift", 
     done();
 }
 
-TEST_CASE("a dropped contact lets its scroller go with no speed: the notice, the compass page, a parked glass", "[kode_press]")
+TEST_CASE("a dropped contact lets its scroller go with no speed: the notice, the compass card, a parked glass", "[kode_press]")
 {
     int16_t x = 0;
     int16_t y = 0;

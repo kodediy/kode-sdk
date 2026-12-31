@@ -2,7 +2,7 @@
 /**
  * @file test_kode_system_stage.c
  * @brief kode_screen's system stage: the critical battery notice and the
- *        compass page as nodes, their words, their passes, a mask PSRAM or a
+ *        compass card as nodes, their words, their passes, a mask PSRAM or a
  *        node the stage refuses, and the stage they leave.
  */
 #include <stdbool.h>
@@ -136,6 +136,23 @@ static const kstage_node_t *text_of(const seen_t *n, const char *words, uint32_t
 }
 
 /**
+ * @brief Check a text is there, centred on a column, at a row.
+ * @param n     What the stage holds.
+ * @param words Its words.
+ * @param rgb   Its colour.
+ * @param mid   Its middle column.
+ * @param y     Its top edge.
+ */
+static void text_is(const seen_t *n, const char *words, uint32_t rgb, float mid, float y)
+{
+    const kstage_node_t *const t = text_of(n, words, rgb);
+
+    TEST_ASSERT_NOT_NULL_MESSAGE(t, words);
+    TEST_ASSERT_EQUAL_FLOAT_MESSAGE(mid, t->x + (float)(t->mask.w / 2U), words);
+    TEST_ASSERT_EQUAL_FLOAT_MESSAGE(y, t->y, words);
+}
+
+/**
  * @brief Check a rectangle is a button's pill.
  * @param r   It.
  * @param x   Its left edge.
@@ -173,17 +190,20 @@ TEST_CASE("the notice is a sheet, a battery, its words and OK, 6 passes", "[kode
     TEST_ASSERT_EQUAL_FLOAT((float)KBSP_LCD_V_RES, n.rect[0]->h);
     TEST_ASSERT_EQUAL_FLOAT((float)KBSP_LCD_CORNER_R_PX, n.rect[0]->r);
     TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_PAGE, n.rect[0]->rgb);
+    TEST_ASSERT_EQUAL_UINT8(KSTAGE_OPAQUE, n.rect[0]->opacity);
     pill_is(n.rect[1], 117.0f, 175.0f, KUI_PALETTE_BOLD_YELLOW);
 
     TEST_ASSERT_EQUAL_UINT32(KODE_CARD_BATTERY_W, n.label[0]->mask.w);
     TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_DANGER_RED, n.label[0]->rgb);
     TEST_ASSERT_EQUAL_FLOAT((float)KODE_CARD_BATTERY_X, n.label[0]->x);
     TEST_ASSERT_EQUAL_FLOAT((float)KODE_CARD_BATTERY_Y, n.label[0]->y);
-    TEST_ASSERT_NOT_NULL(text_of(&n, KUI_NOTICE_CRIT_TITLE, KUI_PALETTE_LIGHT_GREY));
-    TEST_ASSERT_NOT_NULL(text_of(&n, KUI_NOTICE_CRIT_LINE1, KUI_PALETTE_MEDIUM_GREY));
-    TEST_ASSERT_NOT_NULL(text_of(&n, KUI_NOTICE_CRIT_OK, KUI_PALETTE_SOFT_BLACK));
+    /* The words centred under the battery, 34 px a line in the fake's faces, and OK in the middle of its pill. */
+    text_is(&n, KUI_NOTICE_CRIT_TITLE, KUI_PALETTE_LIGHT_GREY, 205.0f, 205.0f);
+    text_is(&n, KUI_NOTICE_CRIT_LINE1, KUI_PALETTE_MEDIUM_GREY, 205.0f, 253.0f);
+    text_is(&n, KUI_NOTICE_CRIT_OK, KUI_PALETTE_SOFT_BLACK, 204.0f, 359.0f);
 
     TEST_ASSERT_EQUAL(KODE_OK, frame_with(app, kode_system_stage(s), (uint16_t)KODE_SYSTEM_NOTICE_PASSES, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
     TEST_ASSERT_EQUAL_UINT16(1U + KODE_SYSTEM_NOTICE_PASSES, s_frame.count);
     TEST_ASSERT_EQUAL(KODE_DENIED,
                       frame_with(app, kode_system_stage(s), (uint16_t)(KODE_SYSTEM_NOTICE_PASSES - 1U), &why));
@@ -214,7 +234,7 @@ TEST_CASE("taking the notice down leaves the stage empty and frees its masks", "
     TEST_ASSERT_FALSE(kode_system_notice_up(s));
     TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_read(kode_system_stage(s))->count);
     /* The battery's mask and three words'. */
-    TEST_ASSERT_GREATER_OR_EQUAL_UINT(frees + 4U, fake_psram_free_count());
+    TEST_ASSERT_EQUAL_UINT(frees + 4U, fake_psram_free_count());
 
     TEST_ASSERT_EQUAL(KODE_OK, kode_system_critical(s, true));
     TEST_ASSERT_EQUAL_UINT32(1U + NOTICE_NODES, kode_stage_read(kode_system_stage(s))->count);
@@ -335,7 +355,8 @@ TEST_CASE("the sweep's card: the border, the figure, its words and Close, 9 pass
     pill_is(n.rect[1], 117.0f, 175.0f, KUI_PALETTE_LIGHT_GREY);
     TEST_ASSERT_EQUAL_UINT32(KODE_CARD_RING_W, n.label[0]->mask.w);
     TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_SOFT_BLACK, n.label[0]->rgb);
-    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_BOLD_YELLOW, n.label[1]->rgb);
+    TEST_ASSERT_EQUAL_UINT32(KODE_CARD_RING_W, n.label[4]->mask.w);
+    TEST_ASSERT_EQUAL_HEX32(KUI_PALETTE_BOLD_YELLOW, n.label[4]->rgb);
     TEST_ASSERT_NOT_NULL(text_of(&n, "45", KUI_PALETTE_LIGHT_GREY));
     TEST_ASSERT_NOT_NULL(text_of(&n, "%", KUI_PALETTE_MEDIUM_GREY));
     TEST_ASSERT_NOT_NULL(text_of(&n, "Set the compass", KUI_PALETTE_LIGHT_GREY));
@@ -345,12 +366,156 @@ TEST_CASE("the sweep's card: the border, the figure, its words and Close, 9 pass
     TEST_ASSERT_EQUAL(KODE_OK, frame_with(app, kode_system_stage(s), (uint16_t)KODE_SYSTEM_COMPASS_PASSES, &why));
     TEST_ASSERT_EQUAL_UINT16(1U + KODE_SYSTEM_COMPASS_PASSES, s_frame.count);
 
-    /* Both cards at once fit the system stage's budget. */
-    TEST_ASSERT_EQUAL(KODE_OK, kode_system_critical(s, true));
-    TEST_ASSERT_EQUAL(KODE_OK, frame_with(app, kode_system_stage(s), (uint16_t)KODE_SYSTEM_PASSES_MOST, &why));
+    /* Another progress: the same nodes and masks, the still ones untouched, and the figure says it. */
+    unsigned const       out   = fake_psram_alloc_count() - fake_psram_free_count();
+    const uint8_t *const track = n.label[0]->mask.a8;
+    const uint32_t       count = kode_stage_read(kode_system_stage(s))->count;
+
+    for ( uint32_t pct = 46U; 60U >= pct; pct++ )
+    {
+        TEST_ASSERT_EQUAL(KODE_OK, kode_system_compass(s, KODE_CARD_ASK, pct, true));
+    }
+    TEST_ASSERT_EQUAL_UINT(out, fake_psram_alloc_count() - fake_psram_free_count());
+    TEST_ASSERT_EQUAL_UINT32(count, kode_stage_read(kode_system_stage(s))->count);
+
+    seen_t const m = seen(s);
+
+    TEST_ASSERT_EQUAL_PTR(track, m.label[0]->mask.a8);
+    TEST_ASSERT_NOT_NULL(text_of(&m, "60", KUI_PALETTE_LIGHT_GREY));
+    TEST_ASSERT_EQUAL(KODE_OK, frame_with(app, kode_system_stage(s), (uint16_t)KODE_SYSTEM_COMPASS_PASSES, &why));
+    TEST_ASSERT_EQUAL_UINT16(1U + KODE_SYSTEM_COMPASS_PASSES, s_frame.count);
 
     kode_system_free(s);
     kode_stage_free(app);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("up together, the notice alone is drawn, and the card under it shows again after it", "[kode_system]")
+{
+    fake_psram_reset();
+
+    kode_stages_t *const e   = kode_stages_create();
+    kode_stage_t *const  app = kode_stage_make(e, KBSP_LCD_H_RES, KBSP_LCD_V_RES);
+    kode_system_t *const s   = kode_system_create(e);
+    kode_stage_why_t     why = KODE_STAGE_WHY_ARGS;
+
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_compass(s, KODE_CARD_ASK, 99U, true));
+    TEST_ASSERT_EQUAL_UINT32(KODE_CARD_LEFT, kode_system_key(s, false));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_critical(s, true));
+    TEST_ASSERT_TRUE(kode_system_compass_up(s));
+    TEST_ASSERT_TRUE(kode_system_notice_up(s));
+    /* BOT answers no card the user cannot see. */
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_system_key(s, false));
+    TEST_ASSERT_EQUAL(KODE_OK, frame_with(app, kode_system_stage(s), (uint16_t)KODE_SYSTEM_PASSES_MOST, &why));
+    TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
+    TEST_ASSERT_EQUAL_UINT16(1U + KODE_SYSTEM_NOTICE_PASSES, s_frame.count);
+
+    /* Every node of the card is behind every node of the notice. */
+    const kstage_t *const k        = kode_stage_read(kode_system_stage(s));
+    bool                  in_front = false;
+
+    for ( uint32_t i = 0U; i < k->count; i++ )
+    {
+        const bool notice = (KODE_SYSTEM_NOTICE_LAYER == k->node[k->order[i]].layer);
+
+        TEST_ASSERT_FALSE(in_front && !notice);
+        in_front = in_front || notice;
+    }
+
+    /* Another progress and another card under the notice stay hidden. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_compass(s, KODE_CARD_ASK, 100U, true));
+    TEST_ASSERT_EQUAL(KODE_OK, frame_with(app, kode_system_stage(s), (uint16_t)KODE_SYSTEM_PASSES_MOST, &why));
+    TEST_ASSERT_EQUAL_UINT16(1U + KODE_SYSTEM_NOTICE_PASSES, s_frame.count);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_compass(s, KODE_CARD_METAL, 80U, true));
+    TEST_ASSERT_EQUAL(KODE_OK, frame_with(app, kode_system_stage(s), (uint16_t)KODE_SYSTEM_PASSES_MOST, &why));
+    TEST_ASSERT_EQUAL_UINT16(1U + KODE_SYSTEM_NOTICE_PASSES, s_frame.count);
+
+    /* The notice closed: the card is drawn whole. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_critical(s, false));
+    TEST_ASSERT_EQUAL(KODE_OK, frame_with(app, kode_system_stage(s), (uint16_t)KODE_SYSTEM_PASSES_MOST, &why));
+    TEST_ASSERT_EQUAL_UINT16(1U + KODE_SYSTEM_COMPASS_PASSES, s_frame.count);
+
+    /* The card taken down under the notice: the notice is whole. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_critical(s, true));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_compass(s, "", 0U, false));
+    TEST_ASSERT_FALSE(kode_system_compass_up(s));
+    TEST_ASSERT_TRUE(kode_system_notice_up(s));
+    TEST_ASSERT_EQUAL(KODE_OK, frame_with(app, kode_system_stage(s), (uint16_t)KODE_SYSTEM_NOTICE_PASSES, &why));
+    TEST_ASSERT_EQUAL_UINT16(1U + KODE_SYSTEM_NOTICE_PASSES, s_frame.count);
+
+    kode_system_free(s);
+    kode_stage_free(app);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("taking both down leaves the stage empty and gives every mask back", "[kode_system]")
+{
+    fake_psram_reset();
+
+    kode_stages_t *const e   = kode_stages_create();
+    kode_stage_t *const  app = kode_stage_make(e, KBSP_LCD_H_RES, KBSP_LCD_V_RES);
+    kode_system_t *const s   = kode_system_create(e);
+    kode_stage_why_t     why = KODE_STAGE_WHY_ARGS;
+    unsigned const       out = fake_psram_alloc_count() - fake_psram_free_count();
+
+    /* Down while down: nothing. */
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_compass(s, KODE_CARD_ASK, 0U, false));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_compass(s, KODE_CARD_ASK, 42U, true));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_critical(s, true));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_compass(s, KODE_CARD_ASK, 43U, true));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_compass(s, KODE_CARD_MORE, 43U, true));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_critical(s, false));
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_compass(s, KODE_CARD_ASK, 0U, false));
+    TEST_ASSERT_FALSE(kode_system_notice_up(s));
+    TEST_ASSERT_FALSE(kode_system_compass_up(s));
+
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_stage_read(kode_system_stage(s))->count);
+    TEST_ASSERT_EQUAL(KODE_OK, frame_with(app, kode_system_stage(s), 0U, &why));
+    TEST_ASSERT_EQUAL_UINT16(1U, s_frame.count);
+    TEST_ASSERT_EQUAL_UINT(out, fake_psram_alloc_count() - fake_psram_free_count());
+
+    kode_system_free(s);
+    kode_stage_free(app);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("a card a mask of which was refused is whole at its next progress", "[kode_system]")
+{
+    fake_psram_reset();
+
+    kode_stages_t *const e = kode_stages_create();
+    kode_system_t *const s = kode_system_create(e);
+
+    fake_psram_refuse(1U);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_compass(s, KODE_CARD_ASK, 45U, true));
+    fake_psram_refuse(0U);
+    TEST_ASSERT_EQUAL_UINT32(6U, seen(s).labels);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_system_compass(s, KODE_CARD_ASK, 46U, true));
+    TEST_ASSERT_EQUAL_UINT32(7U, seen(s).labels);
+    kode_system_free(s);
+    TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
+}
+
+TEST_CASE("the system stage refuses a NULL engine, a NULL stage and a NULL line", "[kode_system]")
+{
+    TEST_ASSERT_NULL(kode_system_create(NULL));
+    TEST_ASSERT_NULL(kode_system_stage(NULL));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_system_critical(NULL, true));
+    TEST_ASSERT_FALSE(kode_system_notice_up(NULL));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_system_compass(NULL, KODE_CARD_ASK, 0U, true));
+    TEST_ASSERT_FALSE(kode_system_compass_up(NULL));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_system_buttons(NULL));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_system_key(NULL, false));
+    kode_system_free(NULL);
+
+    fake_psram_reset();
+
+    kode_stages_t *const e = kode_stages_create();
+    kode_system_t *const s = kode_system_create(e);
+
+    TEST_ASSERT_EQUAL(KODE_DENIED, kode_system_compass(s, NULL, 0U, true));
+    TEST_ASSERT_FALSE(kode_system_compass_up(s));
+    kode_system_free(s);
     TEST_ASSERT_EQUAL(KODE_OK, kode_stages_delete(e));
 }
 

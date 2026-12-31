@@ -18,6 +18,7 @@
 #include "freertos/semphr.h"
 
 #include "display_sleep.h"
+#include "ao_spy.h"
 #include "fakes.h"
 #include "khal_system.h"
 #include "khal_time.h"
@@ -32,6 +33,7 @@
 #include "kui_glyph_names.h"
 #include "kui_gesture.h"
 #include "kode_card.h"
+#include "kode_internal.h"
 #include "kode_press.h"
 #include "kode_screen_priv.h"
 #include "kode_stage_screen.h"
@@ -265,6 +267,9 @@ static sheet_t           s_sheet[SHEET_LOG_MAX];  /**< The first ones, in order.
 static const char       *s_tap_line;              /**< The card a finger taps when it is asked; NULL for none. */
 static uint32_t          s_tap_button;            /**< The button it taps. */
 static _Atomic uint32_t  s_sheet_n;               /**< How many there were.        */
+static const char       *s_key_line;              /**< The card a thumb answers; NULL for none. */
+static kdrv_button_t     s_key;                   /**< The button it presses.       */
+static uint32_t          s_card_asked;            /**< The number of the last one's card. */
 
 static atomic_bool       s_prepare_ok = true;   /**< prepare() has memory to give.     */
 static _Atomic uint32_t  s_park_n;              /**< DISPLAY_PARK_SIG the fake was handed. */
@@ -373,6 +378,26 @@ static void fake_stage_canvas(uint32_t handle, uint32_t slot, bool keep)
 }
 
 /**
+ * @brief Press or release button @p id, as a thumb does.
+ *
+ * The layer's Active Object is off the bus here (test_kode_event.c's last
+ * case), so its edge is posted to it, behind the count the injection keeps.
+ */
+static void thumb(kdrv_button_t id, bool down)
+{
+    (void)buttons_inject((uint8_t)id, down, false);
+    ao_spy_drain();   /* the spy hears it too, and would keep the event's block */
+
+    ButtonEvt *const e = Q_NEW(ButtonEvt, BUTTON_EVT_SIG);
+
+    e->id      = (uint8_t)id;
+    e->pressed = down;
+    e->t_ms    = khal_time_ms();
+    e->remote  = false;
+    QACTIVE_POST(AO_KodeStandard, &e->super, NULL);
+}
+
+/**
  * @brief The fake's event: copy a request, after a credit when gated; and
  *        take a touch for a tap on the button at place x of the screen on the
  *        glass, as the real table does for a click.
@@ -399,12 +424,21 @@ static bool fake_event(QEvt const *e)
                 s_sheet[n].pct   = s_last.num[0];
                 s_sheet[n].at_ms = khal_time_ms();
             }
+            s_card_asked = (uint32_t)s_last.num[1];
             atomic_store(&s_sheet_n, n + 1U);
+            /* As the real table: the card up keeps the buttons, by its request and in its order. */
+            kode_buttons_hold(KODE_BUTTONS_COMPASS, '\0' != s_last.text[0]);
             /* A finger on the card the case names: it taps once. */
             if ( (NULL != s_tap_line) && (0 == strcmp(s_tap_line, s_last.text)) )
             {
                 s_tap_line = NULL;
                 kode_screen_compass_answered((uint32_t)s_last.num[1], s_tap_button);
+            }
+            if ( (NULL != s_key_line) && (0 == strcmp(s_key_line, s_last.text)) )
+            {
+                s_key_line = NULL;
+                thumb(s_key, true);
+                thumb(s_key, false);
             }
         }
         if ( ((uint8_t)KODE_SCREEN_OP_NEW == s_last.op) || ((uint8_t)KODE_SCREEN_OP_MAKE == s_last.op) )
@@ -593,6 +627,25 @@ static bool fake_event(QEvt const *e)
                    (uint32_t)((const TouchEvt *)e)->x);
         handled = true;
     }
+    else if ( (QSignal)BUTTON_EVT_SIG == e->sig )
+    {
+        /* As the real table: BOT and TOP stand for the buttons of the card up. */
+        const ButtonEvt *const b    = (const ButtonEvt *)(const void *)e;
+        const uint32_t         n    = atomic_load(&s_sheet_n);
+        const bool             bot  = ((uint8_t)KDRV_BTN_BOT == b->id);
+        const bool             top  = ((uint8_t)KDRV_BTN_TOP == b->id);
+
+        if ( b->pressed && (bot || top) && (0U < n) && (SHEET_LOG_MAX >= n) && ('\0' != s_sheet[n - 1U].line[0]) )
+        {
+            const uint32_t key = kode_card_key(kode_card_of(s_sheet[n - 1U].line), top);
+
+            if ( 0U != key )
+            {
+                kode_screen_compass_answered(s_card_asked, key);
+            }
+            handled = true;
+        }
+    }
     else if ( (QSignal)DISPLAY_PARK_SIG == e->sig )
     {
         atomic_store(&s_park_seq, ((const DisplayParkEvt *)(const void *)e)->seq);
@@ -668,6 +721,7 @@ static void screen_case(void)
     atomic_store(&s_drop_text, false);
     atomic_store(&s_sheet_n, 0U);
     s_tap_line = NULL;
+    s_key_line = NULL;
     /* Every case is an app that has not waited for a frame yet. */
     kode_widget_frame_forget();
     s_frame_once = false;
@@ -2830,7 +2884,7 @@ TEST_CASE("the calibration's last words stay up before its sheet is taken down",
     sheet_ends(SAYS_DONE);
     uint32_t n = atomic_load(&s_sheet_n);
     TEST_ASSERT_GREATER_OR_EQUAL_UINT32(KODE_COMPASS_RESULT_MS, s_sheet[n - 1U].at_ms - s_sheet[n - 2U].at_ms);
-    TEST_ASSERT_LESS_THAN_UINT32(KODE_COMPASS_ANSWER_MS, s_sheet[n - 1U].at_ms - s_sheet[n - 2U].at_ms);
+    TEST_ASSERT_LESS_THAN_UINT32(2U * KODE_COMPASS_RESULT_MS, s_sheet[n - 1U].at_ms - s_sheet[n - 2U].at_ms);
 
     compass_case(SCRIPT_FAILS);
 
@@ -3000,6 +3054,8 @@ TEST_CASE("a field turned through a 60 degree cone about the diagonal is refused
     sheet_wait();
     sheet_climbs();
     sheet_ends(SAYS_AWAY);
+    /* Settled off one sphere: the progress waits at what the spans gave. */
+    TEST_ASSERT_EQUAL_INT32((int32_t)KODE_COMPASS_COVER_PCT, s_sheet[atomic_load(&s_sheet_n) - 2U].pct);
 }
 
 TEST_CASE("a field turned through the hemisphere about the diagonal stores its offset within a fifth of the field", "[kode_compass]")
@@ -3176,12 +3232,6 @@ TEST_CASE("a finger on OK ends a failure turning cannot mend, at once", "[kode_c
 
 /* The buttons under the sheet: these drive the pad itself. */
 
-/** @brief Press or release button @p id, as a thumb does. */
-static void thumb(kdrv_button_t id, bool down)
-{
-    TEST_ASSERT_TRUE(buttons_inject((uint8_t)id, down, false));
-}
-
 /** @brief The store that succeeds, for the runs of press_read(). */
 static bool press_store(const kdrv_qmc5883p_cal_t *corr)
 {
@@ -3196,6 +3246,14 @@ static bool          s_thumb_seen; /**< What the app saw of the pad while the sh
 /** @brief The six poles of the full sweep, with a thumb on a button at the third reading. */
 static bool press_read(int32_t mg[KDRV_QMC5883P_AXES])
 {
+    if ( 0U == s_reads )
+    {
+        /* The card is up once its request is handled. */
+        while ( 0U == atomic_load(&s_sheet_n) )
+        {
+            kode_delay(1U);
+        }
+    }
     if ( 2U == s_reads )
     {
         thumb(s_thumb_on, true);
@@ -3224,6 +3282,7 @@ static bool thumb_run(kdrv_button_t id, bool held)
     {
         (void)buttons_inject(b, false, false);
     }
+    ao_spy_drain();
     (void)kode_button_get_presses("up");
     (void)kode_button_get_presses("bottom");
     s_thumb_on   = id;
@@ -3239,12 +3298,28 @@ TEST_CASE("BOT cancels the sweep", "[kode_compass]")
     TEST_ASSERT_LESS_THAN_UINT32(6U, s_reads);
     /* The press that left the sheet is not the app's. */
     TEST_ASSERT_FALSE(kode_button_was_pressed("bottom"));
+    sheet_wait();
+    TEST_ASSERT_FALSE(kode_button_was_pressed("bottom"));
+}
+
+TEST_CASE("TOP on a failure's Retry runs another sweep", "[kode_compass]")
+{
+    compass_case(SCRIPT_FLAT_Z);
+    s_key_line = SAYS_MORE;
+    s_key      = KDRV_BTN_TOP;
+
+    TEST_ASSERT_FALSE(compass_run());
+    TEST_ASSERT_EQUAL_STRING("not enough directions were covered", kode_error());
+    sheet_wait();
+    TEST_ASSERT_EQUAL_UINT32(2U, sheet_starts());
+    TEST_ASSERT_FALSE(kode_button_was_pressed("top"));
 }
 
 TEST_CASE("the buttons do not reach the app under the sheet, nor their presses after it", "[kode_compass]")
 {
     TEST_ASSERT_TRUE(thumb_run(KDRV_BTN_UP, true));
     TEST_ASSERT_FALSE(s_thumb_seen);
+    sheet_wait();
     /* Still down as the sheet goes: up to the app until it is let go. */
     TEST_ASSERT_FALSE(kode_button_is_pressed("up"));
     TEST_ASSERT_FALSE(kode_button_was_pressed("up"));
@@ -4355,6 +4430,29 @@ static void signals_case(void)
 {
     screens_case();
     sig_reset();
+}
+
+TEST_CASE("the press of BOT that cancels the sweep sends the app no event", "[kode_compass]")
+{
+    signals_case();
+    TEST_ASSERT_TRUE(kode_event_add_listener(KODE_EVENT_BUTTON_BOTTOM_PRESSED, &sig_a));
+    TEST_ASSERT_TRUE(kode_event_add_listener(KODE_EVENT_BUTTON_BOTTOM_RELEASED, &sig_b));
+    TEST_ASSERT_FALSE(thumb_run(KDRV_BTN_BOT, true));
+    TEST_ASSERT_EQUAL_STRING("the calibration was cancelled", kode_error());
+    sheet_wait();
+    /* Let go once the sheet is down: still that press's. */
+    thumb(KDRV_BTN_BOT, false);
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(0U, atomic_load(&s_sig_n));
+
+    /* The next one is the app's. */
+    thumb(KDRV_BTN_BOT, true);
+    thumb(KDRV_BTN_BOT, false);
+    TEST_ASSERT_TRUE(sig_wait(2U));
+    sig_settle();
+    TEST_ASSERT_EQUAL_UINT32(2U, atomic_load(&s_sig_n));
+    TEST_ASSERT_TRUE(kode_event_remove_listener(KODE_EVENT_BUTTON_BOTTOM_PRESSED, &sig_a));
+    TEST_ASSERT_TRUE(kode_event_remove_listener(KODE_EVENT_BUTTON_BOTTOM_RELEASED, &sig_b));
 }
 
 TEST_CASE("a tap on a button calls the listener connected to it once, with its node", "[kode_screen]")

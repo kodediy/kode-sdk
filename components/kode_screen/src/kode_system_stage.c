@@ -47,7 +47,9 @@ typedef struct {
     int32_t     layer;            /**< The layer of its nodes. */
     const char *name;             /**< As the log names it. */
     uint8_t    *mask[CARD_MASKS]; /**< Each mask, its label's by reference; NULL for none. */
+    uint32_t    label[CARD_MASKS]; /**< Each mask's label. */
     uint32_t    masks;            /**< How many of them are taken. */
+    uint32_t    still;            /**< How many of them, the first ones, no progress changes. */
     uint32_t    refused;          /**< Bytes PSRAM refused while it was built. */
     uint32_t    nodes;            /**< Nodes the stage refused while it was built. */
 } layer_t;
@@ -184,7 +186,8 @@ static void card_label(kode_system_t *s, layer_t *l, uint8_t *mask, uint32_t w, 
         }
         if ( KODE_OK == st )
         {
-            l->mask[l->masks] = mask;
+            l->mask[l->masks]  = mask;
+            l->label[l->masks] = n;
             l->masks++;
         }
         else
@@ -364,11 +367,11 @@ static void card_words(kode_system_t *s, layer_t *l, const kode_card_t *card, bo
  * @param s    The system stage.
  * @param l    The card's nodes.
  * @param card Its words.
- * @param ok   Its lone button is an answer: yellow.
  */
-static void card_buttons(kode_system_t *s, layer_t *l, const kode_card_t *card, bool ok)
+static void card_buttons(kode_system_t *s, layer_t *l, const kode_card_t *card)
 {
     const uint32_t buttons = kode_card_buttons(card);
+    const bool     ok      = kode_card_ok(card);
 
     for ( uint32_t which = KODE_CARD_LEFT; which <= buttons; which++ )
     {
@@ -420,6 +423,21 @@ static void card_down(kode_system_t *s, layer_t *l)
         l->mask[i] = NULL;
     }
     l->masks = 0U;
+    l->still = 0U;
+}
+
+/**
+ * @brief Show a card, or hide it with all it holds.
+ * @param s    The system stage.
+ * @param l    The card; down, nothing changes.
+ * @param show true to show it.
+ */
+static void card_show(kode_system_t *s, const layer_t *l, bool show)
+{
+    if ( KSTAGE_NODE_NONE != l->group )
+    {
+        (void)kode_stage_set_visible(s->stage, l->group, show);
+    }
 }
 
 /**
@@ -492,14 +510,40 @@ static kode_status_t notice_up(kode_system_t *s)
         card_label(s, l, mask, KODE_CARD_BATTERY_W, KODE_CARD_BATTERY_H, KODE_CARD_BATTERY_X, KODE_CARD_BATTERY_Y,
                    0, 0, KUI_PALETTE_DANGER_RED);
         card_words(s, l, &NOTICE, true);
-        card_buttons(s, l, &NOTICE, true);
+        card_buttons(s, l, &NOTICE);
         card_said(l);
     }
     return st;
 }
 
 /**
- * @brief Build the compass card.
+ * @brief Put on the compass card what its progress changes: the border's run and the figure.
+ * @param s    The system stage.
+ * @param card Which card is up.
+ * @param pct  The progress, per cent.
+ */
+static void page_progress(kode_system_t *s, const kode_card_t *card, uint32_t pct)
+{
+    layer_t *const l = &s->page;
+
+    if ( KODE_CARD_EDGE_ARC == card->edge )
+    {
+        uint32_t permille = pct * PERMILLE_PCT;
+
+        if ( KODE_CARD_RING_FULL < permille )
+        {
+            permille = KODE_CARD_RING_FULL;
+        }
+        card_ring(s, l, permille, KUI_PALETTE_BOLD_YELLOW);
+    }
+    if ( card->figure )
+    {
+        card_figure(s, l, pct);
+    }
+}
+
+/**
+ * @brief Build the compass card, hidden while the notice is up.
  * @param s    The system stage; the card is down.
  * @param card Which one.
  * @param pct  The progress, per cent.
@@ -518,29 +562,41 @@ static kode_status_t page_up(kode_system_t *s, const kode_card_t *card, uint32_t
         }
         else if ( KODE_CARD_EDGE_ARC == card->edge )
         {
-            uint32_t permille = pct * PERMILLE_PCT;
-
-            if ( KODE_CARD_RING_FULL < permille )
-            {
-                permille = KODE_CARD_RING_FULL;
-            }
             card_ring(s, l, KODE_CARD_RING_FULL, KUI_PALETTE_SOFT_BLACK);
-            card_ring(s, l, permille, KUI_PALETTE_BOLD_YELLOW);
         }
         else
         {
             /* no border */
         }
-        if ( card->figure )
-        {
-            card_figure(s, l, pct);
-        }
         card_words(s, l, card, card->figure);
-        /* A lone button is an answer on a card with no border, and a way out on the sweep's. */
-        card_buttons(s, l, card, (NULL == card->right) && (KODE_CARD_EDGE_NONE == card->edge));
+        card_buttons(s, l, card);
+        l->still = l->masks;
+        page_progress(s, card, pct);
+        card_show(s, l, !kode_system_notice_up(s));
         card_said(l);
     }
     return st;
+}
+
+/**
+ * @brief Say another progress on the compass card up: its labels past the
+ *        still ones go with their masks, and new ones take their place.
+ * @param s   The system stage; the card is up and whole.
+ * @param pct The progress, per cent.
+ */
+static void page_again(kode_system_t *s, uint32_t pct)
+{
+    layer_t *const l = &s->page;
+
+    while ( l->masks > l->still )
+    {
+        l->masks--;
+        (void)kode_stage_remove(s->stage, l->label[l->masks]);
+        khal_free(l->mask[l->masks]);
+        l->mask[l->masks] = NULL;
+    }
+    page_progress(s, s->card, pct);
+    card_said(l);
 }
 
 kode_system_t *kode_system_create(kode_stages_t *e)
@@ -616,6 +672,8 @@ kode_status_t kode_system_critical(kode_system_t *s, bool up)
         {
             /* as asked already */
         }
+        /* The notice covers the glass: the card under it is not drawn. */
+        card_show(s, &s->page, !kode_system_notice_up(s));
     }
     return st;
 }
@@ -626,14 +684,26 @@ kode_status_t kode_system_compass(kode_system_t *s, const char *line, uint32_t p
 
     if ( (NULL != s) && ((!up) || (NULL != line)) )
     {
+        const kode_card_t *card = NULL;
+
         st = KODE_OK;
-        card_down(s, &s->page);
-        s->card = NULL;
         if ( up )
         {
-            const kode_card_t *const card = kode_card_of(line);
-
-            st = page_up(s, card, pct);
+            card = kode_card_of(line);
+        }
+        if ( up && (card == s->card) && (0U == s->page.refused) && (0U == s->page.nodes) )
+        {
+            page_again(s, pct);
+        }
+        else
+        {
+            /* Another card, or one with a part refused: built whole. */
+            card_down(s, &s->page);
+            s->card = NULL;
+            if ( up )
+            {
+                st = page_up(s, card, pct);
+            }
             if ( KODE_OK == st )
             {
                 s->card = card;
@@ -657,6 +727,17 @@ uint32_t kode_system_buttons(const kode_system_t *s)
         n = kode_card_buttons(s->card);
     }
     return n;
+}
+
+uint32_t kode_system_key(const kode_system_t *s, bool top)
+{
+    uint32_t key = 0U;
+
+    if ( (NULL != s) && (!kode_system_notice_up(s)) )
+    {
+        key = kode_card_key(s->card, top);
+    }
+    return key;
 }
 
 bool kode_system_notice_up(const kode_system_t *s)

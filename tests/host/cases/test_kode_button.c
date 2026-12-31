@@ -301,6 +301,19 @@ TEST_CASE("held buttons read up, count for nobody and come back once let go", "[
     TEST_ASSERT_TRUE(buttons_inject((uint8_t)KDRV_BTN_TOP, false, false));
     ao_spy_drain();
 
+    /* Let go and pressed again with nobody asking in between: a press of the app's. */
+    kode_buttons_hold(KODE_BUTTONS_COMPASS, true);
+    TEST_ASSERT_TRUE(buttons_inject((uint8_t)KDRV_BTN_TOP, true, false));
+    ao_spy_drain();
+    kode_buttons_hold(KODE_BUTTONS_COMPASS, false);
+    TEST_ASSERT_TRUE(buttons_inject((uint8_t)KDRV_BTN_TOP, false, false));
+    TEST_ASSERT_TRUE(buttons_inject((uint8_t)KDRV_BTN_TOP, true, false));
+    ao_spy_drain();
+    TEST_ASSERT_TRUE(kode_button_event_passes((uint8_t)KDRV_BTN_TOP, true, false));
+    TEST_ASSERT_TRUE(kode_button_is_pressed("top"));
+    TEST_ASSERT_TRUE(buttons_inject((uint8_t)KDRV_BTN_TOP, false, false));
+    ao_spy_drain();
+
     /* Given back by someone who does not hold them: nothing changes. */
     tap(KDRV_BTN_UP);
     kode_buttons_hold(KODE_BUTTONS_NOTICE, false);

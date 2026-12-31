@@ -17,7 +17,8 @@
 # engine/src keeps kode_stage_int.h for the builder's two sources.
 # src/kode_wstage.c is the widget stage: a kept screen's widgets as stage
 # nodes. src/kode_system_stage.c is the system stage: the critical battery
-# notice and the compass page as nodes over an app's screen.
+# notice and the compass card as nodes over an app's screen; src/kode_card.c
+# holds the cards' words, buttons and drawings.
 # src/kode_press.c is the touch: one hit test over the system stage, the
 # widgets and the app's stage, and one press per contact.
 #
@@ -27,8 +28,8 @@ idf_component_register(
     SRCS "src/kode_widget.c" "src/kode_canvas.c" "src/kode_png.c" "src/kode_compass.c" "src/kode_look.c"
          "engine/src/kode_stage.c" "engine/src/kode_stage_frame.c" "engine/src/kode_glass_rule.c"
          "engine/src/kode_glass.c" "src/kode_wstage.c" "src/kode_stage_screen.c"
-         "src/kode_stage_app.c" "src/kode_stage_nodes.c" "src/kode_system_stage.c" "src/kode_card.c" "src/kode_press.c"
-         "src/kode_screen.c"
+         "src/kode_stage_app.c" "src/kode_stage_nodes.c" "src/kode_system_stage.c" "src/kode_card.c"
+         "src/kode_press.c" "src/kode_screen.c"
     PRIV_INCLUDE_DIRS "src" "engine/include"
     REQUIRES kode
     PRIV_REQUIRES kstage kui kbsp kdrv kaos khal klog kqp
