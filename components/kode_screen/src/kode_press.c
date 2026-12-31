@@ -265,7 +265,7 @@ static void press_tap(const kode_press_t *p, const kode_press_glass_t *g, int32_
 /**
  * @brief A landing on the widget stage: the widget whose node is at the point.
  * @param p The contact, fresh.
- * @param g The glass, its compass page down.
+ * @param g The glass, its compass card down.
  * @param t The sample.
  * @return true when a widget took it.
  */
@@ -324,7 +324,7 @@ static bool press_in_view(const kstage_t *k, uint32_t node, float x, float y)
  *        body, the column holds it when it overflows. Either is held for a
  *        vertical drag alone.
  * @param p       The contact, fresh.
- * @param g       The glass, its compass page down.
+ * @param g       The glass, its compass card down.
  * @param t       The sample.
  * @param allowed Out: the directions it may claim; written when held.
  * @return true when a list or the column took it.
@@ -476,7 +476,7 @@ static void press_chain(kode_press_t *p, uint32_t t_ms)
 
 /**
  * @brief Whether the contact is dropped: another screen shown, the
- *        glass parked, or the notice or the compass page up over it.
+ *        glass parked, or the notice or the compass card up over it.
  * @param p The contact.
  * @param g The glass.
  * @return true when it is.

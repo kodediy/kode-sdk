@@ -37,7 +37,10 @@ static atomic_uint_least32_t s_muted;
 /** @brief The buttons whose press the app was not sent; the events' task alone. */
 static uint32_t s_unsent;
 
-/** @brief The buttons down, as the app is to see them. */
+/**
+ * @brief The buttons down, as the app is to see them.
+ * @return A bit per button, by its id; 0 while anyone holds them.
+ */
 static uint32_t button_mask(void)
 {
     uint32_t mask = 0U;

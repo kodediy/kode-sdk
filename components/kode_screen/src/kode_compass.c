@@ -471,7 +471,7 @@ static bool sheet_ask(const char *words, uint32_t pct)
     {
         const uint32_t start = kode_sys_time_ms();
 
-        while ( (0U == chosen) && ((kode_sys_time_ms() - start) < KODE_COMPASS_ANSWER_MS) )
+        while ( (0U == chosen) && (KODE_COMPASS_ANSWER_MS > (kode_sys_time_ms() - start)) )
         {
             kode_delay(KODE_COMPASS_STEP_MS);
             chosen = card_chosen(&keys, card);
@@ -520,7 +520,7 @@ static bool compass_try(const kode_compass_io_t *io, bool *again)
         }
         if ( left )
         {
-            kode_err_set(COMPASS_CANCELLED);
+            kode_err_quiet("%s", COMPASS_CANCELLED);
         }
         /* The last words and the delay clear the task's error, so the reason is kept across them. */
         (void)snprintf(why, sizeof(why), "%s", kode_error());

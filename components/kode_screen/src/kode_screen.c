@@ -94,7 +94,7 @@ typedef struct {
                                                       *   KODE_WSTAGE_COLUMN. */
 } screen_t;
 
-/** @brief The compass page, as its requests keep it. */
+/** @brief The compass card, as its requests keep it. */
 typedef struct {
     char     line[KODE_SCREEN_TEXT_MAX]; /**< What it says; "" while the page is down. */
     uint32_t pct;                        /**< The progress, per cent.                  */
@@ -114,7 +114,7 @@ typedef struct {
     bool                 notice_owed;            /**< The cell said critical and no tap closed the notice since;
                                                   *   kode_glass_notice() says whether it is asked,
                                                   *   kode_system_notice_up() whether it shows. */
-    compass_t            compass;                /**< The compass page as asked; kode_system_compass_up() says
+    compass_t            compass;                /**< The compass card as asked; kode_system_compass_up() says
                                                   *   whether it shows. */
     bool                 said_sys;               /**< A refusal of the system stage was said; said again once all
                                                   *   that is asked showed. */
@@ -780,7 +780,7 @@ static bool notice_asked(const glass_t *g)
 }
 
 /**
- * @brief Whether the compass page is asked for.
+ * @brief Whether the compass card is asked for.
  * @param g The glass.
  * @return true while its last request had a line.
  */
@@ -805,7 +805,7 @@ static bool system_short(const glass_t *g)
 
 /**
  * @brief The one place the system stage follows what is asked: made when
- *        the notice or the compass page is asked and it is not made, the
+ *        the notice or the compass card is asked and it is not made, the
  *        notice raised or taken down, the page raised, said on or taken
  *        down, and the stage freed once nothing is asked. What is refused is
  *        said, and asked again at the glass's retry.
@@ -855,7 +855,7 @@ static void system_apply(glass_t *g, bool page)
         }
         else
         {
-            KLOG_W(TAG, "the system stage refused part of the notice or the compass page; tried again each second");
+            KLOG_W(TAG, "the system stage refused part of the notice or the compass card; tried again each second");
         }
     }
     g->said_sys = system_short(g);
@@ -1903,7 +1903,7 @@ static void glass_retry(glass_t *g)
 
 /**
  * @brief The three stages a frame of the glass draws: the shown screen's,
- *        its widgets' (left out while the compass page is up, or while it
+ *        its widgets' (left out while the compass card is up, or while it
  *        was never laid out) and the system's. The black stage stands for
  *        the app's when the shown screen has no stage, and with no screen
  *        shown once the system shows or the glass drew a frame, so the
@@ -2503,7 +2503,7 @@ static void screen_attach(QActive *ao)
     if ( NULL == s_glass->black )
     {
         KLOG_E(TAG, "no memory for the black stage (%" PRIu32 " bytes); with no screen shown, no notice and no"
-               " compass page until it is made, tried each second while one is asked", kode_stage_bytes());
+               " compass card until it is made, tried each second while one is asked", kode_stage_bytes());
     }
     kode_glass_start(ao);
 }

@@ -49,7 +49,7 @@
  * landing until the lift or the claim.
  *
  * A contact is dropped when its screen (slot, gen) is another than the one
- * shown, when the notice or the compass page is up over it, or when the
+ * shown, when the notice or the compass card is up over it, or when the
  * glass is parked; a contact on a widget also when that widget is hidden or
  * removed. A widget is found by its place, which names it for its screen's
  * life: a layout that remakes its nodes (another widget made, hidden or
@@ -80,12 +80,12 @@
 #define KODE_PRESS_SCROLLS (KODE_WSTAGE_COLUMN + 1U) /**< A screen's scrollers, by widget place, the column's at KODE_WSTAGE_COLUMN. */
 
 #define KODE_PRESS_PART_NOTICE  0U /**< A contact the system stage holds: the critical notice took it. */
-#define KODE_PRESS_PART_COMPASS 1U /**< A contact the system stage holds: the compass page took it.    */
+#define KODE_PRESS_PART_COMPASS 1U /**< A contact the system stage holds: the compass card took it.    */
 
 /** @brief What holds a contact. */
 typedef enum {
     KODE_PRESS_ON_NONE = 0, /**< Nothing: no contact, a landing on nothing, or one that only woke the glass. */
-    KODE_PRESS_ON_SYSTEM,   /**< The system stage: the notice or the compass page. */
+    KODE_PRESS_ON_SYSTEM,   /**< The system stage: the notice or the compass card. */
     KODE_PRESS_ON_WIDGET,   /**< A widget of the widget stage, or its column (widget KODE_WSTAGE_COLUMN). */
     KODE_PRESS_ON_STAGE     /**< A node of the app's stage. */
 } kode_press_on_t;

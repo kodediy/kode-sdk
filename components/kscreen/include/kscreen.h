@@ -178,10 +178,10 @@ void kscreen_park(kscreen_t *s, uint32_t seq);
  *        app's screen, or take it down.
  *
  * AO_Power says the cell is critical on battery once per fall, before the
- * readings that switch the board off. The notice is a card on LVGL's top
- * layer, over whatever the app draws: "Battery", "Critical", "Plug in the
- * cable before it switches off." A tap anywhere on it closes it and reaches
- * nothing under it. It also comes down by itself when the event says the cell
+ * readings that switch the board off. The notice covers the glass on LVGL's
+ * top layer, however it is turned: a low battery, "Battery low", "Plug in the
+ * cable." and OK. A tap on OK closes it; no touch on it reaches anything under
+ * it. It also comes down by itself when the event says the cell
  * is no longer critical: a cable came, or the level climbed back. Before
  * kscreen_open() has succeeded nothing is shown.
  *
