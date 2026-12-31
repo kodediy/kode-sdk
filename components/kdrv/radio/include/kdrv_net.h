@@ -200,9 +200,13 @@ bool kdrv_net_headers_ok(const kdrv_net_header_t *headers, bool ranged, uint32_t
  * @brief GET @p url into @p buf. Blocks. https:// verifies against the
  *        Mozilla certificate bundle.
  *
- * The certificate's dates are checked against the wall clock, so every
- * https:// request fails until the clock is set: each certificate is then
- * not valid yet. The same holds for every TLS connection in this file.
+ * The certificate's dates are judged with the network's time, whatever the
+ * wall clock says, and with the wall clock while the network has given none
+ * (kdrv_clocks_tls_time()). While no time server has answered since the board
+ * started, the first secure connection on each address waits for one before
+ * it opens, up to 5 s and half of its budget, and then asks a web server for
+ * its Date. The wait counts against the budget. The same holds for every TLS
+ * connection in this file.
  *
  * A 404 is a successful call: the server answered, and @c status carries what
  * it said. KODE_OK means the transport worked, nothing more - conflating the
@@ -448,11 +452,21 @@ kode_status_t kdrv_net_run(const kdrv_net_req_t *req);
  * AO_Net call it on every address it gets without counting them. The server
  * is `pool.ntp.org`.
  *
+ * Every answer is kept as the network's time (kdrv_clocks_net_note()), which
+ * is what TLS judges certificates with: the first start gives mbedTLS that
+ * clock. The wall clock is written only while it is the network's
+ * (kdrv_clocks_wall_auto()); a person's is left alone.
+ *
+ * A program with a time client of its own running, on a person's clock, keeps
+ * it: this starts none, and that client's answers are kept too and set the
+ * clock, as they do for any program that asks.
+ *
  * The answer arrives on the client's own thread, which is why @p on_sync
  * exists rather than a return value.
  *
- * @param[in] on_sync Called with the epoch seconds each time a server
- *                    answers. Runs off every AO's thread: it may set the
+ * @param[in] on_sync Called with the epoch seconds each time a server's
+ *                    answer sets the wall clock, and not for one that leaves
+ *                    it alone. Runs off every AO's thread: it may set the
  *                    clock, which is one atomic write, and it may log. It
  *                    may not touch a queue or an event.
  * @return KODE_OK, or KODE_ERROR when the client would not start.
@@ -460,7 +474,8 @@ kode_status_t kdrv_net_run(const kdrv_net_req_t *req);
 kode_status_t kdrv_net_sntp_start(void (*on_sync)(uint64_t unix_s));
 
 /**
- * @brief Ask for a fresh answer now rather than at the next interval.
+ * @brief Ask for a fresh answer now rather than at the next interval, for a
+ *        new address: its first secure connection may wait for it.
  *
  * @return KODE_OK, or KODE_DENIED when the client is not running - which is
  *         what a board with no address looks like from here.
@@ -468,11 +483,11 @@ kode_status_t kdrv_net_sntp_start(void (*on_sync)(uint64_t unix_s));
 kode_status_t kdrv_net_sntp_sync_now(void);
 
 /**
- * @brief Stop the time client, so no server's answer writes the clock.
+ * @brief Stop the time client: no answer arrives after it returns.
  *
  * Idempotent: a client that is not running is KODE_OK. The next
- * kdrv_net_sntp_start() starts it again. A guard in the callback would not
- * do: lwIP writes the clock itself before it calls back.
+ * kdrv_net_sntp_start() starts it again. The network's time already kept
+ * goes on. A person's clock needs no stop: see kdrv_net_sntp_start().
  *
  * @return KODE_OK: the library's stop cannot fail.
  */
@@ -682,6 +697,9 @@ typedef enum {
                              *   ones.                                     */
     KDRV_NET_MQTT_ACKED,    /**< The broker's PUBACK for the last
                              *   kdrv_net_mqtt_publish_acked().            */
+    KDRV_NET_MQTT_CERT_REFUSED, /**< A transport failure, as KDRV_NET_MQTT_ERROR,
+                             *   because the broker's certificate was
+                             *   refused.                                  */
 } kdrv_net_mqtt_evt_t;
 
 /**

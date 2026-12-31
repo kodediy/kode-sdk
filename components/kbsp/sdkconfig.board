@@ -141,10 +141,15 @@ CONFIG_IDF_EXPERIMENTAL_FEATURES=y
 # among them, send GTS Root R1 signed by GlobalSign Root CA, which is no
 # longer in the bundle. Costs about 700 bytes of heap per handshake. (ESP-IDF)
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
-# Check a server certificate's dates against the wall clock; without it an
-# expired certificate is accepted. Until the clock is set, every certificate
-# is not valid yet and a TLS connection fails. (ESP-IDF)
+# Check a server certificate's dates; without it an expired certificate is
+# accepted. (ESP-IDF)
 CONFIG_MBEDTLS_HAVE_TIME_DATE=y
+# With a clock kdrv_net gives: the network's time, or the wall clock while there
+# is none. A person may set the wall clock to any hour. (ESP-IDF)
+CONFIG_MBEDTLS_PLATFORM_TIME_ALT=y
+# Ask the time server as soon as there is an address. ESP-IDF waits up to 5 s,
+# at random, and the first secure connection waits for the answer. (ESP-IDF)
+CONFIG_LWIP_SNTP_STARTUP_DELAY=n
 # Silent bootloader. (ESP-IDF)
 CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y
 # DEBUG logs stay compiled, for `log_level`. (ESP-IDF)

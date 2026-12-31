@@ -17,6 +17,7 @@ idf_component_register(
          "sntp_stub.c"
          ${CASE_SOURCES}
          "${SDK_DIR}/components/kdrv/radio/src/kdrv_net.c"
+         "${SDK_DIR}/components/kdrv/clocks/src/kdrv_clocks_net.c"
     INCLUDE_DIRS "."
                  "shim"
                  "${SDK_DIR}/components/kdrv/audio/include"
@@ -41,11 +42,13 @@ idf_component_register(
 # reach for has to exist. esp_netif_sntp.h sizes its server list from
 # CONFIG_LWIP_SNTP_MAX_SERVERS, which the linux target's sdkconfig does not
 # define at all - the header does not fail soft, it fails to compile.
-# The same holds for the check of a certificate's dates: kdrv_net refuses to
-# compile without it, and the definition says what the board file says.
+# The same holds for the check of a certificate's dates and for the clock
+# mbedTLS is given: kdrv_net refuses to compile without them, and the
+# definitions say what the board file says.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
     "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=1"
     "CONFIG_MBEDTLS_HAVE_TIME_DATE=1"
+    "CONFIG_MBEDTLS_PLATFORM_TIME_ALT=1"
     "CONFIG_LWIP_SNTP_MAX_SERVERS=1")
 
 # Sanitizers, only when KODE_SANITIZE is set; see tests/sanitize.cmake.

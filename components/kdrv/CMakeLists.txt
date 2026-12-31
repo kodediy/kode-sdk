@@ -357,6 +357,13 @@ if(CONFIG_KODEOS_RADIO)
         "-Wl,--wrap=rpc_wait_and_parse_sync_resp")
 endif()
 
+# kdrv_net.c replaces ESP-IDF's weak sntp_sync_time(), and with it goes the
+# notice it gave each program: the setter is wrapped to keep who asked for it.
+if(CONFIG_KODEOS_NET)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE
+        "-Wl,--wrap=sntp_set_time_sync_notification_cb")
+endif()
+
 # The sleep sentinel counts what esp-hosted sends while the bus is silent and
 # wakes the C5 for it: kdrv_radio_sleep.c wraps esp_hosted_tx(), which
 # esp-hosted's other files call, so the linker's wrap sees every frame.

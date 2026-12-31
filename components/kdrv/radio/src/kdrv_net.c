@@ -6,6 +6,7 @@
 #include "kdrv_net.h"
 
 #include <errno.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,8 +27,10 @@
 /* Nothing here touches internal flash (NVS, a partition, FAT): AO_Net runs it on PSRAM stacks. */
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
+#include "esp_sntp.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
+#include "mbedtls/platform_time.h"
 #include "mbedtls/x509.h"
 
 #include "lwip/sockets.h"
@@ -58,6 +61,13 @@
  * It finds out here instead. */
 #if !defined(CONFIG_MBEDTLS_HAVE_TIME_DATE)
 #error "KODEOS_NET checks a certificate's dates: read sdk/components/kbsp/sdkconfig.board before your own sdkconfig defaults (CONFIG_MBEDTLS_HAVE_TIME_DATE=y), and delete a generated sdkconfig that says it is not set"
+#endif
+
+/* And it reads them with the clock it is given only with this one: without it
+ * the dates are judged with the wall clock, which a person may have set to any
+ * hour. */
+#if !defined(CONFIG_MBEDTLS_PLATFORM_TIME_ALT)
+#error "KODEOS_NET judges a certificate's dates with the network's time: read sdk/components/kbsp/sdkconfig.board before your own sdkconfig defaults (CONFIG_MBEDTLS_PLATFORM_TIME_ALT=y), and delete a generated sdkconfig that says it is not set"
 #endif
 
 /* mbedTLS allocates in PSRAM. Its default is the internal pool, and an MQTT
@@ -118,6 +128,21 @@
  *  console this side of anyone's patience. */
 #define NET_HTTP_TIMEOUT_MS  15000U
 
+/** The most the first secure connection on an address waits for the network's
+ *  time, never past half of its call's own budget: the time server has the
+ *  first half of it, a web server's Date the rest. A time server answers in a
+ *  few hundred milliseconds. */
+#define NET_TIME_WAIT_MS     5000U
+/** How often that wait looks for the answer. */
+#define NET_TIME_POLL_MS     20U
+/** The budget an MQTT start's wait is a half of. The wait is inside
+ *  AO_Net's deadline for the broker (KODE_MQTT_CONNECT_MS). */
+#define NET_TIME_MQTT_MS     10000U
+/** The web server asked for its Date when no time server answers. Plain HTTP,
+ *  because the time is what TLS waits for: it is trusted as much as SNTP,
+ *  which nothing signs either. The answer is a redirect, not followed. */
+#define NET_DATE_URL         "http://app.kode.diy/"
+
 /** The scheme a PUT's or a feed's URL must start with: its bearer travels in
  *  the clear on anything else. */
 #define NET_PUT_SCHEME        "https://"
@@ -177,6 +202,8 @@ _Static_assert((KDRV_NET_AUTH_MAX + sizeof("Authorization") + NET_HEADER_OVERHEA
 /** A second in milliseconds, and a millisecond in microseconds. */
 #define NET_MS_PER_S           1000U
 #define NET_US_PER_MS          1000U
+/** A second in microseconds. */
+#define NET_US_PER_S           1000000ULL
 
 /** What a part has to write in: a look may run to its end after it. */
 #define NET_FEED_WRITE_MS      (KDRV_NET_FEED_TIMEOUT_MS - NET_FEED_LOOK_MS)
@@ -599,9 +626,10 @@ static uint32_t net_time_left(uint32_t t0, uint32_t cap_ms)
 /**
  * @brief Say that a server's certificate was refused, and what the clock read.
  *
- * mbedTLS judges a certificate's dates against the wall clock, so a wrong clock
+ * mbedTLS judges a certificate's dates with the network's time, or with the
+ * wall clock while there is none (kdrv_clocks_tls_time()), and a wrong clock
  * refuses a good certificate as surely as a bad certificate is refused. The
- * line names the clock; "could not open" alone reads as a dead server.
+ * line names the one used; "could not open" alone reads as a dead server.
  *
  * The line cannot say why. esp-tls keeps the verify flags only while mbedTLS
  * still holds the peer's certificate, and after a refused first handshake it
@@ -618,6 +646,7 @@ static void net_cert_refused_say(int stack_err, const char *url)
     {
         char        host[KDRV_NET_HOST_MAX];
         char        clock[NET_CLOCK_TEXT_MAX];
+        const char *which  = "the clock ";
         const char *reads  = "reads ";
         const char *source = "";
 
@@ -625,7 +654,13 @@ static void net_cert_refused_say(int stack_err, const char *url)
         {
             (void)snprintf(host, sizeof(host), "%s", NET_HOST_UNKNOWN);
         }
-        if ( kdrv_clocks_wall_iso(clock, sizeof(clock)) != KODE_OK )
+        if ( KDRV_CLOCKS_NET_NONE != kdrv_clocks_net_source() )
+        {
+            which = "the network's time ";
+            reads = "is ";
+            (void)kdrv_clocks_iso((uint64_t)kdrv_clocks_tls_time(NULL), clock, sizeof(clock));
+        }
+        else if ( kdrv_clocks_wall_iso(clock, sizeof(clock)) != KODE_OK )
         {
             reads = "is not set";
             clock[0] = '\0';
@@ -638,8 +673,8 @@ static void net_cert_refused_say(int stack_err, const char *url)
         {
             /* Set by the network or by a person. */
         }
-        KLOG_W(TAG, "%s: its certificate was refused; the clock %s%s%s", host,
-               reads, clock, source);
+        KLOG_W(TAG, "%s: its certificate was refused; %s%s%s%s", host,
+               which, reads, clock, source);
     }
 }
 
@@ -660,6 +695,143 @@ static void net_http_cert_say(esp_http_client_handle_t h, const char *url)
      * nothing was kept. */
     (void)esp_http_client_get_and_clear_last_tls_error(h, &tls_code, &tls_flags);
     net_cert_refused_say(tls_code, url);
+}
+
+/* ---- The time a certificate is judged with -------------------------------- */
+
+/** @brief Whether the time client runs (kdrv_net_sntp_start()). */
+static atomic_bool s_sntp_up;
+
+/** @brief Counts the addresses the time client was told of. */
+static atomic_uint s_time_round;
+
+/** @brief The @c s_time_round whose wait ended with no time server's answer. */
+static atomic_uint s_time_waited;
+
+/**
+ * @brief The client's event hook of the request for a Date: keep the time.
+ *
+ * Runs on the requesting task, inside the call that reads the headers.
+ *
+ * @param evt The client's event; its user data is the uint64_t to write.
+ * @return ESP_OK, always: a header this does not read is not an error.
+ */
+static esp_err_t date_on_event(esp_http_client_event_t *evt)
+{
+    if ( (NULL != evt) && (HTTP_EVENT_ON_HEADER == evt->event_id)
+        && (NULL != evt->user_data) && (NULL != evt->header_key)
+        && (NULL != evt->header_value)
+        && (strcasecmp(evt->header_key, "Date") == 0) )
+    {
+        /* cppcheck-suppress misra-c2012-11.5 ; the client hands back the context it was configured with */
+        (void)kdrv_clocks_http_date(evt->header_value, (uint64_t *)evt->user_data);
+    }
+    return ESP_OK;
+}
+
+/**
+ * @brief Take the network's time from a web server's Date header. Blocks.
+ *
+ * For a network that lets no time server through. The wall clock is not
+ * written. The name's lookup is the one wait the budget does not bound.
+ *
+ * @param most_ms What the connection and the headers may take together.
+ */
+static void net_date_ask(uint32_t most_ms)
+{
+    uint32_t const           t0     = khal_time_ms();
+    uint64_t                 unix_s = 0U;
+    char                     iso[NET_CLOCK_TEXT_MAX];
+    esp_http_client_config_t cfg;
+
+    (void)memset(&cfg, 0, sizeof(cfg));
+    cfg.url                   = NET_DATE_URL;
+    cfg.method                = HTTP_METHOD_HEAD;
+    cfg.timeout_ms            = (int)most_ms;
+    cfg.disable_auto_redirect = true;
+    cfg.event_handler         = &date_on_event;
+    cfg.user_data             = &unix_s;
+
+    esp_http_client_handle_t const h = esp_http_client_init(&cfg);
+    if ( NULL != h )
+    {
+        if ( esp_http_client_open(h, 0) == ESP_OK )
+        {
+            uint32_t const waited = khal_time_ms() - t0;
+
+            if ( waited < most_ms )
+            {
+                (void)esp_http_client_set_timeout_ms(h, (int)(most_ms - waited));
+                (void)esp_http_client_fetch_headers(h);
+            }
+            (void)esp_http_client_close(h);
+        }
+        (void)esp_http_client_cleanup(h);
+    }
+    if ( kdrv_clocks_net_note(KDRV_CLOCKS_NET_HTTP, unix_s)
+        && (kdrv_clocks_iso(unix_s, iso, sizeof(iso)) == KODE_OK) )
+    {
+        KLOG_N(TAG, "no time server answered; a web server says %s", iso);
+    }
+}
+
+/**
+ * @brief Whether a URL opens a TLS connection.
+ * @param url The URL.
+ * @return true for https:// and mqtts://.
+ */
+static bool net_url_tls(const char *url)
+{
+    return (strncasecmp(url, "https://", strlen("https://")) == 0)
+           || (strncasecmp(url, "mqtts://", strlen("mqtts://")) == 0);
+}
+
+/**
+ * @brief Before a TLS connection, wait for the network's time. Blocks.
+ *
+ * A board just started, or just joined, reaches its first request before the
+ * time server's answer, and with a wall clock that is wrong or not set every
+ * certificate would be refused. It waits only while no time server has
+ * answered since the start, and once an address: when that wait ends with
+ * none, a web server's Date is asked, and later connections do not wait.
+ * With no time at all the connection goes on and the wall clock judges it.
+ *
+ * @param url    The connection's URL; one without TLS does not wait.
+ * @param cap_ms The budget of the call it belongs to; the wait takes half of
+ *               it at the most, and NET_TIME_WAIT_MS.
+ * @return How long it took, in ms.
+ */
+static uint32_t net_time_await(const char *url, uint32_t cap_ms)
+{
+    uint32_t const t0    = khal_time_ms();
+    unsigned const round = atomic_load(&s_time_round);
+
+    if ( net_url_tls(url) && atomic_load(&s_sntp_up)
+        && (KDRV_CLOCKS_NET_SNTP != kdrv_clocks_net_source())
+        && (round != atomic_load(&s_time_waited)) )
+    {
+        uint32_t each = cap_ms / 4U;
+
+        if ( (NET_TIME_WAIT_MS / 2U) < each )
+        {
+            each = NET_TIME_WAIT_MS / 2U;
+        }
+        while ( (KDRV_CLOCKS_NET_SNTP != kdrv_clocks_net_source())
+               && ((khal_time_ms() - t0) < each) )
+        {
+            khal_delay_ms(NET_TIME_POLL_MS);
+        }
+        if ( (KDRV_CLOCKS_NET_SNTP != kdrv_clocks_net_source()) && (0U < each) )
+        {
+            net_date_ask(each);
+            atomic_store(&s_time_waited, round);
+            if ( KDRV_CLOCKS_NET_NONE == kdrv_clocks_net_source() )
+            {
+                KLOG_W(TAG, "the network gave no time; the wall clock judges certificates");
+            }
+        }
+    }
+    return khal_time_ms() - t0;
 }
 
 /** @brief The open stream's Content-Range, kept by its event hook: one stream at a time. */
@@ -686,6 +858,12 @@ kode_status_t kdrv_net_stream_open(const char *url, uint32_t offset,
      * read gives each of its rounds. A server that accepts the connection and
      * then says nothing used to hold a full per-I/O timeout for each step. */
     uint32_t const t0 = khal_time_ms();
+
+    if ( KDRV_NET_STREAM_OPEN_MAX_MS <= net_time_await(url, KDRV_NET_STREAM_OPEN_MAX_MS) )
+    {
+        KLOG_W(TAG, "GET %.*s: the wait for the time took the open's budget", shown, url);
+        return KODE_TIMEOUT;
+    }
 
     esp_http_client_config_t cfg;
     (void)memset(&cfg, 0, sizeof(cfg));
@@ -1297,8 +1475,15 @@ static kode_status_t http_exchange(const char *url,
         return KODE_ERROR;
     }
 
+    uint32_t const waited = net_time_await(url, timeout_ms);
+    if ( timeout_ms <= waited )
+    {
+        KLOG_W(TAG, "%s: the wait for the time took the request's budget", shown);
+        return KODE_ERROR;
+    }
+
     esp_http_client_config_t cfg;
-    net_client_cfg(&cfg, url, method, timeout_ms, (HTTP_METHOD_PUT == method));
+    net_client_cfg(&cfg, url, method, timeout_ms - waited, (HTTP_METHOD_PUT == method));
     if ( own )
     {
         /* Room for the longest header kdrv_net_headers_ok() lets through. */
@@ -1749,7 +1934,15 @@ static kode_status_t feed_connect(void)
     kode_status_t            rc = KODE_ERROR;
 
     net_host_shown(s_put->url, host);
-    net_client_cfg(&cfg, s_put->url, HTTP_METHOD_POST, KDRV_NET_FEED_TIMEOUT_MS,
+
+    uint32_t const waited = net_time_await(s_put->url, KDRV_NET_FEED_TIMEOUT_MS);
+
+    if ( KDRV_NET_FEED_TIMEOUT_MS <= waited )
+    {
+        KLOG_W(TAG, "POST %s: the wait for the time took the open's budget", host);
+        return KODE_ERROR;
+    }
+    net_client_cfg(&cfg, s_put->url, HTTP_METHOD_POST, KDRV_NET_FEED_TIMEOUT_MS - waited,
                    true);
     cfg.event_handler = &feed_on_event;
 
@@ -2437,14 +2630,24 @@ static void mqtt_event(void *args, esp_event_base_t base, int32_t id,
             /* A refusal (bad or expired token) carries the broker's own
              * code; saying it is what tells "not authorized" from a TLS or
              * socket failure when the channel goes to waiting. */
-            int refused = 0;
-            int key     = MQTT_ERR_KEY_TRANSPORT;
+            int  refused = 0;
+            int  key     = MQTT_ERR_KEY_TRANSPORT;
+            bool cert    = false;
             if ( (NULL != ev->error_handle) &&
                 (ev->error_handle->error_type ==
                  MQTT_ERROR_TYPE_CONNECTION_REFUSED) )
             {
                 refused = (int)ev->error_handle->connect_return_code;
                 key     = refused;
+            }
+            else if ( NULL != ev->error_handle )
+            {
+                cert = ((-MBEDTLS_ERR_X509_CERT_VERIFY_FAILED)
+                        == ev->error_handle->esp_tls_stack_err);
+            }
+            else
+            {
+                /* Nothing was kept about it. */
             }
             /* Once per cause: a client that redials every few seconds
              * against a dead broker would otherwise write the same line for
@@ -2464,6 +2667,10 @@ static void mqtt_event(void *args, esp_event_base_t base, int32_t id,
             if ( 0 != refused )
             {
                 mqtt_report(KDRV_NET_MQTT_REFUSED, NULL, false);
+            }
+            else if ( cert )
+            {
+                mqtt_report(KDRV_NET_MQTT_CERT_REFUSED, NULL, false);
             }
             else
             {
@@ -2620,6 +2827,10 @@ static kode_status_t mqtt_do_start(const kdrv_net_req_t *req)
 
     mqtt_uri_set(req->uri);
     s_mqtt.err_key = 0;
+
+    /* The client dials on its own task as soon as it starts, and a broker
+     * whose certificate is refused is a whole back-off for the channel. */
+    (void)net_time_await(req->uri, NET_TIME_MQTT_MS);
 
     s_mqtt.client = esp_mqtt_client_init(&cfg);
     /* esp-mqtt has copied every string by now (or has refused): the session
@@ -3111,14 +3322,68 @@ kode_status_t kdrv_net_run(const kdrv_net_req_t *req)
  * A client that runs itself once started: it asks, it retries, and it calls
  * back on its own thread whenever a server answers. What this file adds is
  * the guard that makes starting it twice harmless, because AO_Net calls in
- * on every address it is given and does not count them.
+ * on every address it is given and does not count them, and what an answer
+ * does: it is kept for TLS always, and written to the wall clock only when
+ * that clock is the network's.
  */
 
-/** @brief Whether the client has been started. */
-static bool s_sntp_up;
+/** @brief The time server asked. An array, so its address is no other's: that
+ *         is what tells this file's client from a program's. */
+static const char s_sntp_server[] = "pool.ntp.org";
 
-/** @brief What to call when a server answers. */
+/** @brief esp_netif's client was made here, and is taken down here. */
+static bool s_sntp_made;
+
+/** @brief What to call when a server's answer sets the clock. */
 static void (*s_sntp_cb)(uint64_t unix_s);
+
+/** @brief Who lwIP's client tells of an answer: esp_netif, or a program. */
+static _Atomic(sntp_sync_time_cb_t) s_sntp_told;
+
+void __real_sntp_set_time_sync_notification_cb(sntp_sync_time_cb_t callback);
+void __wrap_sntp_set_time_sync_notification_cb(sntp_sync_time_cb_t callback);
+
+/**
+ * @brief ESP-IDF's setter, which the linker brings here: keep who to tell.
+ *
+ * ESP-IDF calls it from the sntp_sync_time() of its own that the one below
+ * replaces, and keeps it where nobody else can read it.
+ *
+ * @param callback Told of each answer; NULL for nobody.
+ */
+void __wrap_sntp_set_time_sync_notification_cb(sntp_sync_time_cb_t callback)
+{
+    atomic_store(&s_sntp_told, callback);
+    __real_sntp_set_time_sync_notification_cb(callback);
+}
+
+/**
+ * @brief A time server answered: ESP-IDF's weak function, replaced.
+ *
+ * Runs on lwIP's thread. The answer is kept for TLS whoever the wall clock
+ * belongs to. The wall clock is written when it is the network's
+ * (kdrv_clocks_wall_auto()), and when a program runs a time client of its
+ * own, as Arduino's configTime() does: it asked for the clock to be set.
+ * It is written at once: SNTP_SYNC_MODE_SMOOTH is not followed.
+ *
+ * @param[in] tv What the server said.
+ */
+void sntp_sync_time(struct timeval *tv)
+{
+    sntp_sync_time_cb_t const told = atomic_load(&s_sntp_told);
+    bool const                ours = (esp_sntp_getservername(0U) == s_sntp_server);
+
+    (void)kdrv_clocks_net_note(KDRV_CLOCKS_NET_SNTP, (uint64_t)tv->tv_sec);
+    if ( kdrv_clocks_wall_auto() || (!ours) )
+    {
+        khal_time_wall_set(((uint64_t)tv->tv_sec * NET_US_PER_S) + (uint64_t)tv->tv_usec);
+    }
+    sntp_set_sync_status(SNTP_SYNC_STATUS_COMPLETED);
+    if ( NULL != told )
+    {
+        told(tv);
+    }
+}
 
 /**
  * @brief The time client's own callback, on the client's thread.
@@ -3127,7 +3392,7 @@ static void (*s_sntp_cb)(uint64_t unix_s);
  */
 static void sntp_synced(struct timeval *tv)
 {
-    if ( (NULL != tv) && (NULL != s_sntp_cb) )
+    if ( (NULL != tv) && (NULL != s_sntp_cb) && kdrv_clocks_wall_auto() )
     {
         s_sntp_cb((uint64_t)tv->tv_sec);
     }
@@ -3138,39 +3403,53 @@ kode_status_t kdrv_net_sntp_start(void (*on_sync)(uint64_t unix_s))
     /* Idempotent by an explicit flag rather than by asking the library: its
      * state is not a question you can ask cheaply, and a second init is not
      * a no-op. */
-    if ( s_sntp_up )
+    if ( atomic_load(&s_sntp_up) )
     {
         return KODE_OK;
     }
 
-    s_sntp_cb = on_sync;
+    /* Every TLS client in the image reads it, a program's own included. */
+    (void)mbedtls_platform_set_time(&kdrv_clocks_tls_time);
 
-    esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
-    cfg.sync_cb = sntp_synced;
-
-    if ( esp_netif_sntp_init(&cfg) != ESP_OK )
+    /* On a person's clock, a client the program started before this one is
+     * left with its own servers: its answers set the clock, as it asked, and
+     * are kept for TLS like any. */
+    if ( kdrv_clocks_wall_auto() || (!esp_sntp_enabled()) )
     {
-        s_sntp_cb = NULL;
-        return KODE_ERROR;
-    }
-    s_sntp_up = true;
+        s_sntp_cb = on_sync;
 
-    KLOG_I(TAG, "asking pool.ntp.org what time it is");
+        esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG(s_sntp_server);
+        cfg.sync_cb = sntp_synced;
+
+        if ( esp_netif_sntp_init(&cfg) != ESP_OK )
+        {
+            s_sntp_cb = NULL;
+            return KODE_ERROR;
+        }
+        s_sntp_made = true;
+        KLOG_I(TAG, "asking %s what time it is", s_sntp_server);
+    }
+    (void)atomic_fetch_add(&s_time_round, 1U);
+    atomic_store(&s_sntp_up, true);
 
     return KODE_OK;
 }
 
 kode_status_t kdrv_net_sntp_stop(void)
 {
-    if ( !s_sntp_up )
+    if ( !atomic_load(&s_sntp_up) )
     {
         return KODE_OK;
     }
 
     /* The deinit runs on lwIP's own thread, as the client's answers do, so no
      * answer lands after it returns. */
-    esp_netif_sntp_deinit();
-    s_sntp_up = false;
+    if ( s_sntp_made )
+    {
+        esp_netif_sntp_deinit();
+        s_sntp_made = false;
+    }
+    atomic_store(&s_sntp_up, false);
     s_sntp_cb = NULL;
 
     KLOG_I(TAG, "the time client is stopped");
@@ -3180,7 +3459,7 @@ kode_status_t kdrv_net_sntp_stop(void)
 
 kode_status_t kdrv_net_sntp_sync_now(void)
 {
-    if ( !s_sntp_up )
+    if ( !atomic_load(&s_sntp_up) )
     {
         return KODE_DENIED;
     }
@@ -3188,6 +3467,7 @@ kode_status_t kdrv_net_sntp_sync_now(void)
     /* esp_netif_sntp_start() is a stop followed by an init, which is exactly
      * "ask again now" rather than "start", and is why the flag above and not
      * this call is what says whether the client exists. */
+    (void)atomic_fetch_add(&s_time_round, 1U);
     if ( esp_netif_sntp_start() != ESP_OK )
     {
         return KODE_ERROR;
