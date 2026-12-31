@@ -1376,12 +1376,16 @@ _Static_assert((KODE_LEAVE_LOG_MS + KODE_LEAVE_NET_MS + KODE_LEAVE_RADIO_MS)
  *         window after an open. ES_FRESH_RX_BLOCKS in kdrv_es8311.c is
  *         this in blocks. */
 #define KODE_AUDIO_TEST_FRESH_MS    192U
+/** @brief The amplifier's start after an open. ES_AMP_BLOCKS in
+ *         kdrv_es8311.c is this in blocks. */
+#define KODE_AUDIO_TEST_AMP_MS      203U
 /** @brief Attempts before the row gives up; a fresh pair each time. */
 #define KODE_AUDIO_TEST_TRIES         3U
-/** @brief The script's worst case plus five seconds: the open and its
- *         start-up step, step 1's window, and three attempts of two tones
- *         each. */
+/** @brief The script's worst case plus five seconds: the open, the
+ *         amplifier's start, the microphone's start-up step, step 1's
+ *         window, and three attempts of two tones each. */
 #define KODE_AUDIO_TEST_BUDGET_MS   (KODE_AUDIO_TEST_OPEN_MS                 \
+                                     + KODE_AUDIO_TEST_AMP_MS                \
                                      + KODE_AUDIO_TEST_FRESH_MS              \
                                      + KODE_AUDIO_TEST_FLOOR_MS              \
                                      + (KODE_AUDIO_TEST_TRIES                \
