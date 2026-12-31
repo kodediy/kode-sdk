@@ -1848,9 +1848,10 @@ bool kode_ble_pair_open(void);
  * A page that answers 404 is not a failure: its body comes back and
  * kode_http_status() says 404.
  *
- * An https:// server's certificate is checked against the wall clock, so
- * every https:// call fails while kode_time_unix() answers -1. Ask again once
- * the clock is set; the board sets it from the network soon after it joins.
+ * An https:// server's certificate is checked with the network's time, so it
+ * does not matter what the board's clock says or whether it is set. The first
+ * https:// call after joining a network may take up to 5 seconds longer, while
+ * that time arrives. On a network that gives none, the clock is used.
  *
  * @param url     An http:// or https:// address, under KODE_HTTP_URL_MAX bytes.
  * @param headers The request's own, ended by a NULL name; NULL for none.
@@ -1977,8 +1978,8 @@ bool kode_udp_send(const char *host, uint16_t port, const void *data, uint32_t l
 /**
  * @brief Connect to a broker and wait until it accepts.
  *
- * An mqtts:// broker's certificate is checked against the wall clock, as for
- * kode_http_get(): it fails while kode_time_unix() answers -1.
+ * An mqtts:// broker's certificate is checked with the network's time, as for
+ * kode_http_get().
  *
  * @param uri mqtt://host[:port] or mqtts://host[:port], up to KODE_MQTT_URI_LIMIT bytes.
  * @return true when connected, or already connected to @p uri; false with kode_error() saying why.

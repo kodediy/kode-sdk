@@ -508,7 +508,7 @@ typedef struct {
     bool     sntp_asked; /**< The time client is up: the next address asks it
                         *   again rather than starting it.                  */
     bool     time_auto; /**< `time_auto`: a time server sets the clock. Off,
-                        *   the client is stopped and no address starts it. */
+                        *   its answers serve TLS alone.                    */
     bool     busy;     /**< A job is with the worker: set at submit, cleared
                         *   only by its done event.                         */
     bool     testing;  /**< The job in flight belongs to `test`.            */
@@ -3969,6 +3969,22 @@ static void chan_on_disconnected(Net * const me)
     else
     {
         /* Nothing the channel was waiting for. */
+    }
+}
+
+/**
+ * @brief The broker's certificate was refused: the network reached it, so it is
+ *        not said as out of reach.
+ *
+ * The drop that follows finds the channel waiting, and is not a second failure.
+ *
+ * @param me The AO.
+ */
+static void chan_on_cert_refused(Net * const me)
+{
+    if ( (uint8_t)CP_BROKER == me->cp )
+    {
+        chan_fail(me, "cert_refused", 0U);
     }
 }
 
@@ -8058,6 +8074,12 @@ static QState Net_root(Net * const me, QEvt const * const e)
                 case KDRV_NET_MQTT_ERROR:
                     me->err = (uint8_t)KDRV_MQTT_ERR_REFUSED;
                     break;
+                case KDRV_NET_MQTT_CERT_REFUSED:
+                    me->err = (uint8_t)KDRV_MQTT_ERR_REFUSED;
+#if CONFIG_KODEOS_CHANNEL
+                    chan_on_cert_refused(me);
+#endif
+                    break;
                 case KDRV_NET_MQTT_ACKED: {
                     /* A confirmed reply line reached the broker (its
                      * PUBACK); the session's state is unchanged. */
@@ -8413,7 +8435,8 @@ static void net_say_busy(const char *what)
 }
 
 /**
- * @brief A time server answered. Runs on the client's thread, not an AO's.
+ * @brief A time server's answer sets the clock. Runs on the client's thread,
+ *        not an AO's, and only while the clock is the network's.
  *
  * Setting the clock is one atomic write with no owner, so it is legal here.
  * Do not touch a queue or an event from this callback.
@@ -8435,19 +8458,17 @@ static void net_sntp_synced(uint64_t unix_s)
 }
 
 /**
- * @brief Ask a time server for the time, when `time_auto` lets it: start the
- *        client the first time, ask it again after that.
+ * @brief Ask a time server for the time: start the client the first time, ask
+ *        it again after that.
  *
- * Every new address asks, since lwIP's own schedule waits up to an hour.
+ * Every new address asks, since lwIP's own schedule waits up to an hour, and
+ * with `time_auto` off too: TLS judges certificates with the answer, and
+ * kdrv_net keeps it off a person's clock.
  *
  * @param me The AO.
  */
 static void net_sntp_ask(Net * const me)
 {
-    if ( !me->time_auto )
-    {
-        return;   /* the clock is a person's */
-    }
     if ( !me->sntp_asked )
     {
         if ( kdrv_net_sntp_start(net_sntp_synced) == KODE_OK )
@@ -8472,10 +8493,10 @@ static void net_sntp_ask(Net * const me)
 /**
  * @brief Answer `config key="time_auto"`, setting it first when asked.
  *
- * Off stops the time client at once, since lwIP writes the clock before it
- * calls back, and tells the clock it is a person's (AO_Boot keeps its hour
- * across a new zone). On tells the clock it is a server's and, online, asks
- * for the time at once; offline, the next address asks.
+ * Off tells the clock it is a person's: no answer of the time client writes it
+ * any more, and AO_Boot keeps its hour across a new zone. On tells the clock
+ * it is a server's and, online, asks for the time at once; offline, the next
+ * address asks. The client runs either way.
  *
  * @param me The AO.
  * @param r  The request.
@@ -8504,8 +8525,6 @@ static void time_auto_config(Net * const me, KodeConfigReqEvt const * const r)
         }
         else
         {
-            (void)kdrv_net_sntp_stop();
-            me->sntp_asked = false;
             KLOG_N(TAG, "time: set by hand; the network leaves the clock alone (stored)");
         }
     }

@@ -5077,14 +5077,15 @@ static void h_time(Console *me, const kcmd_t *c, const karg_val_t *v)
     {
         /* The client only exists once there is an address, so a refusal here
          * is what a board with no network looks like - said plainly rather
-         * than left as a silence the caller has to time out on. */
+         * than left as a silence the caller has to time out on. With
+         * `time_auto` off no answer writes the clock, so it is refused too. */
 #if CONFIG_KODEOS_NET
         /* The network is AO_Net's: with no AO_Net there is no client to ask. */
         if ( console_owner_absent(&kaos_net_start) )
         {
             return;
         }
-        if ( kdrv_net_sntp_sync_now() != KODE_OK )
+        if ( (!kdrv_clocks_wall_auto()) || (kdrv_net_sntp_sync_now() != KODE_OK) )
         {
             console_reply_err(KCLI_ERR_REJECT, "sync");
             return;

@@ -334,12 +334,35 @@ TEST_CASE("time sync= on a board with no address refuses rather than hanging",
      * waiting for an answer that is never coming. */
     console_up();
     fake_time_wall_set(0U);
+    kdrv_clocks_wall_auto_set(true);
 
     Mockkdrv_net_Init();
     /* The client only exists once there is an address, so with none it
      * refuses - and the console must turn that into an answer rather than
      * leave the command in flight waiting for one that is never coming. */
     kdrv_net_sntp_sync_now_ExpectAndReturn(KODE_DENIED);
+
+    type_line("time sync=on");
+
+    TEST_ASSERT_TRUE(replied(">err"));
+    TEST_ASSERT_FALSE(replied(">ok"));
+
+    Mockkdrv_net_Verify();
+    Mockkdrv_net_Destroy();
+    kdrv_clocks_wall_auto_set(false);
+}
+
+/* The time client runs on a person's clock too, for TLS, and its answer does
+ * not write that clock: an "ok" would promise a set that never comes. */
+TEST_CASE("time sync= on a clock a person owns is refused, and asks nobody",
+          "[console_clocks]")
+{
+    console_up();
+    fake_time_wall_set(0U);
+    kdrv_clocks_wall_auto_set(false);
+
+    Mockkdrv_net_Init();
+    kdrv_net_sntp_sync_now_IgnoreAndReturn(KODE_OK);
 
     type_line("time sync=on");
 
@@ -355,6 +378,7 @@ TEST_CASE("time sync= says ok when the client took the request",
 {
     console_up();
     fake_time_wall_set(0U);
+    kdrv_clocks_wall_auto_set(true);
 
     Mockkdrv_net_Init();
     kdrv_net_sntp_sync_now_ExpectAndReturn(KODE_OK);
@@ -368,4 +392,5 @@ TEST_CASE("time sync= says ok when the client took the request",
 
     Mockkdrv_net_Verify();
     Mockkdrv_net_Destroy();
+    kdrv_clocks_wall_auto_set(false);
 }

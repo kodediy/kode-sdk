@@ -520,11 +520,11 @@ TEST_CASE("a time client that would not start is started again by the next addre
 }
 
 /* ---- time_auto --------------------------------------------------------------
- * The switch between a clock a time server sets and one a person sets. Off,
- * the client is stopped and no address starts it: lwIP writes the clock
- * before it calls back, so stopping it is the only way to keep a person's
- * time. AO_Net tells the clock which it is, for the readers that are not
- * AO_Net (AO_Boot keeps a person's hour across a new zone). */
+ * The switch between a clock a time server sets and one a person sets. The
+ * time client runs either way, because TLS judges certificates with the
+ * network's time; what changes is the clock, which AO_Net tells whose it is.
+ * kdrv_net reads it before an answer writes the clock, and AO_Boot keeps a
+ * person's hour across a new zone. */
 
 /** @brief What the store holds for `time_auto`, or 0xFF when nothing. */
 static uint8_t time_auto_kept(void)
@@ -554,8 +554,8 @@ TEST_CASE("time_auto reads on with nothing stored, and the clock is told",
     net_done();
 }
 
-TEST_CASE("time_auto off stops the time client, is stored, and no address "
-          "starts it again", "[net_ao]")
+TEST_CASE("time_auto off is stored and told to the clock, and the time client "
+          "goes on", "[net_ao]")
 {
     const KodeConfigAnsEvt *a;
 
@@ -572,19 +572,19 @@ TEST_CASE("time_auto off stops the time client, is stored, and no address "
     TEST_ASSERT_EQUAL_STRING("off", a->value);
     TEST_ASSERT_TRUE(a->stored);
     TEST_ASSERT_EQUAL_UINT8(0U, time_auto_kept());
-    TEST_ASSERT_EQUAL_UINT(1U, s_sntp_stops);
+    TEST_ASSERT_EQUAL_UINT(0U, s_sntp_stops);
     TEST_ASSERT_FALSE(kdrv_clocks_wall_auto());
 
     go_offline();
     go_online();
     TEST_ASSERT_EQUAL_UINT(1U, s_sntp_starts);
-    TEST_ASSERT_EQUAL_UINT(1U, s_sntp_asks);
+    TEST_ASSERT_EQUAL_UINT(2U, s_sntp_asks);
 
     net_done();
 }
 
-TEST_CASE("a stored time_auto off is read at start: no address starts the "
-          "client", "[net_ao]")
+TEST_CASE("a stored time_auto off is read at start, and the first address "
+          "starts the client all the same", "[net_ao]")
 {
     const KodeConfigAnsEvt *a;
     const uint8_t off = 0U;
@@ -594,11 +594,12 @@ TEST_CASE("a stored time_auto off is read at start: no address starts the "
     kdrv_clocks_wall_auto_set(true);
     net_fresh();
     TEST_ASSERT_FALSE(kdrv_clocks_wall_auto());
-    TEST_ASSERT_EQUAL_UINT(0U, s_sntp_starts);
+    TEST_ASSERT_EQUAL_UINT(1U, s_sntp_starts);   /* net_fresh()'s own online */
 
     go_online();
-    TEST_ASSERT_EQUAL_UINT(0U, s_sntp_starts);
-    TEST_ASSERT_EQUAL_UINT(0U, s_sntp_asks);
+    TEST_ASSERT_EQUAL_UINT(1U, s_sntp_starts);
+    TEST_ASSERT_EQUAL_UINT(1U, s_sntp_asks);
+    TEST_ASSERT_FALSE(kdrv_clocks_wall_auto());
 
     a = config_ask(AO_Net, &(config_ask_t){ .key = KSET_KEY_TIME_AUTO });
     TEST_ASSERT_NOT_NULL(a);
@@ -608,7 +609,7 @@ TEST_CASE("a stored time_auto off is read at start: no address starts the "
     net_done();
 }
 
-TEST_CASE("time_auto on while online starts the time client at once", "[net_ao]")
+TEST_CASE("time_auto on while online asks the time client at once", "[net_ao]")
 {
     const KodeConfigAnsEvt *a;
     const uint8_t off = 0U;
@@ -617,7 +618,8 @@ TEST_CASE("time_auto on while online starts the time client at once", "[net_ao]"
     fake_nvs_seed(KSET_NAMESPACE, KSET_KEY_TIME_AUTO, &off, sizeof(off));
     net_fresh();
     go_online();
-    TEST_ASSERT_EQUAL_UINT(0U, s_sntp_starts);
+    TEST_ASSERT_EQUAL_UINT(1U, s_sntp_starts);
+    TEST_ASSERT_EQUAL_UINT(1U, s_sntp_asks);
 
     a = config_ask(AO_Net, &(config_ask_t){ .key = KSET_KEY_TIME_AUTO, .set = true,
                                             .b = true });
@@ -626,13 +628,14 @@ TEST_CASE("time_auto on while online starts the time client at once", "[net_ao]"
     TEST_ASSERT_TRUE(a->stored);
     TEST_ASSERT_EQUAL_UINT8(1U, time_auto_kept());
     TEST_ASSERT_EQUAL_UINT(1U, s_sntp_starts);
+    TEST_ASSERT_EQUAL_UINT(2U, s_sntp_asks);
     TEST_ASSERT_TRUE(kdrv_clocks_wall_auto());
 
-    /* Started: the next address asks it again. */
+    /* The next address asks it again. */
     go_offline();
     go_online();
     TEST_ASSERT_EQUAL_UINT(1U, s_sntp_starts);
-    TEST_ASSERT_EQUAL_UINT(1U, s_sntp_asks);
+    TEST_ASSERT_EQUAL_UINT(3U, s_sntp_asks);
 
     net_done();
 }
@@ -647,10 +650,12 @@ TEST_CASE("time_auto on while offline waits for the next address", "[net_ao]")
 
     (void)config_ask(AO_Net, &(config_ask_t){ .key = KSET_KEY_TIME_AUTO, .set = true,
                                               .b = true });
-    TEST_ASSERT_EQUAL_UINT(0U, s_sntp_starts);
+    TEST_ASSERT_EQUAL_UINT(1U, s_sntp_starts);   /* net_fresh()'s own online */
+    TEST_ASSERT_EQUAL_UINT(0U, s_sntp_asks);
 
     go_online();
     TEST_ASSERT_EQUAL_UINT(1U, s_sntp_starts);
+    TEST_ASSERT_EQUAL_UINT(1U, s_sntp_asks);
 
     net_done();
 }
@@ -2310,6 +2315,31 @@ TEST_CASE("a connect that fails at the transport leaves the channel waiting at "
     TEST_ASSERT_EQUAL_UINT(0U, s_npub);
 
     net_done();
+}
+
+/* A certificate the TLS layer refused is not a broker out of reach: the api
+ * answered on this network a moment ago. */
+TEST_CASE("a broker whose certificate is refused is said as that, once", "[net_ao]")
+{
+    ChannelStateEvt st;
+    unsigned        waits;
+    unsigned        jobs;
+
+    chan_fresh();
+
+    drive_to_dialling();
+
+    mqtt_link(KDRV_NET_MQTT_CERT_REFUSED);
+    mqtt_link(KDRV_NET_MQTT_DISCONNECTED);
+    st    = last_chan();
+    waits = logged_count("channel: waiting");
+    jobs  = s_nreq;
+    net_done();
+
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)CHAN_WAITING, st.state);
+    TEST_ASSERT_EQUAL_STRING("cert_refused", st.why);
+    TEST_ASSERT_EQUAL_UINT(1U, waits);
+    TEST_ASSERT_EQUAL_UINT(4U, jobs);
 }
 
 TEST_CASE("a refusal followed by the drop that esp-mqtt reports with it is one "
