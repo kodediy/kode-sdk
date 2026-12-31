@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "kbsp_board.h"
 
@@ -151,7 +152,7 @@ static bool iron_solve(float a[UNKNOWNS][COLS])
  */
 static bool iron_rows(const kcompass_pose_t *p, const float mean[AXES], float row[2][UNKNOWNS + 1U])
 {
-    float up[AXES] = { 0.0F };
+    float up[AXES] = { 0.0F, 0.0F, 0.0F };
     float u[AXES];
     bool  still = pose_up(p, up);
 
@@ -223,14 +224,15 @@ static void iron_use(const iron_pass_t *last, const kcompass_pose_t *p, const fl
  */
 static bool iron_pass(const kcompass_poses_t *set, const iron_pass_t *last, iron_pass_t *out)
 {
-    float       a[UNKNOWNS][COLS] = { { 0.0F } };
-    float       miss2[2]          = { 0.0F };
-    uint32_t    used[2]           = { 0U };
+    float       a[UNKNOWNS][COLS];
+    uint32_t    used[2] = { 0U, 0U };
     float       row[2][UNKNOWNS + 1U];
     bool        use[2];
-    iron_pass_t got = { 0 };
+    iron_pass_t got;
     bool        ok;
 
+    (void)memset(a, 0, sizeof(a));
+    (void)memset(&got, 0, sizeof(got));
     for ( uint32_t k = 0U; set->n > k; k++ )
     {
         for ( uint32_t i = 0U; AXES > i; i++ )
@@ -267,8 +269,9 @@ static bool iron_pass(const kcompass_poses_t *set, const iron_pass_t *last, iron
     ok = (KCOMPASS_IRON_POSES_MIN <= used[0]) && iron_solve(a);
     if ( ok )
     {
-        float var;
-        float trace = 0.0F;
+        uint32_t spare = used[0] + used[1];
+        float    miss2[2] = { 0.0F, 0.0F };
+        float    trace    = 0.0F;
 
         for ( uint32_t i = 0U; UNKNOWNS > i; i++ )
         {
@@ -297,9 +300,9 @@ static bool iron_pass(const kcompass_poses_t *set, const iron_pass_t *last, iron
             got.along_mg = sqrtf(miss2[1] / (float)used[1]);
         }
         /* KCOMPASS_IRON_POSES_MIN is above UNKNOWNS, so there is always one to spare. */
-        var          = (miss2[0] + miss2[1]) / (float)((used[0] + used[1]) - UNKNOWNS);
-        got.doubt_mg = sqrtf(var * trace);
-        *out         = got;
+        spare        -= UNKNOWNS;
+        got.doubt_mg  = sqrtf(((miss2[0] + miss2[1]) / (float)spare) * trace);
+        *out          = got;
     }
     return ok;
 }
