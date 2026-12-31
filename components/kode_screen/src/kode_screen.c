@@ -24,6 +24,7 @@
 #include "kdrv_compose.h"
 #include "kdrv_compose_frame.h"
 #include "kode_glass.h"
+#include "kode_internal.h"
 #include "kode_look.h"
 #include "kode_press.h"
 #include "kode_wdesc.h"
@@ -97,6 +98,7 @@ typedef struct {
 typedef struct {
     char     line[KODE_SCREEN_TEXT_MAX]; /**< What it says; "" while the page is down. */
     uint32_t pct;                        /**< The progress, per cent.                  */
+    uint32_t card;                       /**< Which card it is, as its request numbers it. */
 } compass_t;
 
 /** @brief The glass, the kept screens and what the system shows over them. */
@@ -857,6 +859,8 @@ static void system_apply(glass_t *g, bool page)
         }
     }
     g->said_sys = system_short(g);
+    /* A notice that shows keeps the buttons from the app under it. */
+    kode_buttons_hold(KODE_BUTTONS_NOTICE, kode_system_notice_up(g->sys));
 }
 
 /**
@@ -925,7 +929,8 @@ static void compass_request(glass_t *g, KodeScreenReqEvt const *r)
 {
     (void)memcpy(g->compass.line, r->text, sizeof(g->compass.line));
     g->compass.line[KODE_SCREEN_TEXT_MAX - 1U] = '\0';
-    g->compass.pct = (uint32_t)r->num[0];
+    g->compass.pct  = (uint32_t)r->num[0];
+    g->compass.card = (uint32_t)r->num[1];
     system_apply(g, true);
 }
 
@@ -1039,6 +1044,10 @@ static void press_act(glass_t *g, const kode_press_out_t *o, TouchEvt const *t)
             }
             break;
         }
+        case KODE_PRESS_DO_ANSWER: {
+            kode_screen_compass_answered(g->compass.card, (uint32_t)o->value);
+            break;
+        }
         case KODE_PRESS_DO_TOUCHED: {
             (void)kode_event_push_touched(o->node, t->x, t->y);
             break;
@@ -1068,6 +1077,7 @@ static void press_feed(glass_t *g, TouchEvt const *t, uint32_t t_ms)
     pg.parked  = g->glass.parked;
     pg.notice  = kode_system_notice_up(g->sys);
     pg.compass = kode_system_compass_up(g->sys);
+    pg.buttons = kode_system_buttons(g->sys);
     pg.slot    = KODE_SLOT_NONE;
     pg.glass_w = KBSP_LCD_H_RES;
     pg.glass_h = KBSP_LCD_V_RES;

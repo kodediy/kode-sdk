@@ -182,6 +182,30 @@ typedef struct {
 bool kscreen_geom_present(uint16_t pic_w, uint16_t pic_h, uint16_t sixteenths,
                           kscreen_geom_present_t *out);
 
+#define KSCREEN_GEOM_BATTERY_W 154 /**< The critical notice's battery, its terminal included, px. */
+#define KSCREEN_GEOM_BATTERY_H 80  /**< Its height, px. */
+#define KSCREEN_GEOM_OK_W      175 /**< The critical notice's button, px. */
+#define KSCREEN_GEOM_OK_H      72  /**< Its height, px. */
+
+/** @brief Where the critical battery notice's parts stand on the glass as it is turned. */
+typedef struct {
+    int32_t battery_x; /**< The battery's left edge. */
+    int32_t battery_y; /**< Its top. */
+    int32_t title_y;   /**< The top of the title, centred across the glass. */
+    int32_t line_y;    /**< The top of the line, centred too. */
+    int32_t ok_x;      /**< The button's left edge. */
+    int32_t ok_y;      /**< Its top. */
+} kscreen_geom_notice_t;
+
+/**
+ * @brief Lay the critical battery notice on a glass.
+ * @param glass_w The glass's width as it is turned.
+ * @param glass_h Its height as it is turned: the panel's long side upright, its
+ *                short side at 90 or 270 degrees, which draws the parts closer.
+ * @param out     Receives the places.
+ */
+void kscreen_geom_notice(int32_t glass_w, int32_t glass_h, kscreen_geom_notice_t *out);
+
 #ifdef __cplusplus
 }
 #endif

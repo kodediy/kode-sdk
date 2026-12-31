@@ -1094,6 +1094,40 @@ static kept_t *screen_built(uint32_t *slot)
     return k;
 }
 
+/** @brief The number of the compass card last asked, by its line. */
+static atomic_uint_least32_t s_card;
+
+/** @brief The line that card was asked with; under s_screen_lock. */
+static char s_card_line[KODE_SCREEN_TEXT_MAX];
+
+/** @brief The last tap the screen said: its card's number above its button. */
+static atomic_uint_least32_t s_answer;
+
+#define CARD_SHIFT  2U /**< Bits of an answer that hold its button. */
+#define CARD_BUTTON 3U /**< Their mask. */
+
+uint32_t kode_screen_compass_card(void)
+{
+    return (uint32_t)atomic_load(&s_card);
+}
+
+void kode_screen_compass_answered(uint32_t card, uint32_t button)
+{
+    atomic_store(&s_answer, (uint_least32_t)((card << CARD_SHIFT) | (button & CARD_BUTTON)));
+}
+
+uint32_t kode_screen_compass_answer(void)
+{
+    const uint32_t answer = (uint32_t)atomic_load(&s_answer);
+    uint32_t       button = 0U;
+
+    if ( (answer >> CARD_SHIFT) == kode_screen_compass_card() )
+    {
+        button = answer & CARD_BUTTON;
+    }
+    return button;
+}
+
 bool kode_screen_compass(const char *line, uint32_t pct)
 {
     bool ok = screen_enter(KODE_COMPASS_WHO);
@@ -1103,6 +1137,13 @@ bool kode_screen_compass(const char *line, uint32_t pct)
         send_t s = { KODE_SCREEN_OP_COMPASS, 0U, 0U, { (int32_t)pct, 0, 0, 0 }, line, NULL, NULL, NULL, NULL, NULL, NULL };
 
         khal_mutex_lock(s_screen_lock);
+        /* Another line is another card: a tap on the one before answers nothing. */
+        if ( (NULL != line) && (0 != strncmp(s_card_line, line, sizeof(s_card_line) - 1U)) )
+        {
+            (void)snprintf(s_card_line, sizeof(s_card_line), "%s", line);
+            (void)atomic_fetch_add(&s_card, 1U);
+        }
+        s.num[1] = (int32_t)kode_screen_compass_card();
         ok = screen_send(&s);
         khal_mutex_unlock(s_screen_lock);
     }

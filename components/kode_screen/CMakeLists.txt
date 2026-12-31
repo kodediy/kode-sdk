@@ -27,7 +27,7 @@ idf_component_register(
     SRCS "src/kode_widget.c" "src/kode_canvas.c" "src/kode_png.c" "src/kode_compass.c" "src/kode_look.c"
          "engine/src/kode_stage.c" "engine/src/kode_stage_frame.c" "engine/src/kode_glass_rule.c"
          "engine/src/kode_glass.c" "src/kode_wstage.c" "src/kode_stage_screen.c"
-         "src/kode_stage_app.c" "src/kode_stage_nodes.c" "src/kode_system_stage.c" "src/kode_press.c"
+         "src/kode_stage_app.c" "src/kode_stage_nodes.c" "src/kode_system_stage.c" "src/kode_card.c" "src/kode_press.c"
          "src/kode_screen.c"
     PRIV_INCLUDE_DIRS "src" "engine/include"
     REQUIRES kode

@@ -22,6 +22,7 @@
 #include "kui_test_dot.h"
 #endif
 
+#include "kscreen_geom.h"
 #include "kscreen_priv.h"
 
 #define TAG "kscreen"
@@ -74,8 +75,19 @@ _Static_assert((KSCREEN_BUF_BYTES - KSCREEN_BUF_ROW_BYTES) < ((size_t)KBSP_LCD_H
 /** @brief Draw-buffer alignment, comfortably above LV_DRAW_BUF_ALIGN. */
 #define KSCREEN_BUF_ALIGN        KDRV_DISPLAY_CACHE_LINE
 
-/* The critical battery notice's words and glyph are kui_notice.h's. */
-#define KSCREEN_CRIT_SHIELD_PCT 100 /**< The shield covers the whole notice. */
+/* The critical battery notice's words are kui_notice.h's. */
+#define KSCREEN_CRIT_FULL_PCT  100 /**< The notice covers the glass, however it is turned. */
+#define KSCREEN_CRIT_WALL      7   /**< The battery's outline, px. */
+#define KSCREEN_CRIT_BODY_W    142 /**< Its body's width, px. */
+#define KSCREEN_CRIT_BODY_R    22  /**< Its body's corner, px. */
+#define KSCREEN_CRIT_NUB_X     145 /**< Its terminal's left edge in the drawing, px. */
+#define KSCREEN_CRIT_NUB_Y     26  /**< Its top, px. */
+#define KSCREEN_CRIT_NUB_W     9   /**< Its width, px. */
+#define KSCREEN_CRIT_NUB_H     28  /**< Its height, px. */
+#define KSCREEN_CRIT_NUB_R     4   /**< Its corner, px. */
+#define KSCREEN_CRIT_CHARGE    13  /**< The charge left and top in the drawing, px. */
+#define KSCREEN_CRIT_CHARGE_W  10  /**< Its width, px. */
+#define KSCREEN_CRIT_CHARGE_H  54  /**< Its height, px. */
 
 #if defined(CONFIG_KODE_COMPOSE)
 /** @brief The renderer kscreen_open() bound to a display: one per image. */
@@ -676,7 +688,7 @@ void kscreen_present_end(kscreen_t *s)
 }
 
 /**
- * @brief A tap on the critical notice: close it, and let the tap reach
+ * @brief A tap on the critical notice's OK: close it, and let the tap reach
  *        nothing else.
  *
  * Deleted later rather than here, inside its own event.
@@ -697,71 +709,102 @@ static void critical_tap_cb(lv_event_t *e)
 }
 
 /**
- * @brief Show one named child of the notice's card with @p text.
- * @param card The card.
- * @param name The child's name, a label of kui_sheet_create().
- * @param text What it says.
- * @return The label, or NULL when the card has no such child.
+ * @brief A plain rectangle of the notice: no theme, no drag, no touch of its own.
+ * @param parent Where it goes.
+ * @param x      Its left edge.
+ * @param y      Its top.
+ * @param w      Its width.
+ * @param h      Its height.
+ * @return It.
  */
-static lv_obj_t *critical_line(const lv_obj_t *card, const char *name, const char *text)
+static lv_obj_t *critical_box(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t h)
 {
-    lv_obj_t * const l = lv_obj_find_by_name(card, name);
+    lv_obj_t * const box = lv_obj_create(parent);
 
-    if ( NULL != l )
-    {
-        lv_label_set_text_static(l, text);
-        lv_obj_set_hidden(l, false);
-    }
-    return l;
+    lv_obj_remove_style_all(box);
+    lv_obj_set_pos(box, x, y);
+    lv_obj_set_size(box, w, h);
+    lv_obj_set_scrollable(box, false);
+    lv_obj_set_clickable(box, false);
+    return box;
 }
 
 /**
- * @brief Build the critical notice on the top layer: the kit's sheet, said
- *        as kodeOS's own critical card says it, under a shield that takes
- *        every touch.
+ * @brief Fill a box of the notice.
+ * @param box    The box.
+ * @param colour Its fill.
+ * @param radius Its corner.
+ */
+static void critical_fill(lv_obj_t *box, lv_color_t colour, int32_t radius)
+{
+    lv_obj_set_style_bg_color(box, colour, 0);
+    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(box, radius, 0);
+}
+
+/**
+ * @brief A line of the notice, centred across the glass.
+ * @param parent The notice.
+ * @param text   What it says.
+ * @param font   Its face.
+ * @param colour Its ink.
+ * @param y      Its top.
+ */
+static void critical_words(lv_obj_t *parent, const char *text, const lv_font_t *font, lv_color_t colour,
+                           int32_t y)
+{
+    lv_obj_t * const l = lv_label_create(parent);
+
+    lv_label_set_text_static(l, text);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, colour, 0);
+    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, y);
+}
+
+/**
+ * @brief Build the critical notice on the top layer: a page that takes every
+ *        touch, a low battery, what to do and the OK that closes it.
  * @param s The renderer; open, and no notice up.
  */
 static void critical_show(kscreen_t *s)
 {
-    lv_obj_t * const root = kui_sheet_create(lv_layer_top());
-    const lv_obj_t * const card = lv_obj_find_by_name(root, "card");
+    lv_obj_t * const      root = lv_obj_create(lv_layer_top());
+    kscreen_geom_notice_t at;
 
-    if ( NULL != card )
-    {
-        lv_obj_t * const handle = lv_obj_find_by_name(card, "handle");
-        lv_obj_t * const img    = lv_obj_find_by_name(card, "hdr_img");
-        lv_obj_t * const sub    = critical_line(card, "hdr_sub", KUI_NOTICE_CRIT_SUB);
+    kscreen_geom_notice(lv_display_get_horizontal_resolution(s->disp),
+                        lv_display_get_vertical_resolution(s->disp), &at);
+    lv_obj_remove_style_all(root);
+    lv_obj_set_size(root, lv_pct(KSCREEN_CRIT_FULL_PCT), lv_pct(KSCREEN_CRIT_FULL_PCT));
+    lv_obj_set_scrollable(root, false);
+    critical_fill(root, KUI_COLOR_BG, 0);
 
-        /* Nothing on the card drags or answers: the shield over it does. */
-        if ( NULL != handle )
-        {
-            lv_obj_set_hidden(handle, true);
-        }
-        if ( NULL != img )
-        {
-            lv_image_set_src(img, kui_notice_glyph());
-            lv_obj_set_style_image_recolor(img, KUI_COLOR_DANGER, 0);
-            lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
-            lv_obj_set_hidden(img, false);
-        }
-        if ( NULL != sub )
-        {
-            lv_obj_set_style_text_color(sub, KUI_COLOR_DANGER, 0);
-        }
-        (void)critical_line(card, "hdr_title", KUI_NOTICE_CRIT_TITLE);
-        (void)critical_line(card, "line1", KUI_NOTICE_CRIT_LINE1);
-        (void)critical_line(card, "line2", KUI_NOTICE_CRIT_LINE2);
-        (void)critical_line(card, "note", KUI_NOTICE_CRIT_NOTE);
-    }
+    lv_obj_t * const battery = critical_box(root, at.battery_x, at.battery_y, KSCREEN_GEOM_BATTERY_W,
+                                            KSCREEN_GEOM_BATTERY_H);
+    lv_obj_t * const body    = critical_box(battery, 0, 0, KSCREEN_CRIT_BODY_W, KSCREEN_GEOM_BATTERY_H);
 
-    /* Last, so it lies over the card and every press lands on it: a tap
-     * closes the notice and presses nothing of the app's underneath. */
-    lv_obj_t * const shield = lv_obj_create(root);
+    lv_obj_set_style_border_width(body, KSCREEN_CRIT_WALL, 0);
+    lv_obj_set_style_border_color(body, KUI_COLOR_DANGER, 0);
+    lv_obj_set_style_radius(body, KSCREEN_CRIT_BODY_R, 0);
+    critical_fill(critical_box(battery, KSCREEN_CRIT_NUB_X, KSCREEN_CRIT_NUB_Y, KSCREEN_CRIT_NUB_W,
+                               KSCREEN_CRIT_NUB_H), KUI_COLOR_DANGER, KSCREEN_CRIT_NUB_R);
+    critical_fill(critical_box(battery, KSCREEN_CRIT_CHARGE, KSCREEN_CRIT_CHARGE, KSCREEN_CRIT_CHARGE_W,
+                               KSCREEN_CRIT_CHARGE_H), KUI_COLOR_DANGER, KSCREEN_CRIT_NUB_R);
 
-    lv_obj_remove_style_all(shield);
-    lv_obj_set_size(shield, lv_pct(KSCREEN_CRIT_SHIELD_PCT), lv_pct(KSCREEN_CRIT_SHIELD_PCT));
-    lv_obj_set_scrollable(shield, false);
-    (void)lv_obj_add_event_cb(shield, &critical_tap_cb, LV_EVENT_CLICKED, s);
+    critical_words(root, KUI_NOTICE_CRIT_TITLE, &kui_font_display_40, KUI_COLOR_TEXT_ON_BG, at.title_y);
+    critical_words(root, KUI_NOTICE_CRIT_LINE1, &kui_font_body, KUI_COLOR_TEXT_MUTED, at.line_y);
+
+    lv_obj_t * const ok = critical_box(root, at.ok_x, at.ok_y, KSCREEN_GEOM_OK_W, KSCREEN_GEOM_OK_H);
+
+    critical_fill(ok, KUI_COLOR_ACTION, LV_RADIUS_CIRCLE);
+    lv_obj_set_clickable(ok, true);
+    (void)lv_obj_add_event_cb(ok, &critical_tap_cb, LV_EVENT_CLICKED, s);
+
+    lv_obj_t * const word = lv_label_create(ok);
+
+    lv_label_set_text_static(word, KUI_NOTICE_CRIT_OK);
+    lv_obj_set_style_text_font(word, &kui_font_button, 0);
+    lv_obj_set_style_text_color(word, KUI_COLOR_ON_ACCENT, 0);
+    lv_obj_center(word);
     s->critical = root;
 }
 
@@ -860,6 +903,12 @@ kode_status_t kscreen_set_rotation(kscreen_t *s, lv_display_rotation_t rot)
                 lv_display_set_rotation(s->disp, rot);
             }
             s->rot = rot;
+            if ( NULL != s->critical )
+            {
+                /* The notice is laid for the glass it went up on. */
+                lv_obj_delete(s->critical);
+                critical_show(s);
+            }
             (void)lv_obj_invalidate(lv_screen_active());
             (void)lv_obj_invalidate(lv_layer_top());
             KLOG_I(TAG, "glass turned to %u degrees",

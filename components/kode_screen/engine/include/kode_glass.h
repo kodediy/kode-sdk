@@ -67,9 +67,9 @@ _Static_assert(KODE_GLASS_WORST_MS < ((uint32_t)CONFIG_ESP_TASK_WDT_TIMEOUT_S * 
 #define KODE_GLASS_RETRY_MS    1000U /**< The back-off after the display took no frame in time, or PSRAM gave none. */
 #define KODE_GLASS_RETRY_US    (KODE_GLASS_RETRY_MS * KODE_GLASS_US_PER_MS) /**< The back-off, in the clock's us. */
 
-/** @brief The system part's passes: the notice's sheet, disc, glyph and five
- *         lines; the page's title, line, number and unit. */
-#define KODE_GLASS_SYSTEM_PASSES 12U
+/** @brief The system part's passes: the critical notice's card and the compass
+ *         card, both up at once. */
+#define KODE_GLASS_SYSTEM_PASSES 16U
 /** @brief The widgets' part's passes: what the frame leaves past the app's, the system's and the room. */
 #define KODE_GLASS_WIDGET_PASSES \
     (((KDRV_COMPOSE_FRAME_MAX - KODE_STAGE_APP_PASSES) - KODE_GLASS_SYSTEM_PASSES) - KODE_GLASS_ROOM_PASSES)

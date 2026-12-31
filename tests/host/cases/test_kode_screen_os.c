@@ -39,6 +39,9 @@
 #define kode_screen_background_image_add kode_screen_background_image_add_os
 #define kode_widget_text_done          kode_widget_text_done_os
 #define kode_screen_compass            kode_screen_compass_os
+#define kode_screen_compass_answer     kode_screen_compass_answer_os
+#define kode_screen_compass_answered   kode_screen_compass_answered_os
+#define kode_screen_compass_card       kode_screen_compass_card_os
 #define kode_node_post                 kode_node_post_os
 #define kode_node_set_visible          kode_node_set_visible_os
 #define kode_node_set_layer            kode_node_set_layer_os

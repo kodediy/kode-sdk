@@ -25,11 +25,13 @@
 #include "kode_entry.h"
 #include "kaos.h"
 #include "kbsp_board.h"
+#include "kdrv_buttons.h"
 #include "kdrv_compose.h"
 #include "kdrv_qmc5883p.h"
 #include "kode_look.h"
 #include "kui_glyph_names.h"
 #include "kui_gesture.h"
+#include "kode_card.h"
 #include "kode_press.h"
 #include "kode_screen_priv.h"
 #include "kode_stage_screen.h"
@@ -260,6 +262,8 @@ typedef struct {
 } sheet_t;
 
 static sheet_t           s_sheet[SHEET_LOG_MAX];  /**< The first ones, in order.   */
+static const char       *s_tap_line;              /**< The card a finger taps when it is asked; NULL for none. */
+static uint32_t          s_tap_button;            /**< The button it taps. */
 static _Atomic uint32_t  s_sheet_n;               /**< How many there were.        */
 
 static atomic_bool       s_prepare_ok = true;   /**< prepare() has memory to give.     */
@@ -396,6 +400,12 @@ static bool fake_event(QEvt const *e)
                 s_sheet[n].at_ms = khal_time_ms();
             }
             atomic_store(&s_sheet_n, n + 1U);
+            /* A finger on the card the case names: it taps once. */
+            if ( (NULL != s_tap_line) && (0 == strcmp(s_tap_line, s_last.text)) )
+            {
+                s_tap_line = NULL;
+                kode_screen_compass_answered((uint32_t)s_last.num[1], s_tap_button);
+            }
         }
         if ( ((uint8_t)KODE_SCREEN_OP_NEW == s_last.op) || ((uint8_t)KODE_SCREEN_OP_MAKE == s_last.op) )
         {
@@ -657,6 +667,7 @@ static void screen_case(void)
     atomic_store(&s_gated, false);
     atomic_store(&s_drop_text, false);
     atomic_store(&s_sheet_n, 0U);
+    s_tap_line = NULL;
     /* Every case is an app that has not waited for a frame yet. */
     kode_widget_frame_forget();
     s_frame_once = false;
@@ -2390,13 +2401,13 @@ TEST_CASE("an image or a PNG drawn with no path is refused", "[kode_image]")
 #define BAND_SHOWN      50       /**< What it shows of the band: z spans half what x and y do. */
 #define BAND_SHOWN_TOL  2        /**< The noise of the readings on that, per cent.         */
 
-#define SAYS_ASK   "Turn the Dot in every direction"               /**< The sheet while it sweeps.        */
-#define SAYS_KEEP  "Keep turning, away from metal and computers"   /**< Once settled off one sphere.      */
+#define SAYS_ASK   "Turn it every way."                            /**< The sheet while it sweeps.        */
+#define SAYS_KEEP  "Move away from it."                            /**< Once settled off one sphere.      */
 #define SAYS_DONE  "Compass ready"                                 /**< Its last words on success.        */
-#define SAYS_AGAIN "Try again"                                     /**< On a failure turning cannot mend. */
-#define SAYS_MORE  "Try again, in more directions"                 /**< On a thin sweep.                  */
-#define SAYS_FAST  "Try again, a bit faster"                       /**< On one still growing.             */
-#define SAYS_AWAY  "Try again, away from metal and computers"      /**< On one off one sphere.            */
+#define SAYS_AGAIN "Couldn't set the compass"                      /**< On a failure turning cannot mend. */
+#define SAYS_MORE  "Turn it in more directions."                   /**< On a thin sweep.                  */
+#define SAYS_FAST  SAYS_MORE                                       /**< On one still growing.             */
+#define SAYS_AWAY  "Move away from metal."                         /**< On one off one sphere.            */
 
 /** @brief What a calibration still reaching new directions at the time limit says. */
 #define UNSETTLED "the Dot was still reaching new directions when the time ran out; keep turning it"
@@ -2819,7 +2830,7 @@ TEST_CASE("the calibration's last words stay up before its sheet is taken down",
     sheet_ends(SAYS_DONE);
     uint32_t n = atomic_load(&s_sheet_n);
     TEST_ASSERT_GREATER_OR_EQUAL_UINT32(KODE_COMPASS_RESULT_MS, s_sheet[n - 1U].at_ms - s_sheet[n - 2U].at_ms);
-    TEST_ASSERT_LESS_THAN_UINT32(KODE_COMPASS_WHY_MS, s_sheet[n - 1U].at_ms - s_sheet[n - 2U].at_ms);
+    TEST_ASSERT_LESS_THAN_UINT32(KODE_COMPASS_ANSWER_MS, s_sheet[n - 1U].at_ms - s_sheet[n - 2U].at_ms);
 
     compass_case(SCRIPT_FAILS);
 
@@ -2827,7 +2838,7 @@ TEST_CASE("the calibration's last words stay up before its sheet is taken down",
     sheet_wait();
     sheet_ends(SAYS_AGAIN);
     n = atomic_load(&s_sheet_n);
-    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(KODE_COMPASS_WHY_MS, s_sheet[n - 1U].at_ms - s_sheet[n - 2U].at_ms);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(KODE_COMPASS_ANSWER_MS, s_sheet[n - 1U].at_ms - s_sheet[n - 2U].at_ms);
 }
 
 /**
@@ -3100,6 +3111,149 @@ TEST_CASE("a field too strong to correct is not stored", "[kode_compass]")
     TEST_ASSERT_EQUAL_UINT32(0U, s_stores);
     sheet_wait();
     sheet_ends(SAYS_AGAIN);
+}
+
+/** @brief A finger taps @p button of the card that says @p line. */
+static void finger(const char *line, uint32_t button)
+{
+    s_tap_line   = line;
+    s_tap_button = button;
+}
+
+/** @brief How many times the sheet was asked to say @p line with no progress yet. */
+static uint32_t sheet_starts(void)
+{
+    const uint32_t n      = atomic_load(&s_sheet_n);
+    uint32_t       starts = 0U;
+
+    for ( uint32_t i = 0U; (i < n) && (SHEET_LOG_MAX > i); i++ )
+    {
+        if ( (0 == strcmp(SAYS_ASK, s_sheet[i].line)) && (0 == s_sheet[i].pct) )
+        {
+            starts++;
+        }
+    }
+    return starts;
+}
+
+TEST_CASE("a finger on Close cancels the sweep: nothing is stored", "[kode_compass]")
+{
+    compass_case(SCRIPT_BAND);
+    finger(SAYS_ASK, KODE_CARD_LEFT);
+
+    TEST_ASSERT_FALSE(compass_run());
+    TEST_ASSERT_EQUAL_STRING("the calibration was cancelled", kode_error());
+    TEST_ASSERT_EQUAL_UINT32(0U, s_stores);
+    TEST_ASSERT_LESS_THAN_UINT32(SWEEP_TIME_READS, s_reads);
+    sheet_wait();
+    sheet_is(atomic_load(&s_sheet_n) - 1U, "", 0);
+}
+
+TEST_CASE("a finger on Retry runs another sweep", "[kode_compass]")
+{
+    compass_case(SCRIPT_FLAT_Z);
+    finger(SAYS_MORE, KODE_CARD_RIGHT);
+
+    TEST_ASSERT_FALSE(compass_run());
+    TEST_ASSERT_EQUAL_STRING("not enough directions were covered", kode_error());
+    sheet_wait();
+    TEST_ASSERT_EQUAL_UINT32(2U, sheet_starts());
+}
+
+TEST_CASE("a finger on OK ends a failure turning cannot mend, at once", "[kode_compass]")
+{
+    compass_case(SCRIPT_FAILS);
+    finger(SAYS_AGAIN, KODE_CARD_LEFT);
+
+    const uint32_t start = khal_time_ms();
+
+    TEST_ASSERT_FALSE(compass_run());
+    TEST_ASSERT_LESS_THAN_UINT32(KODE_COMPASS_ANSWER_MS, khal_time_ms() - start);
+    sheet_wait();
+    sheet_ends(SAYS_AGAIN);
+    TEST_ASSERT_EQUAL_UINT32(1U, sheet_starts());
+}
+
+/* The buttons under the sheet: these drive the pad itself. */
+
+/** @brief Press or release button @p id, as a thumb does. */
+static void thumb(kdrv_button_t id, bool down)
+{
+    TEST_ASSERT_TRUE(buttons_inject((uint8_t)id, down, false));
+}
+
+/** @brief The store that succeeds, for the runs of press_read(). */
+static bool press_store(const kdrv_qmc5883p_cal_t *corr)
+{
+    (void)corr;
+    return true;
+}
+
+static kdrv_button_t s_thumb_on;   /**< The button press_read() presses.              */
+static bool          s_thumb_held; /**< It stays down.                                */
+static bool          s_thumb_seen; /**< What the app saw of the pad while the sheet was up. */
+
+/** @brief The six poles of the full sweep, with a thumb on a button at the third reading. */
+static bool press_read(int32_t mg[KDRV_QMC5883P_AXES])
+{
+    if ( 2U == s_reads )
+    {
+        thumb(s_thumb_on, true);
+        if ( !s_thumb_held )
+        {
+            thumb(s_thumb_on, false);
+        }
+    }
+    if ( 3U == s_reads )
+    {
+        const kode_buttons_t pad = kode_button_read_all();
+
+        s_thumb_seen = pad.up || pad.top || pad.bottom;
+        s_thumb_seen = s_thumb_seen || kode_button_was_pressed("up") || kode_button_is_pressed("up");
+    }
+    return script_read(mg);
+}
+
+/** @brief Run a full sweep with a thumb on @p id. */
+static bool thumb_run(kdrv_button_t id, bool held)
+{
+    static const kode_compass_io_t io = { &press_read, &press_store };
+
+    compass_case(SCRIPT_FULL);
+    for ( uint8_t b = 0U; (uint8_t)KDRV_BTN_COUNT > b; b++ )
+    {
+        (void)buttons_inject(b, false, false);
+    }
+    (void)kode_button_get_presses("up");
+    (void)kode_button_get_presses("bottom");
+    s_thumb_on   = id;
+    s_thumb_held = held;
+    s_thumb_seen = false;
+    return kode_compass_run(&io);
+}
+
+TEST_CASE("BOT cancels the sweep", "[kode_compass]")
+{
+    TEST_ASSERT_FALSE(thumb_run(KDRV_BTN_BOT, false));
+    TEST_ASSERT_EQUAL_STRING("the calibration was cancelled", kode_error());
+    TEST_ASSERT_LESS_THAN_UINT32(6U, s_reads);
+    /* The press that left the sheet is not the app's. */
+    TEST_ASSERT_FALSE(kode_button_was_pressed("bottom"));
+}
+
+TEST_CASE("the buttons do not reach the app under the sheet, nor their presses after it", "[kode_compass]")
+{
+    TEST_ASSERT_TRUE(thumb_run(KDRV_BTN_UP, true));
+    TEST_ASSERT_FALSE(s_thumb_seen);
+    /* Still down as the sheet goes: up to the app until it is let go. */
+    TEST_ASSERT_FALSE(kode_button_is_pressed("up"));
+    TEST_ASSERT_FALSE(kode_button_was_pressed("up"));
+    thumb(KDRV_BTN_UP, false);
+    TEST_ASSERT_FALSE(kode_button_is_pressed("up"));
+    thumb(KDRV_BTN_UP, true);
+    TEST_ASSERT_TRUE(kode_button_is_pressed("up"));
+    TEST_ASSERT_TRUE(kode_button_was_pressed("up"));
+    thumb(KDRV_BTN_UP, false);
 }
 
 /* ---- The screen's brightness ---------------------------------------------------- */

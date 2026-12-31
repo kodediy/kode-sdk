@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_system_stage.c
- * @brief The system stage, the critical battery notice and the compass page as nodes (kode_system_stage.h).
+ * @brief The system stage, the critical battery notice and the compass card as nodes (kode_system_stage.h).
  */
 #include "kode_system_stage.h"
 
@@ -12,11 +12,9 @@
 
 #include "kdrv_compose.h"
 #include "khal_system.h"
+#include "kode_card.h"
 #include "kode_glass.h"
 #include "kode_log.h"
-#include "kode_look.h"
-#include "kode_wdesc.h"
-#include "kode_wstage.h"
 #include "kui_notice.h"
 #include "kui_text.h"
 
@@ -25,51 +23,58 @@ _Static_assert(KODE_SYSTEM_PASSES_MOST == KODE_GLASS_SYSTEM_PASSES, "the glass g
 /** @brief Log tag. */
 #define TAG "kode.screen"
 
-#define SYSTEM_ALIGN    8U /**< Alignment asked for the system stage's block. */
-#define SYSTEM_HALVES   2  /**< A side in halves: a child is centred by half its parent's side less half its own. */
-#define NOTICE_LINES    5U /**< The notice's lines: `hdr_title`, `hdr_sub`, `line1`, `line2` and `note`. */
-#define NOTICE_ONE_LINE 1U /**< `hdr_title` and `hdr_sub` are one line tall, cut with dots. */
-#define NOTICE_WRAPPED  0U /**< `line1`, `line2` and `note` wrap at their width, as tall as their lines. */
-#define PAGE_LINE       0U /**< The compass page's line: its first widget. */
-#define PAGE_VALUE      1U /**< Its value: the second. */
-#define PAGE_WIDGETS    2U /**< Its widgets. */
+#define SYSTEM_ALIGN   8U   /**< Alignment asked for the system stage's block. */
+#define SYSTEM_HALVES  2    /**< A side in halves: a part is centred by half its width. */
+#define GLASS_MID      ((int32_t)KBSP_LCD_H_RES / SYSTEM_HALVES) /**< The glass's middle column. */
+#define TITLE_W        370  /**< The title wraps here. */
+#define LINE_W         350  /**< The line wraps here. */
+#define TEXT_LINES     2U   /**< Lines the title and the line hold at most. */
+#define ONE_LINE       1U   /**< A figure, its unit and a button's word are one line. */
+#define ALONE_Y        96   /**< The title's top on a card with nothing over it. */
+#define HERO_Y         152  /**< With a drawing over it, the words are centred from here... */
+#define HERO_H         188  /**< ...on this height. */
+#define LINE_GAP       14   /**< Between the title and the line. */
+#define FIGURE_BASE    138  /**< The figure's and its unit's baseline. */
+#define FIGURE_GAP     6    /**< Between the figure and its unit. */
+#define FIGURE_BYTES   8U   /**< Bytes of the figure's text. */
+#define FIGURE_MOST    100U /**< The most the figure says. */
+#define PERMILLE_PCT   10U  /**< Permille of the border a per cent is. */
+#define CARD_MASKS     8U   /**< A card's masks: the track, the border, the figure, its unit, the title, the line and two words. */
 
-/** @brief One line of the notice: its words and the sheet's part it takes the place of. */
+/** @brief One card on the stage: its group and the masks its labels name. */
 typedef struct {
-    const char     *text;  /**< Its words, kui_notice.h's. */
-    kui_text_face_t face;  /**< The part's face. */
-    int32_t         x;     /**< The part's left edge on the glass. */
-    int32_t         y;     /**< Its top edge. */
-    int32_t         w;     /**< Its width. */
-    uint32_t        lines; /**< Lines it holds: NOTICE_ONE_LINE or NOTICE_WRAPPED. */
-    uint32_t        rgb;   /**< Its colour, 0xRRGGBB. */
-} notice_line_t;
+    uint32_t    group;            /**< Its group; KSTAGE_NODE_NONE while it is down. */
+    int32_t     layer;            /**< The layer of its nodes. */
+    const char *name;             /**< As the log names it. */
+    uint8_t    *mask[CARD_MASKS]; /**< Each mask, its label's by reference; NULL for none. */
+    uint32_t    masks;            /**< How many of them are taken. */
+    uint32_t    refused;          /**< Bytes PSRAM refused while it was built. */
+    uint32_t    nodes;            /**< Nodes the stage refused while it was built. */
+} layer_t;
 
 /** @brief The system stage. */
 struct kode_system {
-    kode_stages_t *e;                  /**< The engine. */
-    kode_wstage_t *page;               /**< The compass page's widget stage. */
-    kode_stage_t  *stage;              /**< Its stage, of the glass's size: the system stage. */
-    kode_wdesc_t   desc;               /**< The compass page as a screen of widgets; none while it is down. */
-    bool           compass;            /**< The compass page is up. */
-    uint32_t       notice;             /**< The notice's group; KSTAGE_NODE_NONE while it is down. */
-    uint8_t       *mask[NOTICE_LINES]; /**< Each line's mask, its label's by reference; NULL for none. */
+    kode_stage_t      *stage;  /**< Its stage, of the glass's size. */
+    const kode_card_t *card;   /**< The compass card up; NULL while it is down. */
+    layer_t            page;   /**< The compass card's nodes. */
+    layer_t            notice; /**< The notice's. */
 };
 
 /**
- * @brief Add a node under the notice's group, on the notice's layer.
- * @param s    The system stage; its notice's group exists.
+ * @brief Add a node under a card's group, on its layer.
+ * @param s    The system stage.
+ * @param l    The card; its group exists.
  * @param kind What it is.
  * @param node Receives its handle; KSTAGE_NODE_NONE on a refusal.
  * @return KODE_OK, or the first refusal, with no node left.
  */
-static kode_status_t notice_add(kode_system_t *s, kstage_kind_t kind, uint32_t *node)
+static kode_status_t card_add(kode_system_t *s, const layer_t *l, kstage_kind_t kind, uint32_t *node)
 {
-    kode_status_t st = kode_stage_add(s->stage, kind, s->notice, node);
+    kode_status_t st = kode_stage_add(s->stage, kind, l->group, node);
 
     if ( KODE_OK == st )
     {
-        st = kode_stage_set_layer(s->stage, *node, KODE_SYSTEM_NOTICE_LAYER);
+        st = kode_stage_set_layer(s->stage, *node, l->layer);
         if ( KODE_OK != st )
         {
             (void)kode_stage_remove(s->stage, *node);
@@ -80,199 +85,9 @@ static kode_status_t notice_add(kode_system_t *s, kstage_kind_t kind, uint32_t *
 }
 
 /**
- * @brief Add a label under the notice's group, at a place, in a colour, drawing a mask.
- * @param s   The system stage; its notice's group exists.
- * @param m   The mask, by reference.
- * @param x   The label's left edge on the glass.
- * @param y   Its top edge.
- * @param ox  Columns from there to the mask's left edge.
- * @param oy  Rows from there to its top edge.
- * @param rgb Its colour, 0xRRGGBB.
- * @return KODE_OK, or the first refusal, with no node left.
- */
-static kode_status_t notice_node(kode_system_t *s, const kstage_mask_t *m, int32_t x, int32_t y, int32_t ox,
-                                 int32_t oy, uint32_t rgb)
-{
-    uint32_t      n  = KSTAGE_NODE_NONE;
-    kode_status_t st = notice_add(s, KSTAGE_NODE_LABEL, &n);
-
-    if ( KODE_OK == st )
-    {
-        st = kode_stage_set_pos(s->stage, n, (float)x, (float)y);
-    }
-    if ( KODE_OK == st )
-    {
-        st = kode_stage_set_rgb(s->stage, n, rgb);
-    }
-    if ( KODE_OK == st )
-    {
-        st = kode_stage_set_mask(s->stage, n, m, ox, oy);
-    }
-    if ( (KODE_OK != st) && (KSTAGE_NODE_NONE != n) )
-    {
-        (void)kode_stage_remove(s->stage, n);
-    }
-    return st;
-}
-
-/**
- * @brief The notice's glyph, centred where the sheet centres `hdr_img` in `hdr_disc`.
- *
- * Its mask is the engine's shared copy, which the engine keeps; a glyph the
- * engine cannot copy is said in the log by the engine, with the bytes.
- *
- * @param s The system stage; its notice's group exists.
- * @return 1 when the stage refused its node, else 0.
- */
-static uint32_t notice_glyph(kode_system_t *s)
-{
-    const void *const image  = kui_notice_glyph();
-    const uint8_t    *a8     = NULL;
-    uint32_t          w      = 0U;
-    uint32_t          h      = 0U;
-    uint32_t          stride = 0U;
-    uint32_t          nodes  = 0U;
-    kstage_mask_t     m;
-
-    if ( KODE_OK != kui_text_glyph(image, &a8, &w, &h, &stride) )
-    {
-        KLOG_W(TAG, "critical notice: its glyph is no A8 image; it shows without it");
-    }
-    else if ( KODE_OK == kode_stage_glyph(s->e, image, a8, w, h, stride, &m) )
-    {
-        const int32_t half = (int32_t)KODE_SYSTEM_DISC_SIDE / SYSTEM_HALVES;
-        const int32_t x    = (KODE_SYSTEM_DISC_X + half) - ((int32_t)w / SYSTEM_HALVES);
-        const int32_t y    = (KODE_SYSTEM_DISC_Y + half) - ((int32_t)h / SYSTEM_HALVES);
-
-        if ( KODE_OK != notice_node(s, &m, x, y, 0, 0, KODE_SYSTEM_DANGER_RGB) )
-        {
-            nodes = 1U;
-        }
-    }
-    else
-    {
-        /* said by the engine, with the bytes */
-    }
-    return nodes;
-}
-
-/**
- * @brief One line of the notice, its mask cut to the part's width and its
- *        lines' height.
- * @param s     The system stage; its notice's group exists.
- * @param i     The line.
- * @param nodes Counts 1 more when the stage refused the line's node.
- * @return The bytes PSRAM refused for its mask; 0 when it was given them, or
- *         when the line writes nothing.
- */
-static uint32_t notice_line(kode_system_t *s, uint32_t i, uint32_t *nodes)
-{
-    /* The notice's lines, in the faces kui_styles.c gives the sheet's parts and kscreen's colours. */
-    static const notice_line_t NOTICE[NOTICE_LINES] = {
-        { KUI_NOTICE_CRIT_TITLE, KUI_TEXT_FACE_TITLE, KODE_SYSTEM_HDR_X, KODE_SYSTEM_TITLE_Y, KODE_SYSTEM_HDR_W,
-          NOTICE_ONE_LINE, KODE_SYSTEM_TEXT_RGB },
-        { KUI_NOTICE_CRIT_SUB, KUI_TEXT_FACE_CAPTION, KODE_SYSTEM_HDR_X, KODE_SYSTEM_SUB_Y, KODE_SYSTEM_HDR_W,
-          NOTICE_ONE_LINE, KODE_SYSTEM_DANGER_RGB },
-        { KUI_NOTICE_CRIT_LINE1, KUI_TEXT_FACE_BODY, KODE_SYSTEM_LINE_X, KODE_SYSTEM_LINE1_Y, KODE_SYSTEM_LINE_W,
-          NOTICE_WRAPPED, KODE_SYSTEM_TEXT_RGB },
-        { KUI_NOTICE_CRIT_LINE2, KUI_TEXT_FACE_BODY, KODE_SYSTEM_LINE_X, KODE_SYSTEM_LINE2_Y, KODE_SYSTEM_LINE_W,
-          NOTICE_WRAPPED, KODE_SYSTEM_TEXT_RGB },
-        { KUI_NOTICE_CRIT_NOTE, KUI_TEXT_FACE_CAPTION, KODE_SYSTEM_LINE_X, KODE_SYSTEM_NOTE_Y, KODE_SYSTEM_LINE_W,
-          NOTICE_WRAPPED, KODE_SYSTEM_MUTED_RGB },
-    };
-    const notice_line_t *const ln      = &NOTICE[i];
-    const size_t               len     = strlen(ln->text);
-    const kui_text_style_t     style   = { ln->face, ln->w, ln->lines, KUI_TEXT_LEFT, 0U, 0U };
-    kui_text_box_t             box     = { 0, 0, 0, 0, 0, 0, 0 };
-    uint32_t                   refused = 0U;
-
-    if ( KODE_OK == kui_text_measure(ln->text, len, &style, &box) )
-    {
-        int32_t x0 = box.ink_x;
-        int32_t y0 = box.ink_y;
-        int32_t x1 = box.ink_x + box.ink_w;
-        int32_t y1 = box.ink_y + box.ink_h;
-
-        if ( 0 > x0 )
-        {
-            x0 = 0;
-        }
-        if ( 0 > y0 )
-        {
-            y0 = 0;
-        }
-        if ( x1 > ln->w )
-        {
-            x1 = ln->w;
-        }
-        if ( y1 > box.h )
-        {
-            y1 = box.h;
-        }
-        if ( (x1 > x0) && (y1 > y0) )
-        {
-            const int32_t  wide  = x1 - x0;
-            const int32_t  high  = y1 - y0;
-            const uint32_t w     = (uint32_t)wide;
-            const uint32_t tall  = (uint32_t)high;
-            const uint32_t bytes = w * tall;
-            /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the mask is bytes */
-            uint8_t *mask = (uint8_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, (size_t)bytes);
-
-            if ( NULL == mask )
-            {
-                refused = bytes;
-            }
-            else
-            {
-                /* Blank from the allocator; the box moves to the part that shows. */
-                box.ink_x = x0;
-                box.ink_y = y0;
-                box.ink_w = (int32_t)w;
-                box.ink_h = (int32_t)tall;
-                if ( KODE_OK == kui_text_write(ln->text, len, &style, &box, mask, NULL, w) )
-                {
-                    const kstage_mask_t m = { mask, w, tall, w };
-
-                    if ( KODE_OK == notice_node(s, &m, ln->x, ln->y, x0, y0, ln->rgb) )
-                    {
-                        s->mask[i] = mask;
-                        mask       = NULL;
-                    }
-                    else
-                    {
-                        *nodes += 1U;
-                    }
-                }
-                khal_free(mask);
-            }
-        }
-    }
-    return refused;
-}
-
-/**
- * @brief Take the notice down: its nodes, then its lines' masks, which no
- *        node names and, between two frames, no frame names.
- * @param s The system stage.
- */
-static void notice_down(kode_system_t *s)
-{
-    if ( KSTAGE_NODE_NONE != s->notice )
-    {
-        (void)kode_stage_remove(s->stage, s->notice);
-        s->notice = KSTAGE_NODE_NONE;
-    }
-    for ( uint32_t i = 0U; i < NOTICE_LINES; i++ )
-    {
-        khal_free(s->mask[i]);
-        s->mask[i] = NULL;
-    }
-}
-
-/**
- * @brief A rectangle under the notice's group, opaque, with rounded corners.
- * @param s   The system stage; its notice's group exists.
+ * @brief A rectangle of a card, opaque, with rounded corners.
+ * @param s   The system stage.
+ * @param l   The card.
  * @param x   Its left edge on the glass.
  * @param y   Its top edge.
  * @param w   Its width.
@@ -281,18 +96,19 @@ static void notice_down(kode_system_t *s)
  * @param rgb Its colour, 0xRRGGBB.
  * @return KODE_OK, or the first refusal, with no node left.
  */
-static kode_status_t notice_rect(kode_system_t *s, float x, float y, float w, float h, float r, uint32_t rgb)
+static kode_status_t card_rect(kode_system_t *s, const layer_t *l, int32_t x, int32_t y, int32_t w, int32_t h,
+                               float r, uint32_t rgb)
 {
     uint32_t      n  = KSTAGE_NODE_NONE;
-    kode_status_t st = notice_add(s, KSTAGE_NODE_RECT, &n);
+    kode_status_t st = card_add(s, l, KSTAGE_NODE_RECT, &n);
 
     if ( KODE_OK == st )
     {
-        st = kode_stage_set_pos(s->stage, n, x, y);
+        st = kode_stage_set_pos(s->stage, n, (float)x, (float)y);
     }
     if ( KODE_OK == st )
     {
-        st = kode_stage_set_shape(s->stage, n, w, h);
+        st = kode_stage_set_shape(s->stage, n, (float)w, (float)h);
     }
     if ( KODE_OK == st )
     {
@@ -310,97 +126,421 @@ static kode_status_t notice_rect(kode_system_t *s, float x, float y, float w, fl
 }
 
 /**
- * @brief The header's disc, behind the glyph.
- * @param s The system stage; its notice's group exists.
- * @return 1 when the stage refused its node, else 0.
+ * @brief A blank mask of a card, not yet one of its own.
+ * @param l     The card; counts the bytes when PSRAM refuses them.
+ * @param bytes Its size.
+ * @return The block; NULL when PSRAM refused it or the card has no place left.
  */
-static uint32_t notice_disc(kode_system_t *s)
+static uint8_t *card_mask(layer_t *l, uint32_t bytes)
 {
-    uint32_t nodes = 0U;
+    uint8_t *mask = NULL;
 
-    if ( KODE_OK != notice_rect(s, (float)KODE_SYSTEM_DISC_X, (float)KODE_SYSTEM_DISC_Y, (float)KODE_SYSTEM_DISC_SIDE,
-                                (float)KODE_SYSTEM_DISC_SIDE, KODE_SYSTEM_DISC_RADIUS, KODE_SYSTEM_DISC_RGB) )
+    if ( CARD_MASKS > l->masks )
     {
-        nodes = 1U;
+        /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the mask is bytes */
+        mask = (uint8_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, (size_t)bytes);
+        if ( NULL == mask )
+        {
+            l->refused += bytes;
+        }
     }
-    return nodes;
+    return mask;
 }
 
 /**
- * @brief Build the notice: the group and the sheet, then the disc, the glyph
- *        and the lines, each left out when the stage or PSRAM refuses it.
- * @param s The system stage; the notice is down.
- * @return KODE_OK; KODE_NO_RESOURCES when the group or the sheet is refused,
- *         with nothing of the notice left.
+ * @brief Put a mask of card_mask() on the card as a label, which keeps it; a
+ *        refused label frees it.
+ * @param s    The system stage.
+ * @param l    The card.
+ * @param mask The mask; NULL puts nothing.
+ * @param w    Its width.
+ * @param h    Its height.
+ * @param x    The label's left edge on the glass.
+ * @param y    Its top edge.
+ * @param ox   Columns from there to the mask's left edge.
+ * @param oy   Rows from there to its top edge.
+ * @param rgb  Its colour, 0xRRGGBB.
  */
-static kode_status_t notice_up(kode_system_t *s)
+static void card_label(kode_system_t *s, layer_t *l, uint8_t *mask, uint32_t w, uint32_t h, int32_t x, int32_t y,
+                       int32_t ox, int32_t oy, uint32_t rgb)
 {
-    kode_status_t st = kode_stage_add(s->stage, KSTAGE_NODE_GROUP, KSTAGE_NODE_NONE, &s->notice);
+    if ( NULL != mask )
+    {
+        const kstage_mask_t m  = { mask, w, h, w };
+        uint32_t            n  = KSTAGE_NODE_NONE;
+        kode_status_t       st = card_add(s, l, KSTAGE_NODE_LABEL, &n);
 
-    if ( KODE_OK == st )
-    {
-        st = kode_stage_set_layer(s->stage, s->notice, KODE_SYSTEM_NOTICE_LAYER);
+        if ( KODE_OK == st )
+        {
+            st = kode_stage_set_pos(s->stage, n, (float)x, (float)y);
+        }
+        if ( KODE_OK == st )
+        {
+            st = kode_stage_set_rgb(s->stage, n, rgb);
+        }
+        if ( KODE_OK == st )
+        {
+            st = kode_stage_set_mask(s->stage, n, &m, ox, oy);
+        }
+        if ( KODE_OK == st )
+        {
+            l->mask[l->masks] = mask;
+            l->masks++;
+        }
+        else
+        {
+            if ( KSTAGE_NODE_NONE != n )
+            {
+                (void)kode_stage_remove(s->stage, n);
+            }
+            l->nodes++;
+            khal_free(mask);
+        }
     }
-    if ( KODE_OK == st )
-    {
-        /* The sheet: a black rectangle the glass's size with the glass's corners. */
-        st = notice_rect(s, 0.0f, 0.0f, (float)KBSP_LCD_H_RES, (float)KBSP_LCD_V_RES, KODE_SYSTEM_SHEET_RADIUS,
-                         KODE_SYSTEM_SHEET_RGB);
-    }
-    if ( KODE_OK == st )
-    {
-        uint32_t refused = 0U;
-        uint32_t nodes   = notice_disc(s);
+}
 
-        nodes += notice_glyph(s);
-        for ( uint32_t i = 0U; i < NOTICE_LINES; i++ )
+/**
+ * @brief Measure a text of a card.
+ * @param text  Its words.
+ * @param face  Its face.
+ * @param wrap  The width it wraps at.
+ * @param lines Lines it holds at most.
+ * @return Its boxes; empty when the face measures nothing.
+ */
+static kui_text_box_t text_box(const char *text, kui_text_face_t face, int32_t wrap, uint32_t lines)
+{
+    const kui_text_style_t style = { face, wrap, lines, KUI_TEXT_CENTRE, 0U, 0U };
+    kui_text_box_t         box   = { 0, 0, 0, 0, 0, 0, 0 };
+
+    (void)kui_text_measure(text, strlen(text), &style, &box);
+    return box;
+}
+
+/**
+ * @brief Write a text on a card, its box's top left corner at (x, y), its mask
+ *        cut to the box's width and height.
+ * @param s     The system stage.
+ * @param l     The card.
+ * @param text  Its words.
+ * @param face  Its face.
+ * @param wrap  The width it wraps at.
+ * @param lines Lines it holds at most.
+ * @param box   text_box()'s of the same.
+ * @param x     The box's left edge on the glass.
+ * @param y     Its top edge.
+ * @param rgb   Its colour, 0xRRGGBB.
+ */
+static void card_text(kode_system_t *s, layer_t *l, const char *text, kui_text_face_t face, int32_t wrap,
+                      uint32_t lines, kui_text_box_t box, int32_t x, int32_t y, uint32_t rgb)
+{
+    const kui_text_style_t style = { face, wrap, lines, KUI_TEXT_CENTRE, 0U, 0U };
+    int32_t                x0    = box.ink_x;
+    int32_t                y0    = box.ink_y;
+    int32_t                x1    = box.ink_x + box.ink_w;
+    int32_t                y1    = box.ink_y + box.ink_h;
+
+    if ( 0 > x0 )
+    {
+        x0 = 0;
+    }
+    if ( 0 > y0 )
+    {
+        y0 = 0;
+    }
+    if ( x1 > box.w )
+    {
+        x1 = box.w;
+    }
+    if ( y1 > box.h )
+    {
+        y1 = box.h;
+    }
+    if ( (x1 > x0) && (y1 > y0) )
+    {
+        const int32_t  wide = x1 - x0;
+        const int32_t  high = y1 - y0;
+        const uint32_t w    = (uint32_t)wide;
+        const uint32_t h    = (uint32_t)high;
+        uint8_t       *mask = card_mask(l, w * h);
+
+        box.ink_x = x0;
+        box.ink_y = y0;
+        box.ink_w = wide;
+        box.ink_h = high;
+        if ( (NULL != mask) && (KODE_OK != kui_text_write(text, strlen(text), &style, &box, mask, NULL, w)) )
         {
-            refused += notice_line(s, i, &nodes);
+            khal_free(mask);
+            mask = NULL;
         }
-        if ( 0U != nodes )
+        card_label(s, l, mask, w, h, x, y, x0, y0, rgb);
+    }
+}
+
+/**
+ * @brief The border round the glass, as much of it as @p permille.
+ * @param s        The system stage.
+ * @param l        The card.
+ * @param permille Up to KODE_CARD_RING_FULL; 0 puts nothing.
+ * @param rgb      Its colour, 0xRRGGBB.
+ */
+static void card_ring(kode_system_t *s, layer_t *l, uint32_t permille, uint32_t rgb)
+{
+    if ( 0U < permille )
+    {
+        uint8_t *mask = card_mask(l, KODE_CARD_RING_W * KODE_CARD_RING_H);
+
+        if ( NULL != mask )
         {
-            KLOG_W(TAG, "critical notice: the stage refused %" PRIu32 " of its nodes; it shows without them", nodes);
+            kode_card_ring(mask, permille);
         }
-        if ( 0U != refused )
+        card_label(s, l, mask, KODE_CARD_RING_W, KODE_CARD_RING_H, 0, 0, 0, 0, rgb);
+    }
+}
+
+/**
+ * @brief The progress in figures and its unit, centred together.
+ * @param s   The system stage.
+ * @param l   The card.
+ * @param pct The progress, per cent.
+ */
+static void card_figure(kode_system_t *s, layer_t *l, uint32_t pct)
+{
+    char                 figure[FIGURE_BYTES];
+    uint32_t             said = pct;
+    kui_text_box_t       num;
+    kui_text_box_t       unit;
+    int32_t              x;
+
+    if ( FIGURE_MOST < said )
+    {
+        said = FIGURE_MOST;
+    }
+    (void)snprintf(figure, sizeof(figure), "%" PRIu32, said);
+    num  = text_box(figure, KUI_TEXT_FACE_NUMBER_80, TITLE_W, ONE_LINE);
+    unit = text_box("%", KUI_TEXT_FACE_DISPLAY_40, TITLE_W, ONE_LINE);
+    x    = GLASS_MID - ((num.w + FIGURE_GAP + unit.w) / SYSTEM_HALVES);
+    card_text(s, l, figure, KUI_TEXT_FACE_NUMBER_80, TITLE_W, ONE_LINE, num, x, FIGURE_BASE - num.baseline,
+              KUI_PALETTE_LIGHT_GREY);
+    card_text(s, l, "%", KUI_TEXT_FACE_DISPLAY_40, TITLE_W, ONE_LINE, unit, x + num.w + FIGURE_GAP,
+              FIGURE_BASE - unit.baseline, KUI_PALETTE_MEDIUM_GREY);
+}
+
+/**
+ * @brief The title and the line, centred: under the drawing, or near the top
+ *        of a card with none.
+ * @param s    The system stage.
+ * @param l    The card's nodes.
+ * @param card Its words.
+ * @param hero It has a drawing or a figure over them.
+ */
+static void card_words(kode_system_t *s, layer_t *l, const kode_card_t *card, bool hero)
+{
+    const kui_text_box_t title = text_box(card->title, KUI_TEXT_FACE_DISPLAY_40, TITLE_W, TEXT_LINES);
+    kui_text_box_t       line  = { 0, 0, 0, 0, 0, 0, 0 };
+    int32_t              high  = title.h;
+    int32_t              y     = ALONE_Y;
+
+    if ( NULL != card->line )
+    {
+        line = text_box(card->line, KUI_TEXT_FACE_BODY, LINE_W, TEXT_LINES);
+        high += LINE_GAP + line.h;
+    }
+    if ( hero )
+    {
+        y = HERO_Y + ((HERO_H - high) / SYSTEM_HALVES);
+    }
+    card_text(s, l, card->title, KUI_TEXT_FACE_DISPLAY_40, TITLE_W, TEXT_LINES, title,
+              GLASS_MID - (title.w / SYSTEM_HALVES), y, KUI_PALETTE_LIGHT_GREY);
+    if ( NULL != card->line )
+    {
+        card_text(s, l, card->line, KUI_TEXT_FACE_BODY, LINE_W, TEXT_LINES, line,
+                  GLASS_MID - (line.w / SYSTEM_HALVES), y + title.h + LINE_GAP, KUI_PALETTE_MEDIUM_GREY);
+    }
+}
+
+/**
+ * @brief The card's buttons: the one that acts yellow, the one that only
+ *        leaves grey, a lone "OK" yellow.
+ * @param s    The system stage.
+ * @param l    The card's nodes.
+ * @param card Its words.
+ * @param ok   Its lone button is an answer: yellow.
+ */
+static void card_buttons(kode_system_t *s, layer_t *l, const kode_card_t *card, bool ok)
+{
+    const uint32_t buttons = kode_card_buttons(card);
+
+    for ( uint32_t which = KODE_CARD_LEFT; which <= buttons; which++ )
+    {
+        const char *word = card->left;
+        uint32_t    rgb  = KUI_PALETTE_LIGHT_GREY;
+        int32_t     x    = 0;
+        int32_t     w    = 0;
+
+        if ( KODE_CARD_RIGHT == which )
         {
-            KLOG_W(TAG, "critical notice: no PSRAM for %" PRIu32 " bytes of its lines' masks; it shows without them",
-                   refused);
+            word = card->right;
+        }
+        if ( ok || (KODE_CARD_RIGHT == which) )
+        {
+            rgb = KUI_PALETTE_BOLD_YELLOW;
+        }
+        kode_card_button(buttons, which, &x, &w);
+        if ( KODE_OK == card_rect(s, l, x, KODE_CARD_BUTTON_Y, w, KODE_CARD_BUTTON_H,
+                                  (float)(KODE_CARD_BUTTON_H / SYSTEM_HALVES), rgb) )
+        {
+            const kui_text_box_t box = text_box(word, KUI_TEXT_FACE_DISPLAY_40, w, ONE_LINE);
+
+            card_text(s, l, word, KUI_TEXT_FACE_DISPLAY_40, w, ONE_LINE, box, x + ((w - box.w) / SYSTEM_HALVES),
+                      KODE_CARD_BUTTON_Y + ((KODE_CARD_BUTTON_H - box.h) / SYSTEM_HALVES), KUI_PALETTE_SOFT_BLACK);
+        }
+        else
+        {
+            l->nodes++;
         }
     }
-    else
+}
+
+/**
+ * @brief Take a card down: its nodes, then its masks, which no node names and,
+ *        between two frames, no frame names.
+ * @param s The system stage.
+ * @param l The card.
+ */
+static void card_down(kode_system_t *s, layer_t *l)
+{
+    if ( KSTAGE_NODE_NONE != l->group )
     {
-        notice_down(s);
+        (void)kode_stage_remove(s->stage, l->group);
+        l->group = KSTAGE_NODE_NONE;
+    }
+    for ( uint32_t i = 0U; i < CARD_MASKS; i++ )
+    {
+        khal_free(l->mask[i]);
+        l->mask[i] = NULL;
+    }
+    l->masks = 0U;
+}
+
+/**
+ * @brief Start a card: its group and its black sheet.
+ * @param s The system stage.
+ * @param l The card; it is down.
+ * @return KODE_OK; KODE_NO_RESOURCES when the group or the sheet is refused,
+ *         with nothing of the card left.
+ */
+static kode_status_t card_open(kode_system_t *s, layer_t *l)
+{
+    kode_status_t st = kode_stage_add(s->stage, KSTAGE_NODE_GROUP, KSTAGE_NODE_NONE, &l->group);
+
+    l->refused = 0U;
+    l->nodes   = 0U;
+    if ( KODE_OK == st )
+    {
+        st = kode_stage_set_layer(s->stage, l->group, l->layer);
+    }
+    if ( KODE_OK == st )
+    {
+        st = card_rect(s, l, 0, 0, (int32_t)KBSP_LCD_H_RES, (int32_t)KBSP_LCD_V_RES, KODE_SYSTEM_SHEET_RADIUS,
+                       KUI_PALETTE_PAGE);
+    }
+    if ( KODE_OK != st )
+    {
+        card_down(s, l);
         st = KODE_NO_RESOURCES;
     }
     return st;
 }
 
 /**
- * @brief Describe the compass page: a screen of few widgets titled
- *        KODE_SYSTEM_COMPASS_TITLE, a line painted KODE_SYSTEM_TEXT_RGB and
- *        a value of the progress with KODE_SYSTEM_COMPASS_UNIT.
- * @param s    The system stage.
- * @param line What it asks.
- * @param pct  The progress, per cent.
+ * @brief Say what a card was built without.
+ * @param l The card.
  */
-static void page_describe(kode_system_t *s, const char *line, uint32_t pct)
+static void card_said(const layer_t *l)
 {
-    kode_wdesc_t *const d = &s->desc;
-
-    (void)memset(d, 0, sizeof(*d));
-    (void)snprintf(d->title, sizeof(d->title), "%s", KODE_SYSTEM_COMPASS_TITLE);
-    for ( uint32_t i = 0U; i < KODE_WIDGETS_MAX; i++ )
+    if ( 0U != l->nodes )
     {
-        d->color[i] = KODE_WIDGET_COLOR_KIT;
+        KLOG_W(TAG, "%s: the stage refused %" PRIu32 " of its nodes; it shows without them", l->name, l->nodes);
     }
-    d->count             = PAGE_WIDGETS;
-    d->mode              = KODE_LOOK_FEW;
-    d->kind[PAGE_LINE]   = (uint8_t)KODE_WIDGET_KIND_TEXT;
-    d->color[PAGE_LINE]  = KODE_SYSTEM_TEXT_RGB;
-    d->kind[PAGE_VALUE]  = (uint8_t)KODE_WIDGET_KIND_VALUE;
-    (void)snprintf(d->text[PAGE_LINE], sizeof(d->text[PAGE_LINE]), "%s", line);
-    (void)snprintf(d->text[PAGE_VALUE], sizeof(d->text[PAGE_VALUE]), "%" PRIu32, pct);
-    (void)snprintf(d->unit[PAGE_VALUE], sizeof(d->unit[PAGE_VALUE]), "%s", KODE_SYSTEM_COMPASS_UNIT);
+    if ( 0U != l->refused )
+    {
+        KLOG_W(TAG, "%s: no PSRAM for %" PRIu32 " bytes of its masks; it shows without them", l->name, l->refused);
+    }
+}
+
+/**
+ * @brief Build the critical battery notice.
+ * @param s The system stage; the notice is down.
+ * @return As card_open().
+ */
+static kode_status_t notice_up(kode_system_t *s)
+{
+    static const kode_card_t NOTICE = {
+        KUI_NOTICE_CRIT_TITLE, KUI_NOTICE_CRIT_LINE1, KUI_NOTICE_CRIT_OK, NULL, KODE_CARD_EDGE_NONE, false
+    };
+    layer_t *const      l  = &s->notice;
+    const kode_status_t st = card_open(s, l);
+
+    if ( KODE_OK == st )
+    {
+        uint8_t *mask = card_mask(l, KODE_CARD_BATTERY_W * KODE_CARD_BATTERY_H);
+
+        if ( NULL != mask )
+        {
+            kode_card_battery(mask);
+        }
+        card_label(s, l, mask, KODE_CARD_BATTERY_W, KODE_CARD_BATTERY_H, KODE_CARD_BATTERY_X, KODE_CARD_BATTERY_Y,
+                   0, 0, KUI_PALETTE_DANGER_RED);
+        card_words(s, l, &NOTICE, true);
+        card_buttons(s, l, &NOTICE, true);
+        card_said(l);
+    }
+    return st;
+}
+
+/**
+ * @brief Build the compass card.
+ * @param s    The system stage; the card is down.
+ * @param card Which one.
+ * @param pct  The progress, per cent.
+ * @return As card_open().
+ */
+static kode_status_t page_up(kode_system_t *s, const kode_card_t *card, uint32_t pct)
+{
+    layer_t *const      l  = &s->page;
+    const kode_status_t st = card_open(s, l);
+
+    if ( KODE_OK == st )
+    {
+        if ( KODE_CARD_EDGE_OK == card->edge )
+        {
+            card_ring(s, l, KODE_CARD_RING_FULL, KUI_PALETTE_OK_GREEN);
+        }
+        else if ( KODE_CARD_EDGE_ARC == card->edge )
+        {
+            uint32_t permille = pct * PERMILLE_PCT;
+
+            if ( KODE_CARD_RING_FULL < permille )
+            {
+                permille = KODE_CARD_RING_FULL;
+            }
+            card_ring(s, l, KODE_CARD_RING_FULL, KUI_PALETTE_SOFT_BLACK);
+            card_ring(s, l, permille, KUI_PALETTE_BOLD_YELLOW);
+        }
+        else
+        {
+            /* no border */
+        }
+        if ( card->figure )
+        {
+            card_figure(s, l, pct);
+        }
+        card_words(s, l, card, card->figure);
+        /* A lone button is an answer on a card with no border, and a way out on the sweep's. */
+        card_buttons(s, l, card, (NULL == card->right) && (KODE_CARD_EDGE_NONE == card->edge));
+        card_said(l);
+    }
+    return st;
 }
 
 kode_system_t *kode_system_create(kode_stages_t *e)
@@ -414,11 +554,14 @@ kode_system_t *kode_system_create(kode_stages_t *e)
     }
     if ( NULL != s )
     {
-        /* Zeroed by the allocator: no notice, no mask, no page. */
-        s->e     = e;
-        s->page  = kode_wstage_create(e);
-        s->stage = kode_wstage_stage(s->page);
-        if ( NULL == s->page )
+        /* Zeroed by the allocator: no card, no mask. */
+        s->stage        = kode_stage_make(e, KBSP_LCD_H_RES, KBSP_LCD_V_RES);
+        s->page.group   = KSTAGE_NODE_NONE;
+        s->page.name    = "compass card";
+        s->notice.group = KSTAGE_NODE_NONE;
+        s->notice.layer = KODE_SYSTEM_NOTICE_LAYER;
+        s->notice.name  = "critical notice";
+        if ( NULL == s->stage )
         {
             khal_free(s);
             s = NULL;
@@ -436,8 +579,9 @@ void kode_system_free(kode_system_t *s)
 {
     if ( NULL != s )
     {
-        notice_down(s);
-        kode_wstage_free(s->page);
+        card_down(s, &s->notice);
+        card_down(s, &s->page);
+        kode_stage_free(s->stage);
         khal_free(s);
     }
 }
@@ -460,13 +604,13 @@ kode_status_t kode_system_critical(kode_system_t *s, bool up)
     if ( NULL != s )
     {
         st = KODE_OK;
-        if ( up && (KSTAGE_NODE_NONE == s->notice) )
+        if ( up && (KSTAGE_NODE_NONE == s->notice.group) )
         {
             st = notice_up(s);
         }
-        else if ( (!up) && (KSTAGE_NODE_NONE != s->notice) )
+        else if ( (!up) && (KSTAGE_NODE_NONE != s->notice.group) )
         {
-            notice_down(s);
+            card_down(s, &s->notice);
         }
         else
         {
@@ -483,22 +627,17 @@ kode_status_t kode_system_compass(kode_system_t *s, const char *line, uint32_t p
     if ( (NULL != s) && ((!up) || (NULL != line)) )
     {
         st = KODE_OK;
+        card_down(s, &s->page);
+        s->card = NULL;
         if ( up )
         {
-            page_describe(s, line, pct);
-            s->compass = true;
-            st         = kode_wstage_build(s->page, &s->desc);
-        }
-        else if ( s->compass )
-        {
-            /* A screen with no title and no widget: the widget stage takes the page's nodes and masks away. */
-            (void)memset(&s->desc, 0, sizeof(s->desc));
-            s->compass = false;
-            st         = kode_wstage_build(s->page, &s->desc);
-        }
-        else
-        {
-            /* down already */
+            const kode_card_t *const card = kode_card_of(line);
+
+            st = page_up(s, card, pct);
+            if ( KODE_OK == st )
+            {
+                s->card = card;
+            }
         }
     }
     return st;
@@ -506,10 +645,21 @@ kode_status_t kode_system_compass(kode_system_t *s, const char *line, uint32_t p
 
 bool kode_system_compass_up(const kode_system_t *s)
 {
-    return (NULL != s) && s->compass;
+    return (NULL != s) && (NULL != s->card);
+}
+
+uint32_t kode_system_buttons(const kode_system_t *s)
+{
+    uint32_t n = 0U;
+
+    if ( NULL != s )
+    {
+        n = kode_card_buttons(s->card);
+    }
+    return n;
 }
 
 bool kode_system_notice_up(const kode_system_t *s)
 {
-    return (NULL != s) && (KSTAGE_NODE_NONE != s->notice);
+    return (NULL != s) && (KSTAGE_NODE_NONE != s->notice.group);
 }

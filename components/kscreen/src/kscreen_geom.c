@@ -245,3 +245,32 @@ bool kscreen_geom_present(uint16_t pic_w, uint16_t pic_h, uint16_t sixteenths,
     }
     return ok;
 }
+
+#define NOTICE_TALL_H          502 /**< The least height that takes the notice as the upright glass lays it. */
+#define NOTICE_SHORT_BATTERY_Y 36  /**< The battery's top on a glass on its side. */
+#define NOTICE_SHORT_TITLE_Y   140 /**< The title's. */
+#define NOTICE_SHORT_LINE_Y    202 /**< The line's. */
+#define NOTICE_SHORT_OK_Y      300 /**< The button's. */
+#define NOTICE_TALL_BATTERY_Y  64  /**< The battery's top on the upright glass. */
+#define NOTICE_TALL_TITLE_Y    197 /**< The title's. */
+#define NOTICE_TALL_LINE_Y     260 /**< The line's. */
+#define NOTICE_TALL_OK_Y       340 /**< The button's. */
+
+void kscreen_geom_notice(int32_t glass_w, int32_t glass_h, kscreen_geom_notice_t *out)
+{
+    const bool tall = (NOTICE_TALL_H <= glass_h);
+
+    out->battery_x = (glass_w - KSCREEN_GEOM_BATTERY_W) / 2;
+    out->ok_x      = (glass_w - KSCREEN_GEOM_OK_W) / 2;
+    out->battery_y = NOTICE_SHORT_BATTERY_Y;
+    out->title_y   = NOTICE_SHORT_TITLE_Y;
+    out->line_y    = NOTICE_SHORT_LINE_Y;
+    out->ok_y      = NOTICE_SHORT_OK_Y;
+    if ( tall )
+    {
+        out->battery_y = NOTICE_TALL_BATTERY_Y;
+        out->title_y   = NOTICE_TALL_TITLE_Y;
+        out->line_y    = NOTICE_TALL_LINE_Y;
+        out->ok_y      = NOTICE_TALL_OK_Y;
+    }
+}

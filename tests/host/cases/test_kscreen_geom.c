@@ -403,3 +403,20 @@ TEST_CASE("a present whose scale is out of range, or whose result is empty or to
     TEST_ASSERT_TRUE_MESSAGE(kscreen_geom_present(8U, 8U, 2U, &p), "8 at an eighth is one pixel");
     TEST_ASSERT_EQUAL_UINT16(1U, p.at.w);
 }
+
+TEST_CASE("the critical notice fits the glass upright and turned on its side", "[kscreen_geom]")
+{
+    static const int32_t glass[2][2] = { { 410, 502 }, { 502, 410 } };
+
+    for ( uint32_t i = 0U; i < 2U; i++ )
+    {
+        kscreen_geom_notice_t at;
+
+        kscreen_geom_notice(glass[i][0], glass[i][1], &at);
+        TEST_ASSERT_EQUAL_INT32((glass[i][0] - KSCREEN_GEOM_OK_W) / 2, at.ok_x);
+        TEST_ASSERT_LESS_OR_EQUAL_INT32(at.title_y, at.battery_y + KSCREEN_GEOM_BATTERY_H);
+        TEST_ASSERT_LESS_THAN_INT32(at.line_y, at.title_y);
+        TEST_ASSERT_LESS_THAN_INT32(at.ok_y, at.line_y);
+        TEST_ASSERT_LESS_OR_EQUAL_INT32(glass[i][1], at.ok_y + KSCREEN_GEOM_OK_H);
+    }
+}

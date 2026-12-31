@@ -4,9 +4,9 @@
  * @brief The critical battery notice's words and glyph, worded as kodeOS's
  *        own critical card; no LVGL.
  *
- * Two notices read them: kscreen's, drawn in LVGL on the kit's sheet, and
- * kode_screen's, drawn as nodes of the system stage. Every line was measured
- * against the kit's faces to fit its place on the sheet on one line.
+ * Two notices read them: kscreen's, drawn in LVGL, and kode_screen's, drawn
+ * as nodes of the system stage. Each line fits one line of the glass in the
+ * kit's faces.
  */
 #ifndef KUI_NOTICE_H
 #define KUI_NOTICE_H
@@ -15,11 +15,9 @@
 extern "C" {
 #endif
 
-#define KUI_NOTICE_CRIT_TITLE "Battery"                 /**< The card's title.               */
-#define KUI_NOTICE_CRIT_SUB   "Critical"                /**< Under it, in the danger colour. */
-#define KUI_NOTICE_CRIT_LINE1 "Plug in the cable"       /**< What it asks for...             */
-#define KUI_NOTICE_CRIT_LINE2 "before it switches off." /**< ...and why.                     */
-#define KUI_NOTICE_CRIT_NOTE  "Tap to close."           /**< How it goes without a cable.    */
+#define KUI_NOTICE_CRIT_TITLE "Battery low"        /**< The card's title.                 */
+#define KUI_NOTICE_CRIT_LINE1 "Plug in the cable." /**< What it asks for.                 */
+#define KUI_NOTICE_CRIT_OK    "OK"                 /**< Its one button, with no cable.    */
 
 /**
  * @brief The notice's glyph: the kit's power glyph at 40 px, an A8 image

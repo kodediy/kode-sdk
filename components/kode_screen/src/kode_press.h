@@ -15,11 +15,11 @@
  *
  * 1. A parked glass: the landing wakes it and its contact acts on nothing,
  *    the wake included.
- * 2. The system stage: the critical notice takes every landing and a tap
- *    closes it; the compass page takes every landing and acts on nothing.
- *    The page's nodes do not take a landing themselves: this rule gives it
- *    to the page. The notice covers the page.
- * 3. The widget stage, unless the compass page shows: the node kstage_hit()
+ * 2. The system stage: the critical notice and the compass card take every
+ *    landing, the notice over the card. A tap acts when it lands and lifts on
+ *    the same button (kode_card_hit()): the notice's closes it, the card's is
+ *    answered (KODE_PRESS_DO_ANSWER). A tap anywhere else does nothing.
+ * 3. The widget stage, unless the compass card shows: the node kstage_hit()
  *    finds at the glass point, mapped to its widget by
  *    kode_wstage_widget_of(). A node that takes no touch is passed over.
  * 4. The app's stage: kode_stage_screen_hit(), whose node is sent at the
@@ -100,6 +100,7 @@ typedef enum {
     KODE_PRESS_DO_LOOK,     /**< Button @c widget looks pressed while @c down, of the contact's own screen. */
     KODE_PRESS_DO_SCROLL,   /**< Scroller @c widget moved: its content goes to kui_scroll_pos(). */
     KODE_PRESS_DO_CLOSE,    /**< Close the critical notice. */
+    KODE_PRESS_DO_ANSWER,   /**< The compass card's button @c value was tapped. */
     KODE_PRESS_DO_TOUCHED   /**< Stage node @c node was landed on: send KODE_EVENT_NODE_TOUCHED at the sample's point. */
 } kode_press_do_t;
 
@@ -118,7 +119,8 @@ typedef struct {
 typedef struct {
     bool                       parked;  /**< The glass is dark: a landing only wakes it. */
     bool                       notice;  /**< The critical notice is up. */
-    bool                       compass; /**< The compass page is up. */
+    bool                       compass; /**< The compass card is up. */
+    uint32_t                   buttons; /**< How many buttons the compass card has. */
     kode_wstage_t             *ws;      /**< The shown screen's widget stage; NULL for none. */
     const kode_wdesc_t        *d;       /**< Its description; NULL for none. */
     const kode_stage_screen_t *app;     /**< The shown screen's stage holder; NULL for none. */
@@ -138,6 +140,7 @@ typedef struct kode_press {
     uint32_t        part;     /**< The widget's part (KODE_WSTAGE_PART_*), or KODE_PRESS_PART_* on the system stage. */
     uint32_t        node;     /**< On the stage, the app's node as the app holds it; else 0. */
     uint32_t        hides;    /**< The widget's kode_wstage_hides() at the landing. */
+    uint32_t        button;   /**< The button of a system card the finger landed on; 0 for none. */
     kui_gesture_t   gesture;  /**< The finger's gesture since the landing. */
     kui_scroll_t   *scroll;   /**< The scroller a vertical drag feeds; NULL for none. */
     uint32_t        scroller; /**< Its place among the glass's scrollers; KODE_WSTAGE_NONE for none. */

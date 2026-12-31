@@ -137,6 +137,7 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kode_screen/src/kode_stage_app.c"
     "${SDK_DIR}/components/kode_screen/src/kode_stage_nodes.c"
     "${SDK_DIR}/components/kode_screen/src/kode_system_stage.c"
+    "${SDK_DIR}/components/kode_screen/src/kode_card.c"
     "${SDK_DIR}/components/kode_screen/src/kode_press.c"
     "${SDK_DIR}/components/kode_screen/src/kode_canvas.c"
     "${SDK_DIR}/components/kode_screen/src/kode_png.c"

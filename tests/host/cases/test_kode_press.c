@@ -17,6 +17,7 @@
 
 #include "fakes.h"
 #include "kode_look.h"
+#include "kode_card.h"
 #include "kode_press.h"
 #include "kode_screen_priv.h"
 #include "kode_stage.h"
@@ -52,6 +53,10 @@
 #define LISTS     3U    /**< Lists among few. */
 #define TEXTS     12U   /**< Lines that make a column overflow under a placed widget. */
 #define EDGE_IN   5     /**< A tap's inset from a stepping row's edge. */
+#define OK_X      205   /**< A lone button of a system card: its middle column... */
+#define OK_Y      376   /**< ...and every button's middle row.                  */
+#define LEFT_X    110   /**< The left of two buttons.                           */
+#define RIGHT_X   300   /**< The right of two.                                  */
 #define NO_ROW    (-1)  /**< What kode_wstage_row_at() answers off a list's rows. */
 
 /** @brief The case's engine, widget stage, description, app stage and scrollers. */
@@ -211,7 +216,7 @@ static uint32_t app_rect(float x, float y, float w, float h)
     return n;
 }
 
-TEST_CASE("the notice takes a landing over a button and a tap closes it", "[kode_press]")
+TEST_CASE("the notice takes every landing and a tap on OK alone closes it", "[kode_press]")
 {
     int16_t x = 0;
     int16_t y = 0;
@@ -222,23 +227,27 @@ TEST_CASE("the notice takes a landing over a button and a tap closes it", "[kode
     build();
     middle(b, KODE_WSTAGE_PART_PILL, &x, &y);
     s_g.notice = true;
-    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    /* Off OK, over a widget: held by the notice, and nothing happens. */
+    TEST_ASSERT_EQUAL_UINT32(0U, down(1, 1));
     TEST_ASSERT_EQUAL(KODE_PRESS_ON_SYSTEM, s_p.on);
-    TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(1, 1));
+    TEST_ASSERT_EQUAL_UINT32(0U, down(OK_X, OK_Y));
+    TEST_ASSERT_EQUAL_UINT32(1U, up(OK_X, OK_Y));
     TEST_ASSERT_EQUAL(KODE_PRESS_DO_CLOSE, s_out[0].act);
 
-    /* Over the compass page too, and a drag closes nothing. */
+    /* Over the compass card too, and a drag closes nothing. */
     s_g.compass = true;
-    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
-    TEST_ASSERT_EQUAL_UINT32(1U, up(x, y));
+    s_g.buttons = 1U;
+    TEST_ASSERT_EQUAL_UINT32(0U, down(OK_X, OK_Y));
+    TEST_ASSERT_EQUAL_UINT32(1U, up(OK_X, OK_Y));
     TEST_ASSERT_EQUAL(KODE_PRESS_DO_CLOSE, s_out[0].act);
-    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
-    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y + DRAG));
-    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y + DRAG));
+    TEST_ASSERT_EQUAL_UINT32(0U, down(OK_X, OK_Y));
+    TEST_ASSERT_EQUAL_UINT32(0U, down(OK_X, OK_Y + DRAG));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(OK_X, OK_Y + DRAG));
     done();
 }
 
-TEST_CASE("the compass page takes every landing; the widgets under it get none", "[kode_press]")
+TEST_CASE("the compass card takes every landing and a tap answers its button", "[kode_press]")
 {
     int16_t x = 0;
     int16_t y = 0;
@@ -250,17 +259,27 @@ TEST_CASE("the compass page takes every landing; the widgets under it get none",
     (void)app_rect(0.0f, 0.0f, (float)GLASS_W, (float)GLASS_H);
     middle(b, KODE_WSTAGE_PART_PILL, &x, &y);
     s_g.compass = true;
+    s_g.buttons = 2U;
     TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
     TEST_ASSERT_EQUAL(KODE_PRESS_ON_SYSTEM, s_p.on);
     TEST_ASSERT_EQUAL_UINT32(0U, up(x, y));
-    /* Beside the button, the app's stage gets nothing either. */
+    /* Beside the buttons, the app's stage gets nothing either. */
     TEST_ASSERT_EQUAL_UINT32(0U, down(1, 1));
     TEST_ASSERT_EQUAL_UINT32(0U, up(1, 1));
 
-    /* The notice risen over a landing on the page closes nothing at the lift. */
-    TEST_ASSERT_EQUAL_UINT32(0U, down(x, y));
+    TEST_ASSERT_EQUAL_UINT32(0U, down(LEFT_X, OK_Y));
+    TEST_ASSERT_EQUAL_UINT32(1U, up(LEFT_X, OK_Y));
+    TEST_ASSERT_EQUAL(KODE_PRESS_DO_ANSWER, s_out[0].act);
+    TEST_ASSERT_EQUAL_INT32(KODE_CARD_LEFT, s_out[0].value);
+    TEST_ASSERT_EQUAL_UINT32(0U, down(RIGHT_X, OK_Y));
+    TEST_ASSERT_EQUAL_UINT32(1U, up(RIGHT_X, OK_Y));
+    TEST_ASSERT_EQUAL(KODE_PRESS_DO_ANSWER, s_out[0].act);
+    TEST_ASSERT_EQUAL_INT32(KODE_CARD_RIGHT, s_out[0].value);
+
+    /* The notice risen over a landing on the card answers nothing at the lift. */
+    TEST_ASSERT_EQUAL_UINT32(0U, down(LEFT_X, OK_Y));
     s_g.notice = true;
-    TEST_ASSERT_EQUAL_UINT32(0U, up(x, y));
+    TEST_ASSERT_EQUAL_UINT32(0U, up(LEFT_X, OK_Y));
     done();
 }
 

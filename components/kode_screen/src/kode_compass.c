@@ -10,6 +10,8 @@
 #include <string.h>
 
 #include "khal_system.h"
+#include "kode_card.h"
+#include "kode_internal.h"
 #include "kode_log.h"
 #include "kode_sys.h"
 #include "kode_screen_priv.h"
@@ -18,13 +20,14 @@
 
 #define COMPASS_PERCENT        100U    /**< All of it: every span agrees with the widest, or the compass is ready. */
 #define COMPASS_UNDONE         99U     /**< The most the sheet shows before the sweep is complete. */
-#define COMPASS_ASK            "Turn the Dot in every direction"      /**< What the sheet asks.       */
-#define COMPASS_AWAY           "Keep turning, away from metal and computers" /**< What it asks once the readings are off one sphere. */
-#define COMPASS_DONE           "Compass ready"                        /**< What it says on success. */
-#define COMPASS_AGAIN          "Try again"                            /**< And when it failed.      */
-#define COMPASS_AGAIN_MORE     "Try again, in more directions"        /**< After a thin sweep.        */
-#define COMPASS_AGAIN_FAST     "Try again, a bit faster"              /**< After one still growing.   */
-#define COMPASS_AGAIN_AWAY     "Try again, away from metal and computers" /**< After one off one sphere. */
+#define COMPASS_ASK            KODE_CARD_ASK    /**< What the sheet asks.       */
+#define COMPASS_AWAY           KODE_CARD_METAL  /**< What it asks once the readings are off one sphere. */
+#define COMPASS_DONE           KODE_CARD_READY  /**< What it says on success. */
+#define COMPASS_AGAIN          KODE_CARD_FAILED /**< A failure that turning again cannot mend. */
+#define COMPASS_AGAIN_MORE     KODE_CARD_MORE   /**< After a thin sweep.        */
+#define COMPASS_AGAIN_FAST     KODE_CARD_MORE   /**< After one still growing.   */
+#define COMPASS_AGAIN_AWAY     KODE_CARD_AWAY   /**< After one off one sphere. */
+#define COMPASS_CANCELLED      "the calibration was cancelled" /**< The error of a sweep the user left. */
 #define COMPASS_NOT_ENOUGH     "not enough directions were covered"   /**< The error of a thin sweep. */
 #define COMPASS_UNSETTLED      "the Dot was still reaching new directions when the time ran out; keep turning it" /**< Still growing at the limit. */
 #define COMPASS_NOT_ROUND      "the readings did not form a sphere: turn the Dot in every direction, away from metal and computers" /**< Spans complete, readings off one sphere. */
@@ -37,6 +40,56 @@
 #define COMPASS_LEN_BINS       200U    /**< Lengths counted in steps of 1 % of the field, up to twice it. */
 
 _Static_assert(COMPASS_LEN_BINS == (2U * COMPASS_PERCENT), "lengths up to twice the field, 1 % a step");
+
+/** @brief The presses BOT and TOP had when the card on the glass went up. */
+typedef struct {
+    uint32_t bot; /**< BOT leaves a card.           */
+    uint32_t top; /**< TOP takes what a card offers. */
+} keys_t;
+
+/**
+ * @brief Count the presses from now.
+ * @param k Out: the counts.
+ */
+static void keys_arm(keys_t *k)
+{
+    k->bot = kode_sys_button_read_presses(KODE_SYS_BUTTON_BOT);
+    k->top = kode_sys_button_read_presses(KODE_SYS_BUTTON_TOP);
+}
+
+/**
+ * @brief What the user chose on the card: with a finger, or BOT for the way out
+ *        and TOP for the card's action.
+ * @param k    keys_arm()'s counts.
+ * @param card The card up.
+ * @return KODE_CARD_LEFT, KODE_CARD_RIGHT, or 0 for nothing yet.
+ */
+static uint32_t card_chosen(const keys_t *k, const kode_card_t *card)
+{
+    uint32_t       chosen  = kode_screen_compass_answer();
+    const uint32_t buttons = kode_card_buttons(card);
+
+    if ( (0U == chosen) && (kode_sys_button_read_presses(KODE_SYS_BUTTON_BOT) != k->bot) )
+    {
+        chosen = KODE_CARD_LEFT;
+    }
+    if ( (0U == chosen) && (kode_sys_button_read_presses(KODE_SYS_BUTTON_TOP) != k->top) )
+    {
+        if ( KODE_CARD_RIGHT <= buttons )
+        {
+            chosen = KODE_CARD_RIGHT;
+        }
+        else if ( NULL == card->line )
+        {
+            chosen = KODE_CARD_LEFT; /* a lone "OK" */
+        }
+        else
+        {
+            /* the sweep's way out is BOT's alone */
+        }
+    }
+    return chosen;
+}
 
 /** @brief The least and greatest reading on each axis, and when a span last grew. */
 typedef struct {
@@ -293,16 +346,19 @@ static void sheet_progress(sweep_t *s, uint32_t now, bool words)
  * @param io   The readings.
  * @param s    The sweep, started.
  * @param done Out: true when the sweep was complete in time.
+ * @param keys The buttons when the card went up.
+ * @param left Out: true when the user left the card, which ends the sweep.
  * @return false when a reading failed, with the error set.
  */
-static bool sweep_collect(const kode_compass_io_t *io, sweep_t *s, bool *done)
+static bool sweep_collect(const kode_compass_io_t *io, sweep_t *s, bool *done, const keys_t *keys, bool *left)
 {
     const uint32_t start = kode_sys_time_ms();
     bool           ok    = true;
     bool           more  = true;
 
     *done = false;
-    while ( ok && more )
+    *left = false;
+    while ( ok && more && (!*left) )
     {
         int32_t mg[KDRV_QMC5883P_AXES];
 
@@ -330,6 +386,7 @@ static bool sweep_collect(const kode_compass_io_t *io, sweep_t *s, bool *done)
                 kode_delay(KODE_COMPASS_STEP_MS);
             }
         }
+        *left = (KODE_CARD_LEFT == card_chosen(keys, kode_card_of(COMPASS_ASK)));
     }
     return ok;
 }
@@ -375,6 +432,15 @@ static bool sweep_keep(const kode_compass_io_t *io, sweep_t *s, bool done)
     return ok;
 }
 
+/** @brief Take the sheet down. */
+static void sheet_down(void)
+{
+    if ( !kode_screen_compass(COMPASS_GONE, 0U) )
+    {
+        KLOG_W(TAG, "the calibration's sheet stays up: %s", kode_error());
+    }
+}
+
 /**
  * @brief Leave the sheet's last words up for a while, then take it down.
  * @param words What it says.
@@ -385,22 +451,60 @@ static void sheet_end(const char *words, uint32_t pct, uint32_t ms)
 {
     (void)kode_screen_compass(words, pct);
     kode_delay(ms);
-    if ( !kode_screen_compass(COMPASS_GONE, 0U) )
-    {
-        KLOG_W(TAG, "the calibration's sheet stays up: %s", kode_error());
-    }
+    sheet_down();
 }
 
-bool kode_compass_run(const kode_compass_io_t *io)
+/**
+ * @brief Say why the sweep failed and wait for the user, KODE_COMPASS_ANSWER_MS at most.
+ * @param words The failure's card.
+ * @param pct   The progress, per cent.
+ * @return true when the user asked for another sweep; false with the sheet down.
+ */
+static bool sheet_ask(const char *words, uint32_t pct)
+{
+    const kode_card_t *const card   = kode_card_of(words);
+    uint32_t                 chosen = 0U;
+    keys_t                   keys;
+
+    keys_arm(&keys);
+    if ( kode_screen_compass(words, pct) )
+    {
+        const uint32_t start = kode_sys_time_ms();
+
+        while ( (0U == chosen) && ((kode_sys_time_ms() - start) < KODE_COMPASS_ANSWER_MS) )
+        {
+            kode_delay(KODE_COMPASS_STEP_MS);
+            chosen = card_chosen(&keys, card);
+        }
+    }
+    if ( KODE_CARD_RIGHT != chosen )
+    {
+        sheet_down();
+    }
+    return KODE_CARD_RIGHT == chosen;
+}
+
+/**
+ * @brief One sweep, from its card to the user's last word on it.
+ * @param io    The readings and the store.
+ * @param again Out: true when the user asked for another.
+ * @return true when the calibration was stored; false with the task's error set.
+ */
+static bool compass_try(const kode_compass_io_t *io, bool *again)
 {
     bool ok = false;
 
+    *again = false;
     if ( kode_screen_compass(COMPASS_ASK, 0U) )
     {
         sweep_t sweep;
         bool    done = false;
+        bool    left = false;
         char    why[COMPASS_WHY_MAX];
+        keys_t  keys;
 
+        kode_buttons_hold(KODE_BUTTONS_COMPASS, true);
+        keys_arm(&keys);
         sweep_start(&sweep, kode_sys_time_ms());
         /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is readings */
         sweep.kept = (int16_t *)khal_alloc_psram(COMPASS_READS_ALIGN, sizeof(int16_t) * KDRV_QMC5883P_AXES
@@ -411,8 +515,12 @@ bool kode_compass_run(const kode_compass_io_t *io)
         }
         else
         {
-            ok = sweep_collect(io, &sweep, &done) && sweep_keep(io, &sweep, done);
+            ok = sweep_collect(io, &sweep, &done, &keys, &left) && (!left) && sweep_keep(io, &sweep, done);
             khal_free(sweep.kept);
+        }
+        if ( left )
+        {
+            kode_err_set(COMPASS_CANCELLED);
         }
         /* The last words and the delay clear the task's error, so the reason is kept across them. */
         (void)snprintf(why, sizeof(why), "%s", kode_error());
@@ -423,9 +531,29 @@ bool kode_compass_run(const kode_compass_io_t *io)
         }
         else
         {
-            sheet_end(sweep.again, sweep.shown, KODE_COMPASS_WHY_MS);
+            if ( left )
+            {
+                sheet_down();
+            }
+            else
+            {
+                *again = sheet_ask(sweep.again, sweep.shown);
+            }
             kode_err_quiet("%s", why);   /* said when it was set */
         }
+        kode_buttons_hold(KODE_BUTTONS_COMPASS, false);
+    }
+    return ok;
+}
+
+bool kode_compass_run(const kode_compass_io_t *io)
+{
+    bool again = false;
+    bool ok    = compass_try(io, &again);
+
+    while ( again )
+    {
+        ok = compass_try(io, &again);
     }
     return ok;
 }

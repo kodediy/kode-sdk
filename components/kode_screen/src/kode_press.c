@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "kode_card.h"
 #include "kode_look.h"
 #include "kode_stage.h"
 #include "kstage_node.h"
@@ -511,13 +512,15 @@ static void press_land(kode_press_t *p, const kode_press_glass_t *g, TouchEvt co
     }
     else if ( g->notice )
     {
-        p->on   = KODE_PRESS_ON_SYSTEM;
-        p->part = KODE_PRESS_PART_NOTICE;
+        p->on     = KODE_PRESS_ON_SYSTEM;
+        p->part   = KODE_PRESS_PART_NOTICE;
+        p->button = kode_card_hit(1U, (int32_t)t->x, (int32_t)t->y);
     }
     else if ( g->compass )
     {
-        p->on   = KODE_PRESS_ON_SYSTEM;
-        p->part = KODE_PRESS_PART_COMPASS;
+        p->on     = KODE_PRESS_ON_SYSTEM;
+        p->part   = KODE_PRESS_PART_COMPASS;
+        p->button = kode_card_hit(g->buttons, (int32_t)t->x, (int32_t)t->y);
     }
     else if ( press_find_widget(p, g, t) )
     {
@@ -603,6 +606,39 @@ static void press_move(kode_press_t *p, const kode_press_glass_t *g, TouchEvt co
 }
 
 /**
+ * @brief A tap on a system card: act on the button it landed and lifted on.
+ * @param p The contact, held by the system stage.
+ * @param g The glass.
+ * @param t The lift.
+ * @param a The acts.
+ */
+static void press_answer(const kode_press_t *p, const kode_press_glass_t *g, TouchEvt const *t, acts_t *a)
+{
+    const bool     notice = (KODE_PRESS_PART_NOTICE == p->part);
+    uint32_t       count  = g->buttons;
+
+    if ( notice )
+    {
+        count = 1U;
+    }
+    if ( (0U != p->button) && (kode_card_hit(count, (int32_t)t->x, (int32_t)t->y) == p->button) )
+    {
+        if ( notice && g->notice )
+        {
+            act_push(a, KODE_PRESS_DO_CLOSE, KODE_WSTAGE_NONE, 0, false);
+        }
+        else if ( (!notice) && g->compass && (!g->notice) )
+        {
+            act_push(a, KODE_PRESS_DO_ANSWER, KODE_WSTAGE_NONE, (int32_t)p->button, false);
+        }
+        else
+        {
+            /* the card it landed on is gone or covered */
+        }
+    }
+}
+
+/**
  * @brief The finger lifted: the look comes back, the scroller is let go,
  *        and a tap acts on what still holds the contact.
  * @param p    The contact, a finger down; ends with none.
@@ -636,9 +672,9 @@ static void press_lift(kode_press_t *p, const kode_press_glass_t *g, TouchEvt co
     {
         /* no scroller held */
     }
-    if ( (KODE_PRESS_ON_SYSTEM == p->on) && tap && (KODE_PRESS_PART_NOTICE == p->part) && g->notice && !g->parked )
+    if ( (KODE_PRESS_ON_SYSTEM == p->on) && tap && !g->parked )
     {
-        act_push(a, KODE_PRESS_DO_CLOSE, KODE_WSTAGE_NONE, 0, false);
+        press_answer(p, g, t, a);
     }
     else if ( KODE_PRESS_ON_WIDGET != p->on )
     {
