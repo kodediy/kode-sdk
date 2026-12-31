@@ -22,10 +22,10 @@ extern "C" {
 kode_status_t kdrv_ppa_init(void);
 
 /**
- * @brief Copy a picture of RGB565 into this driver's buffer, halving it if
+ * @brief Copy a picture of RGB888 into this driver's buffer, halving it if
  *        asked.
  *
- * @param src     w*h*2 bytes, row-major, top-down. Borrowed for the call.
+ * @param src     w*h*3 bytes, row-major, top-down. Borrowed for the call.
  * @param w       Source width in pixels.
  * @param h       Source height in pixels.
  * @param scale   1 for a same-size mirror, 2 to also halve both axes.

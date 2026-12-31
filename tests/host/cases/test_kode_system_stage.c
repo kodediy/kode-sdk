@@ -39,7 +39,7 @@
 /** @brief The frame, off the stack: it is tens of kilobytes. */
 static kdrv_compose_frame_t s_frame;
 
-/** @brief Where frames draw: a glass-sized RGB565 picture whole cache lines long. */
+/** @brief Where frames draw: a glass-sized RGB888 picture whole cache lines long. */
 static kdrv_compose_pic_t s_dst;
 
 /** @brief One line of the notice as a case expects it. */
@@ -66,12 +66,12 @@ static kode_stage_dst_t dst_glass(void)
 
     if ( NULL == s_dst.px )
     {
-        s_dst.bytes = (((KBSP_LCD_H_RES * KBSP_LCD_V_RES * KDRV_COMPOSE_PX_BYTES) + KDRV_COMPOSE_ALIGN) - 1U)
+        s_dst.bytes = (((KBSP_LCD_H_RES * KBSP_LCD_V_RES * KDRV_COMPOSE_PX24_BYTES) + KDRV_COMPOSE_ALIGN) - 1U)
                       & ~(KDRV_COMPOSE_ALIGN - 1U);
         s_dst.px    = (uint8_t *)aligned_alloc(KDRV_COMPOSE_ALIGN, s_dst.bytes);
         s_dst.w     = (uint16_t)KBSP_LCD_H_RES;
         s_dst.h     = (uint16_t)KBSP_LCD_V_RES;
-        s_dst.fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB565;
+        s_dst.fmt   = (uint8_t)KDRV_COMPOSE_FMT_RGB888;
         TEST_ASSERT_NOT_NULL(s_dst.px);
     }
     (void)memset(&d, 0, sizeof(d));

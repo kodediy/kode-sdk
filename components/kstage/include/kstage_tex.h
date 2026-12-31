@@ -26,10 +26,11 @@ extern "C" {
 #define KSTAGE_TEX_NONE      0U     /**< The id of no texture. */
 
 #define KSTAGE_RGB565_BYTES  2U     /**< Bytes of an RGB565 pixel. */
+#define KSTAGE_RGB888_BYTES  3U     /**< Bytes of an RGB888 pixel. */
 #define KSTAGE_BGRA_BYTES    4U     /**< Bytes of a BGRA8888 pixel. */
 #define KSTAGE_A8_BYTES      1U     /**< Bytes of an A8 pixel. */
 
-#define KSTAGE_BGRA_B        0U     /**< Blue's byte in a BGRA8888 pixel. */
+#define KSTAGE_BGRA_B        0U     /**< Blue's byte in a BGRA8888 pixel, and in an RGB888 one. */
 #define KSTAGE_BGRA_G        1U     /**< Green's byte. */
 #define KSTAGE_BGRA_R        2U     /**< Red's byte. */
 #define KSTAGE_BGRA_A        3U     /**< Alpha's byte. */
@@ -42,6 +43,8 @@ typedef enum {
                                 which no swap of its can make red, green, blue, alpha. A decoded
                                 picture is turned into it once, by kstage_tex_from_rgba(). */
     KSTAGE_FMT_A8,         /**< One byte of coverage a pixel, 0 none to 255 whole: a mask drawn in a colour. */
+    KSTAGE_FMT_RGB888,     /**< Three bytes a pixel in memory order blue, green, red: the glass's own, an
+                                opaque BGRA8888 with no alpha byte. */
     KSTAGE_FMT_COUNT       /**< How many formats there are; not a format. */
 } kstage_fmt_t;
 

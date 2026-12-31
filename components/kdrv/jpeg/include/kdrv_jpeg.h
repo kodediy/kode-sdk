@@ -27,14 +27,15 @@ extern "C" {
 kode_status_t kdrv_jpeg_init(void);
 
 /**
- * @brief Compress a rectangle of RGB565 into JPEG.
+ * @brief Compress a rectangle of the glass, or of any pixels, into JPEG.
  *
  * The INPUT needs no alignment - the driver imposes none, which is what lets
  * a band of the panel's framebuffer be encoded where it lies instead of
  * copied first. The
  * OUTPUT does, and this file owns a buffer that satisfies it.
  *
- * @param rgb565  w*h*2 bytes, row-major. Borrowed for the call only.
+ * @param pixels  w*h pixels, row-major, no padding. Borrowed for the call only.
+ * @param px      What they are: KDRV_JPEG_PX_RGB565 or KDRV_JPEG_PX_RGB888.
  * @param w       Width in pixels. Any value; it need not be a multiple of 16.
  * @param h       Height in pixels.
  * @param quality 1..100.
@@ -44,24 +45,25 @@ kode_status_t kdrv_jpeg_init(void);
  *                frame as it was overwritten. That second caller is refused
  *                rather than let read a half-written buffer: see @return.
  * @param out_len Receives the JPEG's length in bytes.
- * @return KODE_DENIED before kdrv_jpeg_init(), for a NULL rgb565/out/out_len,
- *         for w or h of 0, for quality outside 1..100, or when another call
+ * @return KODE_DENIED before kdrv_jpeg_init(), for a NULL pixels/out/out_len,
+ *         for another @p px, for w or h of 0, for quality outside 1..100, or when another call
  *         is already encoding - the last is a normal, expected outcome under
  *         contention, not a fault. KODE_ERROR if the engine refused,
  *         KODE_NO_RESOURCES if the result did not fit.
  */
-kode_status_t kdrv_jpeg_encode(const uint8_t *rgb565, uint32_t w, uint32_t h,
-                               uint32_t quality, uint8_t **out,
+kode_status_t kdrv_jpeg_encode(const uint8_t *pixels, uint8_t px, uint32_t w,
+                               uint32_t h, uint32_t quality, uint8_t **out,
                                uint32_t *out_len);
 
 /**
- * @brief Compress a rectangle of RGB565 into a buffer of the caller's.
+ * @brief Compress a rectangle of pixels into a buffer of the caller's.
  *
  * Allocates what it needs of the encoder. The buffer needs no alignment: the
  * engine is given the whole cache lines in it, and the file is moved to its
  * first byte.
  *
- * @param rgb565  As for kdrv_jpeg_encode().
+ * @param pixels  As for kdrv_jpeg_encode().
+ * @param px      Likewise.
  * @param w       Width in pixels, up to KDRV_JPEG_SIDE_MAX.
  * @param h       Height in pixels, likewise.
  * @param quality 1..100.
@@ -73,8 +75,8 @@ kode_status_t kdrv_jpeg_encode(const uint8_t *rgb565, uint32_t w, uint32_t h,
  *         busy, as kdrv_jpeg_encode(); KODE_ERROR when the encoder would not
  *         allocate or refused.
  */
-kode_status_t kdrv_jpeg_encode_into(const uint8_t *rgb565, uint32_t w, uint32_t h, uint32_t quality,
-                                    uint8_t *dst, uint32_t cap, uint32_t *len);
+kode_status_t kdrv_jpeg_encode_into(const uint8_t *pixels, uint8_t px, uint32_t w, uint32_t h,
+                                    uint32_t quality, uint8_t *dst, uint32_t cap, uint32_t *len);
 
 /**
  * @brief Decompress a JPEG into a block.
@@ -84,7 +86,7 @@ kode_status_t kdrv_jpeg_encode_into(const uint8_t *rgb565, uint32_t w, uint32_t 
  *
  * @param jpeg  The file.
  * @param len   Its bytes.
- * @param gray  Its head's: a byte a pixel, or RGB565.
+ * @param px    Its head's: KDRV_JPEG_PX_*.
  * @param block Receives the pixels: KDRV_JPEG_BLOCK_ALIGN aligned, what it held
  *              is lost.
  * @param bytes Its size: its head's.
@@ -92,7 +94,7 @@ kode_status_t kdrv_jpeg_encode_into(const uint8_t *rgb565, uint32_t w, uint32_t 
  *         when the decoder would not allocate; KODE_ERROR for a file the engine
  *         does not decode, whole or in time.
  */
-kode_status_t kdrv_jpeg_decode(const uint8_t *jpeg, uint32_t len, bool gray, uint8_t *block, uint32_t bytes);
+kode_status_t kdrv_jpeg_decode(const uint8_t *jpeg, uint32_t len, uint8_t px, uint8_t *block, uint32_t bytes);
 
 /**
  * @brief `test component=jpeg`: encode a known rectangle and read it back.

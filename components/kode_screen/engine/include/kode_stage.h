@@ -441,7 +441,7 @@ typedef struct {
  * filled, then every draw item lands as one pass or a few:
  * a fill; a blend of a shared mask for a rectangle that is rounded or not
  * opaque; a blend of a texture, a label's held mask, a node's block or a
- * canvas's copy, RGB565 or BGRA8888 with its own alpha; or a copy
+ * canvas's copy, RGB888 or BGRA8888 with its own alpha; or a copy
  * into the scratch picture - scaled, quarter-turned, mirrored - and a blend of
  * what it wrote, in two parts along a side whose part on the stage, widened
  * to what the copy cuts, is longer than KDRV_COMPOSE_SIDE_MAX. A copy scales

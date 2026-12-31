@@ -198,7 +198,7 @@ _Static_assert(((sizeof(">|member= verb= key=") - 1U) + KARG_MEMBER_NAME_MAX
 /** @brief Room for the auto-lock word of the `>|gui` record: digits or `never`. */
 #define KCLI_LOCK_WORD_MAX    12U
 
-/* `screenshot dst=file` writes 402 KB to a medium that may be slow, and may
+/* `screenshot dst=file` writes 604 KB to a medium that may be slow, and may
  * refuse every write before the next one is tried. See h_screenshot. */
 #define KCLI_SHOT_FILE_TIMEOUT_MS 20000U
 /* `screenshot dst=http` waits for AO_Net, which asks the display for a JPEG

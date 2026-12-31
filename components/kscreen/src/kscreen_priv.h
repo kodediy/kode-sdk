@@ -47,7 +47,7 @@ void kscreen_flush_settle(kscreen_t *s);
  *
  * @param s      The renderer.
  * @param rows   The rectangle, in LVGL's inclusive coordinates on the panel.
- * @param pixels Its pixels, RGB565.
+ * @param pixels Its pixels, RGB888.
  * @param last   Whether this is the frame's last flush.
  */
 void kscreen_flush_post(kscreen_t *s, const lv_area_t *rows, uint8_t *pixels, bool last);

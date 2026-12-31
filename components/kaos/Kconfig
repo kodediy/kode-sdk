@@ -51,7 +51,7 @@ menu "kodeOS active objects"
             default y if KODEOS_BOOT_ROLE_OS
             help
                 The `screenshot` verb: a copy of the panel's framebuffer as a
-                402 KB BMP in PSRAM, held only while it is sent. It captures
+                604 KB BMP in PSRAM, held only while it is sent. It captures
                 whatever is on the glass, drawn by LVGL or by hand. Off, the
                 verb says it is unavailable.
 

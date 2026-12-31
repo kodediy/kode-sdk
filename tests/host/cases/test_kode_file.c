@@ -34,6 +34,7 @@
 #include "kode_file.h"
 #include "khal_once.h"
 #include "kode_screen_priv.h"
+#include "raster_support.h"
 #include "kode_sys.h"
 #include "kode_sys_internal.h"
 #include "kode_sys_priv.h"
@@ -3764,11 +3765,11 @@ static void png_case_end(void)
 }
 
 /** @brief The pixel (x, y) of the case's canvas. */
-static uint16_t png_px(uint32_t x, uint32_t y)
+static uint32_t png_px(uint32_t x, uint32_t y)
 {
     const kode_raster_t v = kode_canvasbuf_view(s_png_buf);
 
-    return v.px[(y * v.w) + x];
+    return px_rgb(v.px[(y * v.w) + x]);
 }
 
 TEST_CASE("a PNG file is drawn on a canvas at its offset, blended and clipped", "[kode_file]")
@@ -3781,18 +3782,18 @@ TEST_CASE("a PNG file is drawn on a canvas at its offset, blended and clipped", 
 
     TEST_ASSERT_TRUE(kode_draw_png(s_png_canvas, 1, 2, "flash/a.png"));
     TEST_ASSERT_EQUAL_STRING("", kode_error());
-    TEST_ASSERT_EQUAL_HEX16(0xF800U, png_px(1U, 2U));
-    TEST_ASSERT_EQUAL_HEX16(0x0000U, png_px(2U, 2U));
-    TEST_ASSERT_EQUAL_HEX16(0x8410U, png_px(1U, 3U));
-    TEST_ASSERT_EQUAL_HEX16(0x001FU, png_px(2U, 3U));
-    TEST_ASSERT_EQUAL_HEX16(0x0000U, png_px(0U, 0U));
+    TEST_ASSERT_EQUAL_HEX32(0xFF0000U, png_px(1U, 2U));
+    TEST_ASSERT_EQUAL_HEX32(0x000000U, png_px(2U, 2U));
+    TEST_ASSERT_EQUAL_HEX32(0x808080U, png_px(1U, 3U));
+    TEST_ASSERT_EQUAL_HEX32(0x0000FFU, png_px(2U, 3U));
+    TEST_ASSERT_EQUAL_HEX32(0x000000U, png_px(0U, 0U));
     TEST_ASSERT_TRUE(kode_canvasbuf_take_dirty(s_png_buf));
 
     /* Half off the canvas: only the part on it shows, and it is no error. */
     TEST_ASSERT_TRUE(kode_draw_png(s_png_canvas, 5, 5, "flash/a.png"));
-    TEST_ASSERT_EQUAL_HEX16(0xF800U, png_px(5U, 5U));
+    TEST_ASSERT_EQUAL_HEX32(0xFF0000U, png_px(5U, 5U));
     TEST_ASSERT_TRUE(kode_draw_png(s_png_canvas, -1, -1, "flash/a.png"));
-    TEST_ASSERT_EQUAL_HEX16(0x001FU, png_px(0U, 0U));
+    TEST_ASSERT_EQUAL_HEX32(0x0000FFU, png_px(0U, 0U));
     TEST_ASSERT_TRUE(kode_draw_png(s_png_canvas, 100, 100, "flash/a.png"));
     TEST_ASSERT_EQUAL_STRING("", kode_error());
     /* The decoded picture and the work buffers are all given back; the canvas is the case's. */
@@ -3812,8 +3813,8 @@ TEST_CASE("a PNG file lands on a stage canvas as on a widget canvas", "[kode_fil
 
     TEST_ASSERT_TRUE(kode_draw_png(s_png_canvas, 1, 1, "flash/a.png"));
     TEST_ASSERT_EQUAL_STRING("", kode_error());
-    TEST_ASSERT_EQUAL_HEX16(0xF800U, png_px(1U, 1U));
-    TEST_ASSERT_EQUAL_HEX16(0x001FU, png_px(2U, 2U));
+    TEST_ASSERT_EQUAL_HEX32(0xFF0000U, png_px(1U, 1U));
+    TEST_ASSERT_EQUAL_HEX32(0x0000FFU, png_px(2U, 2U));
     TEST_ASSERT_TRUE(kode_canvasbuf_take_dirty(s_png_buf));
     png_case_end();
 }

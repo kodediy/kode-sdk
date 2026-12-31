@@ -19,6 +19,7 @@
 #include "khal_system.h"
 #include "kode_look.h"
 #include "kode_screen_priv.h"
+#include "raster_support.h"
 #include "kode_stage.h"
 #include "stage_support.h"
 #include "kode_stage_int.h"
@@ -901,8 +902,7 @@ TEST_CASE("a label's mask lands at its ink, and the label and its children stay 
 
 #define CANVAS_W   8U       /**< A stage canvas's width. */
 #define CANVAS_H   5U       /**< Its height. */
-#define INK        0xF800U  /**< A pixel drawn on it, RGB565 red. */
-#define INK_RGB    0xFF0000U /**< That colour, 0xRRGGBB. */
+#define INK_RGB    0xC08040U /**< A pixel drawn on it, 0xRRGGBB. */
 
 TEST_CASE("a stage canvas is copied into the frame after a draw, once, and freed with its node", "[kode_stage_screen]")
 {
@@ -921,10 +921,11 @@ TEST_CASE("a stage canvas is copied into the frame after a draw, once, and freed
     /* The first frame copies it; with no draw since, the next has nothing to do. */
     TEST_ASSERT_EQUAL(KODE_OK, screen_frame(h, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
-    const uint16_t *const copy = (const uint16_t *)stage_support_block(kode_stage_screen_stage(h), h->place[PLACE_0].node);
+    const kode_raster_px_t *const copy =
+        (const kode_raster_px_t *)stage_support_block(kode_stage_screen_stage(h), h->place[PLACE_0].node);
 
     TEST_ASSERT_NOT_NULL(copy);
-    TEST_ASSERT_EQUAL_HEX16(0U, copy[0]);
+    TEST_ASSERT_EQUAL_HEX32(0U, px_rgb(copy[0]));
     kode_stage_screen_canvases(h);
     TEST_ASSERT_EQUAL(KODE_OK, screen_frame(h, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_SAME, why);
@@ -935,7 +936,7 @@ TEST_CASE("a stage canvas is copied into the frame after a draw, once, and freed
     TEST_ASSERT_TRUE(screen_owed(h));
     TEST_ASSERT_EQUAL(KODE_OK, screen_frame(h, &why));
     TEST_ASSERT_EQUAL(KODE_STAGE_WHY_NONE, why);
-    TEST_ASSERT_EQUAL_HEX16(INK, copy[0]);
+    TEST_ASSERT_EQUAL_HEX32(INK_RGB, px_rgb(copy[0]));
     kode_stage_screen_canvases(h);
     TEST_ASSERT_FALSE(screen_owed(h));
 

@@ -19,7 +19,7 @@ uint32_t kscreen_geom_bytes(uint16_t w, uint16_t h)
     if ( (0U != w) && (0U != h) && (KDRV_COMPOSE_SIDE_MAX >= w) && (KDRV_COMPOSE_SIDE_MAX >= h) )
     {
         /* In 64 bits: two sides of 16 bits and the pixel's bytes can pass 32. */
-        uint64_t const rows  = (uint64_t)w * (uint64_t)h * KDRV_COMPOSE_PX_BYTES;
+        uint64_t const rows  = (uint64_t)w * (uint64_t)h * KDRV_COMPOSE_PX24_BYTES;
         uint64_t const lines = (rows + (KDRV_COMPOSE_ALIGN - 1U)) / KDRV_COMPOSE_ALIGN;
         uint64_t const whole = lines * KDRV_COMPOSE_ALIGN;
 

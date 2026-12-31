@@ -69,7 +69,7 @@ typedef enum {
     KSTAGE_NODE_LINE,       /**< A line one pixel wide in one colour; its position is its first end. */
     KSTAGE_NODE_LABEL,      /**< A8 coverage drawn in the node's colour: a mask its owner holds,
                                  never a texture of the table. */
-    KSTAGE_NODE_CANVAS,     /**< RGB565 or BGRA8888 pixels its owner holds, read under the owner's lock. */
+    KSTAGE_NODE_CANVAS,     /**< RGB565, RGB888 or BGRA8888 pixels its owner holds, read under the owner's lock. */
     KSTAGE_NODE_GROUP,      /**< Draws nothing: a parent that moves and hides its children, and
                                  cuts them to its box when it clips. */
     KSTAGE_NODE_KIND_COUNT  /**< How many kinds there are; not a kind. */
@@ -88,7 +88,7 @@ typedef struct {
     uint32_t         w;      /**< Width in pixels, 1 to KSTAGE_SIDE_MAX. */
     uint32_t         h;      /**< Height in pixels, 1 to KSTAGE_SIDE_MAX. */
     uint32_t         stride; /**< Pixels from a row to the next, @c w to KSTAGE_SIDE_MAX. */
-    kstage_fmt_t     fmt;    /**< KSTAGE_FMT_RGB565 or KSTAGE_FMT_BGRA8888. */
+    kstage_fmt_t     fmt;    /**< KSTAGE_FMT_RGB565, KSTAGE_FMT_RGB888 or KSTAGE_FMT_BGRA8888. */
     kstage_lock_fn_t lock;   /**< Called around every read of @c px; NULL for none. */
     void            *ctx;    /**< Handed to @c lock. */
 } kstage_canvas_t;
@@ -507,7 +507,7 @@ kode_status_t kstage_node_set_mask(kstage_t *s, uint32_t node, const kstage_mask
  * @param c    The pixels, copied: the struct, not the pixels it points to.
  * @return KODE_OK; KODE_DENIED for a NULL argument, a handle that names no
  *         canvas, NULL pixels, a side or stride out of range, or a format
- *         that is neither KSTAGE_FMT_RGB565 nor KSTAGE_FMT_BGRA8888.
+ *         that is not KSTAGE_FMT_RGB565, KSTAGE_FMT_RGB888 or KSTAGE_FMT_BGRA8888.
  */
 kode_status_t kstage_node_set_canvas(kstage_t *s, uint32_t node, const kstage_canvas_t *c);
 

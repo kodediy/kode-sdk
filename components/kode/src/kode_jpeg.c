@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kode_jpeg.c
- * @brief The standard layer's JPEG: kode_jpeg_encode() and kode_jpeg_decode().
+ * @brief The standard layer's JPEG: kode_jpeg_encode(), kode_jpeg_decode() and their 24-bit pair.
  */
 #include "kode.h"
 
@@ -31,7 +31,8 @@ _Static_assert(KODE_JPEG_BYTES_MIN >= (KDRV_JPEG_ROOM_MIN + (2U * KDRV_JPEG_BLOC
 
 /**
  * @brief Check an encode's arguments, with kode_error() saying what is wrong.
- * @param rgb565  The pixels.
+ * @param call    The public call's name, for the error text.
+ * @param pixels  The pixels.
  * @param w       The width.
  * @param h       The height.
  * @param quality The quality.
@@ -39,14 +40,14 @@ _Static_assert(KODE_JPEG_BYTES_MIN >= (KDRV_JPEG_ROOM_MIN + (2U * KDRV_JPEG_BLOC
  * @param cap     Its bytes.
  * @return true when they can be asked.
  */
-static bool encode_args_ok(const uint16_t *rgb565, uint32_t w, uint32_t h, uint32_t quality, const uint8_t *jpeg,
-                           size_t cap)
+static bool encode_args_ok(const char *call, const void *pixels, uint32_t w, uint32_t h, uint32_t quality,
+                           const uint8_t *jpeg, size_t cap)
 {
     bool ok = false;
 
-    if ( (NULL == rgb565) || (NULL == jpeg) )
+    if ( (NULL == pixels) || (NULL == jpeg) )
     {
-        kode_err_set("kode_jpeg_encode: no buffer");
+        kode_err_set("%s: no buffer", call);
     }
     else if ( (0U == w) || (KODE_JPEG_SIDE_MAX < w) || (0U == h) || (KODE_JPEG_SIDE_MAX < h) )
     {
@@ -67,15 +68,28 @@ static bool encode_args_ok(const uint16_t *rgb565, uint32_t w, uint32_t h, uint3
     return ok;
 }
 
-/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
-size_t kode_jpeg_encode(const uint16_t *rgb565, uint32_t w, uint32_t h, uint32_t quality, uint8_t *jpeg,
-                        size_t cap)
+/**
+ * @brief Compress a picture: both depths' public calls.
+ * @param call    The public call's name, for the error text.
+ * @param pixels  The pixels, of any alignment.
+ * @param px      A pixel's bytes, a KDRV_JPEG_PX_*.
+ * @param w       The width.
+ * @param h       The height.
+ * @param quality The quality.
+ * @param jpeg    The file's room.
+ * @param cap     Its bytes.
+ * @return The file's bytes; 0 with kode_error() saying why.
+ */
+static size_t encode(const char *call, const void *pixels, uint8_t px, uint32_t w, uint32_t h, uint32_t quality,
+                     uint8_t *jpeg, size_t cap)
 {
     uint32_t made = 0U;
 
-    if ( kode_enter("kode_jpeg_encode") && encode_args_ok(rgb565, w, h, quality, jpeg, cap) )
+    if ( kode_enter(call) && encode_args_ok(call, pixels, w, h, quality, jpeg, cap) )
     {
-        kode_status_t const rc = kode_block_jpeg_encode(rgb565, w, h, quality, jpeg, (uint32_t)cap, &made);
+        /* cppcheck-suppress misra-c2012-11.5 ; pixels of either depth, read as bytes from here on */
+        kode_status_t const rc = kode_block_jpeg_encode((const uint8_t *)pixels, px, w, h, quality, jpeg,
+                                                       (uint32_t)cap, &made);
 
         switch ( rc )
         {
@@ -101,6 +115,20 @@ size_t kode_jpeg_encode(const uint16_t *rgb565, uint32_t w, uint32_t h, uint32_t
         }
     }
     return made;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+size_t kode_jpeg_encode(const uint16_t *rgb565, uint32_t w, uint32_t h, uint32_t quality, uint8_t *jpeg,
+                        size_t cap)
+{
+    return encode("kode_jpeg_encode", rgb565, (uint8_t)KDRV_JPEG_PX_RGB565, w, h, quality, jpeg, cap);
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+size_t kode_jpeg_encode_rgb888(const uint8_t *rgb888, uint32_t w, uint32_t h, uint32_t quality, uint8_t *jpeg,
+                               size_t cap)
+{
+    return encode("kode_jpeg_encode_rgb888", rgb888, (uint8_t)KDRV_JPEG_PX_RGB888, w, h, quality, jpeg, cap);
 }
 
 /**
@@ -141,19 +169,30 @@ static void decode_err(kode_status_t rc, uint32_t w, uint32_t h, size_t cap)
     }
 }
 
-/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
-bool kode_jpeg_decode(const uint8_t *jpeg, size_t len, uint16_t *rgb565, size_t cap, uint32_t *w,
-                      uint32_t *h)
+/**
+ * @brief Decompress a JPEG: both depths' public calls.
+ * @param call   The public call's name, for the error text.
+ * @param jpeg   The file.
+ * @param len    Its bytes.
+ * @param pixels Receives the pixels; NULL with @p cap 0.
+ * @param px     A pixel's bytes, a KDRV_JPEG_PX_*.
+ * @param cap    Its room, in pixels.
+ * @param w      Receives the width; may be NULL.
+ * @param h      Receives the height; may be NULL.
+ * @return true when @p pixels holds the picture; false with kode_error() saying why.
+ */
+static bool decode(const char *call, const uint8_t *jpeg, size_t len, void *pixels, uint8_t px, size_t cap,
+                   uint32_t *w, uint32_t *h)
 {
     uint16_t wide = 0U;
     uint16_t high = 0U;
     bool     done = false;
 
-    if ( kode_enter("kode_jpeg_decode") )
+    if ( kode_enter(call) )
     {
-        if ( (NULL == jpeg) || ((NULL == rgb565) && (0U != cap)) )
+        if ( (NULL == jpeg) || ((NULL == pixels) && (0U != cap)) )
         {
-            kode_err_set("kode_jpeg_decode: no buffer");
+            kode_err_set("%s: no buffer", call);
         }
         else if ( 0U == len )
         {
@@ -161,8 +200,9 @@ bool kode_jpeg_decode(const uint8_t *jpeg, size_t len, uint16_t *rgb565, size_t 
         }
         else
         {
-            kode_status_t const rc = kode_block_jpeg_decode(jpeg, (uint32_t)len, rgb565, (uint32_t)cap, &wide,
-                                                            &high);
+            /* cppcheck-suppress misra-c2012-11.5 ; pixels of either depth, written as bytes from here on */
+            kode_status_t const rc = kode_block_jpeg_decode(jpeg, (uint32_t)len, (uint8_t *)pixels, px,
+                                                            (uint32_t)cap, &wide, &high);
 
             done = (KODE_OK == rc);
             if ( !done )
@@ -180,4 +220,18 @@ bool kode_jpeg_decode(const uint8_t *jpeg, size_t len, uint16_t *rgb565, size_t 
         *h = high;
     }
     return done;
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_jpeg_decode(const uint8_t *jpeg, size_t len, uint16_t *rgb565, size_t cap, uint32_t *w,
+                      uint32_t *h)
+{
+    return decode("kode_jpeg_decode", jpeg, len, rgb565, (uint8_t)KDRV_JPEG_PX_RGB565, cap, w, h);
+}
+
+/* cppcheck-suppress misra-c2012-8.7 ; a facade call: the apps outside this tree call it */
+bool kode_jpeg_decode_rgb888(const uint8_t *jpeg, size_t len, uint8_t *rgb888, size_t cap, uint32_t *w,
+                             uint32_t *h)
+{
+    return decode("kode_jpeg_decode_rgb888", jpeg, len, rgb888, (uint8_t)KDRV_JPEG_PX_RGB888, cap, w, h);
 }

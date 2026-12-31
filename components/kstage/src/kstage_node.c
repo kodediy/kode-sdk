@@ -852,7 +852,7 @@ kode_status_t kstage_node_set_canvas(kstage_t *s, uint32_t node, const kstage_ca
 
     ok = ok && (KSTAGE_NODE_CANVAS == n->kind) && (NULL != c->px);
     ok = ok && side_ok(c->w) && side_ok(c->h) && (c->stride >= c->w) && (KSTAGE_SIDE_MAX >= c->stride);
-    ok = ok && ((KSTAGE_FMT_RGB565 == c->fmt) || (KSTAGE_FMT_BGRA8888 == c->fmt));
+    ok = ok && ((KSTAGE_FMT_RGB565 == c->fmt) || (KSTAGE_FMT_RGB888 == c->fmt) || (KSTAGE_FMT_BGRA8888 == c->fmt));
     if ( ok )
     {
         n->canvas  = *c;

@@ -47,8 +47,8 @@ static bool jpeg_enter(void)
     return ok;
 }
 
-kode_status_t kode_block_jpeg_encode(const uint16_t *rgb565, uint32_t w, uint32_t h, uint32_t quality,
-                                     uint8_t *jpeg, uint32_t cap, uint32_t *len)
+kode_status_t kode_block_jpeg_encode(const uint8_t *pixels, uint8_t px, uint32_t w, uint32_t h,
+                                     uint32_t quality, uint8_t *jpeg, uint32_t cap, uint32_t *len)
 {
     kode_status_t rc = KODE_TIMEOUT;
 
@@ -58,8 +58,8 @@ kode_status_t kode_block_jpeg_encode(const uint16_t *rgb565, uint32_t w, uint32_
         display_jpeg_t job;
 
         (void)memset(&job, 0, sizeof(job));
-        /* cppcheck-suppress misra-c2012-11.3 ; pixels read as the bytes the codec takes */
-        job.src     = (const uint8_t *)rgb565;
+        job.src     = pixels;
+        job.px      = px;
         job.w       = (uint16_t)w;
         job.h       = (uint16_t)h;
         job.quality = (uint8_t)quality;
@@ -71,8 +71,8 @@ kode_status_t kode_block_jpeg_encode(const uint16_t *rgb565, uint32_t w, uint32_
     return rc;
 }
 
-kode_status_t kode_block_jpeg_decode(const uint8_t *jpeg, uint32_t len, uint16_t *rgb565, uint32_t cap,
-                                     uint16_t *w, uint16_t *h)
+kode_status_t kode_block_jpeg_decode(const uint8_t *jpeg, uint32_t len, uint8_t *pixels, uint8_t px,
+                                     uint32_t cap, uint16_t *w, uint16_t *h)
 {
     kode_status_t rc = KODE_TIMEOUT;
 
@@ -80,7 +80,7 @@ kode_status_t kode_block_jpeg_decode(const uint8_t *jpeg, uint32_t len, uint16_t
     *h = 0U;
     if ( jpeg_enter() )
     {
-        rc = display_jpeg_decode(&s_jpeg_ask, jpeg, len, rgb565, cap, JPEG_WAIT_MS, w, h);
+        rc = display_jpeg_decode(&s_jpeg_ask, jpeg, len, pixels, px, cap, JPEG_WAIT_MS, w, h);
         khal_mutex_unlock(s_jpeg_lock);
     }
     return rc;

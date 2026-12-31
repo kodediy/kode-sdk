@@ -29,16 +29,16 @@
                          ? (size_t)CONFIG_CACHE_L1_CACHE_LINE_SIZE \
                          : (size_t)CONFIG_CACHE_L2_CACHE_LINE_SIZE)
 
-/* A full panel of RGB565: the largest thing this is ever asked for, because
+/* A full panel of the glass's pixels: the largest thing this is ever asked for, because
  * scale 1 runs at full size. */
-#define PPA_PANEL_BYTES ((size_t)KBSP_LCD_H_RES * (size_t)KBSP_LCD_V_RES * 2U)
+#define PPA_PANEL_BYTES ((size_t)KBSP_LCD_H_RES * (size_t)KBSP_LCD_V_RES * KDRV_COMPOSE_PX24_BYTES)
 
 /* Rounded up to a whole number of cache lines - written as arithmetic, not
  * as the literal it works out to, on purpose. MALLOC_CAP_CACHE_ALIGNED
  * below only aligns this buffer's ADDRESS; the PPA driver separately
  * requires its SIZE to be a multiple of the line too ("out.buffer addr or
- * out.buffer_size not aligned to cache line size"), and 410*502*2 =
- * 411640 is not a multiple of 64. That exact literal shipped once already
+ * out.buffer_size not aligned to cache line size"), and 410*502*3 =
+ * 617460 is not a multiple of 64. A bare panel size shipped once already
  * and silently refused every pass on real hardware - a caller "correcting"
  * this back to the bare panel size would reintroduce the same fault. */
 #define PPA_OUT_CAP  (((PPA_PANEL_BYTES + (PPA_CACHE_LINE - 1U)) \
@@ -112,7 +112,7 @@ kode_status_t kdrv_ppa_prepare(const uint8_t *src, uint32_t w, uint32_t h,
 
     uint32_t const ow = w / scale;
     uint32_t const oh = h / scale;
-    if ( ((size_t)ow * oh * 2U) > PPA_OUT_CAP )
+    if ( ((size_t)ow * oh * KDRV_COMPOSE_PX24_BYTES) > PPA_OUT_CAP )
     {
         return KODE_DENIED;
     }
@@ -128,10 +128,12 @@ kode_status_t kdrv_ppa_prepare(const uint8_t *src, uint32_t w, uint32_t h,
 
     /* cppcheck-suppress misra-c2012-11.8 ; the pass only reads its input picture */
     kdrv_compose_pic_t const  in   = { .px = (uint8_t *)src,
-                                       .bytes = w * h * KDRV_COMPOSE_PX_BYTES,
-                                       .w = (uint16_t)w, .h = (uint16_t)h };
+                                       .bytes = w * h * KDRV_COMPOSE_PX24_BYTES,
+                                       .w = (uint16_t)w, .h = (uint16_t)h,
+                                       .fmt = (uint8_t)KDRV_COMPOSE_FMT_RGB888 };
     kdrv_compose_pic_t const  out  = { .px = s_out, .bytes = (uint32_t)PPA_OUT_CAP,
-                                       .w = (uint16_t)ow, .h = (uint16_t)oh };
+                                       .w = (uint16_t)ow, .h = (uint16_t)oh,
+                                       .fmt = (uint8_t)KDRV_COMPOSE_FMT_RGB888 };
     kdrv_compose_rect_t const from = { .x = 0U, .y = 0U, .w = (uint16_t)w, .h = (uint16_t)h };
     uint16_t const            s16  = (uint16_t)(KDRV_COMPOSE_SCALE_ONE / scale);
 

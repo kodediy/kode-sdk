@@ -28,13 +28,11 @@
 
 #define SPRITE_WHO        "kode_screen_add_sprite" /**< The sprite call's name, for its errors. */
 #define SPRITE_RGBA_BYTES 4U                       /**< Bytes of a decoded pixel. */
-#define SPRITE_565_BYTES  2U                       /**< Bytes of an RGB565 pixel. */
 #define SPRITE_OPAQUE     0xFFU                    /**< A decoded pixel's alpha that hides what is under it. */
 #define SPRITE_R          0U                       /**< Red's byte in a decoded pixel. */
 #define SPRITE_G          1U                       /**< Green's byte. */
 #define SPRITE_B          2U                       /**< Blue's byte. */
 #define SPRITE_A          3U                       /**< Alpha's byte. */
-#define BYTE_BITS         8U                       /**< Bits in a byte. */
 #define SCALE_MAX         (KDRV_COMPOSE_SCALE_MAX / KDRV_COMPOSE_SCALE_ONE) /**< The largest scale, as a call takes it. */
 #define LABEL_WHO         "kode_screen_add_label"  /**< The label call's name, for its errors. */
 #define LABEL_SET_WHO     "kode_label_set_text"    /**< The label's text call's name. */
@@ -289,17 +287,17 @@ static bool png_opaque(const kode_png_t *png)
 }
 
 /**
- * @brief An opaque picture as RGB565, in a block of its own; the decoded one is freed.
+ * @brief An opaque picture as RGB888, in a block of its own; the decoded one is freed.
  * @param path Names the picture in an error.
  * @param png  The picture; its pixels are freed on every outcome.
  * @return The pixels; NULL with the error set when PSRAM has no room.
  */
-static uint8_t *png_to_565(const char *path, kode_png_t *png)
+static uint8_t *png_to_rgb888(const char *path, kode_png_t *png)
 {
     const size_t n     = (size_t)png->w * png->h;
-    const size_t bytes = n * SPRITE_565_BYTES;
-    /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is RGB565 pixels */
-    uint16_t *const px = (uint16_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, bytes);
+    const size_t bytes = n * KSTAGE_RGB888_BYTES;
+    /* cppcheck-suppress misra-c2012-11.5 ; the allocator returns void *; the block is a pixel's bytes after another's */
+    uint8_t *const px = (uint8_t *)khal_alloc_psram(KDRV_COMPOSE_ALIGN, bytes);
 
     if ( NULL == px )
     {
@@ -310,15 +308,15 @@ static uint8_t *png_to_565(const char *path, kode_png_t *png)
         for ( size_t i = 0U; i < n; i++ )
         {
             const uint8_t *const in  = &png->rgba[i * SPRITE_RGBA_BYTES];
-            const uint32_t       rgb = ((uint32_t)in[SPRITE_R] << (2U * BYTE_BITS))
-                                       | ((uint32_t)in[SPRITE_G] << BYTE_BITS) | (uint32_t)in[SPRITE_B];
+            uint8_t *const       out = &px[i * KSTAGE_RGB888_BYTES];
 
-            px[i] = kstage_px_rgb565(rgb);
+            out[KSTAGE_BGRA_R] = in[SPRITE_R];
+            out[KSTAGE_BGRA_G] = in[SPRITE_G];
+            out[KSTAGE_BGRA_B] = in[SPRITE_B];
         }
     }
     kode_png_free(png);
-    /* cppcheck-suppress misra-c2012-11.3 ; the texture's bytes are the same block, read as its layout says */
-    return (uint8_t *)px;
+    return px;
 }
 
 kode_node_t kode_stage_sprite_add(const char *path, kode_png_t *png)
@@ -337,8 +335,8 @@ kode_node_t kode_stage_sprite_add(const char *path, kode_png_t *png)
 
         if ( png_opaque(png) )
         {
-            tex.fmt    = KSTAGE_FMT_RGB565;
-            tex.pixels = png_to_565(path, png);
+            tex.fmt    = KSTAGE_FMT_RGB888;
+            tex.pixels = png_to_rgb888(path, png);
         }
         else
         {

@@ -104,7 +104,7 @@ typedef struct {
 struct kode_stages {
     kstage_tex_table_t tex;                          /**< Every screen's textures. */
     uint32_t           stages;                       /**< Stages made and not freed. */
-    kode_stage_pic_t   pic;                          /**< The stage's picture, RGB565, for a stage of
+    kode_stage_pic_t   pic;                          /**< The stage's picture, RGB888, for a stage of
                                                           another size than the glass. */
     kode_stage_pic_t   scratch;                      /**< The scratch picture, BGRA8888. */
     kode_stage_shape_t shape[KODE_STAGE_SHAPES_MAX]; /**< The shared mask table. */

@@ -18,6 +18,8 @@
 #define S420  0x22U
 #define GRAY  0x00U   /* one component */
 
+#define RGB565 KDRV_JPEG_PX_RGB565
+
 #define FILE_CAP  128U
 
 static uint8_t          s_file[FILE_CAP];
@@ -89,26 +91,43 @@ static void file(uint32_t w, uint32_t h, uint8_t sampling)
     file_as(0xC0U, w, h, sampling);
 }
 
-static kode_status_t head_of(void)
+static kode_status_t head_as(uint8_t px)
 {
     (void)memset(&s_head, 0xEE, sizeof(s_head));
-    return kdrv_jpeg_head_read(s_file, s_len, &s_head);
+    return kdrv_jpeg_head_read(s_file, s_len, px, &s_head);
 }
 
-/** @brief The picture is told as the decoder takes it. */
-static void told(uint32_t w, uint32_t h, uint8_t sampling, uint16_t told_w, uint16_t told_h, uint16_t across,
-                 uint32_t bytes)
+static kode_status_t head_of(void)
 {
+    return head_as(RGB565);
+}
+
+/** @brief The picture is told as the decoder takes it, into pixels of @p px bytes. */
+static void told_as(uint8_t px, uint32_t w, uint32_t h, uint8_t sampling, uint16_t told_w, uint16_t told_h,
+                    uint16_t across, uint32_t bytes)
+{
+    uint8_t want = px;
+
+    if ( GRAY == sampling )
+    {
+        want = KDRV_JPEG_PX_GRAY;
+    }
     file(w, h, sampling);
-    TEST_ASSERT_EQUAL(KODE_OK, head_of());
+    TEST_ASSERT_EQUAL(KODE_OK, head_as(px));
     TEST_ASSERT_EQUAL_UINT16(w, s_head.w);
     TEST_ASSERT_EQUAL_UINT16(h, s_head.h);
     TEST_ASSERT_EQUAL_UINT16(told_w, s_head.told_w);
     TEST_ASSERT_EQUAL_UINT16(told_h, s_head.told_h);
     TEST_ASSERT_EQUAL_UINT16(across, s_head.across);
-    TEST_ASSERT_EQUAL(GRAY == sampling, s_head.gray);
+    TEST_ASSERT_EQUAL_UINT8(want, s_head.px);
     TEST_ASSERT_EQUAL_UINT32(s_at, s_head.at);
     TEST_ASSERT_EQUAL_UINT32(bytes, s_head.bytes);
+}
+
+static void told(uint32_t w, uint32_t h, uint8_t sampling, uint16_t told_w, uint16_t told_h, uint16_t across,
+                 uint32_t bytes)
+{
+    told_as(RGB565, w, h, sampling, told_w, told_h, across, bytes);
 }
 
 static void refused(uint32_t w, uint32_t h, uint8_t sampling)
@@ -148,6 +167,19 @@ TEST_CASE("a picture narrower than the DMA's block is told as one row of squares
     told(32U, 32U, GRAY, 128U, 8U, 32U, 1024U);
     /* The longest row of them. */
     told(88U, 1488U, GRAY, 16368U, 8U, 88U, 130944U);
+}
+
+TEST_CASE("three bytes a pixel take the DMA's own block, and half as many bytes again", "[kdrv_jpeg_head]")
+{
+    told_as(KDRV_JPEG_PX_RGB888, 101U, 77U, S444, 104U, 80U, 104U, 104U * 80U * 3U);
+    told_as(KDRV_JPEG_PX_RGB888, 410U, 502U, S420, 416U, 512U, 416U, 416U * 512U * 3U);
+    /* A block 40 wide at 4:4:4, 32 at the others. */
+    told_as(KDRV_JPEG_PX_RGB888, 40U, 8U, S444, 40U, 8U, 40U, 1024U);
+    told_as(KDRV_JPEG_PX_RGB888, 32U, 16U, S444, 64U, 8U, 32U, 1536U);
+    told_as(KDRV_JPEG_PX_RGB888, 32U, 16U, S422, 32U, 16U, 32U, 1536U);
+    told_as(KDRV_JPEG_PX_RGB888, 32U, 16U, S420, 32U, 16U, 32U, 1536U);
+    /* A gray one has one byte whatever is asked. */
+    told_as(KDRV_JPEG_PX_RGB888, 101U, 77U, GRAY, 104U, 80U, 104U, 104U * 80U);
 }
 
 TEST_CASE("a picture with too few squares, or too many, is refused", "[kdrv_jpeg_head]")
@@ -224,9 +256,9 @@ TEST_CASE("a file the decoder does not take is refused", "[kdrv_jpeg_head]")
     s_file[5] = 0xFFU;
     TEST_ASSERT_EQUAL(KODE_ERROR, head_of());
 
-    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_jpeg_head_read(NULL, 8U, &s_head));
-    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_jpeg_head_read(s_file, 0U, &s_head));
-    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_jpeg_head_read(s_file, 8U, NULL));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_jpeg_head_read(NULL, 8U, RGB565, &s_head));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_jpeg_head_read(s_file, 0U, RGB565, &s_head));
+    TEST_ASSERT_EQUAL(KODE_DENIED, kdrv_jpeg_head_read(s_file, 8U, RGB565, NULL));
 }
 
 TEST_CASE("a file cut short is refused, and not read past", "[kdrv_jpeg_head]")
@@ -239,7 +271,7 @@ TEST_CASE("a file cut short is refused, and not read past", "[kdrv_jpeg_head]")
 
         TEST_ASSERT_NOT_NULL(cut);
         (void)memcpy(cut, s_file, n);
-        TEST_ASSERT_EQUAL_MESSAGE(KODE_ERROR, kdrv_jpeg_head_read(cut, n, &s_head), "a file cut short is refused");
+        TEST_ASSERT_EQUAL_MESSAGE(KODE_ERROR, kdrv_jpeg_head_read(cut, n, RGB565, &s_head), "a file cut short is refused");
         free(cut);
     }
     TEST_ASSERT_EQUAL(KODE_OK, head_of());

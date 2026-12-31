@@ -52,7 +52,7 @@ void kdrv_compose_landed(const kdrv_compose_rect_t *from, uint16_t sx, uint16_t 
 
 #define KDRV_COMPOSE_FIFO_BITS  1536U  /**< The 2D-DMA's FIFO behind the scaler: 12 lines of 128 bits. */
 #define KDRV_COMPOSE_UNIT_W16   64U    /**< A scaler unit's output columns at 16 bits a pixel. */
-#define KDRV_COMPOSE_UNIT_W32   32U    /**< Its output columns at 32 bits a pixel. */
+#define KDRV_COMPOSE_UNIT_W32   32U    /**< Its output columns at 24 and at 32 bits a pixel. */
 #define KDRV_COMPOSE_MB_ROWS16  16U    /**< A unit's input rows with the 16 by 16 macro block. */
 #define KDRV_COMPOSE_MB_ROWS32  32U    /**< With the 32 by 32 one, the P4 v3's reset value. */
 #define KDRV_COMPOSE_PIECES     2U     /**< The most passes one copy runs as. */
@@ -63,8 +63,8 @@ void kdrv_compose_landed(const kdrv_compose_rect_t *from, uint16_t sx, uint16_t 
 /**
  * @brief Whether the accelerator may never end a copy of this block.
  *
- * The scaler writes a copy in units of 64 output columns (32 at 32 bits a
- * pixel) by @p mb_rows input rows, the last unit of each side holding what
+ * The scaler writes a copy in units of 64 output columns (32 at 24 and 32
+ * bits a pixel) by @p mb_rows input rows, the last unit of each side holding what
  * is left. ESP-IDF v6.1 turns the units' order off (its DIG-734
  * workaround) only when the last unit holds fewer bits than the 2D-DMA's
  * FIFO, and a copy whose last unit holds exactly KDRV_COMPOSE_FIFO_BITS in

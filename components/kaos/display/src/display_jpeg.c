@@ -25,8 +25,6 @@
  */
 #define JPEG_RUN_MAX_MS  3000U
 
-#define JPEG_PX_BYTES  2U  /**< RGB565 */
-
 #define GRAY_R_SHIFT   11U  /**< Red's place in a pixel. */
 #define GRAY_G_SHIFT   5U   /**< Green's. */
 #define GRAY_TO_5      3U   /**< A byte down to red's or blue's five bits. */
@@ -40,7 +38,7 @@
  */
 static kode_status_t run_encode(display_jpeg_t const *job, uint32_t *len)
 {
-    return kdrv_jpeg_encode_into(job->src, job->w, job->h, job->quality, job->dst, job->cap, len);
+    return kdrv_jpeg_encode_into(job->src, job->px, job->w, job->h, job->quality, job->dst, job->cap, len);
 }
 
 /**
@@ -52,7 +50,7 @@ static kode_status_t run_encode(display_jpeg_t const *job, uint32_t *len)
 static kode_status_t run_decode(display_jpeg_t const *job, uint32_t *len)
 {
     (void)len;
-    return kdrv_jpeg_decode(job->src, job->src_len, job->gray, job->dst, job->cap);
+    return kdrv_jpeg_decode(job->src, job->src_len, job->px, job->dst, job->cap);
 }
 
 /**
@@ -142,46 +140,66 @@ kode_status_t display_jpeg_encode(display_ask_t *ask, display_jpeg_t const *job,
 }
 
 /**
+ * @brief Write one grey as a pixel of colour.
+ * @param v  The grey.
+ * @param px Bytes of the pixel: KDRV_JPEG_PX_RGB565 or _RGB888.
+ * @param to The pixel.
+ */
+static void gray_put(uint32_t v, uint8_t px, uint8_t *to)
+{
+    if ( KDRV_JPEG_PX_RGB888 == px )
+    {
+        (void)memset(to, (int)v, KDRV_JPEG_PX_RGB888);
+    }
+    else
+    {
+        uint16_t const c = (uint16_t)(((v >> GRAY_TO_5) << GRAY_R_SHIFT) | ((v >> GRAY_TO_6) << GRAY_G_SHIFT)
+                                      | (v >> GRAY_TO_5));
+
+        /* cppcheck-suppress misra-c2012-21.15 ; the caller's bytes are not asked to be aligned */
+        (void)memcpy(to, &c, sizeof(c));
+    }
+}
+
+/**
  * @brief Copy a decode's rows, without what its squares add, into the asker's pixels.
  * @param head  What the file's header says.
  * @param block The block the decode wrote.
- * @param px    Receives the pixels.
+ * @param px    Bytes a pixel of the asker's: KDRV_JPEG_PX_RGB565 or _RGB888.
+ * @param out   Receives the pixels.
  */
-static void rows_out(kdrv_jpeg_head_t const *head, uint8_t const *block, uint16_t *px)
+static void rows_out(kdrv_jpeg_head_t const *head, uint8_t const *block, uint8_t px, uint8_t *out)
 {
     for ( uint32_t y = 0U; head->h > y; y++ )
     {
         /* Past the block's last row come the rows of squares it has side by side. */
         size_t const from = ((size_t)(y % head->told_h) * head->told_w) + ((size_t)(y / head->told_h) * head->across);
-        uint16_t * const row = &px[(size_t)y * head->w];
+        uint8_t * const row = &out[(size_t)y * head->w * px];
 
-        if ( head->gray )
+        if ( KDRV_JPEG_PX_GRAY == head->px )
         {
             for ( uint32_t x = 0U; head->w > x; x++ )
             {
-                uint32_t const v = block[from + x];
-
-                row[x] = (uint16_t)(((v >> GRAY_TO_5) << GRAY_R_SHIFT) | ((v >> GRAY_TO_6) << GRAY_G_SHIFT)
-                                    | (v >> GRAY_TO_5));
+                gray_put(block[from + x], px, &row[(size_t)x * px]);
             }
         }
         else
         {
-            (void)memcpy((uint8_t *)row, &block[from * JPEG_PX_BYTES], (size_t)head->w * JPEG_PX_BYTES);
+            (void)memcpy(row, &block[from * px], (size_t)head->w * px);
         }
     }
 }
 
-kode_status_t display_jpeg_decode(display_ask_t *ask, const uint8_t *jpeg, uint32_t len, uint16_t *px,
-                                  uint32_t cap, uint32_t timeout_ms, uint16_t *w, uint16_t *h)
+kode_status_t display_jpeg_decode(display_ask_t *ask, const uint8_t *jpeg, uint32_t len, uint8_t *out,
+                                  uint8_t px, uint32_t cap, uint32_t timeout_ms, uint16_t *w, uint16_t *h)
 {
     kdrv_jpeg_head_t head;
     kode_status_t    rc = KODE_DENIED;
 
-    if ( (NULL != ask) && (NULL != jpeg) && ((NULL != px) || (0U == cap)) && (NULL != w) && (NULL != h) )
+    if ( (NULL != ask) && (NULL != jpeg) && ((NULL != out) || (0U == cap)) && (NULL != w) && (NULL != h) )
     {
         (void)memset(&head, 0, sizeof(head));
-        rc = kdrv_jpeg_head_read(jpeg, len, &head);
+        rc = kdrv_jpeg_head_read(jpeg, len, px, &head);
         *w = head.w;
         *h = head.h;
         if ( (KODE_OK == rc) && (((uint32_t)head.w * head.h) > cap) )
@@ -206,13 +224,13 @@ kode_status_t display_jpeg_decode(display_ask_t *ask, const uint8_t *jpeg, uint3
                 job.src_len = len;
                 job.w       = head.w;
                 job.h       = head.h;
-                job.gray    = head.gray;
+                job.px      = head.px;
                 job.dst     = block;
                 job.cap     = head.bytes;
                 rc          = jpeg_ask(ask, &job, &run_decode, timeout_ms, "a JPEG decode");
                 if ( KODE_OK == rc )
                 {
-                    rows_out(&head, block, px);
+                    rows_out(&head, block, px, out);
                 }
             }
             if ( KODE_IO_ERROR == rc )

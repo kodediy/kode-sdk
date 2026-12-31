@@ -744,8 +744,8 @@ TEST_CASE("a quality above the measured ceiling is clamped, not trusted verbatim
     kdrv_display_band_ReturnThruPtr_len(&s_band_len);
 
     /* 70, not 100: KMIRROR_QUALITY_MAX caps the console's mirror. */
-    kdrv_jpeg_encode_ExpectAndReturn(NULL, 0U, 0U, 70U, NULL, NULL, KODE_OK);
-    kdrv_jpeg_encode_IgnoreArg_rgb565();
+    kdrv_jpeg_encode_ExpectAndReturn(NULL, KDRV_JPEG_PX_RGB888, 0U, 0U, 70U, NULL, NULL, KODE_OK);
+    kdrv_jpeg_encode_IgnoreArg_pixels();
     kdrv_jpeg_encode_IgnoreArg_w();
     kdrv_jpeg_encode_IgnoreArg_h();
     kdrv_jpeg_encode_IgnoreArg_out();
@@ -1150,11 +1150,11 @@ static kode_status_t stub_ppa_ok(const uint8_t *src, uint32_t w, uint32_t h,
     return KODE_OK;
 }
 
-static kode_status_t stub_jpeg(const uint8_t *rgb565, uint32_t w, uint32_t h,
+static kode_status_t stub_jpeg(const uint8_t *pixels, uint8_t px, uint32_t w, uint32_t h,
                                uint32_t quality, uint8_t **out,
                                uint32_t *out_len, int calls)
 {
-    (void)rgb565; (void)w; (void)h; (void)quality; (void)calls;
+    (void)pixels; (void)px; (void)w; (void)h; (void)quality; (void)calls;
     *out     = (uint8_t *)JPEG_SMALL;
     *out_len = (uint32_t)sizeof(JPEG_SMALL);
     return KODE_OK;
@@ -1350,7 +1350,7 @@ static void expect_encode(uint8_t *pixels, uint32_t w, uint32_t h,
     s_jpg  = (uint8_t *)jpeg;
     s_jlen = jlen;
 
-    kdrv_jpeg_encode_ExpectAndReturn(pixels, w, h, quality, NULL, NULL, rc);
+    kdrv_jpeg_encode_ExpectAndReturn(pixels, KDRV_JPEG_PX_RGB888, w, h, quality, NULL, NULL, rc);
     kdrv_jpeg_encode_IgnoreArg_out();
     kdrv_jpeg_encode_IgnoreArg_out_len();
     kdrv_jpeg_encode_ReturnThruPtr_out(&s_jpg);

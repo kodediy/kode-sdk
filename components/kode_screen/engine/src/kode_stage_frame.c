@@ -74,7 +74,7 @@ typedef struct {
 /**
  * @brief The bytes of a pixel of the accelerator's.
  * @param fmt A KDRV_COMPOSE_FMT_*.
- * @return 1, 2 or 4.
+ * @return 1, 2, 3 or 4.
  */
 static uint32_t px_bytes(uint8_t fmt)
 {
@@ -87,6 +87,10 @@ static uint32_t px_bytes(uint8_t fmt)
     else if ( KDRV_COMPOSE_FMT_A8 == fmt )
     {
         n = KDRV_COMPOSE_A8_BYTES;
+    }
+    else if ( KDRV_COMPOSE_FMT_RGB888 == fmt )
+    {
+        n = KDRV_COMPOSE_PX24_BYTES;
     }
     else
     {
@@ -151,6 +155,10 @@ static uint8_t fmt_of(kstage_fmt_t fmt)
     else if ( KSTAGE_FMT_A8 == fmt )
     {
         out = (uint8_t)KDRV_COMPOSE_FMT_A8;
+    }
+    else if ( KSTAGE_FMT_RGB888 == fmt )
+    {
+        out = (uint8_t)KDRV_COMPOSE_FMT_RGB888;
     }
     else
     {
@@ -527,7 +535,7 @@ static uint32_t side_parts(int32_t at, int32_t len, int32_t whole, uint32_t s,
  * KDRV_COMPOSE_SIDE_MAX is drawn in two halves, a copy and a blend each.
  *
  * @param b    The frame being built.
- * @param src  The picture, RGB565 or BGRA8888, the walk's @c from all of it.
+ * @param src  The picture, RGB565, RGB888 or BGRA8888, the walk's @c from all of it.
  * @param item The item.
  */
 static void through_scratch(build_t *b, const kdrv_compose_pic_t *src, const kstage_item_t *item)
@@ -859,7 +867,7 @@ static void draw_baked(build_t *b, const kstage_item_t *item, const tex_src_t *t
 /**
  * @brief The bytes of a texture's pixel.
  * @param fmt Its format.
- * @return 1, 2 or 4.
+ * @return 1, 2, 3 or 4.
  */
 static uint32_t tex_px_bytes(kstage_fmt_t fmt)
 {
@@ -872,6 +880,10 @@ static uint32_t tex_px_bytes(kstage_fmt_t fmt)
     else if ( KSTAGE_FMT_A8 == fmt )
     {
         n = KSTAGE_A8_BYTES;
+    }
+    else if ( KSTAGE_FMT_RGB888 == fmt )
+    {
+        n = KSTAGE_RGB888_BYTES;
     }
     else
     {
@@ -981,7 +993,7 @@ static bool draw_texture(build_t *b, const kstage_item_t *item)
 }
 
 /**
- * @brief A canvas: a copy of its owner's pixels in their own format, RGB565
+ * @brief A canvas: a copy of its owner's pixels in their own format, RGB888
  *        or BGRA8888, taken under the owner's lock when they changed, landed;
  *        a BGRA8888 copy blends by its own alpha.
  * @param b    The frame being built.
@@ -1359,7 +1371,7 @@ static void present(build_t *b, const kstage_fit_t *fit, uint32_t gw, uint32_t g
             fill(b, (uint8_t)KDRV_COMPOSE_INTO_DST, &room[i], OPAQUE_ARGB | (k->bg_rgb & RGB_MASK));
         }
     }
-    p.src       = pic_of(b->s->e->pic.px, k->w, k->h, (uint8_t)KDRV_COMPOSE_FMT_RGB565);
+    p.src       = pic_of(b->s->e->pic.px, k->w, k->h, (uint8_t)KDRV_COMPOSE_FMT_RGB888);
     p.src.bytes = b->s->e->pic.bytes;
     p.from      = rect_of(&whole);
     p.x         = (int16_t)fit->x;
@@ -1434,13 +1446,13 @@ static bool build_begin(build_t *b, const kode_stage_dst_t *dst, kstage_fit_t *f
         {
             refuse(b, KODE_STAGE_WHY_FIT);
         }
-        else if ( !kode_stage_pic_hold(&b->s->e->pic, k->w * k->h * KDRV_COMPOSE_PX_BYTES) )
+        else if ( !kode_stage_pic_hold(&b->s->e->pic, k->w * k->h * KDRV_COMPOSE_PX24_BYTES) )
         {
             refuse(b, KODE_STAGE_WHY_MEMORY);
         }
         else
         {
-            kdrv_compose_pic_t pic = pic_of(b->s->e->pic.px, k->w, k->h, (uint8_t)KDRV_COMPOSE_FMT_RGB565);
+            kdrv_compose_pic_t pic = pic_of(b->s->e->pic.px, k->w, k->h, (uint8_t)KDRV_COMPOSE_FMT_RGB888);
 
             pic.bytes     = b->s->e->pic.bytes;
             f->scratch[0] = pic;

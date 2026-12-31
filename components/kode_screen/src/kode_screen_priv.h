@@ -85,8 +85,8 @@ _Static_assert(((uint32_t)1U << KODE_STAGE_PLACE_BITS) == KSTAGE_NODES_MAX, "eve
 #define KODE_TEXT_RGB_MASK    0x00FFFFFFU  /**< A request's colour word, a text's or a paint's: 0xRRGGBB in its low bytes. */
 #define KODE_TEXT_ALIGN_SHIFT 24U          /**< Where the alignment sits in that word: its top byte.      */
 
-/** @brief Bytes of one canvas pixel (RGB565). */
-#define KODE_CANVAS_PIXEL_BYTES 2U
+/** @brief Bytes of one canvas pixel (blue, green, red). */
+#define KODE_CANVAS_PIXEL_BYTES 3U
 
 /**
  * @brief The handle of a node of a kept screen.
@@ -310,37 +310,55 @@ typedef struct {
  */
 bool kode_compass_run(const kode_compass_io_t *io);
 
-/* ---- The rasterizer: RGB565 pixels, no lock ---- */
+/* ---- The rasterizer: 24-bit pixels, no lock ---- */
 
-/** @brief A pixel grid: @c w by @c h halfwords, row after row. */
+/** @brief A pixel: the three bytes the glass's own pictures hold, in their order in memory. */
 typedef struct {
-    uint16_t *px;  /**< The pixels.  */
-    uint32_t  w;   /**< Width.       */
-    uint32_t  h;   /**< Height.      */
+    uint8_t b;     /**< Blue.   */
+    uint8_t g;     /**< Green.  */
+    uint8_t r;     /**< Red.    */
+} kode_raster_px_t;
+
+/** @brief A pixel grid: @c w by @c h pixels, row after row with nothing between. */
+typedef struct {
+    kode_raster_px_t *px;  /**< The pixels.  */
+    uint32_t          w;   /**< Width.       */
+    uint32_t          h;   /**< Height.      */
 } kode_raster_t;
 
 /**
  * @brief A colour as the canvas holds it.
  * @param rgb 0xRRGGBB; the top byte is ignored.
- * @return RGB565.
+ * @return The pixel.
  */
-uint16_t kode_raster_rgb565(kode_color_t rgb);
+kode_raster_px_t kode_raster_px(kode_color_t rgb);
+
+/**
+ * @brief An RGB565 pixel as the canvas holds it.
+ *
+ * The bits a channel lacks are filled with its own top ones, so that full red,
+ * green, blue and white stay full.
+ *
+ * @param v RGB565.
+ * @return The pixel.
+ */
+kode_raster_px_t kode_raster_px_of_565(uint16_t v);
 
 /**
  * @brief Fill the whole grid.
  * @param r The grid.
- * @param c RGB565.
+ * @param c The colour.
  */
-void kode_raster_clear(const kode_raster_t *r, uint16_t c);
+void kode_raster_clear(const kode_raster_t *r, kode_raster_px_t c);
 
 /**
  * @brief Set one pixel; one outside the grid is skipped.
  * @param r The grid.
  * @param x Column.
  * @param y Row.
- * @param c RGB565.
+ * @param c The colour.
  */
-void kode_raster_point(const kode_raster_t *r, int32_t x, int32_t y, uint16_t c);
+void kode_raster_point(const kode_raster_t *r, int32_t x, int32_t y, kode_raster_px_t c);
 
 /**
  * @brief Draw a Bresenham line from the first point to the second.
@@ -352,10 +370,10 @@ void kode_raster_point(const kode_raster_t *r, int32_t x, int32_t y, uint16_t c)
  * @param y0 First point's row.
  * @param x1 Last point's column.
  * @param y1 Last point's row.
- * @param c  RGB565.
+ * @param c  The colour.
  */
 void kode_raster_line(const kode_raster_t *r, int32_t x0, int32_t y0,
-                      int32_t x1, int32_t y1, uint16_t c);
+                      int32_t x1, int32_t y1, kode_raster_px_t c);
 
 /**
  * @brief Draw a rectangle, filled or its one-pixel outline.
@@ -367,11 +385,11 @@ void kode_raster_line(const kode_raster_t *r, int32_t x0, int32_t y0,
  * @param y      Top row.
  * @param w      Width, 0 or more.
  * @param h      Height, 0 or more.
- * @param c      RGB565.
+ * @param c      The colour.
  * @param filled true for the whole rectangle.
  */
 void kode_raster_rect(const kode_raster_t *r, int32_t x, int32_t y, int32_t w,
-                      int32_t h, uint16_t c, bool filled);
+                      int32_t h, kode_raster_px_t c, bool filled);
 
 /**
  * @brief Draw a midpoint circle, filled or its one-pixel outline.
@@ -382,18 +400,17 @@ void kode_raster_rect(const kode_raster_t *r, int32_t x, int32_t y, int32_t w,
  * @param cx     Centre column.
  * @param cy     Centre row.
  * @param rad    Radius, 0 or more; 0 is one pixel.
- * @param c      RGB565.
+ * @param c      The colour.
  * @param filled true for the disc.
  */
 void kode_raster_circle(const kode_raster_t *r, int32_t cx, int32_t cy,
-                        int32_t rad, uint16_t c, bool filled);
+                        int32_t rad, kode_raster_px_t c, bool filled);
 
 /**
  * @brief Blend a picture of straight-alpha RGBA bytes over the grid.
  *
  * Only the part inside the grid. Each channel is
- * (src * a + dst * (255 - a) + 127) / 255, with the grid's pixel widened to
- * eight bits per channel and packed back; a 0 alpha leaves the pixel alone.
+ * (src * a + dst * (255 - a) + 127) / 255; a 0 alpha leaves the pixel alone.
  *
  * @param r    The grid.
  * @param x    Column of the picture's left edge; within +-KODE_DRAW_RANGE.
@@ -424,7 +441,7 @@ void kode_raster_blend_mask(const kode_raster_t *r, int32_t x, int32_t y,
                             uint32_t h, kode_color_t rgb);
 
 /**
- * @brief Copy a block of RGB565 pixels over the grid; only the part inside it.
+ * @brief Copy a block of pixels over the grid; only the part inside it.
  * @param r      The grid.
  * @param x      Column of the block's left edge; within +-KODE_DRAW_RANGE.
  * @param y      Row of its top edge; within +-KODE_DRAW_RANGE.
@@ -433,8 +450,22 @@ void kode_raster_blend_mask(const kode_raster_t *r, int32_t x, int32_t y,
  * @param w      Width of the block.
  * @param h      Height of the block.
  */
-void kode_raster_copy(const kode_raster_t *r, int32_t x, int32_t y, const uint16_t *px,
+void kode_raster_copy(const kode_raster_t *r, int32_t x, int32_t y, const kode_raster_px_t *px,
                       size_t stride, uint32_t w, uint32_t h);
+
+/**
+ * @brief Copy a block of RGB565 pixels over the grid, each widened by
+ *        kode_raster_px_of_565(); only the part inside it.
+ * @param r      The grid.
+ * @param x      Column of the block's left edge; within +-KODE_DRAW_RANGE.
+ * @param y      Row of its top edge; within +-KODE_DRAW_RANGE.
+ * @param px     Rows of @p w pixels, @p stride pixels apart, top to bottom.
+ * @param stride Pixels from one row of the block to the next, at least @p w.
+ * @param w      Width of the block.
+ * @param h      Height of the block.
+ */
+void kode_raster_copy_565(const kode_raster_t *r, int32_t x, int32_t y, const uint16_t *px,
+                          size_t stride, uint32_t w, uint32_t h);
 
 /**
  * @brief Whether a position is within +-KODE_DRAW_RANGE.
@@ -730,7 +761,7 @@ kode_node_t kode_stage_node_add(const char *who, kstage_kind_t kind, kode_node_t
                                 kode_stage_tex_in_t *tex);
 
 /**
- * @brief Add a canvas node to the stage of the screen being built: RGB565
+ * @brief Add a canvas node to the stage of the screen being built: 24-bit
  *        pixels in PSRAM, opened under the node's handle, which the draw
  *        calls take. Posted; it does not wait for a frame.
  * @param who The public call, for its errors.
@@ -873,7 +904,7 @@ bool kode_stage_node_at(const char *who, kode_node_t n, float *x, float *y);
  * @brief Add a decoded PNG to the stage of the screen being built as a sprite.
  *
  * kode_screen_add_sprite() after the file is read. A picture with no
- * transparency becomes KSTAGE_FMT_RGB565, any other KSTAGE_FMT_BGRA8888.
+ * transparency becomes KSTAGE_FMT_RGB888, any other KSTAGE_FMT_BGRA8888.
  *
  * @param path The file's path: the texture's key, and its name in an error.
  * @param png  The picture; its pixels are taken on every outcome.

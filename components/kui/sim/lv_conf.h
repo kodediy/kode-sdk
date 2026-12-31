@@ -18,7 +18,7 @@
 #ifndef LV_CONF_H
 #define LV_CONF_H
 
-/* kui_sim: LVGL 9.6.0, 16-bit colour (LV_COLOR_FORMAT_RGB565, mirroring the board's sdkconfig.board),
+/* kui_sim: LVGL 9.6.0, 24-bit colour (LV_COLOR_FORMAT_RGB888, mirroring the board's sdkconfig.board),
  * SDL2 window, stdio filesystem on drive A:, lodepng for PNG in and out, tiny_ttf for fonts not compiled in.
  * No XML: a consumer's screens are C, built against kui.h, so the kit never needs the XML engine here. */
 #define LV_USE_XML 0
@@ -145,7 +145,7 @@
  *  - LV_COLOR_FORMAT_ARGB8888
  *  - LV_COLOR_FORMAT_ARGB8888_PREMULTIPLIED
  */
-#define LV_COLOR_FORMAT_DEFAULT LV_COLOR_FORMAT_RGB565
+#define LV_COLOR_FORMAT_DEFAULT LV_COLOR_FORMAT_RGB888
 
 /** 0: no adjustment, get the integer part of the result (round down)
  *  64: round up from x.75

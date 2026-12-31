@@ -430,7 +430,7 @@ typedef struct {
     bool      test_wait_live;  /**< An arming is outstanding.                */
     uint32_t  test_wait_stale; /**< Expiries queued for a field that was
                                 *   already answered.                        */
-    uint16_t *band;            /**< KBSP_LCD_H_RES by KODE_DISPLAY_TEST_BAND_
+    uint8_t  *band;            /**< KBSP_LCD_H_RES by KODE_DISPLAY_TEST_BAND_
                                 *   ROWS pixels of one colour, PSRAM, held
                                 *   for the row and no longer.               */
     int32_t   test_y;          /**< The next band's first row.               */
@@ -1274,9 +1274,9 @@ static bool rest_minute(Display * const me)
         if ( localtime_r(&now, &local) != NULL )
         {
             uint16_t const w = display_clock_width(&me->glyphs);
-            size_t const bytes = (size_t)w * me->glyphs.glyph_h * sizeof(uint16_t);
+            size_t const bytes = (size_t)w * me->glyphs.glyph_h * KDRV_DISPLAY_BYTES_PER_PIXEL;
             /* cppcheck-suppress misra-c2012-11.5 ; the allocator hands back raw memory, as it does for the mirror's frame and the row's band */
-            uint16_t * const buf = (uint16_t *)khal_alloc_psram(REST_BUF_ALIGN, bytes);
+            uint8_t * const buf = (uint8_t *)khal_alloc_psram(REST_BUF_ALIGN, bytes);
 
             if ( NULL == buf )
             {
@@ -2216,7 +2216,7 @@ static kode_status_t glass_encode(uint32_t y, uint32_t h, uint8_t scale,
 
     if ( KODE_OK == st )
     {
-        st = kdrv_jpeg_encode(pixels, out->w, out->h, (uint32_t)quality,
+        st = kdrv_jpeg_encode(pixels, (uint8_t)KDRV_JPEG_PX_RGB888, out->w, out->h, (uint32_t)quality,
                               &out->jpg, &out->len);
         if ( KODE_NO_RESOURCES == st )
         {
@@ -2510,23 +2510,24 @@ static void mirror_pass(Display * const me)
  * The renderer's completion shares a binary semaphore with the bands' waits,
  * and LVGL collects it only at its next flush, so one completion is owed to
  * the renderer and paid when the last band has landed. A field goes up one
- * 13 KB band per self-posted step, so no step holds this AO long.
+ * 20 KB band per self-posted step, so no step holds this AO long.
  */
 
-/** @brief The five fields in the order shown, as native RGB565 (what
- *         kdrv_display_flush() takes). Indexed by DISPLAY_FIELD_*: keep the order. */
-static const uint16_t TEST_FIELD_RGB[DISPLAY_FIELD_COUNT] = {
-    0xFFFFU,   /* DISPLAY_FIELD_WHITE: all three channels.                  */
-    0xF800U,   /* DISPLAY_FIELD_RED                                          */
-    0x07E0U,   /* DISPLAY_FIELD_GREEN                                        */
-    0x001FU,   /* DISPLAY_FIELD_BLUE                                         */
-    0x0000U    /* DISPLAY_FIELD_BLACK: nothing.                              */
+/** @brief The five fields in the order shown, each channel all or nothing, in
+ *         a pixel's own order: blue, green, red (what kdrv_display_flush()
+ *         takes). Indexed by DISPLAY_FIELD_*: keep the order. */
+static const uint8_t TEST_FIELD_BGR[DISPLAY_FIELD_COUNT][KDRV_DISPLAY_BYTES_PER_PIXEL] = {
+    { 0xFFU, 0xFFU, 0xFFU },   /* DISPLAY_FIELD_WHITE: all three channels. */
+    { 0x00U, 0x00U, 0xFFU },   /* DISPLAY_FIELD_RED                        */
+    { 0x00U, 0xFFU, 0x00U },   /* DISPLAY_FIELD_GREEN                      */
+    { 0xFFU, 0x00U, 0x00U },   /* DISPLAY_FIELD_BLUE                       */
+    { 0x00U, 0x00U, 0x00U }    /* DISPLAY_FIELD_BLACK: nothing.            */
 };
 
 /** @brief Pixels in one band, and what they cost in PSRAM. */
 #define TEST_BAND_PIXELS  ((size_t)KBSP_LCD_H_RES \
                            * (size_t)KODE_DISPLAY_TEST_BAND_ROWS)
-#define TEST_BAND_BYTES   (TEST_BAND_PIXELS * sizeof(uint16_t))
+#define TEST_BAND_BYTES   (TEST_BAND_PIXELS * KDRV_DISPLAY_BYTES_PER_PIXEL)
 
 /** @brief How long one band's transfer is given. The DMA itself is about a
  *         quarter of a millisecond; this is a ceiling on a panel that has
@@ -2680,12 +2681,12 @@ static void paint_step_post(Display * const me)
  */
 static void paint_start(Display * const me)
 {
-    uint16_t const colour = TEST_FIELD_RGB[me->test_field];
+    const uint8_t * const colour = TEST_FIELD_BGR[me->test_field];
     size_t i;
 
     for ( i = 0U; TEST_BAND_PIXELS > i; ++i )
     {
-        me->band[i] = colour;
+        (void)memcpy(&me->band[i * KDRV_DISPLAY_BYTES_PER_PIXEL], colour, KDRV_DISPLAY_BYTES_PER_PIXEL);
     }
     if ( kdrv_display_flush_wait(0U) )
     {
@@ -2773,7 +2774,7 @@ static QState Display_testing(Display * const me, QEvt const * const e)
              * else in this AO listens to buttons. */
             QActive_subscribe(&me->super, BUTTON_EVT_SIG);
 
-            me->band = (uint16_t *)khal_alloc_psram(64U, TEST_BAND_BYTES);
+            me->band = (uint8_t *)khal_alloc_psram(64U, TEST_BAND_BYTES);
             if ( NULL == me->band )
             {
                 /* A row that cannot paint cannot ask. Q_ENTRY_SIG is no
@@ -3326,7 +3327,7 @@ static QState Display_active(Display * const me, QEvt const * const e)
             else if ( KODE_OK == st )
             {
                 /* Nobody is coming to release it, so let it go here. A
-                 * capture never released holds its 402 KB and refuses every
+                 * capture never released holds its 604 KB and refuses every
                  * capture after it. */
                 kdrv_display_capture_end();
                 s_capture = NULL;

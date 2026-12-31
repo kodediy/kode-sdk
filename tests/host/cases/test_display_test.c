@@ -46,13 +46,13 @@ extern QSubscrList * QActive_subscrList_;
 #define BAND_ROWS     ((int32_t)KODE_DISPLAY_TEST_BAND_ROWS)
 #define BANDS         ((((int32_t)KBSP_LCD_V_RES) + BAND_ROWS - 1) / BAND_ROWS)
 
-/* The five fields as native RGB565, pinned against literals rather than
+/* The five fields as 0xRRGGBB, pinned against literals rather than
  * against the very definitions the row is meant to be checked against. */
-#define RGB_WHITE     0xFFFFU
-#define RGB_RED       0xF800U
-#define RGB_GREEN     0x07E0U
-#define RGB_BLUE      0x001FU
-#define RGB_BLACK     0x0000U
+#define RGB_WHITE     0xFFFFFFU
+#define RGB_RED       0xFF0000U
+#define RGB_GREEN     0x00FF00U
+#define RGB_BLUE      0x0000FFU
+#define RGB_BLACK     0x000000U
 
 /** @brief The brightness the glass is left at before every row here, so the
  *         restore on the way out has a number to be wrong about. */
@@ -67,7 +67,7 @@ static int32_t  s_y2[FLUSH_MAX];
 static int32_t  s_x1[FLUSH_MAX];
 static int32_t  s_x2[FLUSH_MAX];
 static bool     s_last[FLUSH_MAX];
-static uint16_t s_colour[FLUSH_MAX];
+static uint32_t s_colour[FLUSH_MAX];
 static bool     s_mixed[FLUSH_MAX];
 static unsigned s_flushes;
 static unsigned s_waits;
@@ -81,13 +81,13 @@ static kode_status_t on_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2,
     (void)calls;
     if ( (unsigned)FLUSH_MAX > s_flushes )
     {
-        const uint16_t *px = (const uint16_t *)pixels;
-        size_t const    n  = (size_t)(x2 - x1) * (size_t)(y2 - y1);
-        bool            mixed = false;
+        const uint8_t *px = (const uint8_t *)pixels;
+        size_t const   n  = (size_t)(x2 - x1) * (size_t)(y2 - y1);
+        bool           mixed = false;
 
         for ( size_t i = 1U; i < n; ++i )
         {
-            if ( px[i] != px[0] )
+            if ( memcmp(&px[i * KDRV_DISPLAY_BYTES_PER_PIXEL], px, KDRV_DISPLAY_BYTES_PER_PIXEL) != 0 )
             {
                 mixed = true;
                 break;
@@ -98,7 +98,7 @@ static kode_status_t on_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2,
         s_y1[s_flushes]     = y1;
         s_y2[s_flushes]     = y2;
         s_last[s_flushes]   = last;
-        s_colour[s_flushes] = px[0];
+        s_colour[s_flushes] = ((uint32_t)px[2] << 16U) | ((uint32_t)px[1] << 8U) | px[0];
         s_mixed[s_flushes]  = mixed;
     }
     ++s_flushes;
@@ -273,9 +273,9 @@ static void answer_no(void)
 }
 
 /** @brief What @p field is painted as. */
-static uint16_t field_colour(uint8_t field)
+static uint32_t field_colour(uint8_t field)
 {
-    static const uint16_t RGB[DISPLAY_FIELD_COUNT] = {
+    static const uint32_t RGB[DISPLAY_FIELD_COUNT] = {
         RGB_WHITE, RGB_RED, RGB_GREEN, RGB_BLUE, RGB_BLACK
     };
 
@@ -289,9 +289,9 @@ static uint16_t field_colour(uint8_t field)
  * asserted is that the bands cover the panel exactly once, in @p colour, and
  * that every one of them was waited for.
  *
- * @param colour The RGB565 the band should be filled with.
+ * @param colour The 0xRRGGBB the band should be filled with.
  */
-static void paint_field(uint16_t colour)
+static void paint_field(uint32_t colour)
 {
     unsigned const ran = qf_support_pump(AO_Display, (unsigned)BANDS + 8U);
 
@@ -308,7 +308,7 @@ static void paint_field(uint16_t colour)
         TEST_ASSERT_EQUAL_INT32(0, s_x1[i]);
         TEST_ASSERT_EQUAL_INT32((int32_t)KBSP_LCD_H_RES, s_x2[i]);
         TEST_ASSERT_EQUAL_INT32(i * BAND_ROWS, s_y1[i]);
-        TEST_ASSERT_EQUAL_UINT16_MESSAGE(colour, s_colour[i],
+        TEST_ASSERT_EQUAL_HEX32_MESSAGE(colour, s_colour[i],
                                          "the panel was painted the wrong colour");
         TEST_ASSERT_FALSE_MESSAGE(s_mixed[i], "the band was not one colour");
     }

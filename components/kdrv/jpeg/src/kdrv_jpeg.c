@@ -42,8 +42,6 @@
 #define JPEG_LINE  ((uint32_t)CONFIG_CACHE_L2_CACHE_LINE_SIZE)
 #endif
 
-#define JPEG_PX_BYTES  2U   /* RGB565 */
-
 _Static_assert((KDRV_JPEG_BLOCK_ALIGN % (uint32_t)CONFIG_CACHE_L1_CACHE_LINE_SIZE) == 0U, "a block is whole L1 lines");
 _Static_assert((KDRV_JPEG_BLOCK_ALIGN % (uint32_t)CONFIG_CACHE_L2_CACHE_LINE_SIZE) == 0U, "a block is whole L2 lines");
 
@@ -113,7 +111,8 @@ kode_status_t kdrv_jpeg_init(void)
  * as-is. Never called with s_enc NULL or with s_busy unheld; its callers
  * already answer for that.
  *
- * @param rgb565  The pixels.
+ * @param pixels  The pixels.
+ * @param px      What they are: KDRV_JPEG_PX_RGB565 or _RGB888.
  * @param w       Width in pixels.
  * @param h       Height in pixels.
  * @param quality 1..100.
@@ -122,11 +121,11 @@ kode_status_t kdrv_jpeg_init(void)
  * @param out_len Receives the file's length.
  * @return KODE_OK; KODE_NO_RESOURCES when the file does not fit; KODE_ERROR.
  */
-static kode_status_t jpeg_encode_locked(const uint8_t *rgb565, uint32_t w,
-                                        uint32_t h, uint32_t quality,
+static kode_status_t jpeg_encode_locked(const uint8_t *pixels, uint8_t px,
+                                        uint32_t w, uint32_t h, uint32_t quality,
                                         uint8_t *out, uint32_t cap, uint32_t *out_len)
 {
-    jpeg_encode_cfg_t const cfg = {
+    jpeg_encode_cfg_t cfg = {
         .width         = w,
         .height        = h,
         .src_type      = JPEG_ENCODE_IN_FORMAT_RGB565,
@@ -134,8 +133,14 @@ static kode_status_t jpeg_encode_locked(const uint8_t *rgb565, uint32_t w,
         .image_quality = quality,
     };
     uint32_t n = 0U;
+
+    if ( KDRV_JPEG_PX_RGB888 == px )
+    {
+        /* Blue first in memory, as the framebuffer: ESP-IDF names it by its fourcc, BGR24. */
+        cfg.src_type = JPEG_ENCODE_IN_FORMAT_RGB888;
+    }
     esp_err_t const err = jpeg_encoder_process(
-        s_enc, &cfg, rgb565, (uint32_t)((size_t)w * h * JPEG_PX_BYTES),
+        s_enc, &cfg, pixels, (uint32_t)((size_t)w * h * px),
         out, cap, &n);
 
     if ( ESP_OK != err )
@@ -157,27 +162,29 @@ static kode_status_t jpeg_encode_locked(const uint8_t *rgb565, uint32_t w,
 
 /**
  * @brief Whether a picture is one the encoder takes.
- * @param rgb565  The pixels.
+ * @param pixels  The pixels.
+ * @param px      What they are: KDRV_JPEG_PX_RGB565 or _RGB888.
  * @param w       Width in pixels.
  * @param h       Height in pixels.
  * @param quality The quality.
  * @return true when it is.
  */
-static bool jpeg_picture_ok(const uint8_t *rgb565, uint32_t w, uint32_t h, uint32_t quality)
+static bool jpeg_picture_ok(const uint8_t *pixels, uint8_t px, uint32_t w, uint32_t h, uint32_t quality)
 {
-    return (NULL != rgb565) && (0U != w) && (0U != h) && (KDRV_JPEG_SIDE_MAX >= w) && (KDRV_JPEG_SIDE_MAX >= h)
+    return (NULL != pixels) && ((KDRV_JPEG_PX_RGB565 == px) || (KDRV_JPEG_PX_RGB888 == px))
+        && (0U != w) && (0U != h) && (KDRV_JPEG_SIDE_MAX >= w) && (KDRV_JPEG_SIDE_MAX >= h)
            && (0U != quality) && (100U >= quality);
 }
 
-kode_status_t kdrv_jpeg_encode(const uint8_t *rgb565, uint32_t w, uint32_t h,
-                               uint32_t quality, uint8_t **out,
+kode_status_t kdrv_jpeg_encode(const uint8_t *pixels, uint8_t px, uint32_t w,
+                               uint32_t h, uint32_t quality, uint8_t **out,
                                uint32_t *out_len)
 {
     if ( (NULL == s_enc) || (NULL == s_out) )
     {
         return KODE_DENIED;
     }
-    if ( !jpeg_picture_ok(rgb565, w, h, quality) || (NULL == out) || (NULL == out_len) )
+    if ( !jpeg_picture_ok(pixels, px, w, h, quality) || (NULL == out) || (NULL == out_len) )
     {
         return KODE_DENIED;
     }
@@ -191,7 +198,7 @@ kode_status_t kdrv_jpeg_encode(const uint8_t *rgb565, uint32_t w, uint32_t h,
         return KODE_DENIED;
     }
 
-    kode_status_t const st = jpeg_encode_locked(rgb565, w, h, quality,
+    kode_status_t const st = jpeg_encode_locked(pixels, px, w, h, quality,
                                                 s_out, (uint32_t)s_out_cap, out_len);
     if ( KODE_OK == st )
     {
@@ -207,12 +214,12 @@ kode_status_t kdrv_jpeg_encode(const uint8_t *rgb565, uint32_t w, uint32_t h,
     return st;
 }
 
-kode_status_t kdrv_jpeg_encode_into(const uint8_t *rgb565, uint32_t w, uint32_t h, uint32_t quality,
-                                    uint8_t *dst, uint32_t cap, uint32_t *len)
+kode_status_t kdrv_jpeg_encode_into(const uint8_t *pixels, uint8_t px, uint32_t w, uint32_t h,
+                                    uint32_t quality, uint8_t *dst, uint32_t cap, uint32_t *len)
 {
     kode_status_t rc = KODE_DENIED;
 
-    if ( jpeg_picture_ok(rgb565, w, h, quality) && (NULL != dst) && (NULL != len) )
+    if ( jpeg_picture_ok(pixels, px, w, h, quality) && (NULL != dst) && (NULL != len) )
     {
         /* The whole cache lines in the buffer: the engine writes memory under
          * the cache, and a line shared with something else would be lost. */
@@ -249,7 +256,7 @@ kode_status_t kdrv_jpeg_encode_into(const uint8_t *rgb565, uint32_t w, uint32_t 
             /* What the caller last wrote there is not left in the cache, to
              * land on the file later. */
             (void)esp_cache_msync(&dst[skip], room, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
-            rc = jpeg_encode_locked(rgb565, w, h, quality, &dst[skip], room, &n);
+            rc = jpeg_encode_locked(pixels, px, w, h, quality, &dst[skip], room, &n);
             (void)xSemaphoreGive(s_busy);
             if ( KODE_OK == rc )
             {
@@ -283,13 +290,14 @@ static bool jpeg_decoder_ready(void)
     return NULL != s_dec;
 }
 
-kode_status_t kdrv_jpeg_decode(const uint8_t *jpeg, uint32_t len, bool gray, uint8_t *block, uint32_t bytes)
+kode_status_t kdrv_jpeg_decode(const uint8_t *jpeg, uint32_t len, uint8_t px, uint8_t *block, uint32_t bytes)
 {
     kode_status_t rc = KODE_DENIED;
 
     /* cppcheck-suppress misra-c2012-11.4 ; the address is judged, never used: a cache line's multiple or not */
     if ( (NULL == jpeg) || (0U == len) || (NULL == block) || (((uintptr_t)block % KDRV_JPEG_BLOCK_ALIGN) != 0U)
-         || (0U == bytes) || ((bytes % KDRV_JPEG_BLOCK_ALIGN) != 0U) )
+         || (0U == bytes) || ((bytes % KDRV_JPEG_BLOCK_ALIGN) != 0U)
+         || (KDRV_JPEG_PX_GRAY > px) || (KDRV_JPEG_PX_RGB888 < px) )
     {
         /* Denied. */
     }
@@ -313,9 +321,17 @@ kode_status_t kdrv_jpeg_decode(const uint8_t *jpeg, uint32_t len, bool gray, uin
             };
             uint32_t n = 0U;
 
-            if ( gray )
+            if ( KDRV_JPEG_PX_GRAY == px )
             {
                 cfg.output_format = JPEG_DECODE_OUT_FORMAT_GRAY;
+            }
+            else if ( KDRV_JPEG_PX_RGB888 == px )
+            {
+                cfg.output_format = JPEG_DECODE_OUT_FORMAT_RGB888;
+            }
+            else
+            {
+                /* RGB565, as written above. */
             }
             rc = KODE_OK;
             esp_err_t const err = jpeg_decoder_process(s_dec, &cfg, jpeg, len, block, bytes, &n);
@@ -324,7 +340,7 @@ kode_status_t kdrv_jpeg_decode(const uint8_t *jpeg, uint32_t len, bool gray, uin
                 KLOG_W(TAG, "decode refused: %s", esp_err_to_name(err));
                 rc = KODE_ERROR;
             }
-            if ( gray )
+            if ( KDRV_JPEG_PX_GRAY == px )
             {
                 /* The decoder goes on without colours after a gray file: it
                  * is not kept. */
@@ -373,7 +389,8 @@ kode_status_t kdrv_jpeg_selftest(void)
     uint8_t const *const out = s_out;
     uint32_t len = 0U;
     kode_status_t const st =
-        jpeg_encode_locked((const uint8_t *)square, 16U, 16U, 80U, s_out, (uint32_t)s_out_cap, &len);
+        jpeg_encode_locked((const uint8_t *)square, (uint8_t)KDRV_JPEG_PX_RGB565, 16U, 16U, 80U, s_out,
+                           (uint32_t)s_out_cap, &len);
     if ( KODE_OK != st )
     {
         (void)xSemaphoreGive(s_busy);

@@ -3750,11 +3750,11 @@ bool kode_draw_png(kode_canvas_t c, int32_t x, int32_t y, const char *path);
 /**
  * @brief Copy a block of pixels the app already holds onto a canvas.
  *
- * The pixels are RGB565, as the glass takes them (red in the top five bits,
- * green in six, blue in the low five), and replace what is there: no
- * transparency. The top-left one lands at (x, y) and only the part on the
- * canvas shows. They are copied before the call returns, so the buffer can be
- * written again at once.
+ * The pixels are RGB565 (red in the top five bits, green in six, blue in the
+ * low five), and replace what is there: no transparency. The canvas holds 24
+ * bits a pixel, which kode_draw_pixels_rgb888() takes. The top-left one lands
+ * at (x, y) and only the part on the canvas shows. They are copied before the
+ * call returns, so the buffer can be written again at once.
  *
  * @param c         A canvas of a kept screen.
  * @param x         Column of the block's left edge.
@@ -3769,6 +3769,25 @@ bool kode_draw_png(kode_canvas_t c, int32_t x, int32_t y, const char *path);
  */
 bool kode_draw_pixels(kode_canvas_t c, int32_t x, int32_t y, int32_t w, int32_t h,
                       const uint16_t *rgb565, size_t stride_px);
+
+/**
+ * @brief Copy a block of 24-bit pixels the app already holds onto a canvas.
+ *
+ * kode_draw_pixels() with every colour the glass shows: three bytes a pixel, as
+ * the glass takes them, blue first, then green, then red.
+ *
+ * @param c         A canvas of a kept screen.
+ * @param x         Column of the block's left edge.
+ * @param y         Row of its top edge.
+ * @param w         Width in pixels; 0 draws nothing.
+ * @param h         Height in pixels; 0 draws nothing.
+ * @param rgb888    @p h rows of @p w pixels, top to bottom, not NULL.
+ * @param stride_px Pixels, not bytes, from the start of a row to the start of
+ *                  the next, at least @p w; those past @p w are not read.
+ * @return true when drawn; false as kode_draw_pixels().
+ */
+bool kode_draw_pixels_rgb888(kode_canvas_t c, int32_t x, int32_t y, int32_t w, int32_t h,
+                             const uint8_t *rgb888, size_t stride_px);
 
 /* ---- Image ---- */
 
@@ -4083,9 +4102,10 @@ bool kode_screen_set_background_image(const char *path);
 
 /* The chip's codec: a picture the size of the glass takes some 3 ms to compress
  * and 15 ms to decompress. Built with CONFIG_KODE_JPEG, which an app sets in its
- * sdkconfig.defaults. Pixels are RGB565, row after row, as kode_draw_pixels()
- * takes them, and neither they nor the JPEG need any alignment. Both calls
- * block; a second task waits its turn. */
+ * sdkconfig.defaults. Pixels go row after row: RGB565 as kode_draw_pixels()
+ * takes them, or three bytes each as kode_draw_pixels_rgb888() does. Neither
+ * they nor the JPEG need any alignment. Every call blocks; a second task waits
+ * its turn. */
 
 #define KODE_JPEG_SIDE_MAX    16383U  /**< The longest side of a picture, pixels.       */
 #define KODE_JPEG_QUALITY_MAX 100U    /**< The best quality, and the largest file.      */
@@ -4111,6 +4131,22 @@ size_t kode_jpeg_encode(const uint16_t *rgb565, uint32_t w, uint32_t h, uint32_t
                         size_t cap);
 
 /**
+ * @brief Compress a picture of 24-bit pixels into a JPEG.
+ *
+ * kode_jpeg_encode() without the colours RGB565 loses.
+ *
+ * @param rgb888  The pixels, @p w * @p h of them: three bytes each, blue, green, red.
+ * @param w       Its width, 1 to KODE_JPEG_SIDE_MAX.
+ * @param h       Its height, likewise.
+ * @param quality 1 to KODE_JPEG_QUALITY_MAX.
+ * @param jpeg    Receives the file; what it held is lost even when the call fails.
+ * @param cap     Its room, KODE_JPEG_BYTES_MIN bytes or more.
+ * @return As kode_jpeg_encode().
+ */
+size_t kode_jpeg_encode_rgb888(const uint8_t *rgb888, uint32_t w, uint32_t h, uint32_t quality, uint8_t *jpeg,
+                               size_t cap);
+
+/**
  * @brief Decompress a JPEG into a picture.
  *
  * Takes memory for the picture and the file once more while it lasts. The chip
@@ -4131,6 +4167,24 @@ size_t kode_jpeg_encode(const uint16_t *rgb565, uint32_t w, uint32_t h, uint32_t
  */
 bool kode_jpeg_decode(const uint8_t *jpeg, size_t len, uint16_t *rgb565, size_t cap, uint32_t *w,
                       uint32_t *h);
+
+/**
+ * @brief Decompress a JPEG into a picture of 24-bit pixels.
+ *
+ * kode_jpeg_decode() with every colour the file holds.
+ *
+ * @param jpeg   The file.
+ * @param len    Its bytes.
+ * @param rgb888 Receives the pixels, three bytes each: blue, green, red; NULL
+ *               with @p cap 0 to ask for the size alone.
+ * @param cap    Its room, in pixels, not bytes.
+ * @param w      Receives the width, also when the picture does not fit; 0 when
+ *               the file is not a JPEG. May be NULL.
+ * @param h      Receives the height, likewise.
+ * @return As kode_jpeg_decode().
+ */
+bool kode_jpeg_decode_rgb888(const uint8_t *jpeg, size_t len, uint8_t *rgb888, size_t cap, uint32_t *w,
+                             uint32_t *h);
 
 #ifdef __cplusplus
 }

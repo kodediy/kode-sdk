@@ -20,12 +20,13 @@ kode_status_t display_jpeg_encode(display_ask_t *ask, display_jpeg_t const *job,
     return KODE_DENIED;
 }
 
-kode_status_t display_jpeg_decode(display_ask_t *ask, const uint8_t *jpeg, uint32_t len, uint16_t *px,
-                                  uint32_t cap, uint32_t timeout_ms, uint16_t *w, uint16_t *h)
+kode_status_t display_jpeg_decode(display_ask_t *ask, const uint8_t *jpeg, uint32_t len, uint8_t *out,
+                                  uint8_t px, uint32_t cap, uint32_t timeout_ms, uint16_t *w, uint16_t *h)
 {
     (void)ask;
     (void)jpeg;
     (void)len;
+    (void)out;
     (void)px;
     (void)cap;
     (void)timeout_ms;

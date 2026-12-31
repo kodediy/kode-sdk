@@ -1346,7 +1346,7 @@ static void ws_icon_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, wwi
 
 /**
  * @brief Make a canvas or a picture show its pixels, at their own size:
- *        RGB565 for a canvas, BGRA8888 for a picture.
+ *        RGB888 for a canvas, BGRA8888 for a picture.
  *
  * In the column it is centred across. Placed and given a size, it is centred
  * in that box: the box's half less the picture's half, each cut to whole
@@ -1377,7 +1377,7 @@ static void ws_pixels_say(kode_wstage_t *w, const kode_wdesc_t *d, uint32_t i, w
             c.px  = r.px;
             c.w   = r.w;
             c.h   = r.h;
-            c.fmt = KSTAGE_FMT_RGB565;
+            c.fmt = KSTAGE_FMT_RGB888;
         }
         c.stride = c.w;
         c.lock   = &kode_canvasbuf_hold;

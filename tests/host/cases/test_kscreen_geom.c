@@ -19,12 +19,12 @@
 TEST_CASE("a picture is allocated in whole cache lines, and only within the limit",
           "[kscreen_geom]")
 {
-    /* The glass: 411 640 bytes of pixels, 56 past a line. */
-    TEST_ASSERT_EQUAL_UINT32(411648U, kscreen_geom_bytes(GLASS_W, GLASS_H));
+    /* The glass: 617 460 bytes of pixels, 52 past a line. */
+    TEST_ASSERT_EQUAL_UINT32(617472U, kscreen_geom_bytes(GLASS_W, GLASS_H));
     TEST_ASSERT_EQUAL_UINT32(0U, kscreen_geom_bytes(GLASS_W, GLASS_H) % KDRV_COMPOSE_ALIGN);
     TEST_ASSERT_EQUAL_UINT32(KDRV_COMPOSE_ALIGN, kscreen_geom_bytes(1U, 1U));
-    TEST_ASSERT_EQUAL_UINT32(KDRV_COMPOSE_ALIGN, kscreen_geom_bytes(32U, 1U));
-    TEST_ASSERT_EQUAL_UINT32(2U * KDRV_COMPOSE_ALIGN, kscreen_geom_bytes(33U, 1U));
+    TEST_ASSERT_EQUAL_UINT32(KDRV_COMPOSE_ALIGN, kscreen_geom_bytes(21U, 1U));
+    TEST_ASSERT_EQUAL_UINT32(2U * KDRV_COMPOSE_ALIGN, kscreen_geom_bytes(22U, 1U));
 
     /* The glass turned is a picture too; a longer side is not. */
     TEST_ASSERT_NOT_EQUAL(0U, kscreen_geom_bytes(GLASS_H, GLASS_W));
@@ -33,7 +33,7 @@ TEST_CASE("a picture is allocated in whole cache lines, and only within the limi
     TEST_ASSERT_EQUAL_UINT32(0U, kscreen_geom_bytes(1U, (uint16_t)(GLASS_H + 1U)));
     TEST_ASSERT_EQUAL_UINT32(0U, kscreen_geom_bytes(0U, 8U));
     TEST_ASSERT_EQUAL_UINT32(0U, kscreen_geom_bytes(8U, 0U));
-    /* 65535 by 32769: 65 534 bytes when counted in 32 bits. */
+    /* 65535 by 32769: 2 147 581 949 bytes when counted in 32 bits. */
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, kscreen_geom_bytes(UINT16_MAX, 32769U),
                                      "a size that wraps is refused, not allocated short");
 }
