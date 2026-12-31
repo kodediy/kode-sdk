@@ -725,8 +725,9 @@ kode_status_t haptic_play_request(uint16_t ms, uint8_t gain_pct);
  * @param seg_ms   Segment lengths in ms, copied.
  * @param n        How many, 1 to KODE_HAPTIC_SEGMENTS_MAX.
  * @param gain_pct Drive strength, per cent of the LRA's rating.
- * @return KODE_DENIED for NULL, a bad @p n, a zero segment or while busy;
- *         KODE_NO_RESOURCES for a dry pool; KODE_OK when posted.
+ * @return KODE_DENIED for NULL, a bad @p n, a zero segment, or during a hold, a
+ *         row or another request AO_Haptic has not taken yet; KODE_NO_RESOURCES
+ *         for a dry pool; KODE_OK when posted. What plays is cut for it.
  */
 kode_status_t haptic_pattern_request(const uint16_t *seg_ms, uint8_t n,
                                      uint8_t gain_pct);
@@ -755,8 +756,9 @@ void haptic_stop_request(void);
 /** @brief What the motor is doing, as the request door sees it. */
 typedef enum {
     HAPTIC_STATE_IDLE = 0,  /**< Free: a request is taken.                 */
-    HAPTIC_STATE_PLAYING,   /**< A buzz or pattern, the row, or a hold told to stop. */
-    HAPTIC_STATE_HOLDING    /**< A hold, until a stop.                     */
+    HAPTIC_STATE_PLAYING,   /**< A buzz, a pattern or a hold told to stop: a request cuts it. */
+    HAPTIC_STATE_HOLDING,   /**< A hold, until a stop.                     */
+    HAPTIC_STATE_ROW        /**< A production row, to its end.             */
 } haptic_state_t;
 
 /**

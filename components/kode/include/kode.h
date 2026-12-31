@@ -975,9 +975,10 @@ bool kode_mag_calibrate(void);
 
 /* ---- Vibration ---- */
 
-/* One motor, one thing at a time: a call whose motor is in use waits up to
- * KODE_HAPTIC_WAIT_MS, but a hold on the motor, whoever started it, fails a
- * play at once. A hold has no time limit and any reset stops the motor.
+/* One motor, one thing at a time: a new vibration cuts the one that plays, but a
+ * hold on the motor, whoever started it, fails a play at once. Only the factory's
+ * test of the motor is waited for, up to KODE_HAPTIC_WAIT_MS. A hold has no time
+ * limit and any reset stops the motor.
  * The stored `haptic` setting scales every strength below. kode_haptic_vibrate() and
  * kode_haptic_play() block; kode_haptic_create() and kode_haptic_add_profile()
  * never wait for the motor. */
@@ -987,7 +988,7 @@ bool kode_mag_calibrate(void);
 #define KODE_HAPTIC_STEP_MAX_MS  2000U  /**< The longest one step lasts.                       */
 #define KODE_HAPTIC_PATTERN_MAX  KODE_HAPTIC_STEPS_MAX /**< Segments kode_haptic_add_profile() takes. */
 #define KODE_HAPTIC_NAME_MAX     16U    /**< Bytes of a profile name, NUL included.            */
-#define KODE_HAPTIC_WAIT_MS      5000U  /**< How long a call waits for a playing profile.      */
+#define KODE_HAPTIC_WAIT_MS      5000U  /**< How long a call waits for the motor's own test.   */
 
 /**
  * @brief Vibrate until kode_haptic_vibrate(false).
@@ -1007,7 +1008,7 @@ bool kode_haptic_vibrate(bool on);
 /**
  * @brief Play a named vibration: "click", "tick", "double", "success", "warning", "error" or an added one.
  *
- * Returns once the vibration is started, not when it ends.
+ * Returns once the vibration is started, not when it ends. One that still plays is cut.
  *
  * @param profile A KODE_HAPTIC_ constant, or the name as text in any case.
  * @return true when started; false for an unknown name, while kode_haptic_vibrate(true)

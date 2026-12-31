@@ -1237,28 +1237,82 @@ TEST_CASE("FF_AFS holds a tick back without ending the buzz", "[haptic_ao]")
     haptic_down();
 }
 
-/* The refusal happens at the door rather than inside the AO, because a caller
- * that gets KODE_OK has been promised a buzz, and a second request that only
- * learns it was dropped from a log line is a promise broken quietly. */
-TEST_CASE("a second play while one plays is refused before it is posted",
+/** @brief The buzz that plays is cut: its DONE, with fewer samples than @p whole; the next one plays. */
+static void cut_expect(size_t whole)
+{
+    const HapticDoneEvt *done;
+
+    pump(4U);
+    tick_ms(1U);
+    done = (const HapticDoneEvt *)spy_expect(HAPTIC_DONE_SIG);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK, (uint32_t)done->rc);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32((uint32_t)whole, done->samples);
+    TEST_ASSERT_EQUAL_HEX8_MESSAGE(AW_GO, s_regs[REG_PLAYCFG4], "the new one did not start");
+}
+
+TEST_CASE("a play while one plays cuts it, fed or already playing out", "[haptic_ao]")
+{
+    static const uint16_t ms[] = { BUZZ_MS, 12U };   /* The second is fed whole at GO. */
+
+    for ( uint32_t i = 0U; 2U > i; ++i )
+    {
+        size_t from;
+
+        bus_up(true);
+        haptic_up();
+        play_evt(ms[i], 50U);
+        TEST_ASSERT_EQUAL_INT(KODE_OK, (int)haptic_play_request(10U, 70U));
+        cut_expect((size_t)KDRV_AW_SAMPLES(ms[i]));
+        from = s_fifo_bytes - (size_t)KDRV_AW_SAMPLES(10U);
+        TEST_ASSERT_EQUAL_INT8_MESSAGE(0, s_fifo_data[from], "the new one is not whole");
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)((70U * 99U) / 100U), s_regs[REG_PLAYCFG2]);
+        TEST_ASSERT_EQUAL_UINT32(KDRV_AW_SAMPLES(10U), play_finish()->samples);
+        TEST_ASSERT_EQUAL_INT32((int32_t)HAPTIC_STATE_IDLE, (int32_t)haptic_state());
+        haptic_down();
+    }
+}
+
+/* One waits at most: an app that plays in a loop cannot fill AO_Haptic's queue. */
+TEST_CASE("a play while another waits to be taken is refused, and of two the last plays",
+          "[haptic_ao]")
+{
+    const HapticDoneEvt *done;
+
+    bus_up(true);
+    haptic_up();
+    play_evt((uint16_t)BUZZ_MS, 50U);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, (int)haptic_play_request(10U, 50U));
+    TEST_ASSERT_EQUAL_INT(KODE_DENIED, (int)haptic_play_request(20U, 50U));
+    TEST_ASSERT_EQUAL_UINT(1U, (unsigned)uxQueueMessagesWaiting(AO_Haptic->eQueue));
+    (void)qf_support_pump(AO_Haptic, 1U);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, (int)haptic_play_request(20U, 50U));
+    cut_expect(BUZZ_SAMPLES);
+    done = play_finish();
+    TEST_ASSERT_EQUAL_UINT32(KDRV_AW_SAMPLES(20U), done->samples);
+    haptic_down();
+}
+
+TEST_CASE("a hold cuts what plays, and a stop right after the play that cuts takes both",
           "[haptic_ao]")
 {
     bus_up(true);
     haptic_up();
-
     play_evt((uint16_t)BUZZ_MS, 50U);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, (int)haptic_hold_request(50U));
+    TEST_ASSERT_EQUAL_INT32((int32_t)HAPTIC_STATE_HOLDING, (int32_t)haptic_state());
+    cut_expect(BUZZ_SAMPLES);
+    TEST_ASSERT_EQUAL_INT32((int32_t)HAPTIC_STATE_HOLDING, (int32_t)haptic_state());
+    TEST_ASSERT_EQUAL_INT(KODE_DENIED, (int)haptic_play_request(10U, 50U));
 
-    TEST_ASSERT_EQUAL_INT(KODE_DENIED, (int)haptic_play_request(50U, 50U));
-    TEST_ASSERT_EQUAL_UINT_MESSAGE(
-        0U, (unsigned)uxQueueMessagesWaiting(AO_Haptic->eQueue),
-        "the refused request was posted anyway");
-
-    (void)play_finish();
-
-    /* And the door opens again the moment the buzz is over. */
-    TEST_ASSERT_EQUAL_INT(KODE_OK, (int)haptic_play_request(10U, 50U));
+    /* Stop, hold, stop, before AO_Haptic runs: the last stop is not lost behind the first. */
+    haptic_stop_request();
+    TEST_ASSERT_EQUAL_INT(KODE_OK, (int)haptic_hold_request(50U));
+    haptic_stop_request();
     pump(4U);
     (void)play_finish();
+    tick_ms(4U);
+    TEST_ASSERT_EQUAL_HEX8_MESSAGE(AW_STOP, s_regs[REG_PLAYCFG4], "a hold told to stop played");
+    TEST_ASSERT_EQUAL_INT32((int32_t)HAPTIC_STATE_IDLE, (int32_t)haptic_state());
     haptic_down();
 }
 
@@ -2345,21 +2399,13 @@ TEST_CASE("a pattern or a hold with a bad shape is denied and posts nothing",
     haptic_down();
 }
 
-TEST_CASE("a pattern or a hold while a buzz is in flight is denied, nothing posted",
-          "[haptic_ao]")
+TEST_CASE("a pattern or a hold during the row is denied, nothing posted", "[haptic_ao]")
 {
     static const uint16_t seg[] = { 10U, 10U };
 
     bus_up(true);
     haptic_up();
 
-    play_evt((uint16_t)BUZZ_MS, 50U);
-    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_DENIED, (uint32_t)haptic_pattern_request(seg, 2U, 50U));
-    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_DENIED, (uint32_t)haptic_hold_request(50U));
-    queue_empty("a refused request was posted while busy");
-    (void)play_finish();
-
-    /* And one while the row has the motor. */
     test_req();
     (void)imu_expect(IMU_CAPTURE_REQ_SIG);
     TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_DENIED, (uint32_t)haptic_pattern_request(seg, 2U, 50U));
@@ -2601,7 +2647,7 @@ TEST_CASE("the motor's state follows a pattern, a hold and the row from the door
     state_is(HAPTIC_STATE_IDLE, "a stopped hold kept the claim");
 
     test_req();
-    state_is(HAPTIC_STATE_PLAYING, "the row did not claim the motor");
+    state_is(HAPTIC_STATE_ROW, "the row did not claim the motor");
     (void)imu_expect(IMU_CAPTURE_REQ_SIG);
     row_wait(KODE_HAPTIC_REPLY_MS);
     (void)spy_expect(HAPTIC_TEST_SIG);

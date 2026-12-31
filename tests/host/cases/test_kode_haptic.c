@@ -224,13 +224,13 @@ TEST_CASE("vibrate off while idle posts a stop and answers true", "[kode_haptic]
 
 /* ---- Waiting for the motor --------------------------------------------------- */
 
-/** @brief The playing profile ends while the caller sleeps. */
+/** @brief The first request is taken while the caller sleeps. */
 static void profile_ends(void)
 {
     motion_support_haptic_up();
 }
 
-TEST_CASE("a play behind a playing profile waits its turn and goes through", "[kode_haptic]")
+TEST_CASE("a play behind one not taken yet waits its turn and goes through", "[kode_haptic]")
 {
     fresh();
     TEST_ASSERT_TRUE(kode_haptic_play("click"));
@@ -245,7 +245,7 @@ TEST_CASE("a play behind a playing profile waits its turn and goes through", "[k
     TEST_ASSERT_EQUAL_STRING("", kode_error());
 }
 
-TEST_CASE("a vibrate on behind a playing profile waits its turn and holds", "[kode_haptic]")
+TEST_CASE("a vibrate on behind a play not taken yet waits its turn and holds", "[kode_haptic]")
 {
     fresh();
     TEST_ASSERT_TRUE(kode_haptic_play("click"));
@@ -261,7 +261,7 @@ TEST_CASE("a vibrate on behind a playing profile waits its turn and holds", "[ko
     TEST_ASSERT_EQUAL_STRING(TEST_HELD_TEXT, kode_error());
 }
 
-TEST_CASE("a play behind a profile that never ends gives up after the bound", "[kode_haptic]")
+TEST_CASE("a play behind one that is never taken gives up after the bound", "[kode_haptic]")
 {
     fresh();
     TEST_ASSERT_TRUE(kode_haptic_play("click"));
@@ -275,7 +275,7 @@ TEST_CASE("a play behind a profile that never ends gives up after the bound", "[
     TEST_ASSERT_EQUAL_UINT32(0U, queued());
 }
 
-TEST_CASE("a vibrate on behind a profile that never ends gives up and holds nothing",
+TEST_CASE("a vibrate on behind a play that is never taken gives up and holds nothing",
           "[kode_haptic]")
 {
     fresh();
