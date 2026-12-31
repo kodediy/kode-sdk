@@ -11,6 +11,7 @@
 #include "kdrv_aw86233.h"
 #include "khal_once.h"
 #include "khal_sync.h"
+#include "khal_system.h"
 #include "kode_entry.h"
 #include "kode_sys.h"
 
@@ -77,16 +78,23 @@ static const builtin_t s_builtin[] = {
 /** @brief How many built-ins there are. */
 #define VIBE_BUILTIN_COUNT (sizeof(s_builtin) / sizeof(s_builtin[0]))
 
-/** @brief The app's profiles; guarded by s_haptic_lock. */
-static profile_t s_app[KODE_HAPTIC_PROFILES_MAX];
+/** @brief The app's KODE_HAPTIC_PROFILES_MAX profiles, in PSRAM; made with the lock and guarded by it. */
+static profile_t *s_app;
 
 /** @brief The lock; made on the first call. */
 static khal_mutex_t s_haptic_lock;
 
-/** @brief Make the lock. @return true when it exists. */
+/** @brief Make the lock and the table it guards. @return true when both exist. */
 static bool haptic_lock_make(void)
 {
-    s_haptic_lock = khal_mutex_create();
+    if ( NULL == s_app )
+    {
+        s_app = khal_alloc_psram(sizeof(void *), KODE_HAPTIC_PROFILES_MAX * sizeof(*s_app));
+    }
+    if ( NULL != s_app )
+    {
+        s_haptic_lock = khal_mutex_create();
+    }
     return NULL != s_haptic_lock;
 }
 
@@ -105,7 +113,7 @@ static bool haptic_enter(const char *name)
         ok = khal_once_try(&lock_once, &haptic_lock_make);
         if ( !ok )
         {
-            kode_err_set("%s: no memory for the vibration lock", name);
+            kode_err_set("%s: no memory for the vibrations", name);
         }
     }
     return ok;
