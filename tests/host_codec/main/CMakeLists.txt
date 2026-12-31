@@ -12,6 +12,7 @@ idf_component_register(
          "fake_idf.c"
          ${CASE_SOURCES}
          "${SDK_DIR}/components/kdrv/audio/src/kdrv_es8311.c"
+         "${SDK_DIR}/components/kdrv/audio/src/keq.c"
          "${SDK_DIR}/components/kdrv/audio/src/kes_fields.c"
          "${SDK_DIR}/components/kdrv/audio/src/kring.c"
          "${SDK_DIR}/components/kdrv/audio/src/ktone.c"

@@ -21,6 +21,7 @@
 #include "khal_system.h"
 #include "khal_time.h"
 #include "kode_log.h"
+#include "keq.h"
 #include "kes_fields.h"
 #include "kring.h"
 #include "kwav.h"
@@ -134,6 +135,15 @@ _Static_assert((KTONE_WIN_N % KTONE_BLOCK_FRAMES) == 0U,
  * sound would simply lose its tail. Checked here instead. */
 _Static_assert((ES_DRAIN_BLOCKS * ES_BLOCK_BYTES) > ES_DMA_RING_BYTES,
                "the drain must push a whole transmit ring out, and then some");
+/**
+ * @brief Blocks of silence that bring a sound's end out of the equalizer.
+ *
+ * One holds what the limiter keeps back, with 17 frames to spare; the second
+ * lets the filters ring out, so the drain does not cut them into a click.
+ */
+#define ES_EQ_TAIL_BLOCKS   2U
+_Static_assert((ES_EQ_TAIL_BLOCKS * KTONE_BLOCK_FRAMES) > KEQ_LOOK_FRAMES,
+               "the tail must bring out all the limiter keeps back");
 /** @brief A whole window, in blocks. */
 #define ES_WINDOW_BLOCKS (KTONE_WIN_N / KTONE_BLOCK_FRAMES)
 /**
@@ -205,6 +215,9 @@ static uint8_t s_id2;
 static int16_t s_txb[KTONE_BLOCK_FRAMES * ES_SLOTS];
 static int16_t s_rxb[KTONE_BLOCK_FRAMES * ES_SLOTS];
 static int16_t s_mono[KTONE_BLOCK_FRAMES];
+/** What a tone, a play and a stream go through on their way to the speaker.
+ *  A window does not: the audio test judges the speaker as it is. */
+static keq_t s_eq;
 
 /* ---- Registers, over the board's bus ------------------------------------- */
 
@@ -1325,6 +1338,27 @@ static kode_status_t do_close(void)
 }
 
 /**
+ * @brief Write one block of a sound: s_mono, equalized, in both slots.
+ *
+ * s_mono holds the block and is left equalized.
+ *
+ * @return KODE_OK, or KODE_IO_ERROR when the bus refused.
+ */
+static kode_status_t sound_write(void)
+{
+    size_t f;
+
+    keq_run(&s_eq, s_mono, (size_t)KTONE_BLOCK_FRAMES);
+    for ( f = 0U; (size_t)KTONE_BLOCK_FRAMES > f; ++f )
+    {
+        s_txb[f * ES_SLOTS]        = s_mono[f];
+        s_txb[(f * ES_SLOTS) + 1U] = s_mono[f];
+    }
+    return ( esp_codec_dev_write(s_dev, s_txb, (int)ES_BLOCK_BYTES)
+             == ESP_CODEC_DEV_OK ) ? KODE_OK : KODE_IO_ERROR;
+}
+
+/**
  * @brief Fill the transmit block with one candidate's tone, both slots.
  *
  * @param bin Which candidate.
@@ -1409,6 +1443,29 @@ static kode_status_t sound_end(void)
     }
     mute_and_settle();
     return KODE_OK;
+}
+
+/**
+ * @brief The far end of a sound that went through the equalizer.
+ *
+ * The equalizer still holds the sound's last 5 ms when its last block has
+ * been written. ES_EQ_TAIL_BLOCKS of silence bring them out before the drain.
+ *
+ * @return KODE_OK, or KODE_IO_ERROR when the bus refused.
+ */
+static kode_status_t sound_end_equalized(void)
+{
+    uint32_t b;
+
+    for ( b = 0U; (uint32_t)ES_EQ_TAIL_BLOCKS > b; ++b )
+    {
+        (void)memset(s_mono, 0, sizeof(s_mono));
+        if ( sound_write() != KODE_OK )
+        {
+            return KODE_IO_ERROR;
+        }
+    }
+    return sound_end();
 }
 
 /** @brief Copy the left slot of the receive block into the mono buffer. */
@@ -1610,11 +1667,16 @@ static kode_status_t do_tone(const kdrv_es8311_req_t *req)
         return KODE_IO_ERROR;
     }
 
+    keq_reset(&s_eq);
     while ( done < frames )
     {
-        tx_tone(req->bin, done, req->amp);
-        if ( esp_codec_dev_write(s_dev, s_txb, (int)ES_BLOCK_BYTES)
-            != ESP_CODEC_DEV_OK )
+        size_t f;
+
+        for ( f = 0U; (size_t)KTONE_BLOCK_FRAMES > f; ++f )
+        {
+            s_mono[f] = ktone_sample(req->bin, done + (uint32_t)f, req->amp);
+        }
+        if ( sound_write() != KODE_OK )
         {
             return KODE_IO_ERROR;
         }
@@ -1624,7 +1686,7 @@ static kode_status_t do_tone(const kdrv_es8311_req_t *req)
         speak_up();
     }
     s_result.frames = done;
-    return sound_end();
+    return sound_end_equalized();
 }
 
 /**
@@ -1656,10 +1718,10 @@ static kode_status_t do_play(const kdrv_es8311_req_t *req)
         return KODE_IO_ERROR;
     }
 
+    keq_reset(&s_eq);
     while ( done < req->frames )
     {
         uint32_t n = req->frames - done;
-        size_t   f;
 
         if ( (uint32_t)KTONE_BLOCK_FRAMES < n )
         {
@@ -1668,15 +1730,9 @@ static kode_status_t do_play(const kdrv_es8311_req_t *req)
         /* The last block is short, so the tail of it is cleared rather than
          * left holding the previous block: a repeated fragment at the end of
          * a sound is exactly the artefact auto_clear exists to prevent. */
-        tx_silence();
-        for ( f = 0U; (size_t)n > f; ++f )
-        {
-            int16_t v = req->buf[done + (uint32_t)f];
-            s_txb[f * ES_SLOTS]        = v;
-            s_txb[(f * ES_SLOTS) + 1U] = v;
-        }
-        if ( esp_codec_dev_write(s_dev, s_txb, (int)ES_BLOCK_BYTES)
-            != ESP_CODEC_DEV_OK )
+        (void)memset(s_mono, 0, sizeof(s_mono));
+        (void)memcpy(s_mono, &req->buf[done], (size_t)n * sizeof(int16_t));
+        if ( sound_write() != KODE_OK )
         {
             return KODE_IO_ERROR;
         }
@@ -1690,7 +1746,7 @@ static kode_status_t do_play(const kdrv_es8311_req_t *req)
      * the ring has played it and the converter has gone quiet. PLAY_DONE
      * means both - which lets a caller that waits on the end of its sound
      * ask for the BATFET write on that end instead of on a clock. */
-    return sound_end();
+    return sound_end_equalized();
 }
 
 /**
@@ -1879,6 +1935,7 @@ static kode_status_t do_stream(void)
     }
     else
     {
+        keq_reset(&s_eq);
         for ( ;; )
         {
             /* The end is read before the take: a last write and the end
@@ -1887,7 +1944,6 @@ static kode_status_t do_stream(void)
             bool const     drop   = s_stream_drop;
             uint32_t const n      = kring_take(&s_stream, s_mono,
                                                (uint32_t)KTONE_BLOCK_FRAMES);
-            size_t f;
 
             if ( (0U == n) && ending )
             {
@@ -1897,20 +1953,16 @@ static kode_status_t do_stream(void)
             {
                 stream_fade(n);
             }
-            tx_silence();
-            for ( f = 0U; (size_t)n > f; ++f )
-            {
-                s_txb[f * ES_SLOTS]        = s_mono[f];
-                s_txb[(f * ES_SLOTS) + 1U] = s_mono[f];
-            }
+            (void)memset(&s_mono[n], 0,
+                         ((size_t)KTONE_BLOCK_FRAMES - (size_t)n) * sizeof(int16_t));
+            rc = sound_write();
             if ( drop )
             {
+                /* After the write: both use s_mono. */
                 stream_drop_rest();
             }
-            if ( esp_codec_dev_write(s_dev, s_txb, (int)ES_BLOCK_BYTES)
-                != ESP_CODEC_DEV_OK )
+            if ( KODE_OK != rc )
             {
-                rc = KODE_IO_ERROR;
                 break;
             }
             if ( 0U < n )
@@ -1929,7 +1981,7 @@ static kode_status_t do_stream(void)
     s_result.frames = moved;
     if ( KODE_OK == rc )
     {
-        rc = sound_end();
+        rc = sound_end_equalized();
     }
     return rc;
 }

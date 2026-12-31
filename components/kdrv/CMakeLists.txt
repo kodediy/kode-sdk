@@ -58,7 +58,7 @@ set(srcs
     "nfc/src/knfc_ident.c"
     "nfc/src/knfc_tag.c"
 
-    # kdrv_audio/ - the ES8311 and everything above it. Three of the four
+    # kdrv_audio/ - the ES8311 and everything above it. All but one of the
     # files are separate for knec.c's reason: the host suite mocks
     # kdrv_es8311.h, and the tone, the detector, the WAV header and the field
     # table all have to be compiled under test rather than mocked away. The
@@ -68,6 +68,7 @@ set(srcs
     # component, so the half that knows the registers is split from the half
     # that knows the peripheral.
     "audio/src/kdrv_es8311.c"
+    "audio/src/keq.c"
     "audio/src/kes_fields.c"
     "audio/src/kring.c"
     "audio/src/ktone.c"
