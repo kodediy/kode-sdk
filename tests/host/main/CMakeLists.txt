@@ -249,6 +249,7 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kdrv/audio/src/kwav.c"
     "${SDK_DIR}/components/kdrv/motion/src/kimu_energy.c"
     "${SDK_DIR}/components/kdrv/motion/src/kcompass.c"
+    "${SDK_DIR}/components/kdrv/motion/src/kcompass_iron.c"
     "${SDK_DIR}/components/kdrv/motion/src/kdrv_aw86233.c"
     "${SDK_DIR}/components/kdrv/nfc/src/knfc_crypto1.c"
     "${SDK_DIR}/components/kdrv/nfc/src/knfc_emu_img.c"
