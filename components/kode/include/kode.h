@@ -998,12 +998,12 @@ bool kode_mag_calibrate(void);
  */
 bool kode_haptic_vibrate(bool on);
 
-#define KODE_HAPTIC_CLICK   "click"    /**< One short pulse.                   */
-#define KODE_HAPTIC_TICK    "tick"     /**< The lightest pulse.                */
-#define KODE_HAPTIC_DOUBLE  "double"   /**< Two pulses.                        */
-#define KODE_HAPTIC_SUCCESS "success"  /**< A light pulse, then a strong one.  */
-#define KODE_HAPTIC_WARNING "warning"  /**< Two strong pulses, apart.          */
-#define KODE_HAPTIC_ERROR   "error"    /**< Three strong pulses, close.        */
+#define KODE_HAPTIC_CLICK   "click"    /**< One short pulse.                      */
+#define KODE_HAPTIC_TICK    "tick"     /**< The lightest pulse.                   */
+#define KODE_HAPTIC_DOUBLE  "double"   /**< Two pulses, the second lighter.       */
+#define KODE_HAPTIC_SUCCESS "success"  /**< A light pulse, then one that grows.   */
+#define KODE_HAPTIC_WARNING "warning"  /**< A strong pulse, then one that fades.  */
+#define KODE_HAPTIC_ERROR   "error"    /**< Three strong pulses, the last longer. */
 
 /**
  * @brief Play a named vibration: "click", "tick", "double", "success", "warning", "error" or an added one.
