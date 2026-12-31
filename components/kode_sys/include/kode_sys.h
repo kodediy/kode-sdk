@@ -259,6 +259,17 @@ kode_status_t kode_sys_haptic_play_pattern(const uint16_t *seg_ms, uint8_t n,
                                            uint8_t gain_pct);
 
 /**
+ * @brief kode_sys_haptic_play_pattern() with the motor braked: each pulse ends
+ *        sharp instead of dying away.
+ * @param seg_ms   Segment lengths in ms, each above 0; copied.
+ * @param n        1 to KODE_SYS_HAPTIC_SEGMENTS_MAX.
+ * @param gain_pct 0 to KODE_SYS_HAPTIC_GAIN_MAX.
+ * @return As kode_sys_haptic_play_pattern().
+ */
+kode_status_t kode_sys_haptic_play_braked(const uint16_t *seg_ms, uint8_t n,
+                                          uint8_t gain_pct);
+
+/**
  * @brief Vibrate until kode_sys_haptic_stop().
  * @param gain_pct 0 to KODE_SYS_HAPTIC_GAIN_MAX.
  * @return As kode_sys_haptic_play_pattern().

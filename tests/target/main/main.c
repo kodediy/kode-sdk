@@ -68,6 +68,7 @@ static void link_standard_layer(void)
     (void)kode_haptic_vibrate(false);
     (void)kode_haptic_play("click");
     (void)kode_haptic_add_profile("pulse", NULL, 0U, 0U);
+    (void)kode_haptic_set_brake("pulse", true);
 
     (void)kode_audio_play("flash/x.wav");
     (void)kode_audio_play_start("flash/x.wav");
@@ -190,6 +191,7 @@ static void link_haptic_window(void)
     static const uint16_t seg[] = { 10U, 10U };
 
     (void)kode_sys_haptic_play_pattern(seg, 2U, 0U);
+    (void)kode_sys_haptic_play_braked(seg, 2U, 0U);
     (void)kode_sys_haptic_hold(0U);
     (void)kode_sys_haptic_is_holding();
     kode_sys_haptic_stop();

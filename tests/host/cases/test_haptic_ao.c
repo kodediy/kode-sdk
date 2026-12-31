@@ -2068,6 +2068,54 @@ TEST_CASE("a pattern feeds its on segments as the sine and its off segments as "
     haptic_down();
 }
 
+TEST_CASE("a braked pattern stops the motor after each pulse, in the gap or past the "
+          "end, and rests the chip once its own brake is done", "[haptic_ao]")
+{
+    static const uint16_t seg[]  = { 12U, 40U, 12U };
+    size_t const          on     = SAMPLES_OF(12U);
+    size_t const          second = on + SAMPLES_OF(40U);
+    size_t const          push   = (size_t)kdrv_aw86233_push_len((uint32_t)on);
+    size_t const          total  = second + push;
+    int8_t                want[KDRV_AW_SAMPLES(12U) * 2U];
+    const HapticDoneEvt  *done;
+    unsigned              i;
+
+    bus_up(true);
+    haptic_up();
+
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK, (uint32_t)haptic_braked_request(seg, 3U, 100U));
+    pump(4U);
+    TEST_ASSERT_EQUAL_HEX8_MESSAGE(0x05U, s_regs[REG_PLAYCFG3], "the chip's own brake is off");
+    for ( i = 0U; (100U > i) && (total > s_fifo_bytes); ++i )
+    {
+        tick_ms(1U);
+    }
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)total, (uint32_t)s_fifo_bytes);
+    TEST_ASSERT_TRUE(sizeof(want) >= push);
+    kdrv_aw86233_push_fill(want, push, 0U, (uint32_t)on);
+    TEST_ASSERT_EQUAL_INT8_ARRAY(want, (const int8_t *)&s_fifo_data[0], push);
+    TEST_ASSERT_TRUE_MESSAGE(fifo_silent(push, second), "the gap is not silent after the stop");
+    TEST_ASSERT_EQUAL_INT8_ARRAY(want, (const int8_t *)&s_fifo_data[second], push);
+
+    /* The FIFO is played out and the chip brakes: 12 on a real one. */
+    s_regs[REG_GLBRD5] = 0x0CU;
+    tick_ms(3U);
+    TEST_ASSERT_EQUAL_HEX8_MESSAGE(AW_GO, s_regs[REG_PLAYCFG4], "the chip's brake was cut");
+    TEST_ASSERT_NULL(ao_spy_take());
+    s_regs[REG_GLBRD5] = 0x00U;
+    done = play_finish();
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)total, done->samples);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK, (uint32_t)done->rc);
+
+    /* What does not ask for it plays as it always has. */
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK, (uint32_t)haptic_pattern_request(seg, 3U, 100U));
+    pump(4U);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, s_regs[REG_PLAYCFG3]);
+    done = play_finish();
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)(second + on), done->samples);
+    haptic_down();
+}
+
 /* A pattern ends when the chip has played it. The chip plays by its own
  * oscillator, so a tail timed on the board's clock would stop a slow chip
  * with the last of the pattern still in its FIFO - 130 ms of it, once the

@@ -732,6 +732,17 @@ kode_status_t haptic_pattern_request(const uint16_t *seg_ms, uint8_t n,
                                      uint8_t gain_pct);
 
 /**
+ * @brief haptic_pattern_request() with the motor braked: each pulse ends
+ *        sharp instead of dying away.
+ * @param seg_ms   Segment lengths in ms, copied.
+ * @param n        How many, 1 to KODE_HAPTIC_SEGMENTS_MAX.
+ * @param gain_pct Drive strength, per cent of the LRA's rating.
+ * @return As haptic_pattern_request().
+ */
+kode_status_t haptic_braked_request(const uint16_t *seg_ms, uint8_t n,
+                                    uint8_t gain_pct);
+
+/**
  * @brief Post a buzz that lasts until haptic_stop_request().
  * @param gain_pct Drive strength, per cent of the LRA's rating.
  * @return KODE_DENIED while busy; KODE_NO_RESOURCES for a dry pool;

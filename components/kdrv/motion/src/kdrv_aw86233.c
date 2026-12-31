@@ -21,18 +21,21 @@
 #define AW_REG_RSTCFG    0x00U   /* W 0xAA: soft reset.                        */
 #define AW_REG_SYSST     0x01U   /* bit 3 FF_AFS: the RTP FIFO is almost full. */
 #define AW_REG_PLAYCFG2  0x07U   /* The gain, 0 to 255.                        */
-#define AW_REG_PLAYCFG3  0x08U   /* bits [1:0]: the play mode.                 */
+#define AW_REG_PLAYCFG3  0x08U   /* bits [1:0] the play mode, bit 2 BRK_EN.    */
 #define AW_REG_PLAYCFG4  0x09U   /* bit 0 GO, bit 1 STOP.                      */
+#define AW_REG_CONTCFG3  0x19U   /* DRV_WIDTH: how long each half wave of the brake pushes. */
 #define AW_REG_RTPDATA   0x32U   /* The RTP FIFO. Does not auto-increment.     */
 #define AW_REG_GLBRD5    0x3FU   /* bits [3:0] GLB_STATE: what the chip is doing. */
 #define AW_REG_SYSCTRL2  0x46U   /* bit 6 STANDBY, bits [1:0] the rate.        */
 #define AW_REG_VBATCTRL  0x4EU   /* bit 6 VBAT_MODE: correct for the supply.    */
 #define AW_REG_DETCFG1   0x4FU   /* bits [6:4] VBAT_REF: what it corrects to.  */
+#define AW_REG_DETCFG2   0x50U   /* bits [2:0] D2S_GAIN: how strongly it brakes. */
 #define AW_REG_CHIPID_H  0x57U   /* 0x23: the family.                          */
 #define AW_REG_CHIPID_L  0x69U   /* 0x30: this member of it.                   */
 
 #define AW_SRST          0xAAU   /* Written to AW_REG_RSTCFG.                  */
 #define AW_PLAYMODE_RTP  0x01U
+#define AW_BRK_EN        0x04U   /* The chip's own brake once it has played. On from a reset. */
 #define AW_GO            0x01U
 #define AW_STOP          0x02U
 #define AW_FF_AFS        0x08U
@@ -57,6 +60,15 @@
  * to an empty cell. */
 #define AW_GAIN_RATED    99U
 #define AW_PCT_FULL      100U
+/* The brake. The width is in 1/48000 s and must be under half a cycle of the
+ * motor, which its reset value is not. The gain is x20, the most the datasheet
+ * takes for the LRA's 21 ohm. */
+#define AW_BRAKE_WIDTH   0x5AU
+#define AW_BRAKE_D2S_X20 0x06U
+#define AW_STOP_MAX      4U      /* Half cycles of the stop after a push, at most. */
+#define AW_STOP_NUM      2U      /* And the part of the push it lasts: 2/5.    */
+#define AW_STOP_DEN      5U
+#define AW_HALVES_HZ     (2U * KDRV_AW_F0_HZ)
 #define AW_INT8_FULL     127.0f  /* Full scale of one signed sample.           */
 #define AW_TWO_PI_F      6.2831853f /* One turn. Single precision: the P4 has
                                      * no double unit and this is a waveform. */
@@ -218,6 +230,12 @@ kode_status_t kdrv_aw86233_create(void)
         KLOG_E(TAG, "the supply's correction would not write");
         return KODE_IO_ERROR;
     }
+    if ( !reg_write(AW_REG_CONTCFG3, AW_BRAKE_WIDTH)
+        || !reg_write(AW_REG_DETCFG2, AW_BRAKE_D2S_X20) )
+    {
+        KLOG_E(TAG, "the brake's settings would not write");
+        return KODE_IO_ERROR;
+    }
 
     s_present = true;
 
@@ -303,8 +321,9 @@ static bool go_took(void)
     return false;
 }
 
-kode_status_t kdrv_aw86233_rtp_begin(uint8_t gain_pct, uint8_t *reg_written)
+kode_status_t kdrv_aw86233_rtp_begin(uint8_t gain_pct, bool brake, uint8_t *reg_written)
 {
+    uint8_t mode = AW_PLAYMODE_RTP;
     uint8_t pct = gain_pct;
     uint8_t gain;
 
@@ -324,7 +343,11 @@ kode_status_t kdrv_aw86233_rtp_begin(uint8_t gain_pct, uint8_t *reg_written)
     {
         return KODE_IO_ERROR;
     }
-    if ( !reg_write(AW_REG_PLAYCFG3, AW_PLAYMODE_RTP) )
+    if ( brake )
+    {
+        mode = (uint8_t)(mode | AW_BRK_EN);
+    }
+    if ( !reg_write(AW_REG_PLAYCFG3, mode) )
     {
         return KODE_IO_ERROR;
     }
@@ -442,6 +465,91 @@ void kdrv_aw86233_sine_fill(int8_t *out, size_t n, uint32_t *phase)
         }
     }
     *phase = k;
+}
+
+/** @brief The first sample of half cycle @p half of the sine. */
+static uint32_t half_at(uint32_t half)
+{
+    return ((half * KDRV_AW_RATE_HZ) + (AW_HALVES_HZ - 1U)) / AW_HALVES_HZ;
+}
+
+/** @brief Half cycles in a push of @p on samples: the nearest, one at least. */
+static uint32_t push_halves(uint32_t on)
+{
+    uint32_t h = ((on * AW_HALVES_HZ) + (KDRV_AW_RATE_HZ / 2U)) / KDRV_AW_RATE_HZ;
+
+    if ( 0U == h )
+    {
+        h = 1U;
+    }
+    return h;
+}
+
+/** @brief Fifths of a half cycle the stop after @p halves of them lasts. */
+static uint32_t stop_fifths(uint32_t halves)
+{
+    uint32_t f = AW_STOP_MAX * AW_STOP_DEN;
+
+    if ( (halves * AW_STOP_NUM) < f )
+    {
+        f = halves * AW_STOP_NUM;
+    }
+    return f;
+}
+
+uint32_t kdrv_aw86233_push_len(uint32_t on)
+{
+    uint32_t len = 0U;
+
+    if ( 0U < on )
+    {
+        uint32_t const h = push_halves(on);
+
+        len = half_at(h + ((stop_fifths(h) + (AW_STOP_DEN - 1U)) / AW_STOP_DEN));
+    }
+    return len;
+}
+
+void kdrv_aw86233_push_fill(int8_t *out, size_t n, uint32_t at, uint32_t on)
+{
+    uint32_t const len    = kdrv_aw86233_push_len(on);
+    uint32_t const h      = push_halves(on);
+    uint32_t const fifths = stop_fifths(h);
+    uint32_t       phase  = at;
+    size_t         run    = 0U;
+
+    if ( NULL == out )
+    {
+        return;
+    }
+    if ( at < len )
+    {
+        run = (size_t)(len - at);
+    }
+    if ( n < run )
+    {
+        run = n;
+    }
+    kdrv_aw86233_sine_fill(out, run, &phase);
+    for ( size_t i = 0U; i < run; ++i )
+    {
+        uint32_t const pos = at + (uint32_t)i;
+
+        if ( pos >= half_at(h) )
+        {
+            /* The last half cycle is weaker when the stop ends in a part of one. */
+            uint32_t const half = (pos * AW_HALVES_HZ) / KDRV_AW_RATE_HZ;
+            uint32_t const left = fifths - ((half - h) * AW_STOP_DEN);
+            int32_t        v    = -(int32_t)out[i];
+
+            if ( AW_STOP_DEN > left )
+            {
+                v = (v * (int32_t)left) / (int32_t)AW_STOP_DEN;
+            }
+            out[i] = (int8_t)v;
+        }
+    }
+    (void)memset(&out[run], 0, n - run);
 }
 
 uint32_t kdrv_aw86233_playing_ms(size_t samples)

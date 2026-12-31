@@ -36,7 +36,7 @@ static bool haptic_field_row(uint16_t field, console_field_t *out)
         [KDRV_AW_FF_AFS]    = "0x01 bit 3: the RTP FIFO is almost full, which is what paces the feed.",
         [KDRV_AW_GAIN]      = "0x07: the amplitude the chip drives at, 0 to 255. The motor's rating caps what a buzz may ask for.",
         [KDRV_AW_PLAY_MODE] = "0x08 bits 1:0: 1 is RTP, the only mode this board plays in.",
-        [KDRV_AW_GLB_STATE] = "Register 0x3F bits [3:0], what the chip is doing: 0 standby, 8 RTP, 11 brake.",
+        [KDRV_AW_GLB_STATE] = "Register 0x3F bits [3:0], what the chip is doing: 0 standby, 8 RTP, 11 or 12 brake.",
         [KDRV_AW_SYSCTRL2]  = "0x46: standby and the playback sample rate.",
         [KDRV_AW_STANDBY]   = "0x46 bit 6: nothing plays while this is set.",
     };

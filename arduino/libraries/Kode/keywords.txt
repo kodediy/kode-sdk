@@ -189,6 +189,7 @@ serviceSelect	KEYWORD2
 set	KEYWORD2
 setBackground	KEYWORD2
 setBackgroundImage	KEYWORD2
+setBrake	KEYWORD2
 setBrightness	KEYWORD2
 setChargeCurrent	KEYWORD2
 setCharging	KEYWORD2

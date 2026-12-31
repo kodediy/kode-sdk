@@ -26,6 +26,7 @@ typedef struct {
     uint16_t seg[KODE_HAPTIC_PATTERN_MAX];   /**< Segment lengths, ms.         */
     uint8_t  n;                              /**< Segments; 0 is a free slot.  */
     uint8_t  intensity;                      /**< Percent.                     */
+    bool     brakes;                         /**< Each pulse ends sharp.       */
 } profile_t;
 
 /** @brief What one try carries. */
@@ -40,33 +41,33 @@ typedef struct {
     const char     *name;       /**< Lower case.                  */
     const uint16_t *seg;        /**< Segment lengths, ms.         */
     size_t          n;          /**< Segments.                    */
-    uint8_t         intensity;  /**< Percent.                     */
 } builtin_t;
 
 _Static_assert(KODE_HAPTIC_PATTERN_MAX == KODE_SYS_HAPTIC_SEGMENTS_MAX,
                "the standard layer's segment ceiling is the facade's");
 
+/* The six are braked: each pulse ends sharp, so they are short and close together. */
 /** @brief "click": one short pulse. */
 static const uint16_t s_click_seg[]   = { 12U };
 /** @brief "tick": the lightest pulse. */
 static const uint16_t s_tick_seg[]    = { 6U };
 /** @brief "double": two pulses. */
-static const uint16_t s_double_seg[]  = { 12U, 80U, 12U };
-/** @brief "success": a short pulse, then a longer one. */
-static const uint16_t s_success_seg[] = { 20U, 60U, 40U };
-/** @brief "warning": three pulses. */
-static const uint16_t s_warning_seg[] = { 40U, 80U, 40U, 80U, 40U };
-/** @brief "error": two short pulses, then a long one. */
-static const uint16_t s_error_seg[]   = { 60U, 60U, 60U, 60U, 120U };
+static const uint16_t s_double_seg[]  = { 12U, 73U, 12U };
+/** @brief "success": a light pulse, then a stronger one. */
+static const uint16_t s_success_seg[] = { 8U, 87U, 21U };
+/** @brief "warning": two strong pulses, apart. */
+static const uint16_t s_warning_seg[] = { 21U, 129U, 21U };
+/** @brief "error": three strong pulses, close together. */
+static const uint16_t s_error_seg[]   = { 21U, 59U, 21U, 59U, 21U };
 
 /** @brief The built-ins. */
 static const builtin_t s_builtin[] = {
-    { KODE_HAPTIC_CLICK,   s_click_seg,   sizeof(s_click_seg) / sizeof(s_click_seg[0]),     100U },
-    { KODE_HAPTIC_TICK,    s_tick_seg,    sizeof(s_tick_seg) / sizeof(s_tick_seg[0]),       80U },
-    { KODE_HAPTIC_DOUBLE,  s_double_seg,  sizeof(s_double_seg) / sizeof(s_double_seg[0]),   100U },
-    { KODE_HAPTIC_SUCCESS, s_success_seg, sizeof(s_success_seg) / sizeof(s_success_seg[0]), 100U },
-    { KODE_HAPTIC_WARNING, s_warning_seg, sizeof(s_warning_seg) / sizeof(s_warning_seg[0]), 100U },
-    { KODE_HAPTIC_ERROR,   s_error_seg,   sizeof(s_error_seg) / sizeof(s_error_seg[0]),     100U }
+    { KODE_HAPTIC_CLICK,   s_click_seg,   sizeof(s_click_seg) / sizeof(s_click_seg[0]) },
+    { KODE_HAPTIC_TICK,    s_tick_seg,    sizeof(s_tick_seg) / sizeof(s_tick_seg[0]) },
+    { KODE_HAPTIC_DOUBLE,  s_double_seg,  sizeof(s_double_seg) / sizeof(s_double_seg[0]) },
+    { KODE_HAPTIC_SUCCESS, s_success_seg, sizeof(s_success_seg) / sizeof(s_success_seg[0]) },
+    { KODE_HAPTIC_WARNING, s_warning_seg, sizeof(s_warning_seg) / sizeof(s_warning_seg[0]) },
+    { KODE_HAPTIC_ERROR,   s_error_seg,   sizeof(s_error_seg) / sizeof(s_error_seg[0]) }
 };
 
 /** @brief How many built-ins there are. */
@@ -126,7 +127,8 @@ static bool profile_find(const char *name, profile_t *out)
                 out->seg[k] = s_builtin[i].seg[k];
                 out->n++;
             }
-            out->intensity = s_builtin[i].intensity;
+            out->intensity = VIBE_INTENSITY_MAX;
+            out->brakes = true;
             found = true;
         }
     }
@@ -160,10 +162,19 @@ static bool play_attempt(void *ctx)
     haptic_try_t *const t = (haptic_try_t *)ctx;
 
     t->held = kode_sys_haptic_is_holding();
-    if ( !t->held )
+    if ( (!t->held) && t->profile.brakes )
+    {
+        t->rc = kode_sys_haptic_play_braked(t->profile.seg, t->profile.n,
+                                            drive_pct(t->profile.intensity));
+    }
+    else if ( !t->held )
     {
         t->rc = kode_sys_haptic_play_pattern(t->profile.seg, t->profile.n,
                                               drive_pct(t->profile.intensity));
+    }
+    else
+    {
+        /* Held on: nothing plays over it. */
     }
     return t->held || (KODE_OK == t->rc);
 }
@@ -413,4 +424,28 @@ bool kode_haptic_add_profile(const char *name, const uint16_t *pattern_ms, uint3
         }
     }
     return added;
+}
+
+bool kode_haptic_set_brake(const char *name, bool on)
+{
+    bool found = false;
+
+    if ( haptic_enter("kode_haptic_set_brake") && name_check(name) )
+    {
+        khal_mutex_lock(s_haptic_lock);
+        for ( uint32_t i = 0U; KODE_HAPTIC_PROFILES_MAX > i; i++ )
+        {
+            if ( (0U != s_app[i].n) && kode_name_is(name, s_app[i].name) )
+            {
+                s_app[i].brakes = on;
+                found = true;
+            }
+        }
+        khal_mutex_unlock(s_haptic_lock);
+        if ( !found )
+        {
+            kode_err_set("unknown vibration '%s'", name);
+        }
+    }
+    return found;
 }

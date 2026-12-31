@@ -212,6 +212,8 @@ typedef struct {
     uint16_t      seg_ms[KODE_HAPTIC_SEGMENTS_MAX]; /**< On, off, on... in ms. */
     uint8_t       n;        /**< Segments in use.                           */
     bool          hold;     /**< On until a stop: total is not an end.      */
+    bool          brakes;   /**< Each push is stopped, and the chip brakes what
+                             *   is left at the end.                        */
     uint32_t      total;    /**< Samples the pattern is made of.            */
     uint32_t      brake_at; /**< From this sample on the sine is inverted; 0 is never. */
     uint32_t      fed;      /**< How many the chip has taken.               */
@@ -503,10 +505,11 @@ haptic_state_t haptic_state(void)
  * @param n        How many.
  * @param gain_pct Drive strength, per cent of the LRA's rating.
  * @param hold     On until a stop.
+ * @param brakes   Each pulse ends sharp instead of dying away.
  * @return KODE_DENIED while busy, KODE_NO_RESOURCES for a dry pool.
  */
 static kode_status_t play_post(const uint16_t *seg_ms, uint8_t n,
-                               uint8_t gain_pct, bool hold)
+                               uint8_t gain_pct, bool hold, bool brakes)
 {
     HapticPlayEvt *e;
     haptic_state_t claim = HAPTIC_STATE_PLAYING;
@@ -531,6 +534,7 @@ static kode_status_t play_post(const uint16_t *seg_ms, uint8_t n,
     e->n        = n;
     e->gain_pct = gain_pct;
     e->hold     = hold;
+    e->brakes   = brakes;
     if ( 0U < n )
     {
         (void)memcpy(e->seg_ms, seg_ms, (size_t)n * sizeof(e->seg_ms[0]));
@@ -543,11 +547,12 @@ kode_status_t haptic_play_request(uint16_t ms, uint8_t gain_pct)
 {
     /* A buzz is a pattern of one segment; a zero length stays the old
      * (empty) buzz rather than a refusal. */
-    return play_post(&ms, 1U, gain_pct, false);
+    return play_post(&ms, 1U, gain_pct, false, false);
 }
 
-kode_status_t haptic_pattern_request(const uint16_t *seg_ms, uint8_t n,
-                                     uint8_t gain_pct)
+/** @brief Post a pattern whose shape is sound; as haptic_pattern_request(). */
+static kode_status_t pattern_post(const uint16_t *seg_ms, uint8_t n,
+                                  uint8_t gain_pct, bool brakes)
 {
     if ( (NULL == seg_ms) || (0U == n) || ((uint8_t)KODE_HAPTIC_SEGMENTS_MAX < n) )
     {
@@ -560,12 +565,24 @@ kode_status_t haptic_pattern_request(const uint16_t *seg_ms, uint8_t n,
             return KODE_DENIED;
         }
     }
-    return play_post(seg_ms, n, gain_pct, false);
+    return play_post(seg_ms, n, gain_pct, false, brakes);
+}
+
+kode_status_t haptic_pattern_request(const uint16_t *seg_ms, uint8_t n,
+                                     uint8_t gain_pct)
+{
+    return pattern_post(seg_ms, n, gain_pct, false);
+}
+
+kode_status_t haptic_braked_request(const uint16_t *seg_ms, uint8_t n,
+                                    uint8_t gain_pct)
+{
+    return pattern_post(seg_ms, n, gain_pct, true);
 }
 
 kode_status_t haptic_hold_request(uint8_t gain_pct)
 {
-    return play_post(NULL, 0U, gain_pct, true);
+    return play_post(NULL, 0U, gain_pct, true, false);
 }
 
 void haptic_stop_request(void)
@@ -605,6 +622,24 @@ void haptic_test_request(void)
 
 /* ---- Feeding the FIFO ------------------------------------------------------- */
 
+/** @brief True for the "on" segments: the even ones. */
+static bool seg_is_on(uint8_t seg)
+{
+    return (seg & HAPTIC_SEG_ODD_BIT) == 0U;
+}
+
+/** @brief Samples of segment @p seg: a push that ends the pattern brings its stop. */
+static uint32_t seg_len(Haptic const * const me, uint8_t seg)
+{
+    uint32_t len = (uint32_t)KDRV_AW_SAMPLES((uint32_t)me->play.seg_ms[seg]);
+
+    if ( me->play.brakes && seg_is_on(seg) && ((seg + 1U) == me->play.n) )
+    {
+        len = kdrv_aw86233_push_len(len);
+    }
+    return len;
+}
+
 /**
  * @brief Set a pattern or a hold up, without starting it.
  *
@@ -612,21 +647,26 @@ void haptic_test_request(void)
  * @param seg_ms   On, off, on... in ms; ignored by a hold.
  * @param n        How many segments, at most KODE_HAPTIC_SEGMENTS_MAX.
  * @param hold     On until a stop.
+ * @param brakes   Stop each push, and have the chip brake at the end.
  * @param gain_pct Amplitude, per cent of the LRA's rating. The driver clamps it.
  */
 static void play_start(Haptic * const me, const uint16_t *seg_ms, uint8_t n,
-                       bool hold, uint8_t gain_pct)
+                       bool hold, bool brakes, uint8_t gain_pct)
 {
-    me->play.total = 0U;
-    me->play.n     = 0U;
-    me->play.hold  = hold;
+    me->play.total  = 0U;
+    me->play.n      = 0U;
+    me->play.hold   = hold;
+    me->play.brakes = brakes;
     if ( !hold )
     {
         me->play.n = n;
         for ( uint8_t i = 0U; i < n; ++i )
         {
             me->play.seg_ms[i] = seg_ms[i];
-            me->play.total    += (uint32_t)KDRV_AW_SAMPLES((uint32_t)seg_ms[i]);
+        }
+        for ( uint8_t i = 0U; i < n; ++i )
+        {
+            me->play.total += seg_len(me, i);
         }
     }
     me->play.brake_at = 0U;
@@ -646,12 +686,6 @@ static void play_start(Haptic * const me, const uint16_t *seg_ms, uint8_t n,
 static bool play_complete(Haptic const * const me)
 {
     return (!me->play.hold) && (me->play.fed >= me->play.total);
-}
-
-/** @brief True for the "on" segments: the even ones. */
-static bool seg_is_on(uint8_t seg)
-{
-    return (seg & HAPTIC_SEG_ODD_BIT) == 0U;
 }
 
 /**
@@ -675,7 +709,7 @@ static void play_fill(Haptic * const me, size_t n)
     /* Found again per burst: nothing to put back when a burst is refused. */
     while ( seg < me->play.n )
     {
-        uint32_t const len = (uint32_t)KDRV_AW_SAMPLES((uint32_t)me->play.seg_ms[seg]);
+        uint32_t const len = seg_len(me, seg);
 
         if ( (seg_start + len) > pos )
         {
@@ -686,7 +720,7 @@ static void play_fill(Haptic * const me, size_t n)
     }
     while ( (done < n) && (seg < me->play.n) )
     {
-        uint32_t const len  = (uint32_t)KDRV_AW_SAMPLES((uint32_t)me->play.seg_ms[seg]);
+        uint32_t const len  = seg_len(me, seg);
         uint32_t const left = (seg_start + len) - pos;
         size_t         run  = n - done;
 
@@ -694,7 +728,21 @@ static void play_fill(Haptic * const me, size_t n)
         {
             run = (size_t)left;
         }
-        if ( seg_is_on(seg) )
+        if ( me->play.brakes )
+        {
+            /* A push's stop runs on into the "off" after it, up to the next push. */
+            uint32_t at = pos - seg_start;
+            uint8_t  on = seg;
+
+            if ( !seg_is_on(seg) )
+            {
+                on  = (uint8_t)(seg - 1U);
+                at += seg_len(me, on);
+            }
+            kdrv_aw86233_push_fill(&s_pcm[done], run, at,
+                                   (uint32_t)KDRV_AW_SAMPLES((uint32_t)me->play.seg_ms[on]));
+        }
+        else if ( seg_is_on(seg) )
         {
             if ( pos == seg_start )
             {
@@ -726,19 +774,18 @@ static void play_fill(Haptic * const me, size_t n)
 }
 
 /**
- * @brief Is the chip still playing its RTP FIFO?
+ * @brief What the chip is doing.
  *
  * Through the driver's own read of GLB_STATE. The chip leaves RTP by itself
  * once its FIFO is played empty, through brake to standby.
  *
- * @param me  The AO.
- * @param rtp Set true while GLB_STATE reads RTP.
+ * @param me    The AO.
+ * @param state Set to GLB_STATE.
  * @return false when the bus refused the read; @c play.rc then says so.
  */
-static bool play_state(Haptic * const me, bool * const rtp)
+static bool play_state(Haptic * const me, int32_t * const state)
 {
-    int32_t       state = 0;
-    kode_status_t rc    = kdrv_aw86233_get(KDRV_AW_GLB_STATE, &state);
+    kode_status_t const rc = kdrv_aw86233_get(KDRV_AW_GLB_STATE, state);
 
     if ( KODE_OK != rc )
     {
@@ -746,7 +793,6 @@ static bool play_state(Haptic * const me, bool * const rtp)
         KLOG_E(TAG, "the chip's state could not be read mid-buzz");
         return false;
     }
-    *rtp = ((int32_t)KDRV_AW_GLB_RTP == state);
     return true;
 }
 
@@ -762,13 +808,13 @@ static bool play_state(Haptic * const me, bool * const rtp)
  */
 static bool play_running(Haptic * const me)
 {
-    bool rtp = false;
+    int32_t state = (int32_t)KDRV_AW_GLB_STANDBY;
 
-    if ( !play_state(me, &rtp) )
+    if ( !play_state(me, &state) )
     {
         return false;
     }
-    if ( !rtp )
+    if ( (int32_t)KDRV_AW_GLB_RTP != state )
     {
         me->play.rc  = KODE_IO_ERROR;
         me->play.dry = true;
@@ -903,12 +949,13 @@ static uint32_t play_slow_ms(uint32_t held)
  *
  * The chip holds up to its almost-full mark, about 130 ms, and leaves RTP by
  * itself once that is played. So the tick goes on, reads GLB_STATE each
- * period, and the buzz ends the period after the chip has left RTP - on the
- * chip's clock, which nothing on the board measures, not the board's.
+ * period, and the buzz ends the period after the chip is back in standby,
+ * its brake done - on the chip's clock, which nothing on the board measures,
+ * not the board's.
  *
- * The tail timer is only the bound for a chip that never leaves RTP: the
+ * The tail timer is only the bound for a chip that never gets there: the
  * buzz's length less the time since GO, as the board's clock counts it, what
- * a chip at the slow edge of its tolerance plays more, and
+ * a chip at the slow edge of its tolerance plays more, its brake, and
  * HAPTIC_DRAIN_LATE_MS for the drain to see it leave.
  *
  * @param me The AO.
@@ -923,6 +970,10 @@ static void play_tail(Haptic * const me)
     {
         bound += held - gone;
     }
+    if ( me->play.brakes )
+    {
+        bound += KDRV_AW_BRAKE_MS;
+    }
     me->play.draining = true;
     (void)QTimeEvt_disarm(&me->tick);
     QTimeEvt_armX(&me->tick, KQP_TICKS_PER_MS(KODE_HAPTIC_TICK_MS),
@@ -931,7 +982,7 @@ static void play_tail(Haptic * const me)
 }
 
 /**
- * @brief One period of a buzz fed whole: end it once the chip has left RTP.
+ * @brief One period of a buzz fed whole: end it once the chip is in standby.
  *
  * Through the tail, the one door every ending takes, a tick from now: the
  * chip is never told to stop in the step that saw it finish.
@@ -940,9 +991,9 @@ static void play_tail(Haptic * const me)
  */
 static void play_drain(Haptic * const me)
 {
-    bool rtp = true;
+    int32_t state = (int32_t)KDRV_AW_GLB_RTP;
 
-    if ( (!play_state(me, &rtp)) || (!rtp) )
+    if ( (!play_state(me, &state)) || ((int32_t)KDRV_AW_GLB_STANDBY == state) )
     {
         me->play.draining = false;
         (void)QTimeEvt_disarm(&me->tick);
@@ -1698,7 +1749,7 @@ static QState play_begin(Haptic * const me, HapticPlayEvt const * const q)
     uint32_t const gain = ((uint32_t)q->gain_pct * (uint32_t)me->scale)
                           / (uint32_t)KSET_PCT_MAX;
 
-    play_start(me, q->seg_ms, q->n, q->hold, (uint8_t)gain);
+    play_start(me, q->seg_ms, q->n, q->hold, q->brakes, (uint8_t)gain);
     if ( 0U == gain )
     {
         /* `haptic=0` silences it, and whoever asked still hears that it ended
@@ -1995,7 +2046,7 @@ static QState Haptic_playing(Haptic * const me, QEvt const * const e)
             if ( KODE_OK == me->play.rc )
             {
                 khal_delay_ms(HAPTIC_WAKE_MS);
-                me->play.rc = kdrv_aw86233_rtp_begin(me->play.gain,
+                me->play.rc = kdrv_aw86233_rtp_begin(me->play.gain, me->play.brakes,
                                                      &me->play.reg);
             }
             if ( KODE_OK != me->play.rc )
@@ -2227,7 +2278,7 @@ static QState Haptic_row(Haptic * const me, QEvt const * const e)
                     static const uint16_t pat_buzz_ms = (uint16_t)HAPTIC_PAT_ON_MS;
 
                     me->row.phase = ROW_PAT_PLAY;
-                    play_start(me, &pat_buzz_ms, 1U, false, (uint8_t)HAPTIC_PAT_GAIN_PCT);
+                    play_start(me, &pat_buzz_ms, 1U, false, false, (uint8_t)HAPTIC_PAT_GAIN_PCT);
                     me->play.brake_at = (uint32_t)HAPTIC_PAT_DRIVE_SAMPLES;
                     status = Q_TRAN(&Haptic_playing);
                 }
@@ -2241,7 +2292,7 @@ static QState Haptic_row(Haptic * const me, QEvt const * const e)
             else
             {
                 me->row.phase = ROW_GAIN_PLAY;
-                play_start(me, &ROW_BUZZ_MS, 1U, false, GAINS[me->row.gain_idx]);
+                play_start(me, &ROW_BUZZ_MS, 1U, false, false, GAINS[me->row.gain_idx]);
                 status = Q_TRAN(&Haptic_playing);
             }
             break;

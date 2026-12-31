@@ -3,6 +3,7 @@
  * @file test_kdrv_aw86233.c
  * @brief The haptic driver, checked by what it says on the bus.
  */
+#include <stdlib.h>
 #include <string.h>
 #include "unity.h"
 #include "Mockkhal_i2c.h"
@@ -208,7 +209,7 @@ TEST_CASE("rtp_begin clamps the gain at the LRA's rating, reports the byte it wr
     int32_t v   = 0;
 
     bus_up(true); (void)kdrv_aw86233_create();
-    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_aw86233_rtp_begin(100U, &reg));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_aw86233_rtp_begin(100U, false, &reg));
     TEST_ASSERT_EQUAL_HEX8(99U, s_regs[REG_PLAYCFG2]);   /* 2.53 V of 3.3 V */
     TEST_ASSERT_EQUAL_HEX8_MESSAGE(99U, reg,
                                    "it reported the gain that was asked for, not "
@@ -218,17 +219,80 @@ TEST_CASE("rtp_begin clamps the gain at the LRA's rating, reports the byte it wr
     TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_aw86233_get(KDRV_AW_GLB_STATE, &v));
     TEST_ASSERT_EQUAL_INT(GLB_RTP, v);
 
-    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_aw86233_rtp_begin(50U, &reg));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_aw86233_rtp_begin(50U, false, &reg));
     TEST_ASSERT_EQUAL_HEX8(49U, s_regs[REG_PLAYCFG2]);
     TEST_ASSERT_EQUAL_HEX8(49U, reg);
 
     /* Over the ceiling is not granted. */
-    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_aw86233_rtp_begin(200U, &reg));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_aw86233_rtp_begin(200U, false, &reg));
     TEST_ASSERT_EQUAL_HEX8(99U, reg);
 
     /* The out-parameter is an offer, not an obligation. */
-    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_aw86233_rtp_begin(25U, NULL));
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_aw86233_rtp_begin(25U, false, NULL));
     TEST_ASSERT_EQUAL_HEX8(24U, s_regs[REG_PLAYCFG2]);
+}
+
+/* BRK_EN is on from a reset and shares its register with the play mode: a
+ * driver that writes the mode alone turns the brake off. */
+TEST_CASE("the chip's own brake is on for a buzz that asks for it and off for one "
+          "that does not", "[kdrv_aw86233]")
+{
+    bus_up(true); (void)kdrv_aw86233_create();
+    TEST_ASSERT_EQUAL_HEX8(0x5AU, s_regs[0x19U]);
+    TEST_ASSERT_EQUAL_HEX8(0x06U, s_regs[0x50U]);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_aw86233_rtp_begin(100U, true, NULL));
+    TEST_ASSERT_EQUAL_HEX8(0x05U, s_regs[REG_PLAYCFG3]);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_aw86233_rtp_begin(100U, false, NULL));
+    TEST_ASSERT_EQUAL_HEX8(0x01U, s_regs[REG_PLAYCFG3]);
+}
+
+/** @brief The most samples of a push a case looks at. */
+#define PUSH_MAX 1024U
+
+TEST_CASE("a push is whole half cycles, and its stop pushes the other way for two "
+          "fifths of it, four half cycles at most", "[kdrv_aw86233]")
+{
+    /* Asked for in ms; the half cycles it becomes; where it stops; its whole length. */
+    static const struct { uint32_t ms; uint32_t halves; uint32_t push; uint32_t len; } CASES[] = {
+        { 1U,  1U,  26U,  52U },     /* never none                          */
+        { 6U,  3U,  77U,  128U },    /* "tick": 3 and 1.2                   */
+        { 12U, 6U,  154U, 230U },    /* "click": 6 and 2.4                  */
+        { 21U, 10U, 256U, 358U },    /* 10 and 4                            */
+        { 40U, 19U, 486U, 588U },    /* 19 and still 4                      */
+    };
+    int8_t whole[PUSH_MAX];
+    int8_t part[PUSH_MAX];
+
+    for ( size_t c = 0U; c < (sizeof(CASES) / sizeof(CASES[0])); ++c )
+    {
+        uint32_t const on    = KDRV_AW_SAMPLES(CASES[c].ms);
+        uint32_t       phase = 0U;
+        size_t         at    = 0U;
+
+        TEST_ASSERT_EQUAL_UINT32(CASES[c].len, kdrv_aw86233_push_len(on));
+        kdrv_aw86233_push_fill(whole, PUSH_MAX, 0U, on);
+        kdrv_aw86233_sine_fill(part, PUSH_MAX, &phase);
+        TEST_ASSERT_EQUAL_INT8_ARRAY(part, whole, CASES[c].push);
+        for ( uint32_t i = CASES[c].push; CASES[c].len > i; ++i )
+        {
+            /* Never with the sine, never harder than it, and no step where they meet. */
+            TEST_ASSERT_TRUE(((int32_t)whole[i] * part[i]) <= 0);
+            TEST_ASSERT_TRUE(abs(whole[i]) <= abs(part[i]));
+        }
+        TEST_ASSERT_INT_WITHIN(16, 0, whole[CASES[c].push]);
+        for ( uint32_t i = CASES[c].len; PUSH_MAX > i; ++i )
+        {
+            TEST_ASSERT_EQUAL_INT8(0, whole[i]);
+        }
+        /* The same in bursts as in one piece. */
+        for ( at = 0U; PUSH_MAX > at; at += KDRV_AW_BURST )
+        {
+            kdrv_aw86233_push_fill(&part[at], KDRV_AW_BURST, (uint32_t)at, on);
+        }
+        TEST_ASSERT_EQUAL_INT8_ARRAY(whole, part, PUSH_MAX);
+    }
+    TEST_ASSERT_EQUAL_UINT32(0U, kdrv_aw86233_push_len(0U));
+    kdrv_aw86233_push_fill(NULL, 1U, 0U, 1U);
 }
 
 /* The datasheet's playback sequence checks GLB_STATE after GO, and so does the
@@ -241,7 +305,7 @@ TEST_CASE("a GO the chip does not act on is reported, not fed", "[kdrv_aw86233]"
 
     bus_up(true); (void)kdrv_aw86233_create();
     s_go_takes = false;
-    TEST_ASSERT_EQUAL_INT(KODE_IO_ERROR, kdrv_aw86233_rtp_begin(50U, &reg));
+    TEST_ASSERT_EQUAL_INT(KODE_IO_ERROR, kdrv_aw86233_rtp_begin(50U, false, &reg));
     TEST_ASSERT_EQUAL_HEX8_MESSAGE(0xEEU, reg, "nothing is reported for a buzz that did not start");
     TEST_ASSERT_TRUE(logged("did not enter RTP"));
 }

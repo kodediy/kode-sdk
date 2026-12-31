@@ -6998,6 +6998,7 @@ typedef struct {
     uint8_t  n;         /**< Segments in use.                              */
     uint8_t  gain_pct;  /**< Drive strength as a percentage of full scale.  */
     bool     hold;      /**< "On" until HAPTIC_STOP_REQ_SIG.               */
+    bool     brakes;    /**< Each pulse ends sharp instead of dying away.  */
 } HapticPlayEvt;
 
 /**

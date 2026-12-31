@@ -63,11 +63,11 @@ typedef struct {
 /** @brief The six built-ins. */
 static const expect_t s_builtin[] = {
     { "click",   1U, { 12U },                       100U, 100U },
-    { "tick",    1U, { 6U },                        80U, 80U },
-    { "double",  3U, { 12U, 80U, 12U },             100U, 100U },
-    { "success", 3U, { 20U, 60U, 40U },             100U, 100U },
-    { "warning", 5U, { 40U, 80U, 40U, 80U, 40U },   100U, 100U },
-    { "error",   5U, { 60U, 60U, 60U, 60U, 120U },  100U, 100U }
+    { "tick",    1U, { 6U },                        100U, 100U },
+    { "double",  3U, { 12U, 73U, 12U },             100U, 100U },
+    { "success", 3U, { 8U, 87U, 21U },              100U, 100U },
+    { "warning", 3U, { 21U, 129U, 21U },            100U, 100U },
+    { "error",   5U, { 21U, 59U, 21U, 59U, 21U },   100U, 100U }
 };
 
 /** @brief How many built-ins there are. */
@@ -90,7 +90,7 @@ static uint32_t queued(void)
 }
 
 /** @brief Check the next request is a pattern of @p n segments of @p seg at @p gain. */
-static void expect_play(uint8_t n, const uint16_t *seg, uint8_t gain)
+static void expect_pattern(uint8_t n, const uint16_t *seg, uint8_t gain, bool brakes)
 {
     const HapticPlayEvt *e = NULL;
 
@@ -103,7 +103,14 @@ static void expect_play(uint8_t n, const uint16_t *seg, uint8_t gain)
         TEST_ASSERT_EQUAL_UINT16(seg[i], e->seg_ms[i]);
     }
     TEST_ASSERT_EQUAL_UINT8(gain, e->gain_pct);
+    TEST_ASSERT_EQUAL(brakes, e->brakes);
     QF_gc(&e->super);
+}
+
+/** @brief The same, of a pattern nothing brakes. */
+static void expect_play(uint8_t n, const uint16_t *seg, uint8_t gain)
+{
+    expect_pattern(n, seg, gain, false);
 }
 
 /** @brief Check the next request is a hold at @p gain. */
@@ -137,7 +144,7 @@ TEST_CASE("each built-in profile posts its pattern at its intensity", "[kode_hap
     {
         TEST_ASSERT_TRUE_MESSAGE(kode_haptic_play(s_builtin[i].name), s_builtin[i].name);
         TEST_ASSERT_EQUAL_UINT32(1U, queued());
-        expect_play(s_builtin[i].n, s_builtin[i].seg, s_builtin[i].gain);
+        expect_pattern(s_builtin[i].n, s_builtin[i].seg, s_builtin[i].gain, true);
         TEST_ASSERT_EQUAL_STRING("", kode_error());
         motion_support_haptic_up();
     }
@@ -147,20 +154,20 @@ TEST_CASE("a profile name is matched without regard to case", "[kode_haptic]")
 {
     fresh();
     TEST_ASSERT_TRUE(kode_haptic_play("Click"));
-    expect_play(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain);
+    expect_pattern(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain, true);
     motion_support_haptic_up();
     TEST_ASSERT_TRUE(kode_haptic_play("SUCCESS"));
-    expect_play(s_builtin[3].n, s_builtin[3].seg, s_builtin[3].gain);
+    expect_pattern(s_builtin[3].n, s_builtin[3].seg, s_builtin[3].gain, true);
 }
 
 TEST_CASE("the vibration constants play as the words do", "[kode_haptic]")
 {
     fresh();
     TEST_ASSERT_TRUE(kode_haptic_play(KODE_HAPTIC_CLICK));
-    expect_play(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain);
+    expect_pattern(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain, true);
     motion_support_haptic_up();
     TEST_ASSERT_TRUE(kode_haptic_play(KODE_HAPTIC_ERROR));
-    expect_play(s_builtin[5].n, s_builtin[5].seg, s_builtin[5].gain);
+    expect_pattern(s_builtin[5].n, s_builtin[5].seg, s_builtin[5].gain, true);
 }
 
 TEST_CASE("an unknown or NULL profile fails and posts nothing", "[kode_haptic]")
@@ -198,7 +205,7 @@ TEST_CASE("vibrate on holds once, blocks plays, and off frees the motor", "[kode
     motion_support_haptic_up();
     TEST_ASSERT_TRUE(kode_haptic_play("click"));
     TEST_ASSERT_EQUAL_UINT32(1U, queued());
-    expect_play(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain);
+    expect_pattern(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain, true);
 }
 
 TEST_CASE("vibrate off while idle posts a stop and answers true", "[kode_haptic]")
@@ -221,14 +228,14 @@ TEST_CASE("a play behind a playing profile waits its turn and goes through", "[k
 {
     fresh();
     TEST_ASSERT_TRUE(kode_haptic_play("click"));
-    expect_play(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain);
+    expect_pattern(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain, true);
 
     fake_time_delay_hook(&profile_ends);
     TEST_ASSERT_TRUE(kode_haptic_play("tick"));
     fake_time_delay_hook(NULL);
 
     TEST_ASSERT_EQUAL_UINT32(1U, queued());
-    expect_play(s_builtin[1].n, s_builtin[1].seg, s_builtin[1].gain);
+    expect_pattern(s_builtin[1].n, s_builtin[1].seg, s_builtin[1].gain, true);
     TEST_ASSERT_EQUAL_STRING("", kode_error());
 }
 
@@ -236,7 +243,7 @@ TEST_CASE("a vibrate on behind a playing profile waits its turn and holds", "[ko
 {
     fresh();
     TEST_ASSERT_TRUE(kode_haptic_play("click"));
-    expect_play(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain);
+    expect_pattern(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain, true);
 
     fake_time_delay_hook(&profile_ends);
     TEST_ASSERT_TRUE(kode_haptic_vibrate(true));
@@ -252,7 +259,7 @@ TEST_CASE("a play behind a profile that never ends gives up after the bound", "[
 {
     fresh();
     TEST_ASSERT_TRUE(kode_haptic_play("click"));
-    expect_play(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain);
+    expect_pattern(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain, true);
 
     const uint32_t t0 = kode_sys_time_ms();
 
@@ -267,7 +274,7 @@ TEST_CASE("a vibrate on behind a profile that never ends gives up and holds noth
 {
     fresh();
     TEST_ASSERT_TRUE(kode_haptic_play("click"));
-    expect_play(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain);
+    expect_pattern(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain, true);
 
     TEST_ASSERT_FALSE(kode_haptic_vibrate(true));
     TEST_ASSERT_EQUAL_STRING(TEST_BUSY_TEXT, kode_error());
@@ -275,7 +282,7 @@ TEST_CASE("a vibrate on behind a profile that never ends gives up and holds noth
 
     motion_support_haptic_up();
     TEST_ASSERT_TRUE(kode_haptic_play("tick"));
-    expect_play(s_builtin[1].n, s_builtin[1].seg, s_builtin[1].gain);
+    expect_pattern(s_builtin[1].n, s_builtin[1].seg, s_builtin[1].gain, true);
 }
 
 /* ---- A hold or a profile this layer did not start ---------------------------- */
@@ -313,7 +320,7 @@ TEST_CASE("a hold that ended another way is not a hold: vibrate on posts a new o
     /* haptic=0, an absent board, a stalled FIFO or a sys stop: the AO gave the motor back. */
     motion_support_haptic_up();
     TEST_ASSERT_TRUE(kode_haptic_play("click"));
-    expect_play(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain);
+    expect_pattern(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain, true);
 
     motion_support_haptic_up();
     TEST_ASSERT_TRUE(kode_haptic_vibrate(true));
@@ -325,7 +332,7 @@ TEST_CASE("vibrate off while a profile plays queues a stop", "[kode_haptic]")
 {
     fresh();
     TEST_ASSERT_TRUE(kode_haptic_play("click"));
-    expect_play(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain);
+    expect_pattern(s_builtin[0].n, s_builtin[0].seg, s_builtin[0].gain, true);
 
     TEST_ASSERT_TRUE(kode_haptic_vibrate(false));
     TEST_ASSERT_EQUAL_UINT32(1U, queued());
@@ -405,6 +412,33 @@ TEST_CASE("an added profile plays, is copied, and the same name replaces it", "[
     TEST_ASSERT_TRUE(kode_haptic_add_profile("Pulse", second, 1U, 20U));
     TEST_ASSERT_TRUE(kode_haptic_play("pulse"));
     expect_play(1U, second, 20U);
+}
+
+TEST_CASE("an added profile is braked only when asked", "[kode_haptic]")
+{
+    static const uint16_t seg[] = { 10U, 24U, 10U };
+
+    fresh();
+    TEST_ASSERT_TRUE(kode_haptic_add_profile("pulse", seg, 3U, 70U));
+    TEST_ASSERT_TRUE(kode_haptic_set_brake("Pulse", true));
+    TEST_ASSERT_TRUE(kode_haptic_play("pulse"));
+    expect_pattern(3U, seg, 70U, true);
+    motion_support_haptic_up();
+
+    TEST_ASSERT_TRUE(kode_haptic_set_brake("pulse", false));
+    TEST_ASSERT_TRUE(kode_haptic_play("pulse"));
+    expect_play(3U, seg, 70U);
+    motion_support_haptic_up();
+
+    /* Added again, it is as new. */
+    TEST_ASSERT_TRUE(kode_haptic_set_brake("pulse", true));
+    TEST_ASSERT_TRUE(kode_haptic_add_profile("pulse", seg, 3U, 70U));
+    TEST_ASSERT_TRUE(kode_haptic_play("pulse"));
+    expect_play(3U, seg, 70U);
+
+    expect_refused(kode_haptic_set_brake(NULL, false), "profile name is NULL");
+    expect_refused(kode_haptic_set_brake("click", false), "'click' is a built-in vibration");
+    expect_refused(kode_haptic_set_brake("nobody", false), "unknown vibration 'nobody'");
 }
 
 TEST_CASE("add_profile refuses a bad name or pattern and says why", "[kode_haptic]")

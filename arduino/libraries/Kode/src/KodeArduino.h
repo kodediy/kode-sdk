@@ -3509,6 +3509,10 @@ public:
 
     /**
      * @brief kode_haptic_add_profile(): Add or replace a vibration of the app's own.
+     *
+     * Its pulses die away by themselves; Kode.haptic.setBrake() ends them sharp, as
+     * the built-in ones.
+     *
      * @param name        1 to KODE_HAPTIC_NAME_MAX - 1 bytes; not a built-in name; any case.
      * @param pattern_ms  Segment lengths in ms, on first, each above 0; copied.
      * @param n           1 to KODE_HAPTIC_PATTERN_MAX segments.
@@ -3520,6 +3524,22 @@ public:
     bool addProfile(const char *name, const uint16_t *pattern_ms, uint32_t n, int32_t intensity) const
     {
         return kode_haptic_add_profile(name, pattern_ms, n, kode_arduino_fit_u8(intensity));
+    }
+
+    /**
+     * @brief kode_haptic_set_brake(): Whether the pulses of a vibration of the app's own end sharp or die away.
+     *
+     * Braked, the motor is pushed back to a stop after each pulse: for a click. Not
+     * braked, it dies away by itself: for a purr or a soft ending. Adding the
+     * vibration again turns the brake off.
+     *
+     * @param name A name given to Kode.haptic.addProfile(), in any case.
+     * @param on   true to end sharp; false, as they are added, to die away.
+     * @return true when set; false with Kode.error() saying why.
+     */
+    bool setBrake(const char *name, bool on) const
+    {
+        return kode_haptic_set_brake(name, on);
     }
 };
 

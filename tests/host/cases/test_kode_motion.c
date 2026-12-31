@@ -551,8 +551,30 @@ TEST_CASE("kode_sys_haptic_play_pattern refuses a bad shape and posts otherwise"
     TEST_ASSERT_EQUAL_UINT(40U, e->seg_ms[2]);
     TEST_ASSERT_EQUAL_UINT(70U, e->gain_pct);
     TEST_ASSERT_FALSE(e->hold);
+    TEST_ASSERT_FALSE(e->brakes);
     QF_gc(&e->super);
 
+    motion_support_drain(AO_Haptic);
+}
+
+TEST_CASE("kode_sys_haptic_play_braked asks for the brake and is judged like a pattern",
+          "[kode_motion]")
+{
+    static const uint16_t seg[] = { 30U, 20U, 40U };
+    const HapticPlayEvt  *e = NULL;
+
+    motion_support_haptic_up();
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_DENIED,
+                             (uint32_t)kode_sys_haptic_play_braked(NULL, 3U, 50U));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_DENIED,
+                             (uint32_t)kode_sys_haptic_play_braked(seg, 3U, 101U));
+    haptic_queue_empty("a refused pattern posted something");
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK,
+                             (uint32_t)kode_sys_haptic_play_braked(seg, 3U, 70U));
+    TEST_ASSERT_TRUE(xQueueReceive(AO_Haptic->eQueue, &e, 0U) == pdTRUE);
+    TEST_ASSERT_TRUE(e->brakes);
+    TEST_ASSERT_EQUAL_UINT(3U, e->n);
+    QF_gc(&e->super);
     motion_support_drain(AO_Haptic);
 }
 
