@@ -61,12 +61,12 @@ static const uint16_t s_error_seg[]   = { 60U, 60U, 60U, 60U, 120U };
 
 /** @brief The built-ins. */
 static const builtin_t s_builtin[] = {
-    { KODE_HAPTIC_CLICK,   s_click_seg,   sizeof(s_click_seg) / sizeof(s_click_seg[0]),     60U },
-    { KODE_HAPTIC_TICK,    s_tick_seg,    sizeof(s_tick_seg) / sizeof(s_tick_seg[0]),       40U },
-    { KODE_HAPTIC_DOUBLE,  s_double_seg,  sizeof(s_double_seg) / sizeof(s_double_seg[0]),   60U },
-    { KODE_HAPTIC_SUCCESS, s_success_seg, sizeof(s_success_seg) / sizeof(s_success_seg[0]), 60U },
-    { KODE_HAPTIC_WARNING, s_warning_seg, sizeof(s_warning_seg) / sizeof(s_warning_seg[0]), 70U },
-    { KODE_HAPTIC_ERROR,   s_error_seg,   sizeof(s_error_seg) / sizeof(s_error_seg[0]),     80U }
+    { KODE_HAPTIC_CLICK,   s_click_seg,   sizeof(s_click_seg) / sizeof(s_click_seg[0]),     100U },
+    { KODE_HAPTIC_TICK,    s_tick_seg,    sizeof(s_tick_seg) / sizeof(s_tick_seg[0]),       80U },
+    { KODE_HAPTIC_DOUBLE,  s_double_seg,  sizeof(s_double_seg) / sizeof(s_double_seg[0]),   100U },
+    { KODE_HAPTIC_SUCCESS, s_success_seg, sizeof(s_success_seg) / sizeof(s_success_seg[0]), 100U },
+    { KODE_HAPTIC_WARNING, s_warning_seg, sizeof(s_warning_seg) / sizeof(s_warning_seg[0]), 100U },
+    { KODE_HAPTIC_ERROR,   s_error_seg,   sizeof(s_error_seg) / sizeof(s_error_seg[0]),     100U }
 };
 
 /** @brief How many built-ins there are. */
@@ -146,8 +146,7 @@ static bool profile_find(const char *name, profile_t *out)
 /**
  * @brief The sys gain for an intensity: 0 to 100 spread over 0 to the LRA's rating.
  * @param intensity Percent, 0 to VIBE_INTENSITY_MAX.
- * @return Percent of full scale; the driver clamps at KDRV_AW_GAIN_MAX_PCT, so
- *         nothing above this is felt.
+ * @return Percent of the LRA's rating, at most KDRV_AW_GAIN_MAX_PCT.
  */
 static uint8_t drive_pct(uint8_t intensity)
 {

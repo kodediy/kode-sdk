@@ -230,7 +230,7 @@ void kode_sys_audio_record_stop(void);
 /** @brief The longest buzz one call asks for, in milliseconds; longer is refused, not cut. */
 #define KODE_SYS_HAPTIC_MAX_MS  2000U
 
-/** @brief The strongest drive a caller may ask for, per cent of full scale. */
+/** @brief The strongest drive a caller may ask for, per cent of the LRA's rating. */
 #define KODE_SYS_HAPTIC_GAIN_MAX  100U
 
 /** @brief The most segments one pattern holds. */
@@ -239,7 +239,7 @@ void kode_sys_audio_record_stop(void);
 /**
  * @brief Buzz the LRA once.
  * @param ms       1 to KODE_SYS_HAPTIC_MAX_MS.
- * @param gain_pct 0 to KODE_SYS_HAPTIC_GAIN_MAX; the driver clamps at the LRA's rating (80 %).
+ * @param gain_pct 0 to KODE_SYS_HAPTIC_GAIN_MAX, the LRA's rated 1.8 Vrms, on any cell.
  * @note One play is pending or playing at most: another is refused until it ends.
  * @return KODE_OK once posted. KODE_DENIED for an argument out of range or while a
  *         buzz or the haptic row is playing. KODE_NO_RESOURCES when the event

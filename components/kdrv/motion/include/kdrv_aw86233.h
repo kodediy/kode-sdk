@@ -63,8 +63,13 @@ extern "C" {
  */
 #define KDRV_AW_FIFO_AF      1536U
 
-/** @brief The amplitude ceiling, per cent of full scale: the LRA's 1.8 Vrms rating. */
-#define KDRV_AW_GAIN_MAX_PCT 80U
+/** @brief The amplitude ceiling, per cent of the LRA's 1.8 Vrms rating.
+ *
+ * The motor takes 1.9 Vrms at most, and the chip can give it more: its full
+ * scale is the supply, near 3 V rms on a full cell. The driver has the chip
+ * correct for the supply, so a percentage is the same volts on any cell.
+ */
+#define KDRV_AW_GAIN_MAX_PCT 100U
 
 /** @brief What CHIPID reads on an AW86233; the high byte, 0x23, is the family. */
 #define KDRV_AW_CHIPID       0x2330U
@@ -159,7 +164,7 @@ kode_status_t kdrv_aw86233_standby(bool on);
  * start immediately after. The chip must be out of standby first - see
  * kdrv_aw86233_standby().
  *
- * @param gain_pct Amplitude, 0 to 100 per cent of full scale. Clamped to
+ * @param gain_pct Amplitude, 0 to 100 per cent of the LRA's rating. Clamped to
  *                 KDRV_AW_GAIN_MAX_PCT first: asking for more is not an
  *                 error, it is simply not granted.
  * @param[out] reg_written The PLAYCFG2 byte this actually wrote, or NULL. The
@@ -206,10 +211,8 @@ kode_status_t kdrv_aw86233_rtp_end(void);
  * the sample index across calls, so two bursts join without a step in the
  * waveform - and a step is a click the motor reproduces faithfully.
  *
- * The peak is KDRV_AW_GAIN_MAX_PCT of full scale, the same ceiling
- * kdrv_aw86233_rtp_begin() applies to the gain: amplitude is limited in both
- * the samples and the register, so neither one alone can drive the LRA past
- * its rating.
+ * The peak is a sample's full scale: kdrv_aw86233_rtp_begin() sets the gain so
+ * that this, at 100 per cent, is the LRA's rating.
  *
  * @param out          At least @p n samples.
  * @param n            How many to write.

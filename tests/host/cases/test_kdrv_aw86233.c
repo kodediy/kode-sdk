@@ -18,6 +18,8 @@
 #define REG_RTPDATA  0x32U
 #define REG_GLBRD5   0x3FU
 #define REG_SYSCTRL2 0x46U
+#define REG_VBATCTRL 0x4EU
+#define REG_DETCFG1  0x4FU
 #define REG_CHIPID_H 0x57U
 #define REG_CHIPID_L 0x69U
 
@@ -177,6 +179,16 @@ TEST_CASE("standby moves bit 6 and leaves the rate a user chose", "[kdrv_aw86233
     TEST_ASSERT_EQUAL_INT(1, v);
 }
 
+/* Without it 100 per cent is the rating on one cell voltage only, and over it on
+ * a full cell. 3.3 V is what the gain's scale is worked out from. */
+TEST_CASE("create has the chip correct for the supply, against 3.3 V", "[kdrv_aw86233]")
+{
+    bus_up(true);
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_aw86233_create());
+    TEST_ASSERT_EQUAL_HEX8(0x40U, s_regs[REG_VBATCTRL]);
+    TEST_ASSERT_EQUAL_HEX8_MESSAGE(0x00U, s_regs[REG_DETCFG1] & 0x70U, "VBAT_REF 000 is 3.3 V");
+}
+
 TEST_CASE("standby is refused when there is no chip", "[kdrv_aw86233]")
 {
     bus_up(false);
@@ -186,7 +198,7 @@ TEST_CASE("standby is refused when there is no chip", "[kdrv_aw86233]")
 
 /* The register byte is reported rather than recomputed by the caller: the
  * percentage a caller asks for does not survive the round trip through
- * PLAYCFG2 - 100 per cent is clamped and every percentage truncates - so a
+ * PLAYCFG2 - it is scaled to the rating and truncates - so a
  * log line or a production record that quotes the request is quoting a number
  * the chip never saw. */
 TEST_CASE("rtp_begin clamps the gain at the LRA's rating, reports the byte it wrote "
@@ -197,8 +209,8 @@ TEST_CASE("rtp_begin clamps the gain at the LRA's rating, reports the byte it wr
 
     bus_up(true); (void)kdrv_aw86233_create();
     TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_aw86233_rtp_begin(100U, &reg));
-    TEST_ASSERT_EQUAL_HEX8((uint8_t)((80U * 255U) / 100U), s_regs[REG_PLAYCFG2]);
-    TEST_ASSERT_EQUAL_HEX8_MESSAGE((uint8_t)((80U * 255U) / 100U), reg,
+    TEST_ASSERT_EQUAL_HEX8(99U, s_regs[REG_PLAYCFG2]);   /* 2.53 V of 3.3 V */
+    TEST_ASSERT_EQUAL_HEX8_MESSAGE(99U, reg,
                                    "it reported the gain that was asked for, not "
                                    "the one the motor got");
     TEST_ASSERT_EQUAL_HEX8(0x01U, s_regs[REG_PLAYCFG3] & 0x03U);
@@ -207,12 +219,16 @@ TEST_CASE("rtp_begin clamps the gain at the LRA's rating, reports the byte it wr
     TEST_ASSERT_EQUAL_INT(GLB_RTP, v);
 
     TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_aw86233_rtp_begin(50U, &reg));
-    TEST_ASSERT_EQUAL_HEX8((uint8_t)((50U * 255U) / 100U), s_regs[REG_PLAYCFG2]);
-    TEST_ASSERT_EQUAL_HEX8(0x7FU, reg);
+    TEST_ASSERT_EQUAL_HEX8(49U, s_regs[REG_PLAYCFG2]);
+    TEST_ASSERT_EQUAL_HEX8(49U, reg);
+
+    /* Over the ceiling is not granted. */
+    TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_aw86233_rtp_begin(200U, &reg));
+    TEST_ASSERT_EQUAL_HEX8(99U, reg);
 
     /* The out-parameter is an offer, not an obligation. */
     TEST_ASSERT_EQUAL_INT(KODE_OK, kdrv_aw86233_rtp_begin(25U, NULL));
-    TEST_ASSERT_EQUAL_HEX8(0x3FU, s_regs[REG_PLAYCFG2]);
+    TEST_ASSERT_EQUAL_HEX8(24U, s_regs[REG_PLAYCFG2]);
 }
 
 /* The datasheet's playback sequence checks GLB_STATE after GO, and so does the
@@ -254,7 +270,7 @@ TEST_CASE("rtp_end is STOP", "[kdrv_aw86233]")
     TEST_ASSERT_EQUAL_HEX8(0x02U, s_regs[REG_PLAYCFG4]);
 }
 
-TEST_CASE("the sine is continuous across bursts and peaks at 80 percent", "[kdrv_aw86233]")
+TEST_CASE("the sine is continuous across bursts and peaks at a sample's full scale", "[kdrv_aw86233]")
 {
     int8_t a[64], b[64], whole[128]; uint32_t ph = 0U, ph2 = 0U; int8_t peak = 0;
     kdrv_aw86233_sine_fill(a, 64U, &ph);
@@ -263,7 +279,7 @@ TEST_CASE("the sine is continuous across bursts and peaks at 80 percent", "[kdrv
     TEST_ASSERT_EQUAL_INT8_ARRAY(whole, a, 64);
     TEST_ASSERT_EQUAL_INT8_ARRAY(&whole[64], b, 64);
     for ( unsigned i = 0U; 128U > i; ++i ) { if ( whole[i] > peak ) { peak = whole[i]; } }
-    TEST_ASSERT_INT_WITHIN(2, 101, peak);
+    TEST_ASSERT_INT_WITHIN(1, 127, peak);
 }
 
 TEST_CASE("playing_ms is the chip's clock, not the bus's", "[kdrv_aw86233]")

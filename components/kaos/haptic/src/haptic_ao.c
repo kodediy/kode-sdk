@@ -147,9 +147,9 @@ _Static_assert((HAPTIC_STALL_MS % KODE_HAPTIC_TICK_MS) == 0U,
 /** @brief Samples at the head of an "off" window left out: the witness runs at
  *         1 kHz, so 60 ms. What remains is about 10 periods. */
 #define HAPTIC_PAT_OFF_SKIP       60U
-/** @brief Amplitude of the "on" windows, per cent of full scale: the one
- *         constant to raise when the row misses. */
-#define HAPTIC_PAT_GAIN_PCT       12U
+/** @brief Amplitude of the "on" windows, per cent of the LRA's rating, 0.54 V
+ *         rms: the one constant to raise when the row misses. */
+#define HAPTIC_PAT_GAIN_PCT       30U
 /** @brief What an "on" window must exceed its surrounding "off" windows by, x10. */
 #define HAPTIC_PAT_RATIO_X10      30U
 /** @brief Cycles that may miss the ratio and still pass: one bump or one hit. */
@@ -221,7 +221,7 @@ typedef struct {
     bool          starved;  /**< The FIFO refused a burst at least once.    */
     bool          dry;      /**< The chip left RTP with samples still owed. */
     bool          draining; /**< Fed whole: the tick watches it play out.   */
-    uint8_t       gain;     /**< Per cent of full scale, as asked for.      */
+    uint8_t       gain;     /**< Per cent of the rating, as asked for.       */
     uint8_t       reg;      /**< The PLAYCFG2 byte the chip actually got.   */
     kode_status_t rc;       /**< What the buzz amounted to.                 */
 } Play;
@@ -282,9 +282,10 @@ static int8_t s_pcm[KDRV_AW_BURST];
  *
  * Per cent, as kdrv_aw86233_rtp_begin() takes; the driver clamps at
  * KDRV_AW_GAIN_MAX_PCT and truncates, and the top here is that ceiling. The
- * records carry the byte the driver reports back: 0x3F, 0x7F, 0xCC.
+ * weakest is the 1.1 V rms KODE_HAPTIC_TEST_RATIO_X10 was measured with. The
+ * records carry the byte the driver reports back: 0x3D, 0x4F, 0x63.
  */
-static const uint8_t GAINS[KODE_HAPTIC_TEST_GAINS_N] = { 25U, 50U, 80U };
+static const uint8_t GAINS[KODE_HAPTIC_TEST_GAINS_N] = { 62U, 80U, 100U };
 
 /** @brief The row's buzz as a pattern of one segment. */
 static const uint16_t ROW_BUZZ_MS = (uint16_t)KODE_HAPTIC_TEST_MS;
@@ -500,7 +501,7 @@ haptic_state_t haptic_state(void)
  *
  * @param seg_ms   The segments, or NULL for a hold.
  * @param n        How many.
- * @param gain_pct Drive strength, per cent of full scale.
+ * @param gain_pct Drive strength, per cent of the LRA's rating.
  * @param hold     On until a stop.
  * @return KODE_DENIED while busy, KODE_NO_RESOURCES for a dry pool.
  */
@@ -611,7 +612,7 @@ void haptic_test_request(void)
  * @param seg_ms   On, off, on... in ms; ignored by a hold.
  * @param n        How many segments, at most KODE_HAPTIC_SEGMENTS_MAX.
  * @param hold     On until a stop.
- * @param gain_pct Amplitude, per cent of full scale. The driver clamps it.
+ * @param gain_pct Amplitude, per cent of the LRA's rating. The driver clamps it.
  */
 static void play_start(Haptic * const me, const uint16_t *seg_ms, uint8_t n,
                        bool hold, uint8_t gain_pct)
