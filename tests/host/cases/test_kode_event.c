@@ -23,6 +23,7 @@
 #include "kode.h"
 #include "kode_button.h"
 #include "kode_entry.h"
+#include "kode_internal.h"
 #include "kode_standard_ao.h"
 #include "kode_sys.h"
 #include "kode_sys_priv.h"
@@ -236,6 +237,30 @@ TEST_CASE("two tasks using the layer together both get a working listener", "[ko
 }
 
 /* ---- Buttons become events ------------------------------------------------- */
+
+TEST_CASE("a press made while the system holds the buttons becomes no event", "[kode_event]")
+{
+    events_up();
+    TEST_ASSERT_TRUE(kode_event_add_listener(KODE_EVENT_BUTTON_BOTTOM_PRESSED, &listener_a));
+    TEST_ASSERT_TRUE(kode_event_add_listener(KODE_EVENT_BUTTON_BOTTOM_HELD, &listener_a));
+    TEST_ASSERT_TRUE(kode_event_add_listener(KODE_EVENT_BUTTON_BOTTOM_RELEASED, &listener_a));
+    TEST_ASSERT_TRUE(kode_event_add_listener(KODE_EVENT_BATTERY_LOW, &listener_a));
+    kode_buttons_hold(KODE_BUTTONS_NOTICE, true);
+    publish_button(KDRV_BTN_BOT, true);
+    publish_hold(KDRV_BTN_BOT);
+    publish_button(KDRV_BTN_BOT, false);
+    /* Behind the three edges in the same queue: they are handled when it is heard. */
+    kode_event_push(KODE_EVENT_BATTERY_LOW, NULL, 0, NULL);
+    TEST_ASSERT_TRUE(rec_wait(1U));
+    kode_buttons_hold(KODE_BUTTONS_NOTICE, false);
+    TEST_ASSERT_EQUAL_UINT32(1U, s_rec_n);
+    TEST_ASSERT_EQUAL_STRING(KODE_EVENT_BATTERY_LOW, s_rec[0].name);
+    TEST_ASSERT_TRUE(kode_event_remove_listener(KODE_EVENT_BUTTON_BOTTOM_PRESSED, &listener_a));
+    TEST_ASSERT_TRUE(kode_event_remove_listener(KODE_EVENT_BUTTON_BOTTOM_HELD, &listener_a));
+    TEST_ASSERT_TRUE(kode_event_remove_listener(KODE_EVENT_BUTTON_BOTTOM_RELEASED, &listener_a));
+    TEST_ASSERT_TRUE(kode_event_remove_listener(KODE_EVENT_BATTERY_LOW, &listener_a));
+    ao_spy_drain();
+}
 
 TEST_CASE("a listener gets the button that was pressed", "[kode_event]")
 {
