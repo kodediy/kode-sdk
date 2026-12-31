@@ -10,6 +10,7 @@
 #include "kdrv_buttons.h"
 #include "kode_button.h"
 #include "kode_entry.h"
+#include "kode_internal.h"
 #include "kode_sys.h"
 
 /** @brief What a name lookup answers for a name that is no button: an id past the last. */
@@ -26,6 +27,88 @@ static const char *const s_names[KDRV_BTN_COUNT] = {
 
 /** @brief The press count each button had when it was last asked for. */
 static atomic_uint_least32_t s_seen[KDRV_BTN_COUNT];
+
+/** @brief Who holds the buttons from the app, KODE_BUTTONS_ bits; 0 for nobody. */
+static atomic_uint_least32_t s_holders;
+
+/** @brief The buttons that were down when they were given back and have not been seen up. */
+static atomic_uint_least32_t s_muted;
+
+/** @brief The buttons whose press the app was not sent; the events' task alone. */
+static uint32_t s_unsent;
+
+/** @brief The buttons down, as the app is to see them. */
+static uint32_t button_mask(void)
+{
+    uint32_t mask = 0U;
+
+    if ( 0U == atomic_load(&s_holders) )
+    {
+        mask = kode_sys_button_read_mask();
+        /* A muted button that is up is muted no more. */
+        const uint32_t muted = (uint32_t)atomic_fetch_and(&s_muted, (uint_least32_t)mask) & mask;
+
+        mask &= ~muted;
+    }
+    return mask;
+}
+
+/** @brief Count every press up to now as asked for. */
+static void button_spend(void)
+{
+    for ( uint8_t id = 0U; (uint8_t)KDRV_BTN_COUNT > id; id++ )
+    {
+        (void)kode_button_take(id, &kode_sys_button_read_presses);
+    }
+}
+
+void kode_buttons_hold(uint32_t who, bool held)
+{
+    if ( held )
+    {
+        (void)atomic_fetch_or(&s_holders, (uint_least32_t)who);
+    }
+    else if ( (uint32_t)atomic_load(&s_holders) == who )
+    {
+        /* The last holder: the presses are spent before the buttons are the app's again. */
+        button_spend();
+        atomic_store(&s_muted, (uint_least32_t)kode_sys_button_read_mask());
+        (void)atomic_fetch_and(&s_holders, ~(uint_least32_t)who);
+    }
+    else
+    {
+        (void)atomic_fetch_and(&s_holders, ~(uint_least32_t)who);
+    }
+}
+
+bool kode_button_event_passes(uint8_t id, bool pressed, bool release)
+{
+    const uint32_t bit    = 1UL << id;
+    bool           passes = true;
+
+    if ( pressed )
+    {
+        s_unsent &= ~bit;
+        if ( 0U != atomic_load(&s_holders) )
+        {
+            s_unsent |= bit;
+            passes = false;
+        }
+    }
+    else if ( 0U != (s_unsent & bit) )
+    {
+        passes = false;
+        if ( release )
+        {
+            s_unsent &= ~bit;
+        }
+    }
+    else
+    {
+        /* the app was sent its press */
+    }
+    return passes;
+}
 
 /**
  * @brief The id of the button called @p name, or KODE_BUTTON_NONE with the
@@ -104,7 +187,7 @@ bool kode_button_is_pressed(const char *name)
 
         if ( KODE_BUTTON_NONE != id )
         {
-            down = ((kode_sys_button_read_mask() >> id) & 1U) != 0U;
+            down = ((button_mask() >> id) & 1U) != 0U;
         }
     }
     return down;
@@ -120,7 +203,7 @@ bool kode_button_was_pressed(const char *name)
 
         if ( KODE_BUTTON_NONE != id )
         {
-            news = kode_button_take(id, &kode_sys_button_read_presses) != 0U;
+            news = (kode_button_take(id, &kode_sys_button_read_presses) != 0U) && (0U == atomic_load(&s_holders));
         }
     }
     return news;
@@ -137,6 +220,10 @@ uint32_t kode_button_get_presses(const char *name)
         if ( KODE_BUTTON_NONE != id )
         {
             presses = kode_button_take(id, &kode_sys_button_read_presses);
+            if ( 0U != atomic_load(&s_holders) )
+            {
+                presses = 0U;
+            }
         }
     }
     return presses;
@@ -148,7 +235,7 @@ kode_buttons_t kode_button_read_all(void)
 
     if ( kode_enter("kode_button_read_all") )
     {
-        const uint32_t mask = kode_sys_button_read_mask();
+        const uint32_t mask = button_mask();
 
         pad.up     = ((mask >> (uint32_t)KDRV_BTN_UP) & 1U) != 0U;
         pad.down   = ((mask >> (uint32_t)KDRV_BTN_DOWN) & 1U) != 0U;

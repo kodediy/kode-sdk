@@ -8,6 +8,7 @@
 #ifndef KODE_BUTTON_H_
 #define KODE_BUTTON_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /**
@@ -46,5 +47,18 @@ const char *kode_button_name(uint8_t id);
  *         range.
  */
 uint32_t kode_button_take(uint8_t id, kode_button_reader_t read);
+
+/**
+ * @brief Whether a button's edge reaches the app: not a press made while the
+ *        buttons are held (kode_buttons_hold()), nor that press's release or hold.
+ *
+ * Asked by the one task that sends the button events, for every edge.
+ *
+ * @param id      A button id; must be below the number of buttons.
+ * @param pressed The edge is the press itself.
+ * @param release The edge is the release.
+ * @return true when the event is to be sent.
+ */
+bool kode_button_event_passes(uint8_t id, bool pressed, bool release);
 
 #endif /* KODE_BUTTON_H_ */

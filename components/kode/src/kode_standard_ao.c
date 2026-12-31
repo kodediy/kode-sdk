@@ -296,7 +296,10 @@ static void button_event(uint8_t id, kode_button_edge_t edge)
     const char *const button = kode_button_name(id);
     const char *const name   = kode_event_button_name(id, edge);
 
-    if ( (NULL != button) && (NULL != name) )
+    const bool        passes = kode_button_event_passes(id, KODE_BUTTON_EDGE_PRESSED == edge,
+                                                        KODE_BUTTON_EDGE_RELEASED == edge);
+
+    if ( passes && (NULL != button) && (NULL != name) )
     {
         kode_event_push(name, button, 0, NULL);
     }

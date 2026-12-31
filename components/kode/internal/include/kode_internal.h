@@ -195,4 +195,23 @@ bool kode_event_push_touched(uint32_t node, int16_t x, int16_t y);
  */
 kode_listener_t kode_node_connection(uint32_t node, const char *name);
 
+/* ---- The buttons under what the system shows ---- */
+
+#define KODE_BUTTONS_COMPASS 1U /**< The compass card is up. */
+#define KODE_BUTTONS_NOTICE  2U /**< The critical battery notice is up. */
+
+/**
+ * @brief Keep the buttons from the app while the system shows something over
+ *        it, or give them back.
+ *
+ * While anyone holds them, kode_button_is_pressed() and kode_button_read_all()
+ * answer false, the presses count for nobody and no press is sent as an event.
+ * Once given back, the presses made meanwhile are gone, and a button still
+ * down reads up until it is let go.
+ *
+ * @param who  KODE_BUTTONS_COMPASS or KODE_BUTTONS_NOTICE.
+ * @param held true to hold them, false to give them back.
+ */
+void kode_buttons_hold(uint32_t who, bool held);
+
 #endif /* KODE_INTERNAL_H_ */

@@ -15,6 +15,7 @@
 #include "kdrv_buttons.h"
 #include "kode.h"
 #include "kode_button.h"
+#include "kode_internal.h"
 #include "kode_sys_priv.h"
 #include "qf_support.h"
 
@@ -268,4 +269,58 @@ TEST_CASE("every button has its name, and an id out of range has none", "[kode_b
     TEST_ASSERT_EQUAL_STRING("top", kode_button_name((uint8_t)KDRV_BTN_TOP));
     TEST_ASSERT_EQUAL_STRING("bottom", kode_button_name((uint8_t)KDRV_BTN_BOT));
     TEST_ASSERT_NULL(kode_button_name(TEST_BUTTONS));
+}
+
+TEST_CASE("held buttons read up, count for nobody and come back once let go", "[kode_button]")
+{
+    pad_up();
+    spend_news();
+    kode_buttons_hold(KODE_BUTTONS_NOTICE, true);
+    kode_buttons_hold(KODE_BUTTONS_COMPASS, true);
+    tap(KDRV_BTN_UP);
+    TEST_ASSERT_TRUE(buttons_inject((uint8_t)KDRV_BTN_TOP, true, false));
+    ao_spy_drain();
+    TEST_ASSERT_FALSE(kode_button_is_pressed("top"));
+    TEST_ASSERT_FALSE(kode_button_read_all().top);
+    TEST_ASSERT_FALSE(kode_button_was_pressed("up"));
+    TEST_ASSERT_EQUAL_UINT32(0U, kode_button_get_presses("top"));
+
+    /* One holder of two lets go: still held. */
+    kode_buttons_hold(KODE_BUTTONS_COMPASS, false);
+    TEST_ASSERT_FALSE(kode_button_is_pressed("top"));
+    tap(KDRV_BTN_UP);
+    kode_buttons_hold(KODE_BUTTONS_NOTICE, false);
+    TEST_ASSERT_FALSE(kode_button_was_pressed("up"));
+    TEST_ASSERT_FALSE_MESSAGE(kode_button_is_pressed("top"), "down since before it was given back");
+    TEST_ASSERT_TRUE(buttons_inject((uint8_t)KDRV_BTN_TOP, false, false));
+    ao_spy_drain();
+    TEST_ASSERT_FALSE(kode_button_is_pressed("top"));
+    TEST_ASSERT_TRUE(buttons_inject((uint8_t)KDRV_BTN_TOP, true, false));
+    ao_spy_drain();
+    TEST_ASSERT_TRUE(kode_button_is_pressed("top"));
+    TEST_ASSERT_TRUE(buttons_inject((uint8_t)KDRV_BTN_TOP, false, false));
+    ao_spy_drain();
+
+    /* Given back by someone who does not hold them: nothing changes. */
+    tap(KDRV_BTN_UP);
+    kode_buttons_hold(KODE_BUTTONS_NOTICE, false);
+    TEST_ASSERT_TRUE(kode_button_was_pressed("up"));
+}
+
+TEST_CASE("a press made while held sends no event, nor its release or hold", "[kode_button]")
+{
+    const uint8_t id = (uint8_t)KDRV_BTN_BOT;
+
+    pad_up();
+    kode_buttons_hold(KODE_BUTTONS_NOTICE, true);
+    TEST_ASSERT_FALSE(kode_button_event_passes(id, true, false));
+    kode_buttons_hold(KODE_BUTTONS_NOTICE, false);
+    TEST_ASSERT_FALSE(kode_button_event_passes(id, false, false));
+    TEST_ASSERT_FALSE(kode_button_event_passes(id, false, true));
+    TEST_ASSERT_TRUE(kode_button_event_passes(id, true, false));
+
+    /* A press the app was sent keeps its release, held or not. */
+    kode_buttons_hold(KODE_BUTTONS_NOTICE, true);
+    TEST_ASSERT_TRUE(kode_button_event_passes(id, false, true));
+    kode_buttons_hold(KODE_BUTTONS_NOTICE, false);
 }
