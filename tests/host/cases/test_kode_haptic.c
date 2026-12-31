@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file test_kode_haptic.c
- * @brief kode_haptic_vibrate(), kode_haptic_play() and kode_haptic_add_profile().
+ * @brief kode_haptic_vibrate(), kode_haptic_play(), kode_haptic_create() and the old kode_haptic_add_profile().
  */
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -26,6 +26,9 @@
 #include "kqp.h"
 #include "motion_support.h"
 #include "qf_support.h"
+
+/* kode_haptic_add_profile() has to go on working for the apps that have it. */
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 
 /** @brief Stack of the second task, in bytes. */
 #define TEST_STACK_BYTES 8192U
@@ -89,7 +92,7 @@ static uint32_t queued(void)
     return (uint32_t)uxQueueMessagesWaiting(AO_Haptic->eQueue);
 }
 
-/** @brief Check the next request is a pattern of @p n segments of @p seg at @p gain. */
+/** @brief Check the next request is a pattern of @p n segments of @p seg at @p gain, whole braked or not. */
 static void expect_pattern(uint8_t n, const uint16_t *seg, uint8_t gain, bool brakes)
 {
     const HapticPlayEvt *e = NULL;
@@ -100,10 +103,13 @@ static void expect_pattern(uint8_t n, const uint16_t *seg, uint8_t gain, bool br
     TEST_ASSERT_EQUAL_UINT8(n, e->n);
     for ( uint8_t i = 0U; i < n; i++ )
     {
-        TEST_ASSERT_EQUAL_UINT16(seg[i], e->seg_ms[i]);
+        const bool on = (0U == (i % 2U));
+
+        TEST_ASSERT_EQUAL_UINT16(seg[i], e->step[i].ms);
+        TEST_ASSERT_EQUAL_UINT8(on ? gain : 0U, e->step[i].strength);
+        TEST_ASSERT_EQUAL_UINT8((on && brakes) ? 100U : 0U, e->step[i].brake);
     }
     TEST_ASSERT_EQUAL_UINT8(gain, e->gain_pct);
-    TEST_ASSERT_EQUAL(brakes, e->brakes);
     QF_gc(&e->super);
 }
 
@@ -414,31 +420,72 @@ TEST_CASE("an added profile plays, is copied, and the same name replaces it", "[
     expect_play(1U, second, 20U);
 }
 
-TEST_CASE("an added profile is braked only when asked", "[kode_haptic]")
+TEST_CASE("a created vibration plays its steps, is copied, and shares its names with add_profile",
+          "[kode_haptic]")
 {
-    static const uint16_t seg[] = { 10U, 24U, 10U };
+    kode_haptic_step_t step[] = { { 10U, 30U, 0U }, { 2000U, 80U, 40U }, { 10U, 0U, 0U }, { 5U, 60U, 100U } };
+    kode_haptic_step_t const first[] = { step[0], step[1], step[2], step[3] };
+    static const uint16_t    seg[]   = { 5U };
+    const HapticPlayEvt     *e       = NULL;
 
     fresh();
-    TEST_ASSERT_TRUE(kode_haptic_add_profile("pulse", seg, 3U, 70U));
-    TEST_ASSERT_TRUE(kode_haptic_set_brake("Pulse", true));
+    TEST_ASSERT_TRUE(kode_haptic_create("Pulse", step, 4U));
+    TEST_ASSERT_EQUAL_STRING("", kode_error());
+    step[0].ms = 99U;
     TEST_ASSERT_TRUE(kode_haptic_play("pulse"));
-    expect_pattern(3U, seg, 70U, true);
+    TEST_ASSERT_TRUE(xQueueReceive(AO_Haptic->eQueue, &e, 0U) == pdTRUE);
+    TEST_ASSERT_EQUAL_UINT8(4U, e->n);
+    TEST_ASSERT_EQUAL_UINT8(80U, e->gain_pct);
+    TEST_ASSERT_EQUAL_MEMORY(first, e->step, sizeof(first));
+    QF_gc(&e->super);
     motion_support_haptic_up();
 
-    TEST_ASSERT_TRUE(kode_haptic_set_brake("pulse", false));
+    TEST_ASSERT_TRUE(kode_haptic_add_profile("pulse", seg, 1U, 20U));
     TEST_ASSERT_TRUE(kode_haptic_play("pulse"));
-    expect_play(3U, seg, 70U);
-    motion_support_haptic_up();
+    expect_play(1U, seg, 20U);
+}
 
-    /* Added again, it is as new. */
-    TEST_ASSERT_TRUE(kode_haptic_set_brake("pulse", true));
-    TEST_ASSERT_TRUE(kode_haptic_add_profile("pulse", seg, 3U, 70U));
-    TEST_ASSERT_TRUE(kode_haptic_play("pulse"));
-    expect_play(3U, seg, 70U);
+/** @brief Fail unless creating the @p n steps is refused with @p reason. */
+static void expect_uncreated(const kode_haptic_step_t *step, uint32_t n, const char *reason)
+{
+    expect_refused(kode_haptic_create("bad", step, n), reason);
+}
 
-    expect_refused(kode_haptic_set_brake(NULL, false), "profile name is NULL");
-    expect_refused(kode_haptic_set_brake("click", false), "'click' is a built-in vibration");
-    expect_refused(kode_haptic_set_brake("nobody", false), "unknown vibration 'nobody'");
+TEST_CASE("create refuses a bad name or step and says which and why", "[kode_haptic]")
+{
+    static const kode_haptic_step_t ok[]       = { { 10U, 50U, 0U } };
+    static const kode_haptic_step_t zero[]     = { { 10U, 50U, 0U }, { 0U, 0U, 0U } };
+    static const kode_haptic_step_t too_long[] = { { 2001U, 50U, 0U } };
+    static const kode_haptic_step_t strong[]   = { { 10U, 101U, 0U } };
+    static const kode_haptic_step_t hard[]     = { { 10U, 50U, 101U } };
+    static const kode_haptic_step_t silent[]   = { { 10U, 0U, 50U } };
+    static const kode_haptic_step_t tight[]    = { { 21U, 100U, 100U }, { 8U, 0U, 0U }, { 9U, 50U, 0U } };
+    static const kode_haptic_step_t joined[]   = { { 21U, 100U, 100U }, { 20U, 50U, 0U } };
+    static const kode_haptic_step_t fits[]     = { { 21U, 100U, 100U }, { 5U, 0U, 0U }, { 4U, 0U, 0U },
+                                                   { 9U, 50U, 100U } };
+    kode_haptic_step_t              many[KODE_HAPTIC_STEPS_MAX + 1U];
+
+    fresh();
+    for ( uint32_t i = 0U; (uint32_t)(KODE_HAPTIC_STEPS_MAX + 1U) > i; i++ )
+    {
+        many[i] = ok[0];
+    }
+    expect_refused(kode_haptic_create(NULL, ok, 1U), "profile name is NULL");
+    expect_refused(kode_haptic_create("click", ok, 1U), "'click' is a built-in vibration");
+    expect_uncreated(NULL, 1U, "steps is NULL");
+    expect_uncreated(ok, 0U, "the vibration has no step");
+    expect_uncreated(many, KODE_HAPTIC_STEPS_MAX + 1U, "the vibration has more than 32 steps");
+    expect_uncreated(zero, 2U, "step 2 lasts 0 ms");
+    expect_uncreated(too_long, 1U, "step 1 lasts over 2000 ms");
+    expect_uncreated(strong, 1U, "step 1: strength is over 100");
+    expect_uncreated(hard, 1U, "step 1: brake is over 100");
+    expect_uncreated(silent, 1U, "step 1 is a silence: it has nothing to brake");
+    expect_uncreated(tight, 3U, "step 1 brakes: it needs 9 ms of silence after it, or to be the last");
+    expect_uncreated(joined, 2U, "step 1 brakes: it needs 9 ms of silence after it, or to be the last");
+    TEST_ASSERT_FALSE(kode_haptic_play("bad"));
+
+    TEST_ASSERT_TRUE(kode_haptic_create("pulse", fits, 4U));
+    TEST_ASSERT_TRUE(kode_haptic_create("pulse", many, KODE_HAPTIC_STEPS_MAX));
 }
 
 TEST_CASE("add_profile refuses a bad name or pattern and says why", "[kode_haptic]")
@@ -462,7 +509,7 @@ TEST_CASE("add_profile refuses a bad name or pattern and says why", "[kode_hapti
     expect_refused(kode_haptic_add_profile("bad1", NULL, 2U, 50U), "pattern is NULL");
     expect_refused(kode_haptic_add_profile("bad2", ok, 0U, 50U), "pattern has no segment");
     expect_refused(kode_haptic_add_profile("bad3", many, (uint32_t)(KODE_HAPTIC_PATTERN_MAX + 1U), 50U),
-                   "pattern has more than 16 segments");
+                   "pattern has more than 32 segments");
     expect_refused(kode_haptic_add_profile("bad4", zero, 2U, 50U), "a segment of 0 ms");
     expect_refused(kode_haptic_add_profile("bad5", ok, 2U, 101U), "intensity is over 100");
 
@@ -502,7 +549,7 @@ TEST_CASE("intensity 0 to 100 is the motor's 0 to its rating", "[kode_haptic]")
 /** @brief Prefix of the names that fill the table. */
 #define TEST_FILL_PREFIX "fill"
 
-/** @brief Bytes of a fill name: the prefix, one digit and the NUL. */
+/** @brief Bytes of a fill name: the prefix, one letter and the NUL. */
 #define TEST_FILL_NAME_BYTES (sizeof(TEST_FILL_PREFIX) + 1U)
 
 /** @brief The longest name there is, 15 characters. */
@@ -530,7 +577,7 @@ TEST_CASE("exactly KODE_HAPTIC_PROFILES_MAX profiles fit, the next is refused, a
     name[sizeof(TEST_FILL_PREFIX)] = '\0';
     for ( uint32_t i = 0U; (KODE_HAPTIC_PROFILES_MAX > i) && added; i++ )
     {
-        name[sizeof(TEST_FILL_PREFIX) - 1U] = (char)('0' + (char)i);
+        name[sizeof(TEST_FILL_PREFIX) - 1U] = (char)('a' + (char)i);
         added = kode_haptic_add_profile(name, ok, 2U, 50U);
         if ( added )
         {
@@ -539,9 +586,9 @@ TEST_CASE("exactly KODE_HAPTIC_PROFILES_MAX profiles fit, the next is refused, a
     }
     TEST_ASSERT_FALSE_MESSAGE(added, "the table never filled");
     TEST_ASSERT_EQUAL_UINT32(KODE_HAPTIC_PROFILES_MAX - TEST_LEFTOVERS, taken);
-    TEST_ASSERT_EQUAL_STRING("no room for another profile (8 at most)", kode_error());
+    TEST_ASSERT_EQUAL_STRING("no room for another profile (16 at most)", kode_error());
 
-    TEST_ASSERT_TRUE(kode_haptic_add_profile("fill0", other, 1U, 33U));
-    TEST_ASSERT_TRUE(kode_haptic_play("fill0"));
+    TEST_ASSERT_TRUE(kode_haptic_add_profile("filla", other, 1U, 33U));
+    TEST_ASSERT_TRUE(kode_haptic_play("filla"));
     expect_play(1U, other, 33U);
 }

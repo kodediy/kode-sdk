@@ -24,6 +24,7 @@
 #define AW_REG_PLAYCFG3  0x08U   /* bits [1:0] the play mode, bit 2 BRK_EN.    */
 #define AW_REG_PLAYCFG4  0x09U   /* bit 0 GO, bit 1 STOP.                      */
 #define AW_REG_CONTCFG3  0x19U   /* DRV_WIDTH: how long each half wave of the brake pushes. */
+#define AW_REG_CONTCFG5  0x1BU   /* BRK_GAIN: how hard the chip brakes.         */
 #define AW_REG_RTPDATA   0x32U   /* The RTP FIFO. Does not auto-increment.     */
 #define AW_REG_GLBRD5    0x3FU   /* bits [3:0] GLB_STATE: what the chip is doing. */
 #define AW_REG_SYSCTRL2  0x46U   /* bit 6 STANDBY, bits [1:0] the rate.        */
@@ -65,6 +66,7 @@
  * takes for the LRA's 21 ohm. */
 #define AW_BRAKE_WIDTH   0x5AU
 #define AW_BRAKE_D2S_X20 0x06U
+#define AW_BRAKE_GAIN    8U      /* BRK_GAIN for a whole brake: its reset value. */
 #define AW_STOP_MAX      4U      /* Half cycles of the stop after a push, at most. */
 #define AW_STOP_NUM      2U      /* And the part of the push it lasts: 2/5.    */
 #define AW_STOP_DEN      5U
@@ -321,10 +323,11 @@ static bool go_took(void)
     return false;
 }
 
-kode_status_t kdrv_aw86233_rtp_begin(uint8_t gain_pct, bool brake, uint8_t *reg_written)
+kode_status_t kdrv_aw86233_rtp_begin(uint8_t gain_pct, uint8_t brake_pct, uint8_t *reg_written)
 {
     uint8_t mode = AW_PLAYMODE_RTP;
     uint8_t pct = gain_pct;
+    uint8_t brake = AW_BRAKE_GAIN;
     uint8_t gain;
 
     if ( !s_present )
@@ -343,8 +346,16 @@ kode_status_t kdrv_aw86233_rtp_begin(uint8_t gain_pct, bool brake, uint8_t *reg_
     {
         return KODE_IO_ERROR;
     }
-    if ( brake )
+    if ( AW_PCT_FULL > brake_pct )
     {
+        brake = (uint8_t)(((brake_pct * AW_BRAKE_GAIN) + (AW_PCT_FULL / 2U)) / AW_PCT_FULL);
+    }
+    if ( 0U < brake )
+    {
+        if ( !reg_write(AW_REG_CONTCFG5, brake) )
+        {
+            return KODE_IO_ERROR;
+        }
         mode = (uint8_t)(mode | AW_BRK_EN);
     }
     if ( !reg_write(AW_REG_PLAYCFG3, mode) )
@@ -467,16 +478,27 @@ void kdrv_aw86233_sine_fill(int8_t *out, size_t n, uint32_t *phase)
     *phase = k;
 }
 
+/** @brief One push of the motor: the steps from a silence to the next. */
+typedef struct {
+    uint32_t start;     /**< Its first sample, counted from the vibration's.        */
+    uint32_t end;       /**< Samples of it, before its stop.                        */
+    uint32_t len;       /**< Samples of it, its stop included; 0 is no push yet.    */
+    uint32_t halves;    /**< Half cycles before its stop.                           */
+    uint32_t fifths;    /**< Fifths of a half cycle its stop lasts.                 */
+    uint8_t  strength;  /**< Its last step's.                                       */
+    uint8_t  brake;     /**< Its last step's.                                       */
+} push_t;
+
 /** @brief The first sample of half cycle @p half of the sine. */
 static uint32_t half_at(uint32_t half)
 {
-    return ((half * KDRV_AW_RATE_HZ) + (AW_HALVES_HZ - 1U)) / AW_HALVES_HZ;
+    return (uint32_t)((((uint64_t)half * KDRV_AW_RATE_HZ) + (AW_HALVES_HZ - 1U)) / AW_HALVES_HZ);
 }
 
 /** @brief Half cycles in a push of @p on samples: the nearest, one at least. */
 static uint32_t push_halves(uint32_t on)
 {
-    uint32_t h = ((on * AW_HALVES_HZ) + (KDRV_AW_RATE_HZ / 2U)) / KDRV_AW_RATE_HZ;
+    uint32_t h = (uint32_t)((((uint64_t)on * AW_HALVES_HZ) + (KDRV_AW_RATE_HZ / 2U)) / KDRV_AW_RATE_HZ);
 
     if ( 0U == h )
     {
@@ -497,59 +519,173 @@ static uint32_t stop_fifths(uint32_t halves)
     return f;
 }
 
-uint32_t kdrv_aw86233_push_len(uint32_t on)
+/** @brief Read the push that begins at step @p first and sample @p start. */
+static push_t push_read(const kode_haptic_step_t *step, uint8_t n, uint8_t first, uint32_t start)
 {
-    uint32_t len = 0U;
+    push_t   p     = { .start = start };
+    uint32_t given = 0U;
 
-    if ( 0U < on )
+    for ( uint8_t i = first; (i < n) && (0U < step[i].strength); ++i )
     {
-        uint32_t const h = push_halves(on);
+        uint32_t const len = KDRV_AW_SAMPLES((uint32_t)step[i].ms);
 
-        len = half_at(h + ((stop_fifths(h) + (AW_STOP_DEN - 1U)) / AW_STOP_DEN));
+        p.end      += len;
+        given      += len * step[i].strength;
+        p.strength  = step[i].strength;
+        p.brake     = step[i].brake;
+    }
+    p.len = p.end;
+    if ( (0U < p.brake) && (0U < p.strength) )
+    {
+        /* The stop goes by how far the motor got: as a push at the last strength
+         * would have had to last to give it as much. */
+        p.halves = push_halves(p.end);
+        p.fifths = stop_fifths(push_halves(given / p.strength));
+        p.end    = half_at(p.halves);
+        p.len    = half_at(p.halves + ((p.fifths + (AW_STOP_DEN - 1U)) / AW_STOP_DEN));
+    }
+    return p;
+}
+
+/** @brief Whether step @p i is the first of a push. */
+static bool push_begins(const kode_haptic_step_t *step, uint8_t i)
+{
+    return (0U < step[i].strength) && ((0U == i) || (0U == step[i - 1U].strength));
+}
+
+/** @brief Samples of step @p i, in or after push @p p: a braked last one brings its stop. */
+static uint32_t step_len(const kode_haptic_step_t *step, uint8_t n, uint8_t i,
+                         uint32_t start, const push_t *p)
+{
+    uint32_t len = KDRV_AW_SAMPLES((uint32_t)step[i].ms);
+
+    if ( ((i + 1U) == n) && (0U < step[i].strength) && (0U < step[i].brake) )
+    {
+        len = (p->start + p->len) - start;
     }
     return len;
 }
 
-void kdrv_aw86233_push_fill(int8_t *out, size_t n, uint32_t at, uint32_t on)
+/** @brief Fill @p out from sample @p at of push @p p, within a step of @p strength. */
+static void push_fill(int8_t *out, size_t n, uint32_t at, uint8_t strength,
+                      const push_t *p, uint8_t full)
 {
-    uint32_t const len    = kdrv_aw86233_push_len(on);
-    uint32_t const h      = push_halves(on);
-    uint32_t const fifths = stop_fifths(h);
-    uint32_t       phase  = at;
-    size_t         run    = 0U;
+    uint32_t phase = at;
+    size_t   run   = 0U;
+    int32_t  level = p->strength;   /* A silence the push was rounded into. */
 
-    if ( NULL == out )
+    if ( at < p->len )
     {
-        return;
-    }
-    if ( at < len )
-    {
-        run = (size_t)(len - at);
+        run = (size_t)(p->len - at);
     }
     if ( n < run )
     {
         run = n;
     }
+    if ( 0U < strength )
+    {
+        level = strength;
+    }
     kdrv_aw86233_sine_fill(out, run, &phase);
     for ( size_t i = 0U; i < run; ++i )
     {
         uint32_t const pos = at + (uint32_t)i;
+        int32_t        v   = out[i];
 
-        if ( pos >= half_at(h) )
+        if ( pos < p->end )
+        {
+            v = (v * level) / (int32_t)full;
+        }
+        else
         {
             /* The last half cycle is weaker when the stop ends in a part of one. */
-            uint32_t const half = (pos * AW_HALVES_HZ) / KDRV_AW_RATE_HZ;
-            uint32_t const left = fifths - ((half - h) * AW_STOP_DEN);
-            int32_t        v    = -(int32_t)out[i];
+            uint32_t const half = (uint32_t)(((uint64_t)pos * AW_HALVES_HZ) / KDRV_AW_RATE_HZ);
+            uint32_t const left = p->fifths - ((half - p->halves) * AW_STOP_DEN);
 
+            v = -v;
             if ( AW_STOP_DEN > left )
             {
                 v = (v * (int32_t)left) / (int32_t)AW_STOP_DEN;
             }
-            out[i] = (int8_t)v;
+            v = (v * (int32_t)p->strength * (int32_t)p->brake) / ((int32_t)full * (int32_t)AW_PCT_FULL);
         }
+        out[i] = (int8_t)v;
     }
     (void)memset(&out[run], 0, n - run);
+}
+
+uint32_t kdrv_aw86233_steps_len(const kode_haptic_step_t *step, uint8_t n)
+{
+    push_t   p     = { 0 };
+    uint32_t start = 0U;
+
+    for ( uint8_t i = 0U; (NULL != step) && (i < n); ++i )
+    {
+        if ( push_begins(step, i) )
+        {
+            p = push_read(step, n, i, start);
+        }
+        start += step_len(step, n, i, start, &p);
+    }
+    return start;
+}
+
+uint32_t kdrv_aw86233_steps_gap(const kode_haptic_step_t *step, uint8_t n, uint8_t i)
+{
+    push_t   p     = { 0 };
+    uint32_t start = 0U;
+    uint32_t gap   = 0U;
+
+    if ( (NULL != step) && (i < n) && (0U < step[i].strength) && (0U < step[i].brake) )
+    {
+        for ( uint8_t k = 0U; k <= i; ++k )
+        {
+            if ( push_begins(step, k) )
+            {
+                p = push_read(step, (uint8_t)(i + 1U), k, start);
+            }
+            start += KDRV_AW_SAMPLES((uint32_t)step[k].ms);
+        }
+        gap = kdrv_aw86233_playing_ms((size_t)((p.start + p.len) - start));
+    }
+    return gap;
+}
+
+void kdrv_aw86233_steps_fill(int8_t *out, size_t count, uint32_t at,
+                             const kode_haptic_step_t *step, uint8_t n, uint8_t full)
+{
+    push_t   p     = { 0 };
+    uint32_t start = 0U;
+    size_t   done  = 0U;
+
+    if ( NULL == out )
+    {
+        return;
+    }
+    for ( uint8_t i = 0U; (NULL != step) && (0U < full) && (i < n) && (done < count); ++i )
+    {
+        uint32_t const pos = at + (uint32_t)done;
+        uint32_t       len;
+
+        if ( push_begins(step, i) )
+        {
+            p = push_read(step, n, i, start);
+        }
+        len = step_len(step, n, i, start, &p);
+        if ( pos < (start + len) )
+        {
+            size_t run = (size_t)((start + len) - pos);
+
+            if ( (count - done) < run )
+            {
+                run = count - done;
+            }
+            push_fill(&out[done], run, pos - p.start, step[i].strength, &p, full);
+            done += run;
+        }
+        start += len;
+    }
+    (void)memset(&out[done], 0, count - done);
 }
 
 uint32_t kdrv_aw86233_playing_ms(size_t samples)

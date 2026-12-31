@@ -495,7 +495,7 @@ TEST_CASE("kode_sys_haptic_play_buzz refuses out-of-range and posts otherwise",
     TEST_ASSERT_TRUE(xQueueReceive(AO_Haptic->eQueue, &e, 0U) == pdTRUE);
     TEST_ASSERT_EQUAL_INT32((int32_t)HAPTIC_PLAY_REQ_SIG, (int32_t)e->super.sig);
     TEST_ASSERT_EQUAL_UINT(1U, e->n);
-    TEST_ASSERT_EQUAL_UINT(200U, e->seg_ms[0]);
+    TEST_ASSERT_EQUAL_UINT(200U, e->step[0].ms);
     TEST_ASSERT_FALSE(e->hold);
     TEST_ASSERT_EQUAL_UINT(50U, e->gain_pct);
     QF_gc(&e->super);
@@ -546,34 +546,44 @@ TEST_CASE("kode_sys_haptic_play_pattern refuses a bad shape and posts otherwise"
     TEST_ASSERT_TRUE(xQueueReceive(AO_Haptic->eQueue, &e, 0U) == pdTRUE);
     TEST_ASSERT_EQUAL_INT((int32_t)HAPTIC_PLAY_REQ_SIG, (int32_t)e->super.sig);
     TEST_ASSERT_EQUAL_UINT(3U, e->n);
-    TEST_ASSERT_EQUAL_UINT(30U, e->seg_ms[0]);
-    TEST_ASSERT_EQUAL_UINT(20U, e->seg_ms[1]);
-    TEST_ASSERT_EQUAL_UINT(40U, e->seg_ms[2]);
+    TEST_ASSERT_EQUAL_UINT(30U, e->step[0].ms);
+    TEST_ASSERT_EQUAL_UINT(20U, e->step[1].ms);
+    TEST_ASSERT_EQUAL_UINT(40U, e->step[2].ms);
     TEST_ASSERT_EQUAL_UINT(70U, e->gain_pct);
     TEST_ASSERT_FALSE(e->hold);
-    TEST_ASSERT_FALSE(e->brakes);
+    TEST_ASSERT_EQUAL_UINT(70U, e->step[0].strength);
+    TEST_ASSERT_EQUAL_UINT(0U, e->step[1].strength);
+    TEST_ASSERT_EQUAL_UINT(0U, e->step[2].brake);
     QF_gc(&e->super);
 
     motion_support_drain(AO_Haptic);
 }
 
-TEST_CASE("kode_sys_haptic_play_braked asks for the brake and is judged like a pattern",
-          "[kode_motion]")
+TEST_CASE("kode_sys_haptic_play_steps refuses a bad step and posts the steps as they are, "
+          "with the strongest as the gain", "[kode_motion]")
 {
-    static const uint16_t seg[] = { 30U, 20U, 40U };
-    const HapticPlayEvt  *e = NULL;
+    static const kode_haptic_step_t good[] = { { 30U, 40U, 0U }, { 10U, 80U, 60U }, { 20U, 0U, 0U } };
+    static const kode_haptic_step_t bad[]  = { { 0U, 40U, 0U }, { 10U, 101U, 0U }, { 10U, 40U, 101U } };
+    const HapticPlayEvt *e = NULL;
 
     motion_support_haptic_up();
-    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_DENIED,
-                             (uint32_t)kode_sys_haptic_play_braked(NULL, 3U, 50U));
-    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_DENIED,
-                             (uint32_t)kode_sys_haptic_play_braked(seg, 3U, 101U));
-    haptic_queue_empty("a refused pattern posted something");
-    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK,
-                             (uint32_t)kode_sys_haptic_play_braked(seg, 3U, 70U));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_DENIED, (uint32_t)kode_sys_haptic_play_steps(NULL, 1U));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_DENIED, (uint32_t)kode_sys_haptic_play_steps(good, 0U));
+    TEST_ASSERT_EQUAL_UINT32(
+        (uint32_t)KODE_DENIED,
+        (uint32_t)kode_sys_haptic_play_steps(good, (uint8_t)(KODE_SYS_HAPTIC_SEGMENTS_MAX + 1U)));
+    for ( uint8_t i = 0U; 3U > i; ++i )
+    {
+        TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_DENIED,
+                                 (uint32_t)kode_sys_haptic_play_steps(&bad[i], 1U));
+    }
+    haptic_queue_empty("a refused vibration posted something");
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK, (uint32_t)kode_sys_haptic_play_steps(good, 3U));
     TEST_ASSERT_TRUE(xQueueReceive(AO_Haptic->eQueue, &e, 0U) == pdTRUE);
-    TEST_ASSERT_TRUE(e->brakes);
     TEST_ASSERT_EQUAL_UINT(3U, e->n);
+    TEST_ASSERT_EQUAL_UINT(80U, e->gain_pct);
+    TEST_ASSERT_FALSE(e->hold);
+    TEST_ASSERT_EQUAL_MEMORY(good, e->step, sizeof(good));
     QF_gc(&e->super);
     motion_support_drain(AO_Haptic);
 }
@@ -595,9 +605,9 @@ TEST_CASE("kode_sys_haptic_play_pattern takes the most segments there are",
         (uint32_t)kode_sys_haptic_play_pattern(full, (uint8_t)KODE_SYS_HAPTIC_SEGMENTS_MAX, 100U));
     TEST_ASSERT_TRUE(xQueueReceive(AO_Haptic->eQueue, &e, 0U) == pdTRUE);
     TEST_ASSERT_EQUAL_UINT(KODE_SYS_HAPTIC_SEGMENTS_MAX, e->n);
-    TEST_ASSERT_EQUAL_UINT(10U, e->seg_ms[0]);
+    TEST_ASSERT_EQUAL_UINT(10U, e->step[0].ms);
     TEST_ASSERT_EQUAL_UINT((uint32_t)(10U + KODE_SYS_HAPTIC_SEGMENTS_MAX - 1U),
-                           e->seg_ms[KODE_SYS_HAPTIC_SEGMENTS_MAX - 1U]);
+                           e->step[KODE_SYS_HAPTIC_SEGMENTS_MAX - 1U].ms);
     QF_gc(&e->super);
 
     motion_support_drain(AO_Haptic);

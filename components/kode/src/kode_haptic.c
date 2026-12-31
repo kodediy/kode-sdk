@@ -17,16 +17,14 @@
 /** @brief The intensity of kode_haptic_vibrate(true), percent: the strongest. */
 #define VIBE_HOLD_PCT 100U
 
-/** @brief The most intensity a profile takes, percent. */
+/** @brief The most a strength, a brake or an intensity is, percent. */
 #define VIBE_INTENSITY_MAX 100U
 
-/** @brief One vibration: on first, then off, on, ... */
+/** @brief One vibration. */
 typedef struct {
-    char     name[KODE_HAPTIC_NAME_MAX];     /**< Lower case, NUL-terminated.  */
-    uint16_t seg[KODE_HAPTIC_PATTERN_MAX];   /**< Segment lengths, ms.         */
-    uint8_t  n;                              /**< Segments; 0 is a free slot.  */
-    uint8_t  intensity;                      /**< Percent.                     */
-    bool     brakes;                         /**< Each pulse ends sharp.       */
+    char               name[KODE_HAPTIC_NAME_MAX];   /**< Lower case, NUL-terminated. */
+    kode_haptic_step_t step[KODE_HAPTIC_STEPS_MAX];  /**< What it is made of.         */
+    uint8_t            n;                            /**< Steps; 0 is a free slot.    */
 } profile_t;
 
 /** @brief What one try carries. */
@@ -38,36 +36,42 @@ typedef struct {
 
 /** @brief A built-in vibration. */
 typedef struct {
-    const char     *name;       /**< Lower case.                  */
-    const uint16_t *seg;        /**< Segment lengths, ms.         */
-    size_t          n;          /**< Segments.                    */
+    const char               *name;  /**< Lower case.          */
+    const kode_haptic_step_t *step;  /**< What it is made of.  */
+    size_t                    n;     /**< Steps.               */
 } builtin_t;
 
-_Static_assert(KODE_HAPTIC_PATTERN_MAX == KODE_SYS_HAPTIC_SEGMENTS_MAX,
-               "the standard layer's segment ceiling is the facade's");
+_Static_assert(KODE_HAPTIC_STEPS_MAX == KODE_SYS_HAPTIC_SEGMENTS_MAX,
+               "the standard layer's step ceiling is the facade's");
 
-/* The six are braked: each pulse ends sharp, so they are short and close together. */
-/** @brief "click": one short pulse. */
-static const uint16_t s_click_seg[]   = { 12U };
-/** @brief "tick": the lightest pulse. */
-static const uint16_t s_tick_seg[]    = { 6U };
-/** @brief "double": two pulses. */
-static const uint16_t s_double_seg[]  = { 12U, 73U, 12U };
-/** @brief "success": a light pulse, then a stronger one. */
-static const uint16_t s_success_seg[] = { 8U, 87U, 21U };
-/** @brief "warning": two strong pulses, apart. */
-static const uint16_t s_warning_seg[] = { 21U, 129U, 21U };
-/** @brief "error": three strong pulses, close together. */
-static const uint16_t s_error_seg[]   = { 21U, 59U, 21U, 59U, 21U };
+/** @brief A braked hit of the built-ins: whole strength, whole brake. */
+#define VIBE_HIT(ms_)   { (ms_), 100U, 100U }
+/** @brief The silence between two of them. */
+#define VIBE_REST(ms_)  { (ms_), 0U, 0U }
+
+/* The six are braked: each hit ends sharp, so they are short and close together. */
+/** @brief "click": one short hit. */
+static const kode_haptic_step_t s_click[]   = { VIBE_HIT(12U) };
+/** @brief "tick": the lightest hit. */
+static const kode_haptic_step_t s_tick[]    = { VIBE_HIT(6U) };
+/** @brief "double": two hits. */
+static const kode_haptic_step_t s_double[]  = { VIBE_HIT(12U), VIBE_REST(73U), VIBE_HIT(12U) };
+/** @brief "success": a light hit, then a stronger one. */
+static const kode_haptic_step_t s_success[] = { VIBE_HIT(8U), VIBE_REST(87U), VIBE_HIT(21U) };
+/** @brief "warning": two strong hits, apart. */
+static const kode_haptic_step_t s_warning[] = { VIBE_HIT(21U), VIBE_REST(129U), VIBE_HIT(21U) };
+/** @brief "error": three strong hits, close together. */
+static const kode_haptic_step_t s_error[]   = { VIBE_HIT(21U), VIBE_REST(59U), VIBE_HIT(21U),
+                                                VIBE_REST(59U), VIBE_HIT(21U) };
 
 /** @brief The built-ins. */
 static const builtin_t s_builtin[] = {
-    { KODE_HAPTIC_CLICK,   s_click_seg,   sizeof(s_click_seg) / sizeof(s_click_seg[0]) },
-    { KODE_HAPTIC_TICK,    s_tick_seg,    sizeof(s_tick_seg) / sizeof(s_tick_seg[0]) },
-    { KODE_HAPTIC_DOUBLE,  s_double_seg,  sizeof(s_double_seg) / sizeof(s_double_seg[0]) },
-    { KODE_HAPTIC_SUCCESS, s_success_seg, sizeof(s_success_seg) / sizeof(s_success_seg[0]) },
-    { KODE_HAPTIC_WARNING, s_warning_seg, sizeof(s_warning_seg) / sizeof(s_warning_seg[0]) },
-    { KODE_HAPTIC_ERROR,   s_error_seg,   sizeof(s_error_seg) / sizeof(s_error_seg[0]) }
+    { KODE_HAPTIC_CLICK,   s_click,   sizeof(s_click) / sizeof(s_click[0]) },
+    { KODE_HAPTIC_TICK,    s_tick,    sizeof(s_tick) / sizeof(s_tick[0]) },
+    { KODE_HAPTIC_DOUBLE,  s_double,  sizeof(s_double) / sizeof(s_double[0]) },
+    { KODE_HAPTIC_SUCCESS, s_success, sizeof(s_success) / sizeof(s_success[0]) },
+    { KODE_HAPTIC_WARNING, s_warning, sizeof(s_warning) / sizeof(s_warning[0]) },
+    { KODE_HAPTIC_ERROR,   s_error,   sizeof(s_error) / sizeof(s_error[0]) }
 };
 
 /** @brief How many built-ins there are. */
@@ -122,13 +126,11 @@ static bool profile_find(const char *name, profile_t *out)
         if ( kode_name_is(name, s_builtin[i].name) )
         {
             (void)memset(out, 0, sizeof(*out));
-            for ( size_t k = 0U; (k < s_builtin[i].n) && (KODE_HAPTIC_PATTERN_MAX > k); k++ )
+            for ( size_t k = 0U; (k < s_builtin[i].n) && (KODE_HAPTIC_STEPS_MAX > k); k++ )
             {
-                out->seg[k] = s_builtin[i].seg[k];
+                out->step[k] = s_builtin[i].step[k];
                 out->n++;
             }
-            out->intensity = VIBE_INTENSITY_MAX;
-            out->brakes = true;
             found = true;
         }
     }
@@ -145,16 +147,6 @@ static bool profile_find(const char *name, profile_t *out)
     return found;
 }
 
-/**
- * @brief The sys gain for an intensity: 0 to 100 spread over 0 to the LRA's rating.
- * @param intensity Percent, 0 to VIBE_INTENSITY_MAX.
- * @return Percent of the LRA's rating, at most KDRV_AW_GAIN_MAX_PCT.
- */
-static uint8_t drive_pct(uint8_t intensity)
-{
-    return (uint8_t)(((uint32_t)intensity * KDRV_AW_GAIN_MAX_PCT) / VIBE_INTENSITY_MAX);
-}
-
 /** @brief One try of a profile: true when posted or when the motor is held on. */
 static bool play_attempt(void *ctx)
 {
@@ -162,19 +154,9 @@ static bool play_attempt(void *ctx)
     haptic_try_t *const t = (haptic_try_t *)ctx;
 
     t->held = kode_sys_haptic_is_holding();
-    if ( (!t->held) && t->profile.brakes )
+    if ( !t->held )
     {
-        t->rc = kode_sys_haptic_play_braked(t->profile.seg, t->profile.n,
-                                            drive_pct(t->profile.intensity));
-    }
-    else if ( !t->held )
-    {
-        t->rc = kode_sys_haptic_play_pattern(t->profile.seg, t->profile.n,
-                                              drive_pct(t->profile.intensity));
-    }
-    else
-    {
-        /* Held on: nothing plays over it. */
+        t->rc = kode_sys_haptic_play_steps(t->profile.step, t->profile.n);
     }
     return t->held || (KODE_OK == t->rc);
 }
@@ -188,7 +170,7 @@ static bool hold_attempt(void *ctx)
     t->held = kode_sys_haptic_is_holding();
     if ( !t->held )
     {
-        t->rc = kode_sys_haptic_hold(drive_pct(VIBE_HOLD_PCT));
+        t->rc = kode_sys_haptic_hold(VIBE_HOLD_PCT);
     }
     return t->held || (KODE_OK == t->rc);
 }
@@ -387,6 +369,158 @@ static profile_t *profile_slot_for(const char *name)
     return slot;
 }
 
+/**
+ * @brief The silence after step @p i.
+ * @param steps The steps.
+ * @param n     How many.
+ * @param i     Which one.
+ * @return Milliseconds of the silent steps right after it.
+ */
+static uint32_t rest_after(const kode_haptic_step_t *steps, uint32_t n, uint32_t i)
+{
+    uint32_t rest = 0U;
+
+    for ( uint32_t k = i + 1U; (k < n) && (0U == steps[k].strength); k++ )
+    {
+        rest += steps[k].ms;
+    }
+    return rest;
+}
+
+/**
+ * @brief Whether step @p i is fit to store; the error is set if not, counting from 1.
+ * @param steps The steps.
+ * @param n     How many, at most KODE_HAPTIC_STEPS_MAX.
+ * @param i     Which one.
+ * @return true when it is sound.
+ */
+static bool step_check(const kode_haptic_step_t *steps, uint32_t n, uint32_t i)
+{
+    const uint32_t which = i + 1U;
+    const uint32_t most  = VIBE_INTENSITY_MAX;
+    const uint32_t gap   = kdrv_aw86233_steps_gap(steps, (uint8_t)n, (uint8_t)i);
+    bool           ok    = false;
+
+    if ( 0U == steps[i].ms )
+    {
+        kode_err_set("step %" PRIu32 " lasts 0 ms", which);
+    }
+    else if ( KODE_HAPTIC_STEP_MAX_MS < steps[i].ms )
+    {
+        const uint32_t limit = KODE_HAPTIC_STEP_MAX_MS;
+
+        kode_err_set("step %" PRIu32 " lasts over %" PRIu32 " ms", which, limit);
+    }
+    else if ( VIBE_INTENSITY_MAX < steps[i].strength )
+    {
+        kode_err_set("step %" PRIu32 ": strength is over %" PRIu32, which, most);
+    }
+    else if ( VIBE_INTENSITY_MAX < steps[i].brake )
+    {
+        kode_err_set("step %" PRIu32 ": brake is over %" PRIu32, which, most);
+    }
+    else if ( (0U == steps[i].strength) && (0U < steps[i].brake) )
+    {
+        kode_err_set("step %" PRIu32 " is a silence: it has nothing to brake", which);
+    }
+    else if ( (which < n) && (rest_after(steps, n, i) < gap) )
+    {
+        kode_err_set("step %" PRIu32 " brakes: it needs %" PRIu32 " ms of silence after it, or to be the last",
+                     which, gap);
+    }
+    else
+    {
+        ok = true;
+    }
+    return ok;
+}
+
+/**
+ * @brief Whether the steps are fit to store; the error is set if not.
+ * @param steps The steps.
+ * @param n     How many.
+ * @return true when they are sound.
+ */
+static bool steps_check(const kode_haptic_step_t *steps, uint32_t n)
+{
+    bool ok = false;
+
+    if ( NULL == steps )
+    {
+        kode_err_set("steps is NULL");
+    }
+    else if ( 0U == n )
+    {
+        kode_err_set("the vibration has no step");
+    }
+    else if ( KODE_HAPTIC_STEPS_MAX < n )
+    {
+        const uint32_t limit = KODE_HAPTIC_STEPS_MAX;
+
+        kode_err_set("the vibration has more than %" PRIu32 " steps", limit);
+    }
+    else
+    {
+        ok = true;
+        for ( uint32_t i = 0U; (i < n) && ok; i++ )
+        {
+            ok = step_check(steps, n, i);
+        }
+    }
+    return ok;
+}
+
+/**
+ * @brief Store @p p under @p name, in its own slot or a free one; the error is set if there is none.
+ * @param name What the caller typed, sound by name_check().
+ * @param p    The vibration; its name is written here.
+ * @return true when stored.
+ */
+static bool profile_store(const char *name, profile_t *p)
+{
+    bool stored = false;
+
+    for ( uint32_t i = 0U; '\0' != name[i]; i++ )
+    {
+        p->name[i] = kode_ascii_lower(name[i]);
+    }
+    khal_mutex_lock(s_haptic_lock);
+    profile_t *const slot = profile_slot_for(p->name);
+
+    if ( NULL != slot )
+    {
+        *slot  = *p;
+        stored = true;
+    }
+    khal_mutex_unlock(s_haptic_lock);
+    if ( !stored )
+    {
+        const uint32_t limit = KODE_HAPTIC_PROFILES_MAX;
+
+        kode_err_set("no room for another profile (%" PRIu32 " at most)", limit);
+    }
+    return stored;
+}
+
+bool kode_haptic_create(const char *name, const kode_haptic_step_t *steps, uint32_t n)
+{
+    bool created = false;
+
+    if ( haptic_enter("kode_haptic_create") && name_check(name) && steps_check(steps, n) )
+    {
+        profile_t p;
+
+        (void)memset(&p, 0, sizeof(p));
+        p.n = (uint8_t)n;
+        for ( uint32_t i = 0U; i < n; i++ )
+        {
+            p.step[i] = steps[i];
+        }
+        created = profile_store(name, &p);
+    }
+    return created;
+}
+
 bool kode_haptic_add_profile(const char *name, const uint16_t *pattern_ms, uint32_t n, uint8_t intensity)
 {
     bool added = false;
@@ -397,55 +531,16 @@ bool kode_haptic_add_profile(const char *name, const uint16_t *pattern_ms, uint3
         profile_t p;
 
         (void)memset(&p, 0, sizeof(p));
-        p.n         = (uint8_t)n;
-        p.intensity = intensity;
-        for ( uint32_t i = 0U; '\0' != name[i]; i++ )
+        p.n = (uint8_t)n;
+        for ( uint32_t i = 0U; i < n; i++ )
         {
-            p.name[i] = kode_ascii_lower(name[i]);
-        }
-        for ( uint32_t s = 0U; s < n; s++ )
-        {
-            p.seg[s] = pattern_ms[s];
-        }
-        khal_mutex_lock(s_haptic_lock);
-        profile_t *const slot = profile_slot_for(p.name);
-
-        if ( NULL != slot )
-        {
-            *slot = p;
-            added = true;
-        }
-        khal_mutex_unlock(s_haptic_lock);
-        if ( !added )
-        {
-            const uint32_t limit = KODE_HAPTIC_PROFILES_MAX;
-
-            kode_err_set("no room for another profile (%" PRIu32 " at most)", limit);
-        }
-    }
-    return added;
-}
-
-bool kode_haptic_set_brake(const char *name, bool on)
-{
-    bool found = false;
-
-    if ( haptic_enter("kode_haptic_set_brake") && name_check(name) )
-    {
-        khal_mutex_lock(s_haptic_lock);
-        for ( uint32_t i = 0U; KODE_HAPTIC_PROFILES_MAX > i; i++ )
-        {
-            if ( (0U != s_app[i].n) && kode_name_is(name, s_app[i].name) )
+            p.step[i].ms = pattern_ms[i];
+            if ( 0U == (i % 2U) )
             {
-                s_app[i].brakes = on;
-                found = true;
+                p.step[i].strength = intensity;   /* On first, then off, on... */
             }
         }
-        khal_mutex_unlock(s_haptic_lock);
-        if ( !found )
-        {
-            kode_err_set("unknown vibration '%s'", name);
-        }
+        added = profile_store(name, &p);
     }
-    return found;
+    return added;
 }

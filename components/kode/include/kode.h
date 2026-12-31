@@ -17,6 +17,7 @@
 #include "kode_init.h"
 #include "kode_http_off.h"   /* kode_http_off_t, KODE_HTTP_OFF_MAX */
 #include "kode_http_header.h" /* kode_http_header_t, a request's own headers */
+#include "kode_haptic_step.h" /* kode_haptic_step_t, a step of a vibration */
 #include "kapp_desc.h"
 
 #ifdef __cplusplus
@@ -34,6 +35,13 @@ extern "C" {
 #define KODE_PRINTF_FORMAT(fmt_, args_) __attribute__((format(printf, fmt_, args_)))
 #else
 #define KODE_PRINTF_FORMAT(fmt_, args_)
+#endif
+
+/** @brief Marks a call kept for the apps that have it: the compiler warns with @p use_. */
+#if defined(__GNUC__)
+#define KODE_DEPRECATED(use_) __attribute__((deprecated(use_)))
+#else
+#define KODE_DEPRECATED(use_)
 #endif
 
 /**
@@ -971,11 +979,13 @@ bool kode_mag_calibrate(void);
  * KODE_HAPTIC_WAIT_MS, but a hold on the motor, whoever started it, fails a
  * play at once. A hold has no time limit and any reset stops the motor.
  * The stored `haptic` setting scales every strength below. kode_haptic_vibrate() and
- * kode_haptic_play() block; kode_haptic_add_profile() and kode_haptic_set_brake()
+ * kode_haptic_play() block; kode_haptic_create() and kode_haptic_add_profile()
  * never wait for the motor. */
 
-#define KODE_HAPTIC_PROFILES_MAX 8U     /**< Profiles an app can add.                          */
-#define KODE_HAPTIC_PATTERN_MAX  16U    /**< Segments in one vibration.                        */
+#define KODE_HAPTIC_PROFILES_MAX 16U    /**< Vibrations of its own an app can have.            */
+#define KODE_HAPTIC_STEPS_MAX    32U    /**< Steps in one vibration.                           */
+#define KODE_HAPTIC_STEP_MAX_MS  2000U  /**< The longest one step lasts.                       */
+#define KODE_HAPTIC_PATTERN_MAX  KODE_HAPTIC_STEPS_MAX /**< Segments kode_haptic_add_profile() takes. */
 #define KODE_HAPTIC_NAME_MAX     16U    /**< Bytes of a profile name, NUL included.            */
 #define KODE_HAPTIC_WAIT_MS      5000U  /**< How long a call waits for a playing profile.      */
 
@@ -1006,10 +1016,34 @@ bool kode_haptic_vibrate(bool on);
 bool kode_haptic_play(const char *profile);
 
 /**
- * @brief Add or replace a vibration of the app's own.
+ * @brief Create or replace a vibration of the app's own, for kode_haptic_play().
  *
- * Its pulses die away by themselves; kode_haptic_set_brake() ends them sharp, as
- * the built-in ones.
+ * It is a row of steps, each with how long it lasts, how strong it is and how much
+ * it brakes. A step of strength 0 is a silence. Steps with no silence between them
+ * are one push that grows or fades: the motor takes some 17 ms to follow, so steps
+ * of 10 ms already feel like a slope.
+ *
+ * The brake is for a sharp end: the motor is pushed back to a stop instead of
+ * dying away. It takes up to 10 ms, so a step that brakes is followed by that much
+ * silence or is the last one.
+ *
+ *     static const kode_haptic_step_t heartbeat[] = {
+ *         { 20, 60, 100 },    // ms, strength, brake
+ *         { 90, 0, 0 },
+ *         { 30, 100, 50 },
+ *     };
+ *     kode_haptic_create("heartbeat", heartbeat, 3U);
+ *
+ * @param name  1 to KODE_HAPTIC_NAME_MAX - 1 bytes; not a built-in name; any case.
+ * @param steps The steps, each 1 to KODE_HAPTIC_STEP_MAX_MS; copied.
+ * @param n     1 to KODE_HAPTIC_STEPS_MAX steps.
+ * @return true when stored; false with kode_error() saying why, or when
+ *         KODE_HAPTIC_PROFILES_MAX are taken.
+ */
+bool kode_haptic_create(const char *name, const kode_haptic_step_t *steps, uint32_t n);
+
+/**
+ * @brief Add or replace a vibration of on and off segments, all as strong. kode_haptic_create() replaces it.
  *
  * @param name        1 to KODE_HAPTIC_NAME_MAX - 1 bytes; not a built-in name; any case.
  * @param pattern_ms  Segment lengths in ms, on first, each above 0; copied.
@@ -1018,20 +1052,8 @@ bool kode_haptic_play(const char *profile);
  * @return true when stored; false with kode_error() saying why, or when
  *         KODE_HAPTIC_PROFILES_MAX are taken.
  */
-bool kode_haptic_add_profile(const char *name, const uint16_t *pattern_ms, uint32_t n, uint8_t intensity);
-
-/**
- * @brief Whether the pulses of a vibration of the app's own end sharp or die away.
- *
- * Braked, the motor is pushed back to a stop after each pulse: for a click. Not
- * braked, it dies away by itself: for a purr or a soft ending. Adding the
- * vibration again turns the brake off.
- *
- * @param name A name given to kode_haptic_add_profile(), in any case.
- * @param on   true to end sharp; false, as they are added, to die away.
- * @return true when set; false with kode_error() saying why.
- */
-bool kode_haptic_set_brake(const char *name, bool on);
+bool kode_haptic_add_profile(const char *name, const uint16_t *pattern_ms, uint32_t n, uint8_t intensity)
+    KODE_DEPRECATED("use kode_haptic_create()");
 
 /* ---- Audio ---- */
 

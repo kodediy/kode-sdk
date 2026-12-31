@@ -141,6 +141,7 @@ using KodeEvent = kode_event_t;                           /**< kode_event_t. */
 using KodeFileEntry = kode_file_entry_t;                  /**< kode_file_entry_t. */
 using KodeFileList = kode_file_list_t;                    /**< kode_file_list_t. */
 using KodeFileStatus = kode_file_status_t;                /**< kode_file_status_t. */
+using KodeHapticStep = kode_haptic_step_t;                /**< kode_haptic_step_t. */
 using KodeHttpHeader = kode_http_header_t;                /**< kode_http_header_t. */
 using KodeHttpOff = kode_http_off_t;                      /**< kode_http_off_t. */
 using KodeImu = kode_imu_t;                               /**< kode_imu_t. */
@@ -3508,10 +3509,37 @@ public:
     }
 
     /**
-     * @brief kode_haptic_add_profile(): Add or replace a vibration of the app's own.
+     * @brief kode_haptic_create(): Create or replace a vibration of the app's own, for Kode.haptic.play().
      *
-     * Its pulses die away by themselves; Kode.haptic.setBrake() ends them sharp, as
-     * the built-in ones.
+     * It is a row of steps, each with how long it lasts, how strong it is and how much
+     * it brakes. A step of strength 0 is a silence. Steps with no silence between them
+     * are one push that grows or fades: the motor takes some 17 ms to follow, so steps
+     * of 10 ms already feel like a slope.
+     *
+     * The brake is for a sharp end: the motor is pushed back to a stop instead of
+     * dying away. It takes up to 10 ms, so a step that brakes is followed by that much
+     * silence or is the last one.
+     *
+     *     static const kode_haptic_step_t heartbeat[] = {
+     *         { 20, 60, 100 },    // ms, strength, brake
+     *         { 90, 0, 0 },
+     *         { 30, 100, 50 },
+     *     };
+     *     Kode.haptic.create("heartbeat", heartbeat, 3U);
+     *
+     * @param name  1 to KODE_HAPTIC_NAME_MAX - 1 bytes; not a built-in name; any case.
+     * @param steps The steps, each 1 to KODE_HAPTIC_STEP_MAX_MS; copied.
+     * @param n     1 to KODE_HAPTIC_STEPS_MAX steps.
+     * @return true when stored; false with Kode.error() saying why, or when
+     *         KODE_HAPTIC_PROFILES_MAX are taken.
+     */
+    bool create(const char *name, const kode_haptic_step_t *steps, uint32_t n) const
+    {
+        return kode_haptic_create(name, steps, n);
+    }
+
+    /**
+     * @brief kode_haptic_add_profile(): Add or replace a vibration of on and off segments, all as strong. Kode.haptic.create() replaces it.
      *
      * @param name        1 to KODE_HAPTIC_NAME_MAX - 1 bytes; not a built-in name; any case.
      * @param pattern_ms  Segment lengths in ms, on first, each above 0; copied.
@@ -3521,25 +3549,10 @@ public:
      * @return true when stored; false with Kode.error() saying why, or when
      *         KODE_HAPTIC_PROFILES_MAX are taken.
      */
+    KODE_DEPRECATED("use Kode.haptic.create()")
     bool addProfile(const char *name, const uint16_t *pattern_ms, uint32_t n, int32_t intensity) const
     {
         return kode_haptic_add_profile(name, pattern_ms, n, kode_arduino_fit_u8(intensity));
-    }
-
-    /**
-     * @brief kode_haptic_set_brake(): Whether the pulses of a vibration of the app's own end sharp or die away.
-     *
-     * Braked, the motor is pushed back to a stop after each pulse: for a click. Not
-     * braked, it dies away by itself: for a purr or a soft ending. Adding the
-     * vibration again turns the brake off.
-     *
-     * @param name A name given to Kode.haptic.addProfile(), in any case.
-     * @param on   true to end sharp; false, as they are added, to die away.
-     * @return true when set; false with Kode.error() saying why.
-     */
-    bool setBrake(const char *name, bool on) const
-    {
-        return kode_haptic_set_brake(name, on);
     }
 };
 

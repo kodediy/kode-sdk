@@ -503,7 +503,7 @@ static void play_evt_raw(uint16_t ms, uint8_t gain_pct)
 
     (void)memset(&e, 0, sizeof(e));
     e.super    = (QEvt)QEVT_INITIALIZER(HAPTIC_PLAY_REQ_SIG);
-    e.seg_ms[0] = ms;
+    e.step[0]  = (kode_haptic_step_t){ ms, gain_pct, 0U };
     e.n        = 1U;
     e.gain_pct = gain_pct;
     QASM_DISPATCH(AO_Haptic, &e.super, 0U);
@@ -2068,13 +2068,14 @@ TEST_CASE("a pattern feeds its on segments as the sine and its off segments as "
     haptic_down();
 }
 
-TEST_CASE("a braked pattern stops the motor after each pulse, in the gap or past the "
+TEST_CASE("a braked vibration stops the motor after each pulse, in the gap or past the "
           "end, and rests the chip once its own brake is done", "[haptic_ao]")
 {
     static const uint16_t seg[]  = { 12U, 40U, 12U };
+    static const kode_haptic_step_t step[] = { { 12U, 100U, 100U }, { 40U, 0U, 0U }, { 12U, 100U, 100U } };
     size_t const          on     = SAMPLES_OF(12U);
     size_t const          second = on + SAMPLES_OF(40U);
-    size_t const          push   = (size_t)kdrv_aw86233_push_len((uint32_t)on);
+    size_t const          push   = (size_t)kdrv_aw86233_steps_len(step, 1U);
     size_t const          total  = second + push;
     int8_t                want[KDRV_AW_SAMPLES(12U) * 2U];
     const HapticDoneEvt  *done;
@@ -2083,7 +2084,7 @@ TEST_CASE("a braked pattern stops the motor after each pulse, in the gap or past
     bus_up(true);
     haptic_up();
 
-    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK, (uint32_t)haptic_braked_request(seg, 3U, 100U));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK, (uint32_t)haptic_steps_request(step, 3U));
     pump(4U);
     TEST_ASSERT_EQUAL_HEX8_MESSAGE(0x05U, s_regs[REG_PLAYCFG3], "the chip's own brake is off");
     for ( i = 0U; (100U > i) && (total > s_fifo_bytes); ++i )
@@ -2092,7 +2093,7 @@ TEST_CASE("a braked pattern stops the motor after each pulse, in the gap or past
     }
     TEST_ASSERT_EQUAL_UINT32((uint32_t)total, (uint32_t)s_fifo_bytes);
     TEST_ASSERT_TRUE(sizeof(want) >= push);
-    kdrv_aw86233_push_fill(want, push, 0U, (uint32_t)on);
+    kdrv_aw86233_steps_fill(want, push, 0U, step, 1U, 100U);
     TEST_ASSERT_EQUAL_INT8_ARRAY(want, (const int8_t *)&s_fifo_data[0], push);
     TEST_ASSERT_TRUE_MESSAGE(fifo_silent(push, second), "the gap is not silent after the stop");
     TEST_ASSERT_EQUAL_INT8_ARRAY(want, (const int8_t *)&s_fifo_data[second], push);
@@ -2113,6 +2114,33 @@ TEST_CASE("a braked pattern stops the motor after each pulse, in the gap or past
     TEST_ASSERT_EQUAL_HEX8(0x01U, s_regs[REG_PLAYCFG3]);
     done = play_finish();
     TEST_ASSERT_EQUAL_UINT32((uint32_t)(second + on), done->samples);
+    haptic_down();
+}
+
+TEST_CASE("steps of different strengths reach the chip at the gain of the strongest, and it "
+          "brakes only for a last step that does", "[haptic_ao]")
+{
+    static const kode_haptic_step_t soft_end[] = { { 12U, 40U, 100U }, { 40U, 0U, 0U }, { 12U, 20U, 0U } };
+    static const kode_haptic_step_t half_end[] = { { 12U, 20U, 0U }, { 12U, 40U, 50U } };
+    int8_t                          want[KDRV_AW_SAMPLES(64U)];
+    const HapticDoneEvt            *done;
+
+    bus_up(true);
+    haptic_up();
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK, (uint32_t)haptic_steps_request(soft_end, 3U));
+    pump(4U);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)((40U * 99U) / 100U), s_regs[REG_PLAYCFG2]);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, s_regs[REG_PLAYCFG3]);
+    done = play_finish();
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)sizeof(want), done->samples);
+    kdrv_aw86233_steps_fill(want, sizeof(want), 0U, soft_end, 3U, 40U);
+    TEST_ASSERT_EQUAL_INT8_ARRAY(want, (const int8_t *)&s_fifo_data[0], sizeof(want));
+
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)KODE_OK, (uint32_t)haptic_steps_request(half_end, 2U));
+    pump(4U);
+    TEST_ASSERT_EQUAL_HEX8(0x05U, s_regs[REG_PLAYCFG3]);
+    TEST_ASSERT_EQUAL_HEX8_MESSAGE(4U, s_regs[0x1BU], "not half of the chip's brake");
+    (void)play_finish();
     haptic_down();
 }
 
@@ -2289,11 +2317,13 @@ TEST_CASE("a stop during the production row does not end the row's buzz",
 TEST_CASE("a pattern or a hold with a bad shape is denied and posts nothing",
           "[haptic_ao]")
 {
-    static const uint16_t ok_seg[KODE_HAPTIC_SEGMENTS_MAX + 1U] = {
-        10U, 10U, 10U, 10U, 10U, 10U, 10U, 10U, 10U, 10U, 10U, 10U, 10U, 10U,
-        10U, 10U, 10U
-    };
     static const uint16_t zero_seg[] = { 10U, 0U, 10U };
+    uint16_t              ok_seg[KODE_HAPTIC_SEGMENTS_MAX + 1U];
+
+    for ( size_t i = 0U; (sizeof(ok_seg) / sizeof(ok_seg[0])) > i; ++i )
+    {
+        ok_seg[i] = 10U;
+    }
 
     bus_up(true);
     haptic_up();

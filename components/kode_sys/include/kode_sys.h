@@ -21,6 +21,7 @@
 #include "kode_init.h"
 #include "kode_http_off.h"   /* kode_http_off_t, KODE_HTTP_OFF_MAX */
 #include "kode_http_header.h" /* kode_http_header_t, the HTTP calls' own headers */
+#include "kode_haptic_step.h" /* kode_haptic_step_t, a step of a vibration */
 
 #ifdef __cplusplus
 extern "C" {
@@ -233,8 +234,8 @@ void kode_sys_audio_record_stop(void);
 /** @brief The strongest drive a caller may ask for, per cent of the LRA's rating. */
 #define KODE_SYS_HAPTIC_GAIN_MAX  100U
 
-/** @brief The most segments one pattern holds. */
-#define KODE_SYS_HAPTIC_SEGMENTS_MAX  16U
+/** @brief The most segments one pattern holds, and steps one vibration. */
+#define KODE_SYS_HAPTIC_SEGMENTS_MAX  32U
 
 /**
  * @brief Buzz the LRA once.
@@ -259,15 +260,13 @@ kode_status_t kode_sys_haptic_play_pattern(const uint16_t *seg_ms, uint8_t n,
                                            uint8_t gain_pct);
 
 /**
- * @brief kode_sys_haptic_play_pattern() with the motor braked: each pulse ends
- *        sharp instead of dying away.
- * @param seg_ms   Segment lengths in ms, each above 0; copied.
- * @param n        1 to KODE_SYS_HAPTIC_SEGMENTS_MAX.
- * @param gain_pct 0 to KODE_SYS_HAPTIC_GAIN_MAX.
+ * @brief Vibrate step by step, each with a strength and a brake of its own.
+ * @param step The steps; copied. A braked one needs 10 ms of silence after it,
+ *             or to be the last: less cuts its stop.
+ * @param n    1 to KODE_SYS_HAPTIC_SEGMENTS_MAX.
  * @return As kode_sys_haptic_play_pattern().
  */
-kode_status_t kode_sys_haptic_play_braked(const uint16_t *seg_ms, uint8_t n,
-                                          uint8_t gain_pct);
+kode_status_t kode_sys_haptic_play_steps(const kode_haptic_step_t *step, uint8_t n);
 
 /**
  * @brief Vibrate until kode_sys_haptic_stop().

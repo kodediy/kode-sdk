@@ -493,6 +493,16 @@ class Body(unittest.TestCase):
             "    }",
         ])
 
+    def test_a_deprecated_call_warns_in_the_sketchs_words(self):
+        text = HEADER + briefed("""
+bool kode_led_flash(void) KODE_DEPRECATED("use kode_led_off()");
+""")
+        fns = gen_layer.functions(text)
+        self.assertEqual([fn.deprecated for fn in fns if fn.deprecated], ["use kode_led_off()"])
+        old = gen_layer.Method("flash", fns[-1])
+        self.assertIn('    KODE_DEPRECATED("use Kode.led.off()")\n    bool flash(void) const',
+                      "\n".join(gen_layer.method_lines(old, None, gen_layer.spellings(gen_layer.layout(fns)))))
+
     def test_a_void_function_returns_nothing(self):
         self.assertIn("        kode_exit();", self.lines("kode_exit"))
         self.assertIn("    void exit(void) const", self.lines("kode_exit"))
