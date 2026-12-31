@@ -2513,6 +2513,19 @@ TEST_CASE("pixel-path errors on most frames are a lost glass", "[display_ao]")
     Mockkdrv_display_Destroy();
 }
 
+TEST_CASE("a scan-out that never started is a lost glass", "[display_ao]")
+{
+    look_setup();
+    s_look_link.frames = 0U;
+    look_seconds(1U, 0U, 0U);
+    fake_klog_reset();
+    kdrv_display_recoveries_StopIgnore();
+    kdrv_display_recoveries_IgnoreAndReturn(3U);
+    look_seconds(5U, 0U, 0U);
+    TEST_ASSERT_TRUE(fake_klog_saw("the glass stays lost"));
+    Mockkdrv_display_Destroy();
+}
+
 /* ---- The glass asleep for an app, with a renderer -------------------------- */
 
 /**

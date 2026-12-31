@@ -439,6 +439,7 @@ typedef struct {
     QTimeEvt  health;          /**< DISPLAY_HEALTH_SIG: the glass, once a second. */
     uint32_t  health_frames;   /**< Frames at the last look. */
     uint32_t  health_dpi;      /**< Pixel-path errors at the last look. */
+    bool      health_seen;     /**< The last look expected video too. */
     uint8_t   health_bad;      /**< Looks in a row that went wrong. */
     uint16_t  retries;         /**< Looks since the first bring-up failed. */
     uint8_t   cycle;           /**< Where the supply's off and on is. */
@@ -516,6 +517,7 @@ void Display_ctor(void)
     l_display.cycle = 0U;
     l_display.health_frames = 0U;
     l_display.health_dpi = 0U;
+    l_display.health_seen = false;
     l_display.health_bad = 0U;
     QTimeEvt_ctorX(&l_display.health, &l_display.super, DISPLAY_HEALTH_SIG, 0U);
 #if CONFIG_KODEOS_MIRROR
@@ -975,9 +977,7 @@ static void rest_restore(Display * const me)
         }
         if ( ok )
         {
-            /* Over a panel that stayed awake the driver writes it at once,
-             * onto the picture the glass kept; over one that slept it keeps it
-             * until the first frame lights the glass. */
+            /* The driver keeps it until the first frame lights the glass. */
             (void)kdrv_display_brightness(s_state_evt.bright);
 #if CONFIG_KODE_LOWPOWER
             me->have_glyphs  = false;
@@ -1852,7 +1852,8 @@ static void panel_up(Display * const me, bool supply)
  * @brief Once a second: is the glass being driven, and is anybody receiving it?
  *
  * A live panel never shows pixel-path errors on most frames (a panel that lost
- * its init or reset) or a scan-out that stopped counting (a wedged host).
+ * its init or reset) or a scan-out that stopped counting or never started
+ * (a wedged host).
  * Either, three looks in a row, restarts the board with the panel's supply cut,
  * at most HEALTH_RESTARTS_MAX times in a row. A panel that never came up is
  * tried again every HEALTH_RETRY_S seconds.
@@ -1911,11 +1912,12 @@ static void display_health(Display * const me)
     /* A glass at rest, the board's or an app's, sends no frames. */
     expected = expected && (REST_AWAKE == me->rest) && !me->panel_asleep;
     bool bad = false;
-    if ( expected && (0U != me->health_frames) )
+    if ( expected && me->health_seen )
     {
         bad = (l.frames == me->health_frames) || (HEALTH_DPI_PER_S <= (l.dpi - me->health_dpi));
     }
-    me->health_frames = expected ? l.frames : 0U;
+    me->health_seen   = expected;
+    me->health_frames = l.frames;
     me->health_dpi    = l.dpi;
     me->health_bad    = bad ? (uint8_t)(me->health_bad + 1U) : 0U;
     if ( HEALTH_BAD_LOOKS <= me->health_bad )
