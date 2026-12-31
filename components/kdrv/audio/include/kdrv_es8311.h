@@ -89,6 +89,11 @@ extern "C" {
  */
 #define KDRV_ES8311_OUT_DB_X10_MAX  (-5)
 
+/* What TONE, PLAY and STREAM emit goes through the speaker's equalizer and its
+ * limiter first (keq.h), at every volume. FLOOR and PROBE do not: the audio
+ * test judges the speaker as it is. The limiter keeps every sample at or
+ * below 0.98 of full scale, so the cap above holds with it. */
+
 /* ---- Bring-up ------------------------------------------------------------ */
 
 /**
