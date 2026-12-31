@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 #include "kode_defs.h"
 
@@ -308,6 +309,81 @@ bool kdrv_clocks_wall_keep(bool force);
  * @return true while the source is KDRV_CLOCKS_WALL_SAVED.
  */
 bool kdrv_clocks_wall_approx(void);
+
+/* ---- The network's time ---------------------------------------------------
+ * The wall clock is the person's: set by hand, moved with a zone, or not set
+ * at all. What a server on the network answered is kept apart from it, as the
+ * second the board started on that server's clock, so it goes on by the
+ * monotonic time and nothing that writes the wall clock moves it. TLS judges
+ * the dates of a certificate with it. Light sleep does not stop it: the
+ * monotonic time is corrected by the RTC on every wake. It lives in RAM, so
+ * a deep sleep, a reset and the start of an app each begin without it.
+ */
+
+/** @brief Who gave the network's time, the better answer last. */
+typedef enum {
+    KDRV_CLOCKS_NET_NONE = 0,   /**< Nobody since the board started.        */
+    KDRV_CLOCKS_NET_HTTP,       /**< A web server, in its answer's Date.    */
+    KDRV_CLOCKS_NET_SNTP,       /**< A time server.                         */
+} kdrv_clocks_net_src_t;
+
+/**
+ * @brief Keep the time a server on the network answered. Writes no clock.
+ *
+ * From any thread: it blocks nothing and touches no flash. A time server's
+ * answer replaces any other; a web server's replaces only a web server's.
+ * KDRV_CLOCKS_NET_NONE forgets the one kept, as a restart does.
+ *
+ * @param src    Who answered.
+ * @param unix_s What it said, in seconds since the epoch; unused for
+ *               KDRV_CLOCKS_NET_NONE.
+ * @return true when it was kept; false for KDRV_CLOCKS_NET_NONE, a second
+ *         before the board's own threshold or past a 32-bit one, and an
+ *         answer worse than the one kept.
+ */
+bool kdrv_clocks_net_note(kdrv_clocks_net_src_t src, uint64_t unix_s);
+
+/**
+ * @brief Who gave the network's time this board keeps.
+ * @return The source; KDRV_CLOCKS_NET_NONE when there is none.
+ */
+kdrv_clocks_net_src_t kdrv_clocks_net_source(void);
+
+/**
+ * @brief The time a certificate is judged with: the network's when there is
+ *        one, the wall clock's otherwise.
+ *
+ * It has the shape of the C library's time(), which is what mbedTLS takes
+ * for its clock. From any thread.
+ *
+ * @param[out] out Receives the same value; NULL for none.
+ * @return Seconds since the epoch.
+ */
+time_t kdrv_clocks_tls_time(time_t *out);
+
+/**
+ * @brief Format a second as `YYYY-MM-DDThh:mm:ssZ`.
+ *
+ * @param[in]  unix_s Seconds since the epoch, UTC.
+ * @param[out] out    Buffer for the timestamp and its terminator.
+ * @param[in]  n      Its size; 21 or more.
+ * @return KODE_OK, or KODE_DENIED when @p out is NULL or @p n cannot hold a
+ *         whole timestamp.
+ */
+kode_status_t kdrv_clocks_iso(uint64_t unix_s, char *out, size_t n);
+
+/**
+ * @brief Read the Date header of an HTTP answer.
+ *
+ * The only accepted shape is the one HTTP servers send, `Thu, 31 Dec 2026
+ * 11:34:01 GMT`; the name of the day is not checked against the date.
+ *
+ * @param[in]  text   The header's value. NULL is refused.
+ * @param[out] unix_s Seconds since the epoch; written on KODE_OK only.
+ * @return KODE_OK, or KODE_DENIED for any other shape or a day that does not
+ *         exist.
+ */
+kode_status_t kdrv_clocks_http_date(const char *text, uint64_t *unix_s);
 
 #ifdef __cplusplus
 }

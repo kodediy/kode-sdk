@@ -37,6 +37,7 @@ set(SOURCES_UNDER_TEST
     "${SDK_DIR}/components/kdrv/motion/src/kdrv_qmc5883p.c"
     "${SDK_DIR}/components/kdrv/cst820/src/kdrv_cst820.c"
     "${SDK_DIR}/components/kdrv/clocks/src/kdrv_clocks.c"
+    "${SDK_DIR}/components/kdrv/clocks/src/kdrv_clocks_net.c"
     "${SDK_DIR}/components/kdrv/buttons/src/kdrv_buttons.c"
     "${SDK_DIR}/components/kdrv/radio/src/kdrv_wifi.c"
     "${SDK_DIR}/components/kdrv/radio/src/kdrv_ble_tokens.c"

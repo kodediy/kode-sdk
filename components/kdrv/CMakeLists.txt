@@ -25,6 +25,7 @@ set(srcs
     # Single-file drivers.
     "led/src/kdrv_led.c"
     "clocks/src/kdrv_clocks.c"
+    "clocks/src/kdrv_clocks_net.c"
     "tca6408a/src/kdrv_tca6408a.c"
     "display/src/kdrv_display.c"
     "cst820/src/kdrv_cst820.c"

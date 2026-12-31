@@ -699,26 +699,74 @@ kode_status_t kdrv_clocks_wall_set_iso(const char *iso)
     return KODE_OK;
 }
 
-kode_status_t kdrv_clocks_wall_iso(char *out, size_t n)
+kode_status_t kdrv_clocks_iso(uint64_t unix_s, char *out, size_t n)
 {
-    struct tm tm;
-
-    if ( (NULL == out) || (ISO_LEN > n) || !khal_time_wall_known() )
-    {
-        return KODE_DENIED;
-    }
-
-    time_t const secs = (time_t)(khal_time_wall_us() / 1000000ULL);
-    if ( gmtime_r(&secs, &tm) == NULL )
-    {
-        return KODE_DENIED;
-    }
+    time_t const secs = (time_t)unix_s;
+    struct tm    tm;
 
     /* gmtime_r, not localtime_r: the board keeps UTC, and the local-time
      * machinery in newlib is weight bought for nothing. */
+    if ( (NULL == out) || (ISO_LEN > n) || (gmtime_r(&secs, &tm) == NULL) )
+    {
+        return KODE_DENIED;
+    }
+
     (void)snprintf(out, n, "%04d-%02d-%02dT%02d:%02d:%02dZ",
                    tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
                    tm.tm_hour, tm.tm_min, tm.tm_sec);
 
+    return KODE_OK;
+}
+
+kode_status_t kdrv_clocks_wall_iso(char *out, size_t n)
+{
+    if ( !khal_time_wall_known() )
+    {
+        return KODE_DENIED;
+    }
+    return kdrv_clocks_iso(khal_time_wall_us() / US_PER_S, out, n);
+}
+
+/** @brief `Thu, 31 Dec 2026 11:34:01 GMT` and its terminator. */
+#define HTTP_DATE_LEN  30U
+
+kode_status_t kdrv_clocks_http_date(const char *text, uint64_t *unix_s)
+{
+    static const char *const MONTHS[ISO_MONTHS] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    };
+    char      iso[ISO_LEN];
+    struct tm tm;
+    int       month = 0;
+
+    if ( (NULL == text) || (NULL == unix_s)
+        || ((HTTP_DATE_LEN - 1U) != strnlen(text, HTTP_DATE_LEN))
+        || (strncmp(&text[3], ", ", 2U) != 0) || (' ' != text[7]) || (' ' != text[11])
+        || (' ' != text[16]) || (strcmp(&text[25], " GMT") != 0) )
+    {
+        return KODE_DENIED;
+    }
+    for ( int i = 0; ISO_MONTHS > i; i++ )
+    {
+        if ( strncmp(&text[8], MONTHS[i], 3U) == 0 )
+        {
+            month = i + 1;
+        }
+    }
+
+    /* The same moment as `time set` writes it, for the same checks. */
+    (void)snprintf(iso, sizeof(iso), "%.4s-%02d-%.2sT%.8sZ", &text[12], month,
+                   &text[5], &text[17]);
+    (void)memset(&tm, 0, sizeof(tm));
+    if ( !iso_parse(iso, &tm) )
+    {
+        return KODE_DENIED;
+    }
+    int64_t const secs = utc_seconds(&tm);
+    if ( 0 > secs )
+    {
+        return KODE_DENIED;
+    }
+    *unix_s = (uint64_t)secs;
     return KODE_OK;
 }

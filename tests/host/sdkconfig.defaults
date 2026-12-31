@@ -24,3 +24,9 @@ CONFIG_ESP_PARTITION_ENABLE_STATS=y
 CONFIG_FREERTOS_THREAD_LOCAL_STORAGE_POINTERS=2
 # And its deletion callbacks, which free a slot's owner when the task ends.
 CONFIG_FREERTOS_TLSP_DELETION_CALLBACKS=y
+
+# mbedTLS judges a certificate's dates, and with the clock it is given, as the
+# board's does (components/kbsp/sdkconfig.board): test_net_time.c verifies a
+# real certificate through it.
+CONFIG_MBEDTLS_HAVE_TIME_DATE=y
+CONFIG_MBEDTLS_PLATFORM_TIME_ALT=y
