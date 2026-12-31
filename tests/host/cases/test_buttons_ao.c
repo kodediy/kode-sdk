@@ -661,10 +661,10 @@ TEST_CASE("an edge that reads as the level the top button already had still re-a
 
 /* ---- The clock ----------------------------------------------------------- */
 
-/* The one place time enters: a change arms a 30 ms one-shot, and when it
+/* The one place time enters: a change arms the settle's one-shot, and when it
  * fires the AO re-arms GPIO35 and asks the expander. Nothing is armed while
  * nothing is changing. */
-TEST_CASE("the settle fires 30 ms after a change, and not otherwise", "[buttons_ao]")
+TEST_CASE("the settle fires its own time after a change, and not otherwise", "[buttons_ao]")
 {
     buttons_up_once();
     settle();
@@ -675,8 +675,11 @@ TEST_CASE("the settle fires 30 ms after a change, and not otherwise", "[buttons_
     unsigned const asked = fake_neighbour_ioexp_posts();
     feed(PAD_UP_DOWN, true);
     khal_gpio_irq_enable_Expect(KBSP_PIN_BUTTON_TOP);
-    TEST_ASSERT_EQUAL_UINT(0U, qf_support_tick(AO_Buttons, 2U));
-    TEST_ASSERT_EQUAL_UINT(1U, qf_support_tick(AO_Buttons, 1U));
+    for ( unsigned ms = 1U; KODE_SYS_BUTTON_SETTLE_MS > ms; ++ms )
+    {
+        TEST_ASSERT_EQUAL_UINT(0U, qf_support_tick_1ms(AO_Buttons));
+    }
+    TEST_ASSERT_EQUAL_UINT(1U, qf_support_tick_1ms(AO_Buttons));
     TEST_ASSERT_EQUAL_UINT(asked + 1U, fake_neighbour_ioexp_posts());
 
     feed(ALL_UP, true);              /* a glitch after all */
