@@ -219,7 +219,7 @@ static bool                     s_brought_up;
 /* s_keep_lit: this firmware is leaving the frame on the glass, and the restart
  * must not reset the panel; written here, read by the restart's handler.
  * s_video_owed: the panel shows its memory and the scan-out waits for the first
- * whole frame, after a resume or a link that came up over a panel awake. */
+ * whole frame, after a resume. */
 static volatile bool            s_keep_lit;
 static bool                     s_rail_was_off;  /* This boot powered the panel: see panel_power_on(). */
 static bool                     s_video_owed;
@@ -1647,8 +1647,8 @@ kode_status_t kdrv_display_brightness(uint8_t percent)
  * anyone driving it, so the DSI link - the video scan-out, the bus with the
  * PM lock that keeps the P4 awake, the DPHY rail - can go while the glass
  * stays lit, and a small change (the minute) can be written into that memory
- * alone. Three operations, none of which sends the init table or pulses the
- * reset line: kdrv_display_link_set(), kdrv_display_panel_sleep() and
+ * alone. Three operations: kdrv_display_link_set(), whose way up over a panel
+ * that stayed on is its reset and init table, kdrv_display_panel_sleep() and
  * kdrv_display_gram_write(). AO_Display's thread only, and only while the
  * renderer is parked. */
 
@@ -1774,23 +1774,61 @@ static kode_status_t window_whole(void)
 }
 
 /**
- * @brief Bring the video and the command path back, with no reset and no init.
+ * @brief Take a panel that stayed on up from its reset, with new framebuffers.
  *
- * The same rail, bus and control IO as the bring-up, then a plain video panel
- * of the same timing - not the CO5300 object, whose init would read the ID and
- * send the table. The framebuffers are new: black, and possibly at other
- * addresses than before.
+ * A panel left on its memory gives no sign of whether it takes the video that
+ * comes back: one that does not goes on showing the old picture while every
+ * frame completes on this side. The reset and the whole init table leave it in
+ * the one state it is known to take video from. The glass is dark from the
+ * reset to the first frame, which lights it at the last level asked for
+ * (hold_release()). The line is the touch controller's too: its reset values
+ * are the ones AO_Touch keeps for the awake board, and AO_Touch writes them
+ * again until the controller answers.
  *
- * Over a panel that is awake nothing is written to the panel and the scan-out
- * is left owed (s_video_owed): the glass goes on showing its memory at the
- * brightness it has, and the first whole frame starts the video
- * (video_begin()). No hold stands, so a brightness asked for meanwhile is
- * written at once.
+ * @return KODE_OK; KODE_ERROR with the link left down, nothing standing.
+ */
+static kode_status_t link_up_reset(void)
+{
+    uint8_t const level = s_last_pct;
+
+    s_rail_was_off = false;   /* powered since the bring-up: the short reset */
+    if ( panel_bring_up() != ESP_OK )
+    {
+        s_ready = false;
+        if ( NULL != s_panel )
+        {
+            (void)esp_lcd_panel_del(s_panel);
+            s_panel = NULL;
+        }
+        (void)cmd_path_down();
+        reset_line_reclaim();
+        return KODE_ERROR;
+    }
+    s_held_pct = level;
+    s_fb_epoch = s_fb_epoch + 1U;
+#if CONFIG_KODEOS_SCREENSHOT
+    shown_rows(0, (int32_t)KBSP_LCD_V_RES);
+#endif
+    KLOG_D(TAG, "link up: panel reset, framebuffers 0x%08lx and 0x%08lx, epoch %lu",
+           (unsigned long)(uintptr_t)s_fb[0], (unsigned long)(uintptr_t)s_fb[1],
+           (unsigned long)s_fb_epoch);
+    return KODE_OK;
+}
+
+/**
+ * @brief Bring the video and the command path back.
  *
- * Over a panel that sleeps the generic init turns the scan-out on at once and
- * the panel is told a brightness of 0. The link comes back in the state the
- * bring-up leaves, dark until the first frame, and that first frame lights the
- * panel at the last level asked for (hold_release()).
+ * A panel that stayed on is taken up from its reset (link_up_reset()).
+ *
+ * A panel that sleeps keeps its registers: the same rail, bus and control IO
+ * as the bring-up, then a plain video panel of the same timing - not the CO5300
+ * object, whose init would read the ID and send the table. The generic init
+ * turns the scan-out on at once and the panel is told a brightness of 0.
+ *
+ * Both ways the framebuffers are new: black, and possibly at other addresses
+ * than before. The link comes back in the state the bring-up leaves, dark until
+ * the first frame, and that first frame lights the panel at the last level
+ * asked for (hold_release()).
  *
  * @return KODE_OK; KODE_DENIED before the bring-up; KODE_ERROR when a part
  *         refused (the link is left down, nothing standing).
@@ -1804,6 +1842,10 @@ static kode_status_t link_up(void)
     if ( s_ready )
     {
         return KODE_OK;
+    }
+    if ( !s_asleep )
+    {
+        return link_up_reset();
     }
 
     esp_lcd_dpi_panel_config_t dpi_cfg;
@@ -1819,24 +1861,12 @@ static kode_status_t link_up(void)
     {
         KLOG_W(TAG, "link up: the full window was not written");
     }
-    /* A panel that is awake shows its memory, the last picture and the hour
-     * written over it. Video started on the new, empty framebuffers would
-     * write black into that memory, and the glass taken dark to hide it is a
-     * blink on every wake from the ASLEEP rest. So the scan-out waits for the
-     * renderer's first whole frame, as it does after a restart with the glass
-     * kept lit (video_begin()), and the brightness is left alone. A panel
-     * that slept (OFF) has no picture to keep: it starts black and dark. */
-    bool const keeps = !s_asleep;
-    esp_err_t  err   = esp_lcd_new_panel_dpi(s_bus, &dpi_cfg, &s_panel);
+    esp_err_t err = esp_lcd_new_panel_dpi(s_bus, &dpi_cfg, &s_panel);
 
     if ( ESP_OK != err )
     {
         KLOG_E(TAG, "dpi panel: %s", esp_err_to_name(err));
         s_panel = NULL;
-    }
-    else if ( keeps )
-    {
-        MIPI_DSI_BRIDGE.dpi_rsv_dpi_data.dpi_rsv_data = DSI_UNDERFLOW_BLACK;
     }
     else
     {
@@ -1846,12 +1876,9 @@ static kode_status_t link_up(void)
             KLOG_E(TAG, "dpi init: %s", esp_err_to_name(err));
         }
     }
-    if ( (ESP_OK == err) && !keeps )
-    {
-        link_watch();
-    }
     if ( ESP_OK == err )
     {
+        link_watch();
         err = link_events_on();
     }
     if ( ESP_OK != err )
@@ -1875,33 +1902,20 @@ static kode_status_t link_up(void)
     KLOG_D(TAG, "link up: framebuffers 0x%08lx and 0x%08lx, epoch %lu",
            (unsigned long)(uintptr_t)s_fb[0], (unsigned long)(uintptr_t)s_fb[1],
            (unsigned long)s_fb_epoch);
-    if ( keeps )
+    s_ready = true;
+    /* The scan-out is black until the renderer's first frame, so the panel
+     * goes dark with it and lights at that frame, as after the bring-up. */
+    kode_status_t const dark = brightness_write(0U);
+
+    s_held     = true;
+    s_held_pct = s_last_pct;
+    if ( KODE_OK == dark )
     {
-        /* Nothing is scanned until the first frame, which goes to fb 0 itself:
-         * the engine starts there, always. */
-        s_back       = 0U;
-        s_video_owed = true;
-        s_held       = false;
-        s_ready      = true;
-        KLOG_D(TAG, "link up: the panel keeps its picture; video from the first frame");
+        KLOG_D(TAG, "link up: video scanning black, brightness 0");
     }
     else
     {
-        s_ready = true;
-        /* The scan-out is black until the renderer's first frame, so the panel
-         * goes dark with it and lights at that frame, as after the bring-up. */
-        kode_status_t const dark = brightness_write(0U);
-
-        s_held     = true;
-        s_held_pct = s_last_pct;
-        if ( KODE_OK == dark )
-        {
-            KLOG_D(TAG, "link up: video scanning black, brightness 0");
-        }
-        else
-        {
-            KLOG_W(TAG, "link up: video scanning black, brightness 0 not written");
-        }
+        KLOG_W(TAG, "link up: video scanning black, brightness 0 not written");
     }
     return KODE_OK;
 }
