@@ -861,6 +861,74 @@ TEST_CASE("a look the PMIC does not answer publishes nothing", "[power_ao]")
     Mockkhal_i2c_Destroy();
 }
 
+/** @brief REG0B with an adapter in and the charger not begun: PG 1, CHRG_STAT 0. */
+#define REG0B_ON_IDLE    0x04U
+
+/** @brief Milliseconds of ticks until AO_Power publishes a reading; @p most when it does not. */
+static uint32_t until_reading(uint32_t most)
+{
+    uint32_t ms = 0U;
+
+    ao_spy_drain();
+    while ( (0U == ao_spy_count()) && (most > ms) )
+    {
+        (void)qf_support_tick(AO_Power, 1U);
+        ms += 10U;
+    }
+    return ms;
+}
+
+TEST_CASE("a cable that comes in between two polls is read within a look", "[power_ao]")
+{
+    power_up_once();
+    cable_last_said(false);
+    (void)until_reading(2U * KODE_POWER_POLL_MS);   /* a poll was just taken */
+
+    s_regs[PMIC][BQ_REG0B_STATUS] = REG0B_ON_USB;
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(KODE_POWER_LOOK_MS + 30U, until_reading(2U * KODE_POWER_POLL_MS));
+    TEST_ASSERT_TRUE(((const PowerEvt *)ao_spy_take())->vbus);
+
+    s_regs[PMIC][BQ_REG0B_STATUS] = REG0B_OFF_USB;
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(KODE_POWER_LOOK_MS + 30U, until_reading(2U * KODE_POWER_POLL_MS));
+    TEST_ASSERT_FALSE(((const PowerEvt *)ao_spy_take())->vbus);
+
+    s_regs[PMIC][BQ_REG0B_STATUS] = REG0B_ON_USB;
+    ao_spy_drain();
+    Mockkhal_i2c_Destroy();
+}
+
+TEST_CASE("the polls keep their pace while the cable stays as it was", "[power_ao]")
+{
+    power_up_once();
+    cable_last_said(true);
+    (void)until_reading(2U * KODE_POWER_POLL_MS);
+
+    TEST_ASSERT_UINT32_WITHIN(30U, KODE_POWER_POLL_MS, until_reading(2U * KODE_POWER_POLL_MS));
+
+    ao_spy_drain();
+    Mockkhal_i2c_Destroy();
+}
+
+TEST_CASE("a cable that has not begun to charge is polled sooner, a few times", "[power_ao]")
+{
+    power_up_once();
+    cable_last_said(false);
+    (void)until_reading(2U * KODE_POWER_POLL_MS);
+
+    s_regs[PMIC][BQ_REG0B_STATUS] = REG0B_ON_IDLE;
+    (void)until_reading(2U * KODE_POWER_POLL_MS);   /* the reading the look brought */
+    for ( uint32_t i = 0U; KODE_POWER_SETTLE_POLLS > i; i++ )
+    {
+        TEST_ASSERT_UINT32_WITHIN(30U, KODE_POWER_SETTLE_MS, until_reading(2U * KODE_POWER_POLL_MS));
+    }
+    TEST_ASSERT_UINT32_WITHIN_MESSAGE(30U, KODE_POWER_POLL_MS, until_reading(2U * KODE_POWER_POLL_MS),
+                                      "a cable that never charges was polled fast for ever");
+
+    s_regs[PMIC][BQ_REG0B_STATUS] = REG0B_ON_USB;
+    ao_spy_drain();
+    Mockkhal_i2c_Destroy();
+}
+
 #if CONFIG_KODE_LOWPOWER
 /** @brief Empty AO_LowPower's queue, giving it one first when it has none. */
 static void lowpower_flush(void)

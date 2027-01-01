@@ -81,6 +81,8 @@ typedef struct {
 typedef struct {
     QActive  super;
     QTimeEvt poll_tmo;     /**< Power_polling's one-shot: the next reading.  */
+    QTimeEvt look;         /**< Power_polling's one-shot: the next look for the cable. */
+    uint8_t  settle;       /**< Polls still owed at KODE_POWER_SETTLE_MS to a cable that came in. */
     uint8_t  low_reads;    /**< Readings in a row under POWER_CUT_MV.       */
     bool     critical;     /**< POWER_CRITICAL_SIG last said the cell is
                             *   critical.                                  */
@@ -322,6 +324,7 @@ void Power_ctor(void)
     Power * const me = &l_power;
     QActive_ctor(&me->super, Q_STATE_CAST(&Power_initial));
     QTimeEvt_ctorX(&me->poll_tmo, &me->super, POWER_POLL_SIG, 0U);
+    QTimeEvt_ctorX(&me->look, &me->super, POWER_LOOK_SIG, 0U);
     QTimeEvt_ctorX(&me->ctrl, &me->super, POWER_CTRL_TICK_SIG, 0U);
     QTimeEvt_ctorX(&me->pulse, &me->super, POWER_PULSE_SIG, 0U);
     QTimeEvt_ctorX(&me->plug, &me->super, POWER_TEST_STEP_SIG, 0U);
@@ -332,6 +335,7 @@ void Power_ctor(void)
     me->ship_armed    = false;
     me->ship_counting = false;
     me->vbus_known    = false;
+    me->settle        = 0U;
     me->low_reads     = 0U;
     me->critical      = false;
     me->vbus_last     = false;
@@ -2832,6 +2836,57 @@ static void power_poll(Power * const me)
 }
 
 /**
+ * @brief Whether the cable came or went since the last reading: one register.
+ *
+ * @param me The AO.
+ * @return true when it did; false too when the PMIC does not answer, or before
+ *         the first reading.
+ */
+static bool power_cable_moved(Power const * const me)
+{
+    int32_t pg = 0;
+
+    return me->pmic && l_reading_valid
+           && (kdrv_bq25896_get(KDRV_BQ_PG_STAT, &pg) == KODE_OK)
+           && (l_reading.vbus != (0 != pg));
+}
+
+/**
+ * @brief After a poll: bring the next one closer while a cable that just came
+ *        in has not begun to charge.
+ *
+ * The first reading of a cable finds the charger still deciding. Without this
+ * the one that says it charges is a whole period away.
+ *
+ * @param me  The AO.
+ * @param was The reading before the poll had the cable in.
+ */
+static void power_settle(Power * const me, bool was)
+{
+    bool const charges = ((uint8_t)KDRV_BQ_CHRG_PRE == l_reading.charging)
+                         || ((uint8_t)KDRV_BQ_CHRG_FAST == l_reading.charging)
+                         || ((uint8_t)KDRV_BQ_CHRG_DONE == l_reading.charging);
+
+    if ( (!l_reading.vbus) || charges )
+    {
+        me->settle = 0U;
+    }
+    else if ( !was )
+    {
+        me->settle = KODE_POWER_SETTLE_POLLS;
+    }
+    else
+    {
+        /* The same cable: what is left of its count. */
+    }
+    if ( 0U < me->settle )
+    {
+        me->settle = (uint8_t)(me->settle - 1U);
+        (void)QTimeEvt_rearm(&me->poll_tmo, KQP_TICKS_PER_MS(KODE_POWER_SETTLE_MS));
+    }
+}
+
+/**
  * @brief Polling the chips on a timer and serving every request; Power_waiting's superstate.
  *
  * @param me The AO.
@@ -2851,11 +2906,13 @@ static QState Power_polling(Power * const me, QEvt const * const e)
              * AO has run, so a stall of a few periods fills the queue and
              * resets the board. One waits at most. */
             QTimeEvt_armX(&me->poll_tmo, KQP_TICKS_PER_MS(KODE_POWER_FIRST_MS), 0U);
+            QTimeEvt_armX(&me->look, KQP_TICKS_PER_MS(KODE_POWER_LOOK_MS), 0U);
             status = Q_HANDLED();
             break;
         }
         case Q_EXIT_SIG: {
             (void)QTimeEvt_disarm(&me->poll_tmo);
+            (void)QTimeEvt_disarm(&me->look);
             (void)QTimeEvt_disarm(&me->pulse);
             (void)QTimeEvt_disarm(&me->ship);
             status = Q_HANDLED();
@@ -2869,9 +2926,23 @@ static QState Power_polling(Power * const me, QEvt const * const e)
              * there is nothing to read. */
             if ( !power_resting(me) )
             {
+                bool const was = l_reading_valid && l_reading.vbus;
+
                 power_poll(me);
+                power_settle(me, was);
             }
             gauge_test_due(me);
+            status = Q_HANDLED();
+            break;
+        }
+        case POWER_LOOK_SIG: {
+            (void)QTimeEvt_rearm(&me->look, KQP_TICKS_PER_MS(KODE_POWER_LOOK_MS));
+            /* The poll is brought forward and not taken here: its guards run
+             * in the poll's own order. */
+            if ( (!power_resting(me)) && power_cable_moved(me) )
+            {
+                (void)QTimeEvt_rearm(&me->poll_tmo, 1U);
+            }
             status = Q_HANDLED();
             break;
         }
