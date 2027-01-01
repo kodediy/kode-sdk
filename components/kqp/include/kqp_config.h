@@ -1744,6 +1744,11 @@ _Static_assert(KODE_MAG_TEST_WAIT_MS < KODE_MAG_TEST_BUDGET_MS,
                                          *   while the board is awake; KODE_LOWPOWER_CABLE_LOOK_MS keeps the
                                          *   same pace asleep. */
 #define KODE_POWER_FIRST_MS     1500U
+#define KODE_POWER_LOOK_MS      250U    /**< How often AO_Power looks for the cable between two polls while the board is
+                                         *   awake: one register, and a poll at once when it came or went. */
+#define KODE_POWER_SETTLE_MS    500U    /**< The next poll comes this soon while a cable that just came in has not begun
+                                         *   to charge: the chip takes a moment. */
+#define KODE_POWER_SETTLE_POLLS 4U      /**< At most this many polls in a row at that pace. */
 
 /**
  * @brief The critical mark: at this level or under, on battery, AO_Power says

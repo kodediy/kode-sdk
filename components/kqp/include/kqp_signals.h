@@ -1510,6 +1510,9 @@ enum KodeSignals {
                                  *   on a reply from AO_Imu.                */
     POWER_POLL_SIG,             /**< AO_Power private one-shot QTimeEvt, armed
                                  *   again by each poll taken.               */
+    POWER_LOOK_SIG,             /**< AO_Power private one-shot QTimeEvt: look
+                                 *   for the cable between two polls; armed
+                                 *   again by each look taken.               */
     POWER_PULSE_SIG,            /**< AO_Power private one-shot QTimeEvt: the
                                  *   next half of the write pulse, armed
                                  *   again by each half taken. Armed only

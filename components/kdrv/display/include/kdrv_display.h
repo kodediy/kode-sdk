@@ -244,9 +244,7 @@ bool kdrv_display_refresh_us(uint32_t *at_us);
  * While the panel is dark for its first frame nothing is written: the value
  * is kept, the last one asked for wins, and the first frame lights the panel
  * at it - at 100 when nothing was asked. That is after kdrv_display_init()
- * and after kdrv_display_link_set(true) over a panel that sleeps. A link that
- * comes up over a panel that is awake leaves the glass lit on its memory, and
- * the value is written at once.
+ * and after kdrv_display_link_set(true).
  *
  * @return KODE_OK, also for a value kept until the first frame; KODE_DENIED
  *         before init; KODE_TIMEOUT when the command FIFO did not drain, and
@@ -259,8 +257,9 @@ kode_status_t kdrv_display_brightness(uint8_t percent);
  * anyone driving it. So the DSI link can go - the video scan-out with its two
  * framebuffers, the bus whose PM lock keeps the P4 out of light sleep, the
  * DPHY rail - while the glass stays lit, and a small change (the minute of a
- * clock) is written into that memory alone. None of the three calls below
- * resets the panel or sends its init table. AO_Display's thread only, and
+ * clock) is written into that memory alone. Of the three calls below only the
+ * link coming back over a panel that stayed on resets it and sends its init
+ * table. AO_Display's thread only, and
  * only while the renderer is parked: nothing may draw or flush between a link
  * going down and coming back. See kdrv_display_link_set() for how long.
  */
@@ -278,16 +277,15 @@ kode_status_t kdrv_display_brightness(uint8_t percent);
  * meanwhile, and kdrv_display_back_buffer() and kdrv_display_front_buffer()
  * answer NULL.
  *
- * Up raises the rail, the bus and the control IO again, with no panel reset
- * and no init sequence. What follows depends on the panel:
+ * Up raises the rail, the bus and the control IO again. What follows depends on
+ * the panel:
  *
- * - **Awake** (the link went down over a lit glass). The panel goes on showing
- *   its memory at the brightness it has, and nothing is written to it. The
- *   scan-out does not start: the first whole frame flushed starts it, so the
- *   glass goes from the picture it kept to that frame with no black between
- *   them. Until then kdrv_display_brightness() writes at once, onto the kept
- *   picture, and kdrv_display_panel_sleep() works as ever; a link taken down
- *   again before any frame has no video to stop.
+ * - **Awake** (the link went down over a lit glass). A panel left on its memory
+ *   gives no sign of whether it takes the video that comes back, so it is reset
+ *   and sent its init table, as by kdrv_display_init(). The glass goes dark
+ *   from the reset to the first frame, which lights it at the last level
+ *   kdrv_display_brightness() was given. The reset line is the touch
+ *   controller's too, which starts again with it.
  * - **Asleep** (kdrv_display_panel_sleep(true) before the link went down). The
  *   scan-out starts at once on the new, black framebuffers and the panel is
  *   told a brightness of 0: its memory is black from the first frame sent. The
