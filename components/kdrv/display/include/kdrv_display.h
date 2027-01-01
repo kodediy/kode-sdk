@@ -277,8 +277,8 @@ kode_status_t kdrv_display_brightness(uint8_t percent);
  * meanwhile, and kdrv_display_back_buffer() and kdrv_display_front_buffer()
  * answer NULL.
  *
- * Up raises the rail, the bus and the control IO again, with no panel reset
- * and no init sequence. What follows depends on the panel:
+ * Up raises the rail, the bus and the control IO again. What follows depends on
+ * the panel:
  *
  * - **Awake** (the link went down over a lit glass). A panel left on its memory
  *   gives no sign of whether it takes the video that comes back, so it is reset
