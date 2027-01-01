@@ -35,10 +35,15 @@
 #define KBSP_CELL_BOOST_STOP_MV   3300U  /**< Under this, a running boost stops */
 
 /* ---- Open-circuit voltage to percentage (feed an IR-compensated voltage) - */
-#define KBSP_CELL_OCV_POINTS      13U
-#define KBSP_CELL_OCV_MV  { 3300U, 3500U, 3600U, 3680U, 3740U, 3800U, 3850U, \
-                            3920U, 3980U, 4040U, 4100U, 4150U, 4200U }
-#define KBSP_CELL_OCV_PCT { 0U, 5U, 11U, 19U, 30U, 42U, 53U, 65U, 75U, 84U, \
-                            90U, 96U, 100U }
+/* Measured on a Kode Dot, one cell, on 1 January 2027: charged to VREG_MV down
+ * to ITERM_MA, then emptied at some 175 mA until CUT_MV, with five minutes of
+ * rest every 50 mAh (25 at the end). It gave 1029 mAh; 100 % is that cell at
+ * rest after the charge, 0 % at rest after the cut. */
+#define KBSP_CELL_OCV_POINTS      15U
+#define KBSP_CELL_OCV_MV  { 3333U, 3503U, 3644U, 3689U, 3712U, 3737U, 3770U, \
+                            3791U, 3818U, 3870U, 3936U, 3993U, 4080U, 4125U, \
+                            4181U }
+#define KBSP_CELL_OCV_PCT { 0U, 2U, 5U, 10U, 15U, 20U, 30U, 40U, 50U, 60U, \
+                            70U, 80U, 90U, 95U, 100U }
 
 #endif /* KBSP_CELL_H_ */
