@@ -607,9 +607,9 @@ static uint8_t soc_from_ocv(int32_t mv)
  * @brief The percentage to show for this reading.
  *
  * IR-compensated, then smoothed: an EMA on the voltage against momentary
- * loads, and a slew limit on the percentage so it cannot jump. VREG_MV sits
- * under the curve's 100 % point, so a charged cell would read 99 % forever:
- * once CHRG_STAT reads DONE the target is 100, whatever the curve says.
+ * loads, and a slew limit on the percentage so it cannot jump. A charged cell
+ * may settle under the curve's 100 % point and would never read full: once
+ * CHRG_STAT reads DONE the target is 100, whatever the curve says.
  */
 static uint8_t soc_estimate(Power * const me, uint16_t vbat_mv, int32_t current_ma,
                             uint8_t chrg)

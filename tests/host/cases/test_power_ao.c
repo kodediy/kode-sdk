@@ -45,8 +45,8 @@
 #define POWER_FILL_MAX   64U     /**< Posts that surely fill AO_Power's queue.            */
 #define POLLS_TO_SETTLE  60U     /**< Polls that carry the percentage to a new cell.      */
 #define CELL_FULL_MV     4200U   /**< A full cell: 100 %.                                 */
-#define CELL_NEAR_FULL_MV 4100U  /**< 90 % on the curve: well above the low mark's re-arm. */
-#define CELL_LOW_MV      3600U   /**< 11 % on the curve: below the low mark.              */
+#define CELL_NEAR_FULL_MV 4100U  /**< 92 % on the curve: well above the low mark's re-arm. */
+#define CELL_LOW_MV      3700U   /**< 12 % on the curve: below the low mark.              */
 #define REG0B_OFF_USB    0x00U   /**< REG0B with no adapter and no charge.                */
 #define REG0B_ON_USB     0x14U   /**< REG0B as the register file starts: adapter, fast charge. */
 
@@ -1101,7 +1101,14 @@ TEST_CASE("the state of charge follows the cell's curve", "[power_ao]")
         p = poll_once();
         TEST_ASSERT_TRUE_MESSAGE(p->soc_pct <= last, "a falling cell never reads fuller");
     }
-    TEST_ASSERT_EQUAL_UINT8(42U, p->soc_pct);
+    TEST_ASSERT_EQUAL_UINT8(43U, p->soc_pct);
+
+    cell_reads(3689U);                        /* where the last tenth begins */
+    for ( unsigned i = 0U; 60U > i; ++i )
+    {
+        p = poll_once();
+    }
+    TEST_ASSERT_UINT8_WITHIN(1U, 10U, p->soc_pct);
 
     s_regs[GAUGE][CW_VCELL_H]      = 0x29U;   /* 3300 mV */
     s_regs[GAUGE][CW_VCELL_H + 1U] = 0x40U;
@@ -1114,12 +1121,10 @@ TEST_CASE("the state of charge follows the cell's curve", "[power_ao]")
     Mockkhal_i2c_Destroy();
 }
 
-/* VREG_MV is 8 mV under the pack's nominal 4.20 V on purpose, to stay clear
- * of the protection board's trip, so the curve alone never reaches its own
- * 100 % point at the charger's regulation voltage: a cell the charger itself
- * calls done would sit at 99 % forever. Once CHRG_STAT reaches DONE the
- * charger is the authority on "full"; the curve keeps deciding every other
- * state. */
+/* The curve's 100 % is one cell's voltage at rest after its charge. Another
+ * may settle lower, and the curve alone would never call it full. Once
+ * CHRG_STAT reaches DONE the charger is the authority on "full"; the curve
+ * keeps deciding every other state. */
 TEST_CASE("a charger that reports done shows 100 %, even short of the curve's top",
           "[power_ao]")
 {
@@ -1127,8 +1132,8 @@ TEST_CASE("a charger that reports done shows 100 %, even short of the curve's to
 
     power_up_once();
     s_regs[GAUGE][CW_IC_STATE]       = 0x0CU;
-    s_regs[GAUGE][CW_VCELL_H]        = 0x34U;   /* 4192 mV, VREG_MV        */
-    s_regs[GAUGE][CW_VCELL_H + 1U]   = 0x66U;
+    s_regs[GAUGE][CW_VCELL_H]        = 0x33U;   /* 4150 mV: 97 % by itself */
+    s_regs[GAUGE][CW_VCELL_H + 1U]   = 0xE0U;
     s_regs[GAUGE][CW_CURRENT_H]      = 0x00U;   /* charging stopped        */
     s_regs[GAUGE][CW_CURRENT_H + 1U] = 0x00U;
     s_regs[PMIC][BQ_REG0B_STATUS]    = 0x5EU;   /* adapter, done, power good */
@@ -2825,7 +2830,7 @@ TEST_CASE("a boost the guard stops reaches an app's listener as pin_power_5v_cut
 
 /* ---- The critical mark, before the cut -------------------------------------- */
 
-#define CELL_CRITICAL_MV 3550U   /**< 8 % on the curve: at or under the critical mark. */
+#define CELL_CRITICAL_MV 3675U   /**< 8 % on the curve: at or under the critical mark. */
 #define CELL_SAG_MV      3200U   /**< Under the cut: a reading that counts towards ship mode. */
 
 /** @brief What the polls of a case said on POWER_CRITICAL_SIG. */
